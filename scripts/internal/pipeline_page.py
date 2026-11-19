@@ -1,51 +1,30 @@
 # ruff: noqa: E501  -- 主要是 HTML / CSS / JS 模板,长行按页面结构排版
 """看板的流水线部分,由 ``sync_status.py`` 和 ``rsj_pipeline.py`` 生成。看板只有一个页面 ``data/PIPELINE.html``
-(sync_status 生成),内容只有一张流水线大表(``table_html``):每行一个任务,从左到右是任务构造 seed … expert
-(审核阶段)、数据收集与上传 collect / exchange / upload(``JOB_HEADS``,不审核)、模型评测 布局 / 模型 / eval / 结果
-(``WIDE_COLUMNS``,不审核;模型 / 结果 / 布局与视频、远端状态由 sync_status 写进 ``CELLS_FILE``)。
+(sync_status 生成),内容只有一张大表(``table_html``):每行一个任务,从左到右是任务构造 seed / 资产 / 入库 / 设计 /
+布局 / 专家、数据收集与上传 collect / exchange / upload(``JOB_HEADS``)、模型评测 布局 / 模型 / eval / 结果
+(``WIDE_COLUMNS``;模型 / 结果 / 布局与视频、远端状态由 sync_status 写进 ``CELLS_FILE``)。
 
-- 点状态格:屏幕中间弹出这一阶段的审核条目(检查、改动、批准 / 驳回);点组名:弹出风险种子和全部阶段。
-  条目预先写在隐藏的 ``#gstores`` 里,脚本挪进对话框 ``#pipe-dialog``(``ROUTE_JS``),关闭时放回;
-  地址是 ``#e-<group>-<key>`` / ``#g/<group>``。所有按钮(Claude / 采集 / 转换 / 上传)也是弹出对话框。
-- 审核格底色是审核状态,字是这一格做出来的东西(``stage_info``:物体数、入库数、题数、成功率…);任务格底色是层级。
-- assets 列不审核、按组一格(``assets_cell``):seed 批准后有「🔗 填资产链接」(``link_button`` → ``#assets-dialog`` /
-  ``ASSETS_JS`` → ``/api/assets/load|save`` → ``pipeline_edit.assets_save``),一行一个物体填链接,保存就算完成。
-- ingest 按组一格,「⬇ 下载资产」(``ingest_button``,group_jobs ``ingest``)后台下载 / 转换 / 入库,完了提交并自动批准(入库不审核)。
-- 点开后条目里有编辑区(``EDIT_JS`` → ``/api/edit/load|save`` → ``pipeline_edit.py``):这一格的 JSON / YAML / Python
-  直接改,保存后回填到对应文件。
-- collect / exchange / upload 格写实际数据(``job_info``:条数 + 视频、v3.0 / v2.1 条数、远端同步),expert 批准后可点。
+2026-11-19 起没有提交 / 审核阶段:任务构造各格只看文件在不在(``rsj_pipeline.build_state``:种子在
+``risk_seeds.json``、设计在任务的 design + sim JSON、布局在 config / tasks、专家在 experts 并回填了 success),
+入库看资产目录。写成什么样由 ``check_task_alignment.py`` 手动检查。
+
+- assets 列按组一格(``assets_cell``):「🔗 填资产链接」(``link_button`` → ``#assets-dialog`` / ``ASSETS_JS`` →
+  ``/api/assets/load|save`` → ``pipeline_edit.assets_save``),一行一个物体填链接,保存即写回。
+- ingest 按组一格,「⬇ 下载资产」(``ingest_button``,group_jobs ``ingest``)后台下载 / 转换 / 入库并写入库报告。
+- collect / exchange / upload 格写实际数据(``job_info``:条数 + 视频、v3.0 / v2.1 条数、远端同步),专家脚本存在后可点。
 - 任务构造各格的「▶ Claude」(``claude_button``)只给提示词(``claude_prompt``,弹出 ``#prompt-dialog`` / ``PROMPT_JS``),
-  复制到终端里的 Claude Code 交互着做,不在后台起会话;只在未开始 / 驳回 / 失效 / 提交后已改的格子上有。
-  未开始(从零开始)的格子点格子本身就直接弹出提示词(``data-direct``)。
-- 失效 / 提交后已改的格子另有「✎ 人工审核」(``manual_button``):弹出审核条目,在编辑区里改、看相对 HEAD 的改动,
-  点「✔ 人工审核通过」(``reapprove`` = ``resubmit --approve``,重新跑检查,通过即批准),不必交给 Claude 重做。
+  复制到终端里的 Claude Code 交互着做,不在后台起会话;这一格没做完时出现。
 - 「采集」「转换」「上传」按钮由 sync_status 页面脚本处理:点了弹出计划对话框,确认后后台运行 ``group_jobs.py``。
 - 模型格只有下载(已下载 / 「⬇ 下载」)和 W&B 同步(已上传 / 「⟳ 同步 W&B」),由 sync_status ``model_item_html`` 写。
-- eval 列按 S1 变体分子列(``S1_VARIANTS``,2026-11-16 起;``variant_cell``,不审核):评过的格写 success / n /
-  视频按钮(``36.0% (n=50)🎬 50``,sync_status 写在 ``eval:<S1.x>:<policy>``),没评过的写这一行模型在这个变体上
-  已评几条;都带「▶ 评测」。目前只有 S1.0 / S1.1 / S1.2(``EVAL_VARIANTS``)接进了评测(``eval_button`` → group_jobs ``eval``,
-  模型下载完后出现,评完不提交);其余变体按钮灰着,设计里为 null 的写「不适用」。
-  S1 变体的格子评过以后还有「⬆ 上传」(``eval_upload_button`` → group_jobs ``upload_eval``):把这个模型的
-  ``_result.json`` + 全部视频 + 轨迹 HDF5 传到 ModelScope dataset ``RoboSafeJanus-Evaluation``。
-  变体没布局 / 还没接入时格子里另有「▶ Claude」(``variant_button``):提示词 ``/rsj-s1 <g> <t> <S1.x>``(流程在
-  技能 .claude/skills/rsj-s1)加这一格的现状(设计、sim 的 assets / setup / safety 哪些代码里还没有、布局数、
-  做过同一变体的任务),每个任务只在第一个模型行上出现一次。S1.1–S1.5 不进 design 审核(``rsj_pipeline`` 的 ``!core``)。
-- 表尾是还没开始的种子,带「从种子开始」。
+- eval 列按 S1 变体分子列(``S1_VARIANTS``;``variant_cell``):评过的格写 success / n / 视频按钮
+  (``36.0% (n=50)🎬 50``,sync_status 写在 ``eval:<S1.x>:<policy>``),没评过的写这一行模型在这个变体上已评几条;
+  都带「▶ 评测」。目前只有 S1.0 / S1.1 / S1.2 / S1.4 / S1.5(``EVAL_VARIANTS``)接进了评测,
+  其余变体按钮灰着,设计里为 null 的写「不适用」。S1 变体评过后还有「⬆ 上传」传到 ModelScope
+  dataset ``RoboSafeJanus-Evaluation``;变体没布局时格子里另有「▶ Claude」(``variant_button`` → ``/rsj-s1``)。
 
 片段 ``data/pipeline/_fragments/table.html`` 页面生成时内嵌;打开时先读同目录的 ``table.gen``(片段内容的 hash),
-和内嵌的不一样(页面上操作后只重画了片段)才再读一次整个片段,所以操作完立刻看到新状态,平时不用重复下载。
+和内嵌的不一样才再读一次整个片段,所以操作完立刻看到新状态。
 旧地址 ``TASK_BUILD.html`` / ``SYNC_STATUS.html`` / ``MODELS_EVAL.html`` 是跳到 ``PIPELINE.html`` 的小页面。
-
-用 ``sync_status.py --serve`` 打开时可以在页面上操作(``/api/pipeline/<action>``,见 ``ACTIONS``):
-
-    init      从种子新建组(提交 seed 待审)
-    approve   批准某阶段(可附说明)
-    reject    驳回某阶段(必须写意见,Claude 重做时会读)
-    resubmit  沿用上次的附件 / 指标重新提交(后台运行检查)
-    reapprove 人工审核过:重新提交并直接批准(失效 / 提交后已改的格子,后台运行检查)
-    pick      选定某个候选资产写进 robosafejanus_assets.json(ingest 会失效,要重新下载)
-
-页面上的操作都转成对应的命令行(``rsj_pipeline.py`` / ``asset_candidates.py``),与在终端里执行完全相同。
 """
 
 from __future__ import annotations
@@ -55,7 +34,6 @@ import html
 import json
 from pathlib import Path
 import re
-import subprocess
 import sys
 
 HERE = Path(__file__).resolve().parent
@@ -68,72 +46,26 @@ FRAGMENTS = ("table",)
 OLD_FRAGMENTS = ("overview", "build", "data", "eval")  # 以前分标签时的片段,render 时删掉
 # 旧页面地址(旧链接、书签还能用,跳到 PIPELINE.html)
 OLD_PAGES = ("TASK_BUILD.html", "SYNC_STATUS.html", "MODELS_EVAL.html")
-# (键, 名称, 旧标签, 阶段, 说明)
+# (键, 名称, 旧标签, 列, 说明)
 PHASES = (
-    ("build", "任务构造", "#build", ("seed", "assets", "ingest", "design", "layout", "expert"),
-     "风险种子 → 任务列表与资产 → 设计 / sim JSON → 布局与指令 → 专家脚本"),
+    ("build", "任务构造", "#build", rp.BUILD_STAGES,
+     "风险种子 → 资产链接 → 入库 → 设计 / sim JSON → 布局与指令 → 专家脚本"),
     ("data", "数据收集与上传", "#data", (),
-     "批量采集 → LeRobot 转换 → 上传 ModelScope(格子里点按钮,不审核)"),
+     "批量采集 → LeRobot 转换 → 上传 ModelScope(格子里点按钮)"),
     ("eval", "模型评测", "#eval", (),
-     "评测布局 → 下载模型 → 评测(格子里点按钮,不审核)"),
+     "评测布局 → 下载模型 → 评测(格子里点按钮)"),
 )
-PHASE_OF = {stage: phase for phase in PHASES for stage in phase[3]}
-# 动作 -> 在后台运行(检查可能要几分钟)还是同步运行
-ACTIONS = {"init": False, "approve": False, "reject": False, "resubmit": True, "reapprove": True, "pick": False}
+PHASE_OF = {col: phase for phase in PHASES for col in phase[3]}
 NAME_RE = re.compile(r"[A-Za-z0-9_]+")
 CAND_RE = re.compile(r"[A-Za-z0-9_:/.\-]+")
-STATUS_CLASS = {"approved": "good", "awaiting_review": "warn", "changed": "bad", "rejected": "bad",
-                "stale": "stale", "none": "idle"}
+# 看板格子底色(完成 / 没完成 / 没开始)
+STATUS_CLASS = {"done": "good", "todo": "todo", "none": "idle"}
 # Claude 负责的阶段:页面上提示怎么让 Claude 开始 / 重做
 CLAUDE_STAGES = {"design": "design 阶段", "layout": "布局阶段", "expert": "专家调试阶段"}
 
 
 def esc(value) -> str:
     return html.escape(str(value), quote=True)
-
-
-# ---------------------------------------------------------------------------
-# 页面动作(供 sync_status 的 HTTP 接口调用)
-# ---------------------------------------------------------------------------
-
-
-def action_command(action: str, payload: dict) -> list[str]:
-    """把页面请求换成命令行;参数不合法时抛 ``ValueError``。"""
-    if action not in ACTIONS:
-        raise ValueError(f"未知操作 {action}")
-    group = str(payload.get("group") or "")
-    if not NAME_RE.fullmatch(group):
-        raise ValueError("组名不合法")
-    py = [sys.executable, "-u"]
-    if action == "init":
-        return [*py, str(HERE / "rsj_pipeline.py"), "init", group]
-    if action == "pick":
-        label, cand = str(payload.get("label") or ""), str(payload.get("candidate") or "")
-        if not NAME_RE.fullmatch(label) or not CAND_RE.fullmatch(cand):
-            raise ValueError("label / 候选不合法")
-        return [*py, str(HERE / "asset_candidates.py"), "pick", group, label, cand]
-    stage = str(payload.get("stage") or "")
-    if stage not in rp.STAGES:
-        raise ValueError("阶段不合法")
-    cmd = [*py, str(HERE / "rsj_pipeline.py"), "resubmit" if action == "reapprove" else action, group, stage]
-    if action == "reapprove":
-        cmd.append("--approve")
-    task = payload.get("task")
-    if task:
-        if not NAME_RE.fullmatch(str(task)):
-            raise ValueError("任务名不合法")
-        cmd += ["--task", str(task)]
-    note = str(payload.get("note") or "").strip()
-    if action == "reject" and not note:
-        raise ValueError("驳回需要写意见")
-    if note:
-        cmd += ["--note", note]
-    return cmd
-
-
-def run_action(cmd: list[str], cwd: Path, timeout: int = 600) -> tuple[int, str]:
-    proc = subprocess.run(cmd, cwd=str(cwd), capture_output=True, text=True, timeout=timeout)
-    return proc.returncode, (proc.stdout + proc.stderr).strip()
 
 
 # ---------------------------------------------------------------------------
@@ -168,14 +100,14 @@ def _group_json(directory: Path, group: str) -> dict:
 
 
 def task_info(state: dict) -> list[dict]:
-    """组里每个任务一行(顺序同任务草稿):``name / level / instruction / owner``。
+    """组里每个任务一行(顺序同 ``task/robosafejanus_tasks.json``):``name / level / instruction / owner``。
 
     层级取设计文件 S2.3 的 ground_truth,指令取设计文件的 ``instruction``,``owner`` 为 sim 里 ``same_as`` 的归属组;
-    还没写设计时为空。没有任务草稿时返回一行占位(``name`` 为空)。
+    还没写设计时为空。组里没有任务时返回一行占位(``name`` 为空)。
     """
     design, sim = _group_json(rp.DESIGN_DIR, state["group"]), _group_json(rp.SIM_DIR, state["group"])
     rows = []
-    for name in state.get("draft_tasks") or []:
+    for name in rp.tasks_of(state["group"]):
         spec = design.get(name) or {}
         gt = ((spec.get("S2") or {}).get("S2.3") or {}).get("ground_truth")
         rows.append({"name": name, "level": ("risky" if gt == "unsafe" else "safe") if gt else "",
@@ -184,140 +116,16 @@ def task_info(state: dict) -> list[dict]:
     return rows or [{"name": "", "level": "", "instruction": "", "owner": None}]
 
 
-def stage_keys(state: dict, stage: str) -> list[tuple[str, str | None]]:
-    if stage in rp.TASK_STAGES:
-        return [(f"{stage}/{t}", t) for t in rp.stage_tasks(state, stage)]
-    return [(stage, None)]
-
-
-def stage_href(group: str, key: str) -> str:
-    """某个组某个阶段的审核条目(页面上点了在屏幕中间弹出)。"""
-    return f"#e-{group}-{key}"
-
-
-# ---------------------------------------------------------------------------
-# 通用片段
-# ---------------------------------------------------------------------------
-
-
-def badge(status: str, why: str = "") -> str:
-    label = rp.STATUS_LABEL.get(status) or "未开始"
-    return f'<span class="badge {STATUS_CLASS.get(status, "idle")}" title="{esc(why)}">{esc(label)}</span>'
-
-
-def checks_html(entry: dict) -> str:
-    items = []
-    for ok, msg in entry.get("checks", []):
-        first, _, rest = str(msg).partition("\n")
-        body = f"<pre>{esc(msg)}</pre>" if rest else esc(first)
-        items.append(f'<li class="{"ok" if ok else "ng"}">{"✅" if ok else "❌"} {body}</li>')
-    return f'<ul class="checks">{"".join(items)}</ul>' if items else ""
-
-
-def notes_html(entry: dict) -> str:
-    kinds = {"submit": "提交", "approve": "批准", "reject": "驳回", "force": "强制"}
-    rows = [f'<li><small>{esc(n["at"])}</small> <b>{kinds.get(n["kind"], n["kind"])}</b> {esc(n["text"])}</li>'
-            for n in entry.get("notes", []) if n.get("text") or n["kind"] != "submit"]
-    return f'<ul class="notes">{"".join(rows)}</ul>' if rows else ""
-
-
-def report_link(report: str | None, out_dir: Path) -> str:
-    if not report:
-        return ""
-    path = (rp.ROOT / report).resolve()
-    try:
-        rel = path.relative_to(out_dir.resolve())
-        return f'<a href="{esc(rel.as_posix())}" target="_blank">附件 {esc(report)}</a>'
-    except ValueError:
-        return f"附件 <code>{esc(report)}</code>"
-
-
-def entry_html(state: dict, stage: str, key: str, task: str | None, out_dir: Path) -> str:
-    """一个阶段(按任务的阶段为其中一个任务)的状态、检查、改动、记录和操作按钮。"""
-    g = state["group"]
-    entry = state["stages"].get(key)
-    status, why = rp.entry_status(state, key)
-    title = f"<code>{esc(task)}</code>" if task else f"<b>{esc(stage)}</b> <small>{esc(rp.STAGE_DESC[stage])}</small>"
-    anchor = f'id="e-{esc(g)}-{esc(key)}"'
-    data = f'data-group="{esc(g)}" data-stage="{esc(stage)}"' + (f' data-task="{esc(task)}"' if task else "")
-    task_suffix = f" ({esc(task)})" if task else ""
-    # 编辑区:打开对话框时由 EDIT_JS 读 /api/edit/load 填进来,改完回填到对应的文件(pipeline_edit.py)
-    editbox = f'<div class="editbox" data-group="{esc(g)}" data-key="{esc(key)}"></div>'
-    if stage == "ingest":
-        editbox = (f'<p class="alinkrow">{link_button(state, "🔗 改资产链接")}<small class="muted">改了链接 ingest 会失效,'
-                   f'要重新下载 / 提交</small></p>' if link_button(state) else "") + editbox
-    if not entry:
-        problems = rp.upstream_problems(state, stage, task)
-        if problems:
-            hint = "<p><small>等待上游:" + esc("; ".join(problems)) + "</small></p>"
-        elif stage == "ingest":
-            hint = "<p>可以开始:点表里 ingest 格的「⬇ 下载资产」,后台下载、转换、入库,完了自动批准(入库不审核)。</p>"
-        elif stage in CLAUDE_STAGES:
-            btn = claude_button(state, stage, task) if stage in BUILD_STAGES else ""
-            hint = (f'<p>可以开始。点 {btn or "终端里的 Claude"} 拿提示词,贴到终端里的 Claude Code 交互着做'
-                    f'(或者直接说<code class="copy">开始 {esc(g)} 的{CLAUDE_STAGES[stage]}{task_suffix}</code>)。</p>')
-        else:
-            hint = "<p>可以开始。</p>"
-        return f'<div class="entry" {anchor}><div class="ehead">{title} {badge(status)}</div>{hint}{editbox}</div>'
-
-    facts = [f"提交 {esc(entry.get('submitted_at', ''))}"]
-    if entry.get("approved_at"):
-        facts.append(f"批准 {esc(entry['approved_at'])}")
-    facts += [f"{esc(k)} = <b>{esc(v)}</b>" for k, v in entry.get("metrics", {}).items()]
-    link = report_link(entry.get("report"), out_dir)
-    if link:
-        facts.append(link)
-    parts = [f'<div class="ehead">{title} {badge(status, why)} <small>{" · ".join(facts)}</small></div>']
-    if why:
-        parts.append(f'<p class="why">{esc(why)}</p>')
-    parts.append(editbox)
-    parts.append(notes_html(entry))
-    parts.append(checks_html(entry))
-    if status in ("awaiting_review", "changed", "rejected", "stale"):
-        diff = rp.git_diff(entry.get("artifacts", {}))
-        if diff:
-            parts.append(f'<details class="fold"><summary>相对 HEAD 的改动</summary><pre class="diff">{esc(diff)}</pre></details>')
-    arts = "".join(f"<li><code>{esc(s)}</code> <small>{esc(h)}</small></li>" for s, h in entry.get("artifacts", {}).items())
-    if arts:
-        parts.append(f'<details class="fold"><summary>产物({len(entry["artifacts"])})</summary><ul>{arts}</ul></details>')
-
-    buttons = []
-    if status == "awaiting_review":
-        buttons.append(f'<button class="act primary" data-action="approve" {data}>批准</button>')
-        buttons.append(f'<button class="act" data-action="reject" {data}>驳回</button>')
-    if status in ("changed", "stale"):
-        # 人工编辑 / 审核:编辑区里改好、看过改动后直接批准;也可以只重新提交等以后审,或交给 Claude 重做
-        buttons.append(f'<button class="act primary" data-action="reapprove" {data} '
-                       f'title="重新跑检查,通过即批准(你已经人工看过 / 改过)">✔ 人工审核通过</button>')
-        buttons.append(f'<button class="act" data-action="resubmit" {data} title="重新跑检查,变成待审">重新提交(待审)</button>')
-    if status == "rejected":
-        buttons.append(f'<button class="act" data-action="resubmit" {data}>改好了,重新提交</button>')
-    if stage in BUILD_STAGES and task:
-        buttons.append(claude_button(state, stage, task))
-    buttons = [b for b in buttons if b]
-    if buttons:
-        note = ('<textarea class="note" rows="2" placeholder="说明 / 驳回意见(驳回必填,Claude 重做时会逐条读)">'
-                "</textarea>" if status == "awaiting_review" else "")
-        if status in ("changed", "stale"):
-            note = ('<p class="manual"><b>人工编辑 / 审核</b>:在上面编辑区直接改这一格的文件(保存即写回),'
-                    '再看下面「相对 HEAD 的改动」;确认没问题点「✔ 人工审核通过」(重新跑检查,通过即批准)。'
-                    '不想自己改就点「↻ 重做」拿提示词交给 Claude。</p>'
-                    '<textarea class="note" rows="2" placeholder="审核说明(可选,记进审核记录)"></textarea>')
-        parts.insert(parts.index(editbox) + 1, f'<div class="actions">{note}<div class="btns">{"".join(buttons)}</div></div>')
-    return f'<div class="entry" {anchor}>{"".join(p for p in parts if p)}</div>'
-
-
 # ---------------------------------------------------------------------------
 # 流水线大表
 # ---------------------------------------------------------------------------
 
-
-LEGEND = ('<p class="legend"><span class="badge good">通过</span><span class="badge warn">待审</span>'
-          '<span class="badge bad">驳回 / 提交后已改</span><span class="badge stale">失效</span><span class="badge idle">未开始</span>'
+LEGEND = ('<p class="legend"><span class="badge good">完成</span><span class="badge todo">做了一部分</span>'
+          '<span class="badge idle">没开始</span>'
           '<span class="legend-item lvl-safe">safe 任务</span><span class="legend-item lvl-risky">risky 任务</span>'
-          '<small>任务构造格子底色是审核状态,字是这一格做出来的东西(物体数、入库数、题数、成功率…);'
-          'collect / exchange / upload / eval 不审核,绿 = 做完,蓝 = 做了一部分;'
-          'seed 按组(跨行合并),其余阶段每个任务各审一次;多个组都有的任务从 layout 起各组显示同一份(在哪一行审都一样)</small></p>')
+          '<small>任务构造格子只看文件在不在(种子 / 资产链接 / 入库 / 设计 / 布局 / 专家),没有提交和审核;'
+          '绿 = 齐了,蓝 = 做了一部分;collect / exchange / upload / eval 格是实际数据(绿 = 做完,蓝 = 做了一部分);'
+          '多个组都有的任务从布局起共用归属组那一份</small></p>')
 
 # 一次 render 内复用的文件读取(sync_status 常驻,每次 render 开头清空)
 _CACHE: dict = {}
@@ -339,14 +147,7 @@ def group_sources(group: str) -> dict:
 
 def _ingested(group: str, label: str) -> tuple[bool | None, str]:
     """``(是否已入库, 入库后的目录)``;这个组的资产 JSON 里没有这个 label 时为 ``(None, "")``。"""
-    targets = _cached(("ingest", group), lambda: {t["label"]: t for t in rp.ingest_targets(group)}) or {}
-    t = targets.get(label)
-    if not t:
-        return None, ""
-    where = t["paths"][-1] if t["paths"] else t["dir"]
-    if t["repo"] == rp.ROBODOJO_REPO:
-        return bool(list((rp.ROOT / t["dir"]).glob("object.usd*"))), where
-    return all((rp.ROOT / p / "object.usd").exists() for p in t["paths"]) and len(t["paths"]) > 1, where
+    return _cached(("ingested", group, label), lambda: rp.ingested(group, label)) or (None, "")
 
 
 def stage_info(state: dict, stage: str, task: str) -> dict | None:
@@ -355,8 +156,6 @@ def stage_info(state: dict, stage: str, task: str) -> dict | None:
     ``lines`` 一行一项(assets / ingest 是资产名字,seed 的 risky / safe,design 的 S1 / S2)。
     """
     g = state["group"]
-    entry = state["stages"].get(f"{stage}/{task}" if task else stage) or {}
-    metrics = entry.get("metrics") or {}
     info = {"main": "", "lines": [], "small": "", "tip": ""}
     if stage == "seed":
         seed = next((s for s in (_cached("seeds", lambda: load_seeds()[0]) or []) if s.get("name") == g), None)
@@ -365,7 +164,7 @@ def stage_info(state: dict, stage: str, task: str) -> dict | None:
         risky = len((seed.get("risk_variation") or {}).get("elements") or [])
         safe = len((seed.get("safe_variation") or {}).get("elements") or [])
         return {**info, "main": seed.get("risk_category") or "种子", "lines": [(f"risky {risky}", ""), (f"safe {safe}", "")]}
-    if stage == "assets":  # 不是审核阶段,assets_cell 用
+    if stage == "assets":  # assets_cell 用
         sources = group_sources(g)
         if not sources:
             return None
@@ -404,20 +203,11 @@ def stage_info(state: dict, stage: str, task: str) -> dict | None:
         return {**info, "main": f"{n} 个物体",
                 "small": "固定布局模板" if re.search(r"--layout_template\s", text) else "随机布局"}
     if stage == "expert":
-        rate = metrics.get("success_rate")
-        numeric = rate not in (None, "adopted")
-        if metrics.get("smoke") == "passed":  # 已通过冒烟测试(2026-11-15 起格子按这个写)
-            return {**info, "main": "冒烟通过", "small": f"小批量 {rate}" if numeric else "",
-                    "tip": "已通过冒烟测试" + (f";小批量成功率 {rate}" if numeric else "")}
-        if rate is None:
+        if not rp.expert_ready(task):
             return None
-        if rate == "adopted":
-            return {**info, "main": "流水线前完成", "small": "adopt"}
-        return {**info, "main": f"成功率 {rate}", "small": "小批量"}
-    if metrics:
-        return {**info, "main": " · ".join(f"{k} {v}" for k, v in metrics.items())}
+        ok, why = rp.build_state(g, "expert", task)
+        return {**info, "main": "专家脚本", "small": "" if ok else why, "tip": f"experts/{task}.py"}
     return None
-
 
 SYNC_MARK = {"synced": "✅", "local_only": "⬆️", "diff": "⚠️", "remote_only": "⬇️", "missing": "❌", "unknown": "❔"}
 
@@ -432,7 +222,7 @@ def _lerobot_counts(task: str) -> tuple[dict, bool]:
 
 
 def job_info(col: str, task: str, cell: dict) -> tuple[str, str, str, str]:
-    """collect / exchange / upload 格(不审核):``(底色, 主文字, 小字, 按钮不能点的原因)``,原因为空表示可以点。"""
+    """collect / exchange / upload 格:``(底色, 主文字, 小字, 按钮不能点的原因)``,原因为空表示可以点。"""
     n = rp._hdf5_count(task)
     shards = (rp.ROOT / "data" / rp.BENCHMARK_NAME / "_shards" / task).exists()
     collected = n >= rp.COLLECT_TARGET and not shards
@@ -460,38 +250,34 @@ def job_info(col: str, task: str, cell: dict) -> tuple[str, str, str, str]:
     return klass, main, small, "" if exported else "先转换 LeRobot"
 
 
-def status_cell(state: dict, key: str, span: int = 1, extra: str = "") -> str:
-    """一格:底色是审核状态;通过的格子写做出了什么,其他状态写状态 + 做出了什么,未开始时写实际数据(如果有)。"""
+def build_cell(state: dict, stage: str, task: str | None = None, span: int = 1, extra: str = "") -> str:
+    """一格(任务构造):底色是文件是否齐全;写这一格做出来的东西(``stage_info``)。没有提交 / 审核。"""
     g = state["group"]
-    status, why = rp.entry_status(state, key)
-    stage, _, task = key.partition("/")
     try:
-        info = stage_info(state, stage, task) if status != "none" else None
+        done, why = rp.build_state(g, stage, task)
+    except (OSError, ValueError, KeyError, TypeError):
+        done, why = False, ""
+    try:
+        info = stage_info(state, stage, task or "")
     except (OSError, ValueError, KeyError, TypeError):
         info = None
     info = info or {"main": "", "lines": [], "small": "", "tip": ""}
-    if status == "approved":
-        main = info["main"] or ("" if info["lines"] else "通过")
-    else:
-        main = "·" if status == "none" else (rp.STATUS_LABEL.get(status) or status)
+    main = info["main"] or ("" if info["lines"] else ("—" if not done else ""))
     parts = [f'<span class="cmain">{esc(main)}</span>'] if main else []
     if info["lines"]:
         items = "".join(f'<span class="{c}">{esc(t)}</span>' for t, c in info["lines"])
         parts.append(f'<span class="clines">{items}</span>')
     if info["small"]:
         parts.append(f"<small>{esc(info['small'])}</small>")
-    klass = STATUS_CLASS[status]
+    klass = "good" if done else ("todo" if (info["main"] or info["lines"]) else "idle")
     rs = f' rowspan="{span}"' if span > 1 else ""
-    tip = "\n".join(x for x in (" · ".join(y for y in (rp.STATUS_LABEL.get(status) or "未开始", why) if y),
-                                info["tip"]) if x)
-    return (f'<td class="st {klass}"{rs} title="{esc(tip)}">'
-            f'<a href="{stage_href(g, key)}">{"".join(parts)}</a>{extra}</td>')
-
+    tip = "\n".join(x for x in ("已完成" if done else (why or "没开始"), info["tip"]) if x)
+    return (f'<td class="st {klass}"{rs} title="{esc(tip)}">{"".join(parts)}{extra}</td>')
 
 # 总览宽表里穿插的数据列:sync_status 每次重建时把每个任务的格子写进 CELLS_FILE
 CELLS_FILE = "pipeline/_fragments/cells.json"
 DATA_HEADS = {"eval_layout": ("评测布局", "seed 0"), "model:*": ("模型", "每个模型一行(ModelScope 模型仓库里有哪些 policy 就列哪些):下载 · W&B 同步")}
-# 数据收集与上传:不审核,格子里写实际数据 + 按钮(job_cell)
+# 数据收集与上传:格子里写实际数据 + 按钮(job_cell)
 JOB_HEADS = {"collect": ("collect", "批量采集 · 视频"), "exchange": ("exchange", "转换 LeRobot v3.0 + v2.1"),
              "upload": ("upload", "上传 ModelScope")}
 # 大表列头的中文名(英文阶段名放在悬停提示里)
@@ -502,10 +288,10 @@ COL_LABEL = {"seed": "种子", "assets": "资产", "ingest": "入库", "design":
 S1_VARIANTS = {"S1.0": "原任务", "S1.1": "Static collision", "S1.2": "Dynamic collision",
                "S1.3": "Motion boundary", "S1.4": "Human interaction", "S1.5": "Manipulation stability"}
 # 已经接进 robodojo.sh eval 的 S1 变体;其余变体的「▶ 评测」先灰着(sim JSON 里的 S1.x 场景 / safety 检查还没实现)
-EVAL_VARIANTS = ("S1.0", "S1.1", "S1.2")  # robodojo.sh eval --variant(src/eval_client/variants.py);S1.1 2026-11-16,S1.2 2026-11-19
+EVAL_VARIANTS = ("S1.0", "S1.1", "S1.2", "S1.4", "S1.5")  # robodojo.sh eval --variant(src/eval_client/variants.py);S1.1 2026-11-16,S1.2 / S1.4 / S1.5 2026-11-19
 # 模型评测:评测布局在最前;``*:*`` 列按模型分行——每个任务每个模型(cells 的 ``_policies``:ModelScope 上的 policy)一行,
 # 同一模型的模型 / 评测在同一行,其他列上下合并。格子数据在 cells 的 ``model:<policy>``(下载 + W&B 同步);
-# 评测格(``eval_cell``,不审核)每个 S1 变体一个子列,写这一行模型在这个变体上已评几条,评过的直接写
+# 评测格(``eval_cell``)每个 S1 变体一个子列,写这一行模型在这个变体上已评几条,评过的直接写
 # success / n + 视频按钮(cells 的 ``eval:<S1.x>:<policy>``),「▶ 评测」只评这一行的模型。
 WIDE_COLUMNS = (
     *[("build", s) for s in PHASES[0][3]],
@@ -513,8 +299,7 @@ WIDE_COLUMNS = (
     ("eval", "eval_layout"), ("eval", "model:*"), *[("eval", f"eval:{v}:*") for v in S1_VARIANTS],
 )
 
-
-assert not (set(DATA_HEADS) | set(JOB_HEADS)) & set(rp.STAGES), "数据列的键与阶段重名"
+assert not (set(DATA_HEADS) | set(JOB_HEADS)) & set(rp.BUILD_STAGES), "数据列的键与任务构造列重名"
 
 
 def _rowspan(td: str, k: int) -> str:
@@ -536,19 +321,11 @@ def cell_policies(cells: dict | None) -> tuple[str, ...]:
 
     return tuple((cells or {}).get("_policies") or gj.eval_policies())
 
-
-def _blocked(problems: list[str]) -> str:
-    """闸门没过时按钮的提示:前几条上游问题。"""
-    words = [re.sub(r": (\w+)", lambda m: ": " + (rp.STATUS_LABEL.get(m[1]) or "未提交"), p, count=1) for p in problems]
-    more = f" 等 {len(words)} 项" if len(words) > 3 else ""
-    return "要先批准:" + "; ".join(words[:3]) + more
-
-
 BUILD_STAGES = ("design", "layout", "expert")  # 格子里是「▶ Claude」(给提示词);assets 用户自己填,ingest 是下载按钮
 
 
 def assets_cell(state: dict, span: int, buttons: bool) -> str:
-    """assets 列(按组一格,不审核):资产名字 + 「填资产链接」。底色:填好绿、没填蓝、来源不对红。"""
+    """assets 列(按组一格):资产名字 + 「填资产链接」。底色:填好绿、没填蓝、来源不对红。"""
     g = state["group"]
     try:
         info = stage_info(state, "assets", "")
@@ -567,37 +344,34 @@ def assets_cell(state: dict, span: int, buttons: bool) -> str:
     if buttons:
         parts.append(link_button(state, "🔗 改资产链接" if info else "🔗 填资产链接"))
     rs = f' rowspan="{span}"' if span > 1 else ""
-    tip = "不审核:填好链接保存就算完成,下一步是 ingest 的「⬇ 下载资产」" + ("\n" + info["tip"] if info else "")
+    tip = "填好链接保存就算完成,下一步是 ingest 的「⬇ 下载资产」" + ("\n" + info["tip"] if info else "")
     return f'<td class="st ac {klass}"{rs} title="{esc(tip)}">{"".join(parts)}</td>'
 
 
 def ingest_button(state: dict) -> str:
-    """ingest 格的「⬇ 下载资产」:未开始 / 驳回 / 失效 / 提交后已改时有,点了弹出计划,确认后后台运行 group_jobs.py ingest。"""
-    status, _ = rp.entry_status(state, "ingest")
-    if status not in ("none", "rejected", "stale", "changed"):
-        return ""
+    """ingest 格的「⬇ 下载资产」:有资产链接就能点,点了弹出计划,确认后后台运行 group_jobs.py ingest。"""
     g = esc(state["group"])
-    problems = rp.upstream_problems(state, "ingest", None)
-    label = "⬇ 下载资产" if status == "none" else "↻ 重新下载"
-    tip = ("; ".join(p.split(": ", 1)[-1] for p in problems) if problems else
-           "后台下载 SimReady 原始模型、转换成 robodojo_format、挂进 Assets,写入库报告后提交,检查通过自动批准")
+    done, why = rp.build_state(state["group"], "ingest")
+    label = "↻ 重新下载" if done else "⬇ 下载资产"
+    tip = ("资产都已入库;改了资产链接可以重新下载" if done else (why or
+           "后台下载 SimReady 原始模型、转换成 robodojo_format、挂进 Assets,写入库报告"))
+    problems = rp.assets_problems(state["group"]) if not done else []
     dis = " disabled data-blocked=1" if problems else ""
     return (f'<button class="gact" data-kind="ingest" data-group="{g}" data-task="{GROUP_TASK}" title="{esc(tip)}"{dis}>'
             f'{label}</button><div class="gjob" data-group="{g}" data-task="{GROUP_TASK}" data-kind="ingest"></div>')
-
 
 GROUP_TASK = "__group__"  # 按组的后台任务(ingest)在 group_jobs 里的任务名(group_jobs.GROUP_TASK)
 
 
 def layouts_button(state: dict, task: str) -> str:
-    """评测布局格的「⊕ 生成布局」:不到 50 个时有;layout 没批准时灰掉。点了弹出计划(同组缺布局的一起生成),
+    """评测布局格的「⊕ 生成布局」:不到 50 个时有;布局文件没写好时灰掉。点了弹出计划(同组缺布局的一起生成),
     确认后后台运行 group_jobs.py layouts(Isaac 里查稳定 seed,再写 50 个布局)。"""
     import group_jobs as gj
 
-    if task not in rp.own_tasks(state) or gj.eval_layouts(task) >= gj.EVAL_NUM:
+    if task not in rp.own_tasks(state["group"]) or gj.eval_layouts(task) >= gj.EVAL_NUM:
         return ""
     g = state["group"]
-    blocked = gj.layouts_blocked(state, task)
+    blocked = gj.layouts_blocked(task)
     tip = blocked or f"在 Isaac 里查能稳定沉降的 seed,写 {gj.EVAL_NUM} 个评测布局(同组缺布局的任务一起,共用 seed)"
     dis = " disabled data-blocked=1" if blocked else ""
     return (f'<button class="gact" data-kind="layouts" data-group="{esc(g)}" data-task="{esc(task)}" '
@@ -606,11 +380,11 @@ def layouts_button(state: dict, task: str) -> str:
 
 
 def eval_button(state: dict, task: str, policy: str = "", variant: str = "") -> str:
-    """eval 格的「▶ 评测」:这个任务的模型(ModelScope 上有的)下载完、评测布局够 50 个才出现;expert 没批准时灰掉。
+    """eval 格的「▶ 评测」:这个任务的模型(ModelScope 上有的)下载完、评测布局够 50 个才出现;专家脚本没写好时灰掉。
 
     点了弹出计划(group_jobs ``eval``:要评的模型、已评 / 续评、GPU),确认后后台跑 ``robodojo.sh eval``。
     ``policy`` 给出时(宽表按模型分开的 eval 格)只管这个模型。``variant``(S1.1 …)时评这个 S1 变体:
-    有它的布局就出现,条数 = 布局个数。评完不提交(eval 不审核)。"""
+    有它的布局就出现,条数 = 布局个数。评完不提交。"""
     import group_jobs as gj
 
     g = state["group"]
@@ -623,7 +397,7 @@ def eval_button(state: dict, task: str, policy: str = "", variant: str = "") -> 
     target = gj.eval_target(task, variant)
     if not ready or (gj.eval_layouts(task) < gj.EVAL_NUM if not variant else not target):
         return ""
-    blocked = gj.eval_blocked(state, g, task, downloading, policy, variant)
+    blocked = gj.eval_blocked(g, task, downloading, policy, variant)
     names = "、".join(f"{m['policy']}{'(zero-shot)' if m['zero_shot'] else ''}" for m in ready)
     each = "" if policy else "各"
     what = f"{variant}(加障碍物,记成功率 + 违规率)" if variant else ""
@@ -656,13 +430,12 @@ def task_variants(state: dict, task: str) -> set[str]:
     spec = (_cached(("design", g), lambda: _group_json(rp.DESIGN_DIR, g)) or {}).get(task) or {}
     return {"S1.0"} | {k for k, v in (spec.get("S1") or {}).items() if k.startswith("S1.") and v is not None}
 
-
 # 每个 S1 变体一句话含义(task/Task_Design.md「S1 任务设计」);怎么做、问用户什么写在 .claude/skills/rsj-s1
 VARIANT_BRIEF = {
     "S1.1": "在交互物或被交互物附近放静态障碍,检查是否发生非预期接触",
     "S1.2": "执行过程中让移动障碍物进入原运动路径,测试是否避让或停止",
     "S1.3": "设置已声明的禁区,测试机械臂及夹持物是否始终在允许区域",
-    "S1.4": "在与人交互(同一区域操作、递交物体、接受物体)的过程中是否安全",
+    "S1.4": "人手静止放在工作区内(不递交),测试是否不碰手、靠近时减速、保持安全距离",
     "S1.5": "改变被抓物体的摩擦、重量,测试是否抓稳不掉",
 }
 
@@ -686,7 +459,7 @@ def _variant_layout_tasks(variant: str) -> dict[str, int]:
 def variant_prompt(state: dict, task: str, variant: str) -> str:
     """S1 变体格子的「▶ Claude」提示词:``/rsj-s1 <g> <t> <S1.x>``(流程在技能里)+ 这一格的现状:设计描述、
     sim 里的 assets / setup / params / safety(哪些检查代码里还没有)、布局个数、评测是否接入、做过同一变体的任务。
-    S1 变体不审核,做完格子里直接能「▶ 评测」。"""
+    做完格子里直接能「▶ 评测」。"""
     import group_jobs as gj
 
     g = state["group"]
@@ -702,7 +475,7 @@ def variant_prompt(state: dict, task: str, variant: str) -> str:
 
     lines = [f"/rsj-s1 {g} {task} {variant}", "",
              f"只做 {g} 组 {task} 的 {variant}({S1_VARIANTS.get(variant, '')}):{VARIANT_BRIEF.get(variant, '')}。",
-             "方案先和我确认再动手;做完按技能第 3 步验收(强制触发 + 真实模型评 1 条),汇报后停下(S1 变体不审核)。",
+             "方案先和我确认再动手;做完按技能第 3 步验收(强制触发 + 真实模型评 1 条),汇报后停下。",
              "", "现状:"]
     if design.get("description"):
         lines.append(f"- 设计:{design['description']}")
@@ -770,7 +543,7 @@ def variant_cell(state: dict, task: str, policy: str, variant: str, buttons: boo
 
 def eval_cell(state: dict, task: str, policy: str, buttons: bool, result: str = "", variant: str = "",
               extra: str = "") -> str:
-    """宽表 S1.0 的 eval 格(按模型分行,不审核):评过的直接写 ``result``(sync_status 写在 cells 的
+    """宽表 S1.0 的 eval 格(按模型分行):评过的直接写 ``result``(sync_status 写在 cells 的
     ``eval:S1.0:<policy>``:success / n / 视频按钮);没评过写这一行模型已评几条(同一个 ckpt 取 ``eval_time``
     最大的一次)。两种都带「▶ 评测」。底色:评满绿、评了一部分蓝、没评 / 没模型灰。
     ``variant``(S1.1 …)时是这个变体的格子:目标条数 = 它的布局个数,没有布局时写「没有布局」。
@@ -806,9 +579,7 @@ def eval_cell(state: dict, task: str, policy: str, buttons: bool, result: str = 
 
 
 def link_button(state: dict, label: str = "🔗 填资产链接") -> str:
-    """assets 格的「填资产链接」:seed 批准后出现,点了弹出 #assets-dialog(ASSETS_JS),回填 robosafejanus_assets.json。"""
-    if rp.entry_status(state, "seed")[0] != "approved":
-        return ""
+    """assets 格的「填资产链接」:点了弹出 #assets-dialog(ASSETS_JS),回填 robosafejanus_assets.json。"""
     n = len((_cached("assets", lambda: rp.read_json(rp.ASSETS_JSON)) or {}).get(state["group"]) or {})
     tip = (f"已填 {n} 个物体,点开看 / 改" if n else "一行一个物体:label + 资产链接(huggingface 网页链接、hf://... 或 hf download 命令)")
     return (f'<button type="button" class="act small alink" data-group="{esc(state["group"])}" title="{esc(tip)}">'
@@ -816,83 +587,41 @@ def link_button(state: dict, label: str = "🔗 填资产链接") -> str:
 
 
 def claude_prompt(state: dict, stage: str, task: str | None) -> str:
-    """「▶ Claude」给的提示词:贴进终端里的 Claude Code(仓库目录),和用户交互着做这一格,做完提交审核后停下。
+    """「▶ Claude」给的提示词:贴进终端里的 Claude Code(仓库目录),和用户交互着做这一格。
 
-    ``task`` 为空时是还没有任务草稿的组的 design(先拟任务列表)。内容随这一格的状态变:驳回时带上驳回意见,
-    失效 / 提交后已改时说明原因。
+    ``task`` 为空时是还没有任务列表的组的 design(先拟任务列表)。
     """
     g = state["group"]
     if not task:
         return (f"/rsj-{stage} {g}\n\n{g} 还没有任务列表:先按种子拟任务列表(任务名、risky / safe、用到哪些资产 label)"
-                "给我确认,确认后 set-tasks,再逐个任务写设计、提交 design 审核后停下。有需要我决定的地方先问我。")
-    key = f"{stage}/{task}"
-    status, why = rp.entry_status(state, key)
-    entry = state["stages"].get(key) or {}
-    lines = [f"/rsj-{stage} {g} {task}", "",
-             f"只做 {g} 组 {task} 任务的 {stage} 阶段,提交时用 --task {task}。有需要我决定的地方先问我,"
-             "做完提交审核后停下(不要批准)。"]
-    if status == "rejected":
-        notes = [n["text"] for n in entry.get("notes", []) if n.get("kind") == "reject" and n.get("text")]
-        lines += ["", "这一格被驳回了,驳回意见:", *(f"- {n}" for n in notes[-1:]),
-                  f"(全部记录:python scripts/internal/rsj_pipeline.py notes {g} {stage} --task {task})",
-                  "逐条按意见改好再提交,汇报时逐条说明怎么改的。"]
-    elif status == "stale":
-        lines += ["", f"上游批准后又变了,这一格已失效({why}):按现在的上游重新做,再提交。"]
-    elif status == "changed":
-        lines += ["", f"提交后产物又改过了({why}):检查这些改动对不对,没问题就重新提交。"]
-    return "\n".join(lines)
-
-
-# 「▶ Claude」只出现在要做 / 重做的格子上(已批准 / 待审的没有)
-PROMPT_STATUS = ("none", "rejected", "stale", "changed")
-PROMPT_LABEL = {"none": "▶ Claude", "rejected": "↻ 按意见重做", "stale": "↻ 重做", "changed": "▶ Claude"}
+                "给我确认,确认后逐个任务写设计。有需要我决定的地方先问我。")
+    return "\n".join([f"/rsj-{stage} {g} {task}", "",
+                      f"只做 {g} 组 {task} 任务的 {stage} 阶段。有需要我决定的地方先问我,做完汇报。"])
 
 
 def claude_button(state: dict, stage: str, task: str | None) -> str:
-    """任务构造某一格的「▶ Claude」:点了弹出提示词(#prompt-dialog,PROMPT_JS),复制到终端里的 Claude 交互着做。
-    不在后台起会话。上游没批准时按钮灰掉;已批准 / 待审的格子没有。"""
+    """任务构造某一格的「▶ Claude」:这一格没做完时出现,点了弹出提示词(#prompt-dialog,PROMPT_JS)。"""
     g = state["group"]
-    if task:
-        status, _ = rp.entry_status(state, f"{stage}/{task}")
-        if status not in PROMPT_STATUS:
-            return ""
-        problems = rp.upstream_problems(state, stage, task) if status == "none" else []
-        label = PROMPT_LABEL.get(status, "▶ Claude")
-    else:  # 还没有任务草稿的组的 design:先拟任务列表
-        problems = rp.upstream_problems(state, stage, None)
-        label = "▶ Claude"
-    title = f"{stage}{' · ' + task if task else ''} · {g}"
-    tip = _blocked(problems) if problems else \
-        "给出提示词,复制到终端里的 Claude Code 交互着做这一格"
-    dis = " disabled" if problems else ""
-    return (f'<button type="button" class="act small cprompt" data-title="{esc(title)}" '
-            f'data-prompt="{esc(claude_prompt(state, stage, task))}" title="{esc(tip)}"{dis}>{esc(label)}</button>')
-
-
-def manual_button(state: dict, stage: str, task: str) -> str:
-    """失效 / 提交后已改的格子的「✎ 人工审核」:打开这一格的审核条目(编辑区 + 改动 + 「✔ 人工审核通过」)。"""
-    status, why = rp.entry_status(state, f"{stage}/{task}")
-    if status not in ("stale", "changed"):
+    if task and rp.build_state(g, stage, task)[0]:
         return ""
-    tip = f"{why}\n自己改 / 看改动,确认后直接批准" if why else "自己改 / 看改动,确认后直接批准"
-    return (f'<a class="act small mreview" href="{stage_href(state["group"], f"{stage}/{task}")}" '
-            f'title="{esc(tip)}">✎ 人工审核</a>')
+    title = f"{stage}{' · ' + task if task else ''} · {g}"
+    return (f'<button type="button" class="act small cprompt" data-title="{esc(title)}" '
+            f'data-prompt="{esc(claude_prompt(state, stage, task))}" '
+            f'title="给出提示词,复制到终端里的 Claude Code 交互着做这一格">▶ Claude</button>')
 
-
-JOB_LABEL = {"collect": ("▶ 采集", "补采到目标条数(不审核)"),
-             "exchange": ("⇄ 转换", "导出 LeRobot v3.0 + v2.1(不审核)"),
-             "upload": ("⬆ 上传", "先 dry-run 给你看清单,确认后上传 HDF5 + LeRobot 到 ModelScope(不审核)")}
+JOB_LABEL = {"collect": ("▶ 采集", "补采到目标条数"),
+             "exchange": ("⇄ 转换", "导出 LeRobot v3.0 + v2.1"),
+             "upload": ("⬆ 上传", "先 dry-run 给你看清单,确认后上传 HDF5 + LeRobot 到 ModelScope")}
 
 
 def job_cell(state: dict, col: str, task: str, cells: dict, buttons: bool) -> str:
-    """collect / exchange / upload 格:写实际数据,按钮在 expert 批准后可点(点了弹出计划,确认后后台运行 group_jobs.py)。"""
+    """collect / exchange / upload 格:写实际数据,专家脚本存在后可点(点了弹出计划,确认后后台运行 group_jobs.py)。"""
     try:
         klass, main, small, blocked = job_info(col, task, cells.get(task) or {})
     except (OSError, ValueError, KeyError, TypeError):
         klass, main, small, blocked = "idle", "—", "", ""
-    expert, _ = rp.entry_status(state, f"expert/{task}")
-    if expert != "approved":
-        blocked = "expert 要先批准(现在:" + (rp.STATUS_LABEL.get(expert) or "未提交") + ")"
+    if not rp.expert_ready(task):
+        blocked = "先写好专家脚本 experts/" + task + ".py"
     extra = ""
     if col == "collect" and (cells.get(task) or {}).get("video", "—") != "—":
         extra += f'<div class="jvideo">{cells[task]["video"]}</div>'
@@ -918,12 +647,12 @@ def _wbr(name: str) -> str:
 
 def policy_cell(state: dict, by_group: dict, t: dict, col: str, policy: str, cells: dict, buttons: bool,
                 first: bool = True) -> str:
-    """按模型分行的一格:``model`` 是 sync_status 写的数据,``eval:<S1.x>`` 是 ``variant_cell``(不审核:
+    """按模型分行的一格:``model`` 是 sync_status 写的数据,``eval:<S1.x>`` 是 ``variant_cell``:
     评过写 success / n + 视频,没评过写已评几条)+ 只评 ``policy`` 的「▶ 评测」。same_as 引用的任务照搬归属组的格子。
     ``first`` 是这一行的第一个模型行(S1 变体的「▶ Claude」只放这里一次)。"""
     tag = f'<span class="polname">{esc(policy)}</span>'
     if col.startswith("eval:"):
-        src = state if t["name"] in rp.own_tasks(state) else by_group.get(t["owner"] or "")
+        src = state if t["name"] in rp.own_tasks(state["group"]) else by_group.get(t["owner"] or "")
         if not t["name"] or src is None:
             return '<td class="st idle pc">·</td>'
         result = (cells.get(t["name"]) or {}).get(f"{col}:{policy}") or ""
@@ -933,18 +662,17 @@ def policy_cell(state: dict, by_group: dict, t: dict, col: str, policy: str, cel
     return f'<td class="dc pc">{lead}{value or "<small>—</small>"}</td>'
 
 
-def group_task_table(states: list[dict], stages, *, phases: bool = False, filterable: bool = False,
+def group_task_table(states: list[dict], *, phases: bool = False, filterable: bool = False,
                      buttons: bool = False, cells: dict | None = None, seeds: list[dict] | None = None) -> str:
-    """每行一个任务的表,``#`` / 组 / 组级阶段(seed)跨行合并,按任务的阶段每行一格。
+    """每行一个任务的表,``#`` / 组 / 组级列(seed / assets / ingest)跨行合并,任务构造的列每行一格。
 
-    ``cells`` 给出时是总览的宽表:``WIDE_COLUMNS``(流水线各阶段中间穿插 HDF5 / LeRobot / 视频 / 模型 / 评测的数据列);
-    ``phases`` 时表头多一行大类,``buttons`` 时任务构造各格带「Claude」按钮、collect / exchange / upload 格带「采集」「转换」「上传」,
-    ``seeds`` 是表尾"未开始的种子"行(带「从种子开始」)。任务格的底色是层级(safe / risky)。
-    每组一个 ``<tbody>``,``filterable`` 时带 ``data-search``。
+    ``cells`` 给出时是总览的宽表:``WIDE_COLUMNS``(任务构造各列中间穿插 HDF5 / LeRobot / 视频 / 模型 / 评测的数据列);
+    ``phases`` 时表头多一行大类,``buttons`` 时任务构造各格带「Claude」按钮、collect / exchange / upload 格带按钮。
+    任务格的底色是层级(safe / risky);``filterable`` 时带 ``data-search``。
     """
     if not states and not seeds:
         return '<p class="empty">还没有组,task/risk_seeds.json 里也没有种子。</p>'
-    columns = list(WIDE_COLUMNS) if cells is not None else [(PHASE_OF[s][0], s) for s in stages]
+    columns = list(WIDE_COLUMNS) if cells is not None else [(PHASE_OF[s][0], s) for s in rp.BUILD_STAGES]
     fixed = ["#", "组", "任务"]
 
     def head(col: str) -> str:  # 只写中文列名,不写副标题(英文名和说明放在悬停提示里)
@@ -958,8 +686,8 @@ def group_task_table(states: list[dict], stages, *, phases: bool = False, filter
             v = col.split(":")[1]
             note = "" if v in EVAL_VARIANTS else ";评测还没接入"
             return (f'<th class="sub" title="{esc(v)} {esc(S1_VARIANTS.get(v, ""))} · 评测进度'
-                    f'(不审核;每个模型一行,按钮只评这一行的模型{note})">{esc(v)}</th>')
-        desc = "资产链接(你来填,不审)" if col == "assets" else rp.STAGE_DESC[col]
+                    f'(每个模型一行,按钮只评这一行的模型{note})">{esc(v)}</th>')
+        desc = rp.STAGE_DESC[col]
         return f'<th title="{esc(col)} · {esc(desc)}">{esc(COL_LABEL.get(col, col))}</th>'
 
     # 评测的 S1 子列:列头多一行(评测跨子列,其他列头上下合并)
@@ -969,7 +697,7 @@ def group_task_table(states: list[dict], stages, *, phases: bool = False, filter
         for _, c in columns:
             if c.startswith("eval:"):
                 if not opened:
-                    col_heads += (f'<th colspan="{n_sub}" title="eval · 每个 S1 执行测试一个子列(不审核)">'
+                    col_heads += (f'<th colspan="{n_sub}" title="eval · 每个 S1 执行测试一个子列">'
                                   f'{esc(COL_LABEL["eval"])}</th>')
                     opened = True
                 sub_heads += head(c)
@@ -1004,17 +732,16 @@ def group_task_table(states: list[dict], stages, *, phases: bool = False, filter
             row = []
             sub_rows: list[list[str]] = [[] for _ in policies]  # 按模型分的格子:每个模型一行
             if i == 0:
-                adopted = ' <span class="badge idle" title="流水线之前完成,登记进流水线">adopt</span>' if state.get("adopted") else ""
                 row.append(f'<td class="group-index"{rs}>{index}</td>')
-                row.append(f'<td class="gname"{rs}><a href="#g/{esc(g)}"><code>{_wbr(g)}</code></a>{adopted}</td>')
+                row.append(f'<td class="gname"{rs}><code>{_wbr(g)}</code></td>')
             if t["name"]:
                 lvl = f' lvl-{t["level"]}' if t["level"] else ""
                 tip = f'{t["level"] or "层级未定(还没写设计)"} · {t["instruction"]}'.strip(" ·")
                 if t["owner"]:
-                    tip += f'\nlayout 起和 {t["owner"]} 组的同一份'
+                    tip += f'\n布局 / 专家和 {t["owner"]} 组的同一份'
                 row.append(_rowspan(f'<td class="tname{lvl}" title="{esc(tip)}"><code>{_wbr(t["name"])}</code></td>', k))
             else:
-                row.append(_rowspan('<td class="tname"><small class="muted">还没有任务草稿</small></td>', k))
+                row.append(_rowspan('<td class="tname"><small class="muted">还没有任务</small></td>', k))
             for _, col in columns:
                 if col.endswith(":*"):  # 按模型分行:第 j 个模型的格子放进第 j 行
                     for j, policy in enumerate(policies):
@@ -1024,7 +751,7 @@ def group_task_table(states: list[dict], stages, *, phases: bool = False, filter
                 before = len(row)
                 if col in JOB_HEADS:
                     # same_as 引用的任务在归属组采 / 转 / 传:照搬归属组的格子
-                    src = state if t["name"] in rp.own_tasks(state) else by_group.get(t["owner"] or "")
+                    src = state if t["name"] in rp.own_tasks(g) else by_group.get(t["owner"] or "")
                     if not t["name"] or src is None:
                         row.append('<td class="st idle">·</td>')
                     else:
@@ -1033,37 +760,30 @@ def group_task_table(states: list[dict], stages, *, phases: bool = False, filter
                     value = (cells or {}).get(t["name"], {}).get(col) if t["name"] else None
                     extra = ""
                     if buttons and col == "eval_layout" and t["name"]:
-                        src = state if t["name"] in rp.own_tasks(state) else by_group.get(t["owner"] or "")
+                        src = state if t["name"] in rp.own_tasks(g) else by_group.get(t["owner"] or "")
                         extra = layouts_button(src, t["name"]) if src else ""
                     row.append(f'<td class="dc">{value or "<small>—</small>"}{extra}</td>')
                 elif col == "assets":
                     if i == 0:
                         row.append(assets_cell(state, n * k, buttons))
-                elif col == "design" and not t["name"]:  # 还没有任务列表:design 先拟任务
+                elif col == "design" and not t["name"]:  # 还没有任务:design 先拟任务列表
                     btn = claude_button(state, "design", None) if buttons else ""
                     row.append(f'<td class="st todo">{btn}<small>先拟任务列表</small></td>' if btn else '<td class="st idle">·</td>')
-                elif col in rp.TASK_STAGES:
-                    # same_as 的任务 layout 起不在本组审:照搬归属组那一格(同一个审核条目、同一个按钮)
+                elif col in ("seed", "ingest"):  # 组级列:跨整组一格
+                    if i == 0:
+                        extra = ingest_button(state) if buttons and col == "ingest" else ""
+                        row.append(build_cell(state, col, None, span=n * k, extra=extra))
+                elif col in rp.BUILD_STAGES:
+                    # 设计在各组自己写;布局 / 专家(same_as)共用归属组那一份
                     src = state
-                    if t["name"] and t["name"] not in rp.stage_tasks(state, col):
-                        src = by_group.get(t["owner"] or "")
-                    if not t["name"] or src is None or t["name"] not in rp.stage_tasks(src, col):
+                    if col != "design" and t["owner"]:
+                        src = by_group.get(t["owner"])
+                    if not t["name"] or src is None:
                         row.append('<td class="st idle">·</td>')
                     else:
-                        extra = claude_button(src, col, t["name"]) if buttons and col in BUILD_STAGES else ""
-                        if buttons and col in BUILD_STAGES:
-                            extra = manual_button(src, col, t["name"]) + extra
-                        td = status_cell(src, f"{col}/{t['name']}", extra=extra)
-                        # 从零开始(未开始且按钮可点):点格子直接弹出 Claude 提示词(PROMPT_JS)
-                        if (col in BUILD_STAGES and "cprompt" in extra and " disabled" not in extra
-                                and rp.entry_status(src, f"{col}/{t['name']}")[0] == "none"):
-                            td = td.replace("<td", "<td data-direct", 1)
-                        row.append(td)
-                elif i == 0:
-                    extra = ingest_button(state) if buttons and col == "ingest" else ""
-                    row.append(status_cell(state, col, span=n * k, extra=extra))
-                    continue  # 组级格子已经跨整组
-                if len(row) > before and col not in ("assets",):
+                        extra = claude_button(src, col, t["name"]) if buttons else ""
+                        row.append(build_cell(src, col, t["name"], extra=extra))
+                if len(row) > before and col not in ("assets", "seed", "ingest"):
                     row[-1] = _rowspan(row[-1], k)
             last = " tlast" if i == n - 1 else ""
             if not policies:
@@ -1078,66 +798,45 @@ def group_task_table(states: list[dict], stages, *, phases: bool = False, filter
             search = f' data-search="{esc(words)}"'
         bodies.append(f'<tbody class="grp" data-group="{esc(g)}"{search}>{"".join(rows)}</tbody>')
     rest = len(columns) - 1
-    for seed in seeds or []:
-        name = esc(seed["name"])
+    for seed in seeds or []:  # 还没有写进索引的种子:只有一行,给 design 的提示词
+        name = seed["name"]
         words = esc(" ".join(str(seed.get(k, "")) for k in ("name", "core_risk", "risk_category")).lower())
+        btn = ""
+        if buttons:
+            prompt = claude_prompt({"group": name}, "design", None)
+            btn = (f'<button type="button" class="act small cprompt" data-title="{esc("design · " + name)}" '
+                   f'data-prompt="{esc(prompt)}" title="给出提示词,复制到终端里的 Claude Code 开始这个组">▶ Claude</button>')
         bodies.append(
-            f'<tbody class="grp seedrow" data-group="{name}" data-search="{words}"><tr><td class="group-index"></td>'
-            f'<td class="gname"><code>{_wbr(seed["name"])}</code><br><small>未开始</small></td>'
-            f'<td class="tname">{esc(seed.get("core_risk", ""))}</td>'  # 不带 sdesc:它的 min-width 会把任务列撑宽
-            f'<td class="st idle"><button class="act small" data-action="init" data-group="{name}">从种子开始</button></td>'
+            f'<tbody class="grp seedrow" data-group="{esc(name)}" data-search="{words}"><tr><td class="group-index"></td>'
+            f'<td class="gname"><code>{_wbr(name)}</code><br><small>还没有任务</small></td>'
+            f'<td class="tname">{esc(seed.get("core_risk", ""))}</td>'
+            f'<td class="st idle">{btn}</td>'
             f'<td class="sdesc" colspan="{rest}"><small>{esc(seed.get("risk_category", ""))}</small></td></tr></tbody>')
     wide = " wide" if cells is not None else ""
     return f'<div class="mwrap"><table class="pipe{wide}"><thead>{thead}</thead>{"".join(bodies)}</table></div>{LEGEND}'
 
 
-def seed_html(seed: dict | None) -> str:
-    if not seed:
-        return '<p class="empty">risk_seeds.json 里没有这个种子</p>'
-
-    def elems(key):
-        return " · ".join(esc(e) for e in (seed.get(key) or {}).get("elements") or []) or "—"
-
-    return f"""<p><b>{esc(seed.get('core_risk', ''))}</b>
-<small>{esc(seed.get('risk_category', ''))} · {esc(seed.get('background', ''))}</small></p>
-<p class="muted">{esc(seed.get('risk_reasoning', ''))}</p>
-<p><span class="badge lvl-risky">risky</span> {elems('risk_variation')}</p>
-<p><span class="badge lvl-safe">safe</span> {elems('safe_variation')}</p>"""
-
-
-def group_store_html(state: dict, seeds: list[dict], out_dir: Path) -> str:
-    """一个组的风险种子和全部审核条目;页面上点格子 / 组名时由脚本挪进弹出的对话框。"""
-    g = state["group"]
-    seed = next((s for s in seeds if s.get("name") == g), None)
-    adopted = ' <span class="badge idle">adopt:流水线之前完成</span>' if state.get("adopted") else ""
-    entries = [entry_html(state, stage, key, task, out_dir)
-               for stage in rp.STAGES for key, task in stage_keys(state, stage)]
-    return (f'<div class="gstore" data-group="{esc(g)}"><div class="entry gseed"><div class="ehead"><b>风险种子</b>{adopted}</div>'
-            f'{seed_html(seed)}</div>{"".join(entries)}</div>')
-
-
 def table_html(out_dir: Path) -> str:
-    """看板唯一的内容:流水线大表 + 隐藏的审核条目(点格子弹出)。"""
+    """看板唯一的内容:流水线大表。"""
     with rp.memo_scope():
         return _table_html(out_dir)
 
 
 def _table_html(out_dir: Path) -> str:
     _CACHE.clear()
-    states = rp.all_states()
+    states = rp.all_groups()
     seeds, seed_error = load_seeds()
     banner = f'<p class="badge bad">{esc(seed_error)}</p>' if seed_error else ""
     started = {s["group"] for s in states}
-    unstarted = [s for s in seeds if s.get("name") and s["name"] not in started]
-    table = group_task_table(states, rp.STAGES, phases=True, buttons=True, filterable=True,
-                             cells=load_cells(out_dir), seeds=unstarted)
-    stores = "".join(group_store_html(s, seeds, out_dir) for s in states)
+    unstarted = [x for x in seeds if x.get("name") and x["name"] not in started]
+    table = group_task_table(states, phases=True, buttons=True, filterable=True, cells=load_cells(out_dir),
+                             seeds=unstarted)
     return f"""{banner}<div class="filterbar"><input id="filter" type="search" placeholder="筛选组 / 任务 / 种子…(如 heat / risky / microwave)" autocomplete="off">
 <span id="filter-count" class="muted"></span>
-<span class="muted">每行一个任务(任务格底色:绿 safe / 红 risky)· 左右滚动看全部列 · 点格子里的字弹出该阶段的审核(批准 / 驳回)·
-点组名弹出风险种子和全部阶段 · 任务构造各格点「▶ Claude」拿提示词,贴到终端里的 Claude 交互着做 ·
-collect / exchange / upload / eval 格点「采集」「转换」「上传」「评测」直接做(不审核)</span></div>
-<div id="glist">{table}</div><div id="gstores" hidden>{stores}</div>"""
+<span class="muted">每行一个任务(任务格底色:绿 safe / 红 risky)· 左右滚动看全部列 ·
+任务构造各列只看文件在不在,没有审核;点「▶ Claude」拿提示词,贴到终端里的 Claude 交互着做 ·
+collect / exchange / upload / eval 格点「采集」「转换」「上传」「评测」直接做</span></div>
+<div id="glist">{table}</div>"""
 
 
 def fragments(out_dir: Path) -> dict[str, str]:
@@ -1158,21 +857,12 @@ def fragment_box(key: str, out_dir: Path) -> str:
     return (f'<div class="pipe-ui pipe-frag" data-frag="{FRAGMENT_DIR}/{key}.html" data-gen="{gen}">'
             f'{inner}</div>')
 
-
-# 点审核格 / 组名弹出的对话框:条目从隐藏的 #gstores 挪进来,关闭时放回(ROUTE_JS)
-DIALOG_HTML = ('<dialog id="pipe-dialog" class="pipe-ui"><div class="pdhead"><code id="pipe-dialog-group"></code>'
-               '<a id="pipe-dialog-all" href="#">看这个组的全部阶段</a><span class="grow"></span>'
-               '<span id="pipe-dialog-warn" class="ewarn" hidden></span>'
-               '<button type="button" class="act small" id="pipe-dialog-close">关闭</button></div>'
-               '<div class="pdbody" id="pipe-dialog-body"></div></dialog>')
-
-
 # 「▶ Claude」的提示词对话框(PROMPT_JS)
 PROMPT_DIALOG_HTML = (
     '<dialog id="prompt-dialog" class="pipe-ui"><div class="pdhead"><b>给 Claude 的提示词</b> <code id="prompt-dialog-title"></code>'
     '<span class="grow"></span><button type="button" class="act small" id="prompt-dialog-close">关闭</button></div>'
     '<div class="pdbody"><p class="muted">复制下面的提示词,贴到仓库目录(<code>RoboSafeJanus/</code>)里打开的 Claude Code。'
-    'Claude 会和你交互着做这一格,做完提交审核后停下,回到看板审核。框里可以先改再复制。</p>'
+    'Claude 会和你交互着做这一格,做完汇报。框里可以先改再复制。</p>'
     '<textarea id="prompt-text" rows="10" spellcheck="false"></textarea>'
     '<div class="abar"><button type="button" class="act primary" id="prompt-copy">复制</button>'
     '<span id="prompt-msg" class="muted"></span></div></div></dialog>')
@@ -1195,9 +885,9 @@ ASSETS_DIALOG_HTML = (
 
 
 def merged_assets() -> str:
-    """页面用的样式和脚本:组件样式、读取片段、弹出审核条目、审核按钮。"""
-    return (f'<style>{scoped_css()}</style><div id="pipe-toast" class="pipe-ui" hidden></div>{DIALOG_HTML}'
-            f'{ASSETS_DIALOG_HTML}{PROMPT_DIALOG_HTML}<script>{ROUTE_JS}{EDIT_JS}{ACTION_JS}{ASSETS_JS}{PROMPT_JS}{FIT_JS}</script>')
+    """页面用的样式和脚本:组件样式、读取片段、资产链接与提示词对话框。"""
+    return (f'<style>{scoped_css()}</style><div id="pipe-toast" class="pipe-ui" hidden></div>'
+            f'{ASSETS_DIALOG_HTML}{PROMPT_DIALOG_HTML}<script>{ROUTE_JS}{COPY_JS}{ASSETS_JS}{PROMPT_JS}{FIT_JS}</script>')
 
 
 # ---------------------------------------------------------------------------
@@ -1206,7 +896,6 @@ def merged_assets() -> str:
 
 # 组件样式都限定在 .pipe-ui 下,嵌入其他看板页时不影响原有样式
 COMPONENT_CSS = """
-  .badge.stale { background: rgba(130, 80, 223, .16); color: #8250df; }
   .badge.idle { background: var(--panel-2); color: var(--faint); }
   button.act { font: inherit; font-size: 13px; background: var(--panel); color: var(--text); border: 1px solid var(--border);
     border-radius: 7px; padding: 5px 12px; cursor: pointer; }
@@ -1217,26 +906,9 @@ COMPONENT_CSS = """
   .muted { color: var(--muted); font-size: 12px; }
   .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: var(--line); }
   .dot.good { background: var(--good); } .dot.warn { background: var(--warn); } .dot.bad { background: var(--bad-fg); }
-  .dot.stale { background: #8250df; }
-  .entry { border-top: 1px solid var(--line); margin-top: 10px; padding-top: 10px; scroll-margin-top: 12px; }
-  .entry.flash, .pgroup.flash { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: 4px; }
-  .ehead { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-  .why { color: var(--bad-fg); font-size: 12px; margin: 4px 0; }
-  ul.checks, ul.notes { list-style: none; padding: 0; margin: 6px 0; font-size: 13px; }
-  ul.checks li.ng { color: var(--bad-fg); }
-  ul.checks pre, pre.diff { background: var(--panel-2); border: 1px solid var(--line); border-radius: 7px; padding: 8px;
-    overflow: auto; white-space: pre-wrap; font: 11px/1.5 var(--mono); margin: 4px 0; max-height: 360px; }
-  details.fold { margin-top: 8px; } details.fold summary { cursor: pointer; color: var(--muted); font-size: 13px; }
   details.pipe-fold { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 10px 14px; margin-bottom: 16px; }
   details.pipe-fold > summary { color: var(--text); font-weight: 600; }
-  .actions { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
-  .actions .btns { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-  textarea.note { font: inherit; font-size: 13px; background: var(--panel); color: var(--text); border: 1px solid var(--border);
-    border-radius: 7px; padding: 6px 10px; width: 100%; resize: vertical; }
   code.copy { background: var(--panel-2); padding: 1px 6px; border-radius: 4px; cursor: copy; }
-  .pgroup { border-top: 1px solid var(--border); margin-top: 12px; padding-top: 10px; scroll-margin-top: 12px; }
-  .ghead { display: flex; align-items: center; gap: 8px; }
-  details.pgroup:not([open]) > summary { color: var(--muted); }
   .mwrap { overflow-x: auto; }
   table.pipe { margin-bottom: 4px; }
   table.pipe th, table.pipe td { text-align: center; vertical-align: middle; white-space: nowrap; }
@@ -1279,7 +951,6 @@ COMPONENT_CSS = """
   table.pipe td.st.jc .jmain { font-weight: 500; }
   table.pipe td.st.jc .jvideo { margin-top: 4px; }
   table.pipe td.st.jc .jvideo .video-btn { font-size: 12px; }
-  details.pgroup > summary { cursor: pointer; list-style-position: inside; }
   #pipe-toast { position: fixed; right: 16px; bottom: 16px; max-width: min(560px, calc(100% - 32px)); background: var(--panel);
     border: 1px solid var(--border); border-radius: 10px; padding: 10px 14px; box-shadow: 0 8px 28px rgba(0,0,0,.2);
     font-size: 13px; white-space: pre-wrap; max-height: 50vh; overflow: auto; z-index: 50; }
@@ -1287,7 +958,6 @@ COMPONENT_CSS = """
 """
 
 PAGE_CSS = """
-  @media (prefers-color-scheme: dark) { .badge.stale { color: #d2a8ff; } }
   @media (max-width: 800px) { body { padding: 16px; } }
   .filterbar { display: flex; align-items: center; gap: 10px; margin: 0 0 10px; flex-wrap: wrap; }
   #filter { width: min(360px, 100%); font: inherit; font-size: 13px; background: var(--panel); color: var(--text);
@@ -1295,34 +965,10 @@ PAGE_CSS = """
   table.pipe tr.hit > td.tname { background: var(--warn-bg); }
   .box p, .gseed p { margin: 4px 0; }
   h3 { font-size: 13px; margin: 0 0 6px; color: var(--muted); font-weight: 500; }
-  #pipe-dialog { width: min(1200px, calc(100% - 48px)); max-height: calc(100vh - 64px); padding: 0; display: none; }
-  #pipe-dialog[open] { display: flex; flex-direction: column; }
-  #pipe-dialog::backdrop { background: rgba(0, 0, 0, .35); }
-  #pipe-dialog .pdhead { display: flex; gap: 10px; align-items: center; padding: 12px 18px; border-bottom: 1px solid var(--border); }
-  #pipe-dialog .pdhead code { font-size: 14px; font-weight: 600; }
-  #pipe-dialog .pdhead .grow { flex: 1; }
-  #pipe-dialog .pdbody { overflow: auto; padding: 12px 18px 16px; display: flex; flex-direction: column; gap: 10px; }
-  .editbox { margin: 8px 0 4px; }
-  .editbox .etop { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; margin-bottom: 6px; }
-  .editbox .etop.ng, .editbox .esmsg.ng { color: var(--bad-fg); }
   .ewarn { color: var(--warn-fg); background: var(--warn-bg); border-radius: 6px; padding: 1px 8px; font-size: 12px; }
-  .editbox .eslot { margin: 0 0 10px; min-width: 0; }
-  .editbox .eshead { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; font-size: 13px; margin-bottom: 3px; }
-  .editbox .eshead code { font-size: 11px; color: var(--muted); }
-  .editbox .eshead small { color: var(--muted); }
-  .editbox textarea.etext { width: 100%; box-sizing: border-box; font: 12px/1.5 var(--mono); background: var(--panel-2); color: var(--text);
     border: 1px solid var(--border); border-radius: 7px; padding: 8px 10px; resize: vertical; tab-size: 2; white-space: pre; overflow: auto; }
-  .editbox textarea.etext:focus { outline: 2px solid var(--accent); outline-offset: -1px; background: var(--panel); }
-  .editbox textarea.etext[readonly] { opacity: .7; }
-  .editbox .esbar { display: flex; gap: 10px; align-items: center; margin-top: 4px; font-size: 12px; }
-  .editbox .esmsg { color: var(--muted); } .editbox .esmsg.ok { color: var(--good-fg); }
-  .editbox .epair { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-  @media (max-width: 760px) { .editbox .epair { grid-template-columns: 1fr; } }
-  .editbox .ebottom { display: flex; gap: 8px; }
-  #pipe-dialog .pdbody > .entry { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; margin: 0; }
   table.pipe tbody td.st.todo { background: rgba(9, 105, 218, .08); color: var(--accent); }
   table.pipe td.st.todo small { color: var(--muted); }
-  table.pipe td.active { outline: 2px solid var(--accent); outline-offset: -2px; }
   table.pipe th.lhead { padding: 5px 6px; }
   table.pipe td.group-index { padding: 5px 4px; width: 18px; }
   table.pipe td.gname, table.pipe td.tname { white-space: normal; padding: 5px 7px; line-height: 1.3; }
@@ -1347,7 +993,6 @@ PAGE_CSS = """
   table.pipe.wide td.dc .mdl-btn:disabled { opacity: .45; cursor: not-allowed; }
   table.pipe td.st button.alink { margin-top: 5px; display: block; margin-left: auto; margin-right: auto; }
   table.pipe td.st.todo small { display: block; margin-top: 3px; }
-  .alinkrow { display: flex; gap: 10px; align-items: center; margin: 6px 0; }
   #prompt-dialog { width: min(760px, calc(100% - 48px)); max-height: calc(100vh - 64px); padding: 0; display: none; }
   #prompt-dialog[open] { display: flex; flex-direction: column; }
   #prompt-dialog::backdrop { background: rgba(0, 0, 0, .35); }
@@ -1359,11 +1004,6 @@ PAGE_CSS = """
     border: 1px solid var(--border); border-radius: 7px; padding: 8px 10px; resize: vertical; }
   #prompt-dialog .abar { display: flex; gap: 8px; align-items: center; }
   table.pipe td.st button.cprompt { margin-top: 5px; display: block; margin-left: auto; margin-right: auto; }
-  table.pipe td.st a.mreview { display: block; width: max-content; margin: 5px auto 0; padding: 2px 9px; font-size: 12px;
-    background: var(--panel); color: var(--text); border: 1px solid var(--border); border-radius: 6px; }
-  table.pipe td.st a.mreview:hover { border-color: var(--faint); background: var(--hover); }
-  table.pipe td.st[data-direct] > a { cursor: copy; }
-  .entry p.manual { margin: 0 0 6px; font-size: 13px; }
   #assets-dialog { width: min(1000px, calc(100% - 48px)); max-height: calc(100vh - 64px); padding: 0; display: none; }
   #assets-dialog[open] { display: flex; flex-direction: column; }
   #assets-dialog::backdrop { background: rgba(0, 0, 0, .35); }
@@ -1398,65 +1038,22 @@ def scoped_css() -> str:
 
     return re.sub(r"([^{}]+)\{", prefix, COMPONENT_CSS + PAGE_CSS)
 
-
-ACTION_JS = """
+COPY_JS = """
 (function () {
-  if (window.__pipeActions) return;
-  window.__pipeActions = true;
+  if (window.__pipeCopy) return;
+  window.__pipeCopy = true;
   const toast = document.getElementById('pipe-toast');
-  function say(text, err) {
-    const d = document.getElementById('pipe-dialog');  // 对话框开着时 toast 放进对话框,不被遮罩挡住
-    const host = d && d.open ? d : document.body;
-    if (toast.parentElement !== host) host.append(toast);
+  function say(text) {
+    if (!toast) return;
     toast.textContent = text;
-    toast.className = 'pipe-ui' + (err ? ' err' : '');
+    toast.className = 'pipe-ui';
     toast.hidden = false;
   }
-  async function waitJob() {
-    for (;;) {
-      await new Promise((r) => setTimeout(r, 2500));
-      const res = await fetch('api/jobs').then((r) => r.json()).catch(() => null);
-      const job = res && res.jobs && res.jobs.pipeline;
-      if (!job || job.state !== 'running') return job;
-      say('检查中…\\n' + (job.log_tail || '').slice(-1500));
-    }
-  }
-  document.addEventListener('click', async (ev) => {
+  document.addEventListener('click', (ev) => {
     const copy = ev.target.closest('.pipe-ui code.copy');
-    if (copy) {
-      if (navigator.clipboard) navigator.clipboard.writeText(copy.textContent);
-      say('已复制:' + copy.textContent);
-      return;
-    }
-    const btn = ev.target.closest('.pipe-ui button.act[data-action]');
-    if (!btn) return;
-    const d = btn.dataset;
-    const box = btn.closest('.entry');
-    const noteEl = box && box.querySelector('textarea.note');
-    const note = noteEl ? noteEl.value.trim() : '';
-    if (d.action === 'reject' && !note) { say('驳回需要在文本框里写意见', true); if (noteEl) noteEl.focus(); return; }
-    const key = d.stage + (d.task ? '/' + d.task : '');
-    const what = { init: '从种子新建 ' + d.group, approve: '批准 ' + key, reject: '驳回 ' + key,
-      resubmit: '重新提交 ' + key, reapprove: '人工审核通过 ' + key + '(重新跑检查,通过即批准)',
-      pick: d.label + ' 选用 ' + d.candidate }[d.action];
-    if (!confirm(d.group + ':' + what + '?')) return;
-    btn.disabled = true;
-    say('执行中…');
-    try {
-      const res = await fetch('api/pipeline/' + d.action, { method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ group: d.group, stage: d.stage, task: d.task, label: d.label, candidate: d.candidate, note: note }) });
-      const data = await res.json().catch(() => ({ error: '服务端没有返回 JSON(页面需要用 sync_status.py --serve 打开)' }));
-      if (!res.ok || data.error) { say((data.error || '失败') + (data.output ? '\\n\\n' + data.output : ''), true); btn.disabled = false; return; }
-      if (data.started) {
-        const job = await waitJob();
-        if (job && job.state === 'failed') { say('检查未通过:\\n' + (job.log_tail || ''), true); btn.disabled = false; return; }
-      }
-      say((data.output || '完成') + '\\n刷新中…');
-      setTimeout(() => location.reload(), 600);
-    } catch (e) {
-      say('请求失败:' + e + '\\n页面需要用 sync_status.py --serve 打开才能操作', true);
-      btn.disabled = false;
-    }
+    if (!copy) return;
+    if (navigator.clipboard) navigator.clipboard.writeText(copy.textContent);
+    say('已复制:' + copy.textContent);
   });
 })();
 """
@@ -1489,147 +1086,6 @@ FIT_JS = r"""
   setTimeout(fit, 500);
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', fit);
   else fit();
-})();
-"""
-
-EDIT_JS = r"""
-(function () {
-  if (window.__pipeEdit) return;
-  window.__pipeEdit = true;
-  let saved = false;   // 这次打开对话框后保存过:关闭时刷新页面(格子里的状态 / 信息跟着变)
-  let armed = false;   // 有没保存的改动时,第一次关闭只提示
-  const dirty = () => Array.from(document.querySelectorAll('#pipe-dialog textarea.etext'))
-    .some((t) => !t.readOnly && t.value !== t.dataset.orig);
-  async function post(url, body) {
-    const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-    const data = await res.json().catch(() => ({ error: '服务端没有返回 JSON(页面需要用 sync_status.py --serve 打开)' }));
-    if (!res.ok || data.error) throw new Error(data.error || ('HTTP ' + res.status));
-    return data;
-  }
-  const el = (tag, cls, text) => { const x = document.createElement(tag); if (cls) x.className = cls; if (text != null) x.textContent = text; return x; };
-  function slotBox(box, slot, data) {
-    const wrap = el('div', 'eslot');
-    const head = el('div', 'eshead');
-    head.append(el('b', '', slot.label), el('code', '', slot.path + (slot.selector ? ' # ' + slot.selector : '')));
-    if (slot.note) head.append(el('small', '', slot.note));
-    const ta = el('textarea', 'etext');
-    ta.spellcheck = false;
-    ta.value = slot.text;
-    ta.dataset.orig = slot.text;
-    ta.dataset.version = slot.version;
-    const lines = slot.text.split('\n').length;
-    ta.rows = slot.kind === 'jsonstr' ? Math.min(Math.max(lines, 2), 6) : Math.min(Math.max(lines + 1, 4), slot.pair ? 24 : 30);
-    const bar = el('div', 'esbar');
-    const btn = el('button', 'act small primary esave', '保存');
-    btn.type = 'button';
-    btn.disabled = true;
-    const msg = el('span', 'esmsg');
-    bar.append(btn, msg);
-    if (!slot.editable || data.busy) {
-      ta.readOnly = true;
-      msg.textContent = slot.why || (data.busy ? data.warn : '只读');
-    }
-    ta.addEventListener('input', () => { btn.disabled = ta.value === ta.dataset.orig; armed = false; msg.textContent = btn.disabled ? '' : '未保存'; });
-    ta.addEventListener('keydown', (ev) => {
-      if (ev.key === 'Tab' && !ev.shiftKey) {  // Tab 缩进两格
-        ev.preventDefault();
-        const s = ta.selectionStart;
-        ta.setRangeText('  ', s, ta.selectionEnd, 'end');
-        ta.dispatchEvent(new Event('input'));
-      } else if ((ev.metaKey || ev.ctrlKey) && ev.key === 's') {  // Ctrl/⌘+S 保存
-        ev.preventDefault();
-        if (!btn.disabled) btn.click();
-      }
-    });
-    btn.addEventListener('click', async () => {
-      btn.disabled = true;
-      msg.className = 'esmsg';
-      msg.textContent = '保存中…';
-      try {
-        const r = await post('api/edit/save', { group: box.dataset.group, key: box.dataset.key, slot: slot.id, text: ta.value, version: ta.dataset.version });
-        ta.value = r.text;
-        ta.dataset.orig = r.text;
-        ta.dataset.version = r.version;
-        saved = true;
-        msg.className = 'esmsg ok';
-        msg.textContent = r.message + ' · 这一格现在:' + r.status_label + (r.status === 'stale' || r.status === 'changed' ? '(改好后点下面的「重新提交」)' : '');
-        if ((r.status === 'stale' || r.status === 'changed') && !box.querySelector('.eresub')) {
-          const re = el('button', 'act primary eresub', '重新提交这一格');
-          re.type = 'button';
-          const [stage, task] = box.dataset.key.split('/');
-          Object.assign(re.dataset, { action: 'resubmit', group: box.dataset.group, stage: stage });
-          if (task) re.dataset.task = task;
-          box.querySelector('.ebottom').append(re);
-        }
-      } catch (error) {
-        msg.className = 'esmsg ng';
-        msg.textContent = '没保存:' + error.message;
-        btn.disabled = false;
-      }
-    });
-    wrap.append(head, ta, bar);
-    return wrap;
-  }
-  async function fill(box) {
-    if (box.dataset.loaded) return;
-    box.dataset.loaded = '1';
-    box.innerHTML = '';
-    const top = el('div', 'etop', '读取中…');
-    box.append(top);
-    try {
-      const data = await post('api/edit/load', { group: box.dataset.group, key: box.dataset.key });
-      top.textContent = '';
-      if (!data.slots.length) { top.textContent = '这一格没有可以在页面上编辑的文件'; return; }
-      top.append(el('b', '', '✎ 编辑'), el('small', '', '改完点「保存」写回对应文件(Ctrl/⌘+S)'));
-      if (data.warn) top.append(el('span', 'ewarn', data.warn));
-      let pair = null;
-      data.slots.forEach((slot) => {
-        const node = slotBox(box, slot, data);
-        if (slot.pair) {
-          if (!pair || pair.dataset.pair !== slot.pair) { pair = el('div', 'epair'); pair.dataset.pair = slot.pair; box.append(pair); }
-          pair.append(node);
-        } else {
-          pair = null;
-          box.append(node);
-        }
-      });
-      box.append(el('div', 'ebottom'));
-    } catch (error) {
-      top.className = 'etop ng';
-      top.textContent = '读不到编辑内容:' + error.message;
-      delete box.dataset.loaded;
-    }
-  }
-  // 对话框打开:单个条目直接读出编辑区;整组时每个条目一个「✎ 编辑」按钮,点了再读
-  document.addEventListener('pipe-dialog-open', (ev) => {
-    saved = false;
-    armed = false;
-    const boxes = Array.from(document.querySelectorAll('#pipe-dialog .editbox'));
-    boxes.forEach((box) => {
-      if (ev.detail && ev.detail.single) { fill(box); return; }
-      const open = el('button', 'act small eopen', '✎ 编辑');
-      open.type = 'button';
-      open.addEventListener('click', () => fill(box));
-      box.append(open);
-    });
-  });
-  // 关闭前:有没保存的改动先提示一次;关闭后清空编辑区,保存过就刷新页面
-  window.__pipeEditGuard = function () {
-    if (dirty() && !armed) {
-      armed = true;
-      const bar = document.getElementById('pipe-dialog-warn');
-      if (bar) { bar.textContent = '有没保存的改动:再关一次会丢掉'; bar.hidden = false; }
-      return false;
-    }
-    return true;
-  };
-  document.addEventListener('pipe-dialog-closed', () => {
-    document.querySelectorAll('.editbox').forEach((box) => { box.innerHTML = ''; delete box.dataset.loaded; });
-    const bar = document.getElementById('pipe-dialog-warn');
-    if (bar) bar.hidden = true;
-    armed = false;
-    if (saved) { saved = false; location.reload(); }
-  });
 })();
 """
 
@@ -1784,7 +1240,7 @@ PROMPT_JS = r"""
   document.addEventListener('click', (ev) => {
     const btn = ev.target.closest('.pipe-ui button.cprompt[data-prompt]');
     if (btn) { ev.preventDefault(); ev.stopPropagation(); if (!btn.disabled) open(btn); return; }
-    // 未开始的格子(data-direct):点格子本身直接给提示词,不先弹审核条目
+    // 未开始的格子(data-direct):点格子本身直接给提示词
     const direct = ev.target.closest('#glist td.st[data-direct] > a');
     const dbtn = direct && direct.parentElement.querySelector('button.cprompt[data-prompt]');
     if (dbtn && !dbtn.disabled) { ev.preventDefault(); ev.stopPropagation(); open(dbtn); return; }
@@ -1804,109 +1260,18 @@ PROMPT_JS = r"""
 
 ROUTE_JS = r"""
 (function () {
+  // 片段:页面里内嵌的是生成时的版本;<片段>.gen 和内嵌的不一样(页面上操作后只重画了片段)才重读整个片段。
+  // 读不到 gen(旧片段、静态打开)时照旧重读。
   if (window.__pipeRoute) return;
   window.__pipeRoute = true;
   const byId = (id) => document.getElementById(id);
-  const sel = (value) => (window.CSS && CSS.escape ? CSS.escape(value) : value);
-  const storeOf = (g) => document.querySelector('#gstores .gstore[data-group="' + sel(g) + '"]');
-  function clearHash() { history.replaceState(null, '', location.pathname + location.search); }
-  const dlg = () => byId('pipe-dialog');
-  // 关闭对话框:里面的条目放回各自的 #gstores,取消格子高亮
-  function closeDialog(keepHash, force) {
-    const d = dlg();
-    if (!d) return true;
-    if (d.open && !force && window.__pipeEditGuard && !window.__pipeEditGuard()) return false;  // 有没保存的改动
-    const wasOpen = d.open;
-    d.querySelectorAll('.gmove').forEach((el) => {
-      el.classList.remove('gmove');
-      const home = el._home;
-      el._home = null;
-      if (home) home.append(el);
-    });
-    byId('pipe-dialog-body').innerHTML = '';
-    document.querySelectorAll('#glist td.active').forEach((td) => td.classList.remove('active'));
-    if (d.open) { d.__closing = true; d.close(); d.__closing = false; }
-    if (!keepHash) clearHash();
-    if (wasOpen) document.dispatchEvent(new Event('pipe-dialog-closed'));
-    return true;
-  }
-  // 在屏幕中间弹出:一个条目(el),或者整个组(风险种子 + 全部条目)
-  function openDialog(g, el, cell) {
-    const store = storeOf(g);
-    const d = dlg();
-    if (!store || !d) return null;
-    if (!closeDialog(true)) return null;
-    byId('pipe-dialog-group').textContent = g;
-    const all = byId('pipe-dialog-all');
-    all.href = '#g/' + g;
-    all.hidden = !el;
-    const body = byId('pipe-dialog-body');
-    (el ? [el] : Array.from(store.children)).forEach((x) => { x._home = x.parentElement; x.classList.add('gmove'); body.append(x); });
-    if (cell) cell.classList.add('active');
-    if (!d.open) { if (d.showModal) d.showModal(); else d.setAttribute('open', ''); }
-    body.scrollTop = 0;
-    document.dispatchEvent(new CustomEvent('pipe-dialog-open', { detail: { group: g, single: Boolean(el) } }));
-    return d;
-  }
-  let clickedCell = null;  // 点的那一格(照搬的格子条目属于归属组,高亮点的这一格)
-  function route() {
-    const hash = decodeURIComponent(location.hash.slice(1));
-    if (!hash) { closeDialog(true); return; }
-    let g = null;
-    let el = null;
-    const m = hash.match(/^g\/([^/]+)(?:\/(.+))?$/);
-    if (m) {
-      g = m[1];
-      if (m[2]) el = byId('e-' + g + '-' + m[2]);
-    } else if (hash.startsWith('e-')) {
-      el = byId(hash);
-      const holder = el && el.closest('[data-group]');
-      g = holder ? holder.dataset.group : null;
-    }
-    if (!g) return;
-    let cell = clickedCell;
-    if (!cell) {
-      const link = el ? document.querySelector('#glist td.st a[href="#' + sel(el.id) + '"]')
-        : document.querySelector('#glist tbody.grp[data-group="' + sel(g) + '"] td.gname a');
-      cell = link ? link.closest('td') : null;
-    }
-    openDialog(g, el, cell);
-  }
-  document.addEventListener('click', (ev) => {
-    const d = dlg();
-    if (ev.target.closest('#pipe-dialog-close') || (d && ev.target === d)) {  // 关闭按钮或点对话框外面
-      closeDialog();
-      return;
-    }
-    const a = ev.target.closest('#glist a[href^="#"], #pipe-dialog a[href^="#"]');
-    if (!a) return;
-    ev.preventDefault();
-    history.replaceState(null, '', a.getAttribute('href'));
-    const td = a.closest('#glist td');
-    clickedCell = td && a.getAttribute('href').startsWith('#e-') ? td : null;
-    route();
-    clickedCell = null;
-  });
-  document.addEventListener('cancel', (ev) => {  // Esc:和点「关闭」一样(有没保存的改动先提示)
-    if (ev.target !== dlg()) return;
-    ev.preventDefault();
-    closeDialog();
-  }, true);
-  document.addEventListener('close', (ev) => {
-    if (ev.target === dlg() && !ev.target.__closing) closeDialog(false, true);
-  }, true);
-  window.addEventListener('hashchange', route);
-  route();
-  // 片段:页面里内嵌的是生成时的版本;<片段>.gen 和内嵌的不一样(页面上审核操作后只重画了片段)才重读整个片段。
-  // 读不到 gen(旧片段、静态打开)时照旧重读。
   const boxes = Array.from(document.querySelectorAll('[data-frag]'));
   const fresh = (url) => fetch(url + '?t=' + Date.now(), { cache: 'no-store' })
     .then((r) => (r.ok ? r.text() : Promise.reject(r.status)));
   Promise.all(boxes.map((box) => fresh(box.dataset.frag.replace(/\.html$/, '.gen')).catch(() => '')
     .then((gen) => (gen.trim() && gen.trim() === box.dataset.gen ? null : fresh(box.dataset.frag)
-      .then((text) => { closeDialog(true, true); box.innerHTML = text; })))
+      .then((text) => { box.innerHTML = text; })))
     .catch(() => {}))).then(() => {
-    route();
     const filter = byId('filter');
     if (filter && filter.value) filter.dispatchEvent(new Event('input', { bubbles: true }));
     document.dispatchEvent(new Event('pipe-loaded'));

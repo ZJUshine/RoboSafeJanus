@@ -809,7 +809,7 @@ python src/data_collect/upload_lerobot_to_modelscope.py \
 
 ## 8.8 数据同步状态看板
 
-`scripts/internal/sync_status.py` 汇总流水线状态、本地 Benchmark、ModelScope 远端、LeRobot v30/v21、模型和评测,写到:
+`scripts/internal/sync_status.py` 汇总任务文件状态、本地 Benchmark、ModelScope 远端、LeRobot v30/v21、模型和评测,写到:
 
 ```
 data/PIPELINE.html       # 看板:只有一张流水线大表
@@ -830,88 +830,71 @@ python scripts/internal/sync_status.py --watch 60
 # 不查远端,只看本地 + LeRobot
 python scripts/internal/sync_status.py --no_remote
 
-# 起一个本地 HTTP 服务;页面上的按钮(刷新 / 审核 / 采集 / 上传)只有这样打开才能用
+# 起一个本地 HTTP 服务;页面上的按钮(刷新 / 资产链接 / 采集 / 上传)只有这样打开才能用
 python scripts/internal/sync_status.py --watch 120 --serve 8765
 # 打开 http://127.0.0.1:8765/(即 PIPELINE.html)
 ```
 
-- **流水线大表**:每行一个任务,横向很长(左右滚动)。从左到右:任务构造 seed · assets(你填,不审)· ingest · design ·
-  layout · expert(审核;expert 小批量成功率 > 0.7 且尝试 ≥ 10 次时自动批准)→ 数据收集与上传 collect · exchange · upload(**不审核**)→ 模型评测 评测布局 · 模型 · eval · 评测结果(**不审核**)
+- **大表**:每行一个任务,横向很长(左右滚动)。从左到右:任务构造 seed · assets(你填)· ingest · design ·
+  layout · expert → 数据收集与上传 collect · exchange · upload → 模型评测 评测布局 · 模型 · eval · 评测结果
   (没有"下一步"列,先做什么自己定)。左边只有 `#` · 组 · 任务三列(名字在下划线处换行),没有层级列:
-  **任务格的底色就是层级**(绿 safe / 红 risky,悬停看指令)。**seed、assets、ingest 按组**(跨行合并成一格,这时还没有
-  任务列表),**design 起按任务审**,每个任务一格,一个任务通过就能单独往下走。`same_as` 的任务 design 在本组审,
-  layout 起在归属组做,本组这一行照搬归属组的格子(同一个审核条目和按钮,在哪一行点都一样)。
-  **审核格底色是审核状态,字是这一格做出来的东西**:seed 风险类别和变体数,assets 逐行写资产名字(SimReady 的斜体,
-  小字是官方 / SimReady 各几个;不审核,填好绿、没填蓝、来源不对红),ingest 逐行写 ✅ / ❌ 资产名字(悬停看入库目录),design 的 S1 项数和 S2 题数并排
-  (悬停看指令),layout 物体数和是否固定布局模板,expert 成功率(adopt 的写「流水线前完成」);
-  待审 / 驳回 / 失效的格子先写状态、下面小字写这些。组的顺序同 `task/robosafejanus_tasks.json` 索引(索引里没有的按 `task/risk_seeds.json`),组内任务的顺序同索引 / 任务草稿;表尾是还没开始的种子(按种子 JSON 的顺序),带「从种子开始」。上方的筛选框按组 / 任务 / 种子过滤。
+  **任务格的底色就是层级**(绿 safe / 红 risky,悬停看指令)。**seed、assets、ingest 按组**(跨行合并成一格),
+  design 起每个任务一格。`same_as` 的任务 design 在本组写,布局 / 专家 / 数据用归属组那一份。
+- **2026-11-19 起没有提交 / 审核**:任务构造各格只看文件在不在(种子在 `task/risk_seeds.json`,设计在
+  `task/robosafejanus_tasks/<group>.json` + `task/robosafejanus_sim/<group>.json`,布局在
+  `config/<task>.yml` + `tasks/<task>.py`,专家在 `experts/<task>.py` 并回填了 success;入库看资产目录)。
+  底色:绿 = 齐了,蓝 = 做了一部分,灰 = 没开始。写成什么样用 `python scripts/internal/check_task_alignment.py`
+  手动检查,没有批准 / 驳回 / 重新提交。旧的 `data/pipeline/<group>.json` 状态文件不再使用,只留 `ingest_report.md`
+  和后台任务记录。
+- **格子里的字**(`stage_info`):seed 风险类别和变体数,assets 逐行写资产名字(SimReady 的斜体,小字是官方 / SimReady
+  各几个;填好绿、没填蓝、来源不对红),ingest 逐行写 ✅ / ❌ 资产名字(悬停看入库目录),design 的 S1 项数和 S2 题数并排
+  (悬停看指令),layout 物体数和是否固定布局模板,expert 写专家脚本 / success 是否已回填。
+  组的顺序同 `task/robosafejanus_tasks.json` 索引,组内任务的顺序同索引;上方的筛选框按组 / 任务 / 种子过滤。
 - **数据收集与上传三列(不审核,2026-11-13 起)**:只写实际数据,绿 = 做完,蓝 = 做了一部分:
   - collect:hdf5 条数 / 目标、大小、有没有残留分片,下面是 🎬 视频按钮(点开播放);
   - exchange:LeRobot v3.0 / v2.1 条数,和 hdf5 是否一致(v2.1 早于 v3.0 时提示重新转换);
   - upload:远端是否同步,小字是 HDF5 / v3.0 / v2.1 各自的状态(✅ 同步 · ⬆️ 待上传 · ⚠️ 不一致 · ❌ 远端没有)。
-  原来的 HDF5 / LeRobot v3.0 / v2.1 / 视频四列去掉了。
 - **列头只写列名**(seed、assets、ingest…评测布局),说明放在悬停提示里。
 - **模型列**:每个模型(本任务的 / 组模型)写 policy 和远端最新 step;本地已有最新 step 是 ✅,没有是 ☁️ 并带「⬇ 下载 <大小>」,
   点了弹出确认框,确认后后台跑 `download_models_from_modelscope.py --policy <p> --task <key> --step latest`,下载完链接到
-  checkpoints(同一时间只下一个,下载中按钮灰掉)。组模型在同组同层级的每一行都显示,点哪一行都一样。以前的 collect / upload / eval 审核条目读状态时丢掉。
+  checkpoints(同一时间只下一个,下载中按钮灰掉)。组模型在同组同层级的每一行都显示,点哪一行都一样。
 - **eval 列(不审核,2026-11-15 起)**:每个模型一行,写这一行模型已评几条(`n/50`,同一 ckpt 取 `eval_time` 最大的一次;
   评满绿、评了一部分蓝),risky 用同组 safe 模型时标 zero-shot。模型下载完、评测布局够 50 个后有「▶ 评测」,只评这一行的模型,
   评完不提交;报告需要时按 `docs/model_evaluation.md` 自己写。
-- **所有点击都在屏幕中间弹出对话框**,表里不插行。审核:点审核格里的字,弹出这一阶段的审核条目(检查结果、相对 HEAD 的改动、
-  产物、记录,待审时有说明框和批准 / 驳回,失效时有重新提交);点组名弹出风险种子和该组全部阶段,单个条目的对话框顶上有
-  「看这个组的全部阶段」。点「关闭」、按 Esc 或点对话框外面关闭。地址是 `#e-<group>-<阶段>` / `#g/<group>`,
-  直接打开这样的地址也会弹出,可以发给别人;批准 / 驳回后页面刷新,对话框会重新打开显示新状态。
-- **任务构造的顺序(2026-11-13 起)**:seed 批准 → 你在 assets 格「🔗 填资产链接」(**保存就算完成,不审核**)→
-  ingest 格「⬇ 下载资产」(后台下载 / 转换 / 入库,全部入库后自动提交 ingest,检查通过即自动批准,不用你审)→ design 格「▶ Claude」拿提示词,
-  Claude 先拟任务列表给你确认(`set-tasks`),再逐个任务写设计、提交 → layout → expert。以前按任务的 assets 条目读状态时丢掉,
-  按任务的 ingest 合并成按组的一条(有一个任务仍然有效地通过就算整组通过;备份在 `data/pipeline/_backup_groupingest_20261113/`)。
-- **「⬇ 下载资产」**(ingest 格,按组):seed 批准、资产链接填好且来源合规后可点。计划是 `simready_assets.py --group <g> --dry_run`
+- **点击弹出对话框**,表里不插行:assets 格的「🔗 填资产链接」;任务构造各格的「▶ Claude」(只给提示词);采集 / 转换 / 上传
+  弹出计划。点「关闭」、按 Esc 或点对话框外面关闭。
+- **任务构造的顺序**:你在 assets 格「🔗 填资产链接」→ ingest 格「⬇ 下载资产」→ design 格「▶ Claude」拿提示词,
+  Claude 先拟任务列表给你确认,再逐个任务写设计 → layout → expert。没有提交,做完接着做下一步。
+- **「⬇ 下载资产」**(ingest 格,按组):资产链接填好且来源合规后可点。计划是 `simready_assets.py --group <g> --dry_run`
   的结果(要下载哪些、哪些已入库);确认后后台跑 `source ext_assets/integrate/pxrenv.sh` + `simready_assets.py --group <g>
-  --report data/pipeline/<g>/ingest_report.md`(走 hf-mirror),全部入库就 `submit <g> ingest`,有 ❌ 就不提交(看日志)。
-  驳回 / 失效(改了资产链接)时按钮变成「↻ 重新下载」。任务记录在 `_jobs/<group>.__group__.json`。
-- **填资产链接**:seed 批准后 assets 格(按组一格)里有「🔗 填资产链接」/「🔗 改资产链接」,ingest 审核条目里也有。弹出的对话框一行一个物体:label + 链接,链接可以是 huggingface.co / hf-mirror.com 上资产目录的
+  --report data/pipeline/<g>/ingest_report.md`(走 hf-mirror),有 ❌ 看日志。已入库时按钮变成「↻ 重新下载」。
+  任务记录在 `_jobs/<group>.__group__.json`。
+- **填资产链接**:assets 格(按组一格)里有「🔗 填资产链接」/「🔗 改资产链接」。弹出的对话框一行一个物体:label + 链接,链接可以是 huggingface.co / hf-mirror.com 上资产目录的
   网页链接(tree / blob / resolve;分支名如 main 会查成 commit)、SimReady Central 的 `hf://...`、`Assets/Object/RoboDojo/...`
   目录或 `hf download` 命令。按种子括号里的英文名猜出要填的物体,空着的行不保存。填完链接自动检查
   (来源只能是 RoboDojo 官方和 4 个 SimReady 库、RoboDojo 要指到 `<类型>/<名字>/<编号>`、同一个 label 在别的组用 SimReady 时
   必须是同一个模型);保存时换成带 commit 的命令整组写回 `task/robosafejanus_assets.json[<group>]`(`pipeline_edit.assets_save`,
-  接口 `/api/assets/load|save`),有一行不对就整组不写。ingest 已提交 / 批准时改了链接,ingest 会失效,要重新下载 / 提交。
-- **编辑区**:点开一格后,审核条目里有「✎ 编辑」区,把这一格的产物直接列成可编辑的文本框,改完点「保存」(Ctrl/⌘+S)
-  回填到对应文件(`scripts/internal/pipeline_edit.py`,命令行 `pipeline_edit.py slots <group> <key>` 列出能改什么):
-  - seed:`task/risk_seeds.json` 里这个种子;
-  - ingest:`task/robosafejanus_assets.json[<group>]`(整组的下载命令)、入库报告;
-  - design:设计文件里该任务的 instruction(纯文字)、**S1 和 S2 并排**、sim 里该任务(不含 S1.0 的 success,保存时原来的 success
-    原样保留)、core_risk(整组);
-  - layout:`config/<task>.yml`、`tasks/<task>.py` 和 `*_X_*` 组模块;expert:`experts/<task>.py`、组模块、sim 里的 success。
-  保存前检查格式(JSON / YAML / Python 语法),格式不对不写;JSON 按文件原来的缩进写回。打开之后文件被别人(Claude /
-  终端)改过就拒绝保存,要关掉重新打开。只能写这里列出的位置(页面只传第几项)。
-  改已批准的格子会变成「失效」、改待审的会变成「提交后已改」,下游闸门随之关闭,保存后点「重新提交这一格」。
-  有没保存的改动时第一次关闭只提示;保存过的话关闭后页面刷新,格子里的信息跟着变。点组名打开的整组对话框里,每个条目
-  点「✎ 编辑」才读出来。还不存在的文件不能在这里新建(让 Claude 做这一格)。
+  接口 `/api/assets/load|save`),有一行不对就整组不写。
 - **按钮**:都在格子里,点了弹出对话框(不在表里插行)。采集 / 转换 / 上传弹出计划,填好 GPU / 勾选后确认才开始;后台由
   `scripts/internal/group_jobs.py` 运行(命令行 `python scripts/internal/group_jobs.py plan|start|status|stop ...` 与按钮完全相同)。
   - **「▶ Claude」**(design / layout / expert;assets 你自己填,ingest 是「⬇ 下载资产」):**只给提示词,不在后台起会话**(这些阶段要和你交互)。
-    点了弹出提示词对话框,点「复制」后贴到仓库目录里打开的 Claude Code,Claude 和你交互着做这一格,做完提交审核后停下。
-    提示词是 `/rsj-<阶段> <group> <task>` 加一句范围说明,随状态变:驳回(「↻ 按意见重做」)时带上最近一次驳回意见,
-    失效(「↻ 重做」)/ 提交后已改时写原因。**只在未开始 / 驳回 / 失效 / 提交后已改的格子上有**,已批准 / 待审的格子没有
-    (要改已批准的内容就在审核条目的编辑区里改,或者直接在终端里对 Claude 说)。还没有任务列表的组,design 格里的「▶ Claude」给
-    `/rsj-design <group>`(先拟任务列表给你确认,ingest 批准后才能点)。审核条目里也有同一个按钮(同样的状态才有)。
-    上游没批准时按钮灰掉(悬停看差什么)。框里的提示词可以先改再复制;用 IP 打开看板时浏览器不给剪贴板权限,
+    点了弹出提示词对话框,点「复制」后贴到仓库目录里打开的 Claude Code,Claude 和你交互着做这一格,做完汇报。
+    提示词是 `/rsj-<阶段> <group> <task>` 加一句范围说明;这一格没做完时出现。还没有任务列表的组,design 格里的「▶ Claude」给
+    `/rsj-design <group>`(先拟任务列表给你确认)。框里的提示词可以先改再复制;用 IP 打开看板时浏览器不给剪贴板权限,
     复制会退回到全选让你按 Ctrl/⌘+C。
   - **S1 变体格子的「▶ Claude」**(评测列的 S1.1–S1.5 子列,2026-11-17 起):变体没有布局(「没有 S1.x 布局」)或还没接进评测
     (「未接入」)时出现,每个任务只在第一个模型行上有一次。提示词让 Claude 把这个任务这个变体的设计(sim JSON 的 `S1.x`
     assets / safety)、布局(`eval_layouts.py variant`)和 `pipeline_page.EVAL_VARIANTS` 接入做完,并跑 1 条确认安全检查能触发;
-    这一格不审核,做完格子里直接能「▶ 评测」。
-  - **「▶ 采集」**(collect):该任务的 expert 批准后可点。计划列出已有 / 要补几条、残留分片按原条数续采、YAML 注释里写了
+    做完格子里直接能「▶ 评测」。
+  - **「▶ 采集」**(collect):专家脚本写好(`experts/<task>.py`)后可点。计划列出已有 / 要补几条、残留分片按原条数续采、YAML 注释里写了
     `--layout_template` 的自动带上、各卡显存;用 `collect_data_parallel.sh` 采,采完不提交。不同任务可以同时采(用不同的卡)。
   - **「⇄ 转换」**(exchange):采够 100 条后可点,`export_lerobot.sh --format both` 转换 LeRobot v3.0 + v2.1。
   - **「⬆ 上传」**(upload):转换完、条数一致后可点。先对 HDF5 和 LeRobot 各做一次 `--task` dry-run,列出要上传 / 删除的文件,
     你确认后才传;默认 `--no_delete`,勾选才删远端多余文件;上传后核对 sha256 和 `check_task_alignment --only modelscope`。
-    上传脚本不带 `--dry_run` 时只检查该任务的 expert 已批准。
+    上传脚本不带 `--dry_run` 时只检查该任务的专家脚本已写好。
   - 任务在独立会话里后台运行,**看板重启不会中断**;状态在 `data/pipeline/_jobs/<group>.<task>.json`,日志在
-    `data/.cache/jobs/task_<task>_<kind>_<时间>.log`(2026-11-13 之前后台 Claude 会话的旧日志是 `task_<task>_claude_<阶段>_<时间>.log`),
-    进度显示在按钮下方和页面顶部(运行中有 `⏹ 停止`,停止后再点会续采 / 续传)。每个任务同时只跑一个,
-    转换 / 上传同一时间只有一个。
-  - 批准 / 驳回仍由你在审核条目里点;提示词里也要求 Claude 只做和提交,不批准。
+    `data/.cache/jobs/task_<task>_<kind>_<时间>.log`,进度显示在按钮下方和页面顶部(运行中有 `⏹ 停止`,停止后再点会续采 / 续传)。
+    每个任务同时只跑一个,转换 / 上传同一时间只有一个。
 - 自动刷新时如果说明框里有没写完的字或开着对话框,会推迟刷新。
 - 页面上不再有统计卡片、模型 / 评测矩阵、W&B 表和不按组的导出 / 上传 / 下载模型按钮。对应的命令行:
   `scripts/export_lerobot.sh`、`src/data_collect/upload_to_modelscope.py` / `upload_lerobot_to_modelscope.py`、

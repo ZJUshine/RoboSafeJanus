@@ -21,8 +21,8 @@ v2.1 不会混在一起,也不会覆盖仓库里旧的 ``RoboSafeJanus-<task>-<r
     python src/data_collect/upload_lerobot_to_modelscope.py --repo_id <user>/<repo> --task <task> [--dry_run]
 
 ``--group`` / ``--task``:只同步这些组的自有任务 / 这些任务的数据集(v30 和 v21),删除也只在这些数据集目录里;
-不带 ``--dry_run`` 时要求每个任务的流水线 expert 阶段已批准
-(``rsj_pipeline.py gate <group> expert --task <task> --approved``)。
+不带 ``--dry_run`` 时要求每个任务的专家脚本已写好(``task/RoboSafeJanus/experts/<task>.py``;
+2026-11-19 起没有流水线审核)。
 """
 
 from __future__ import annotations
@@ -164,9 +164,9 @@ def main() -> int:
     parser.add_argument("--dry_run", action="store_true", help="只列出要上传 / 删除的文件")
     parser.add_argument("--force", action="store_true", help="即使有 LeRobot 转换进程在运行也继续")
     parser.add_argument("--group", nargs="+", default=[],
-                        help="只同步这些组的自有任务;真正上传要求每个任务的流水线 expert 阶段已批准")
+                        help="只同步这些组的自有任务;真正上传要求每个任务的专家脚本已写好")
     parser.add_argument("--task", nargs="+", default=[],
-                        help="只同步这些任务;真正上传要求流水线 expert 阶段已批准")
+                        help="只同步这些任务;真正上传要求专家脚本已写好")
     args = parser.parse_args()
 
     if not args.repo_id:

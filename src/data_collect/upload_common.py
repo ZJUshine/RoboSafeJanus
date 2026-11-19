@@ -56,23 +56,15 @@ def scoped_tasks(groups=(), tasks=()):
 
 
 def require_pipeline_approval(tasks, tag):
-    """``--group`` / ``--task`` 真正上传前:每个任务的流水线 expert 阶段必须已批准且仍有效
-    (``rsj_pipeline.py gate <group> expert --task <task> --approved``;上传本身不审核)。"""
-    import subprocess
-    import sys
-
-    script = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
-                          "scripts", "internal", "rsj_pipeline.py")
+    """``--group`` / ``--task`` 真正上传前:每个任务的专家脚本必须已写好
+    (``task/RoboSafeJanus/experts/<task>.py``;2026-11-19 起没有流水线审核,上传本身也不审核)。"""
+    root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     mapping = task_groups()
-    blocked = []
-    for task in tasks:
-        group = mapping[task][0]
-        result = subprocess.run([sys.executable, script, "gate", group, "expert", "--task", task, "--approved"],
-                                capture_output=True, text=True)
-        if result.returncode != 0:
-            blocked.append(f"{group}/{task}: {(result.stdout + result.stderr).strip()}")
+    blocked = [f"{mapping[task][0]}/{task}: 还没有专家脚本 experts/{task}.py"
+               for task in tasks
+               if not os.path.isfile(os.path.join(root, "task", "RoboSafeJanus", "experts", f"{task}.py"))]
     if blocked:
-        raise SystemExit(f"[{tag}] 流水线 expert 阶段未批准,拒绝上传(--dry_run 不受限):\n  " + "\n  ".join(blocked))
+        raise SystemExit(f"[{tag}] 专家脚本还没写好,拒绝上传(--dry_run 不受限):\n  " + "\n  ".join(blocked))
 
 
 def _task_of(path):

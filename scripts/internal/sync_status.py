@@ -4,12 +4,11 @@
 Writes these files under ``data/`` by default:
 
     data/PIPELINE.html      the dashboard (default page with --serve): ONE wide table, one row per task --
-                            pipeline stages seed .. eval with HDF5 / LeRobot / video / model / eval data columns
-                            in between (pipeline_page.py, fragment data/pipeline/_fragments/table.html);
-                            click a status cell to open its review entry (approve / reject) under the group;
-                            "▶ Claude" buttons in the build cells (assets .. expert) only show a prompt to paste
-                            into an interactive Claude Code session; "采集" / "转换" / "上传" in collect / exchange /
-                            upload (not reviewed) open a plan dialog first (scripts/internal/group_jobs.py)
+                            task files seed .. expert, then HDF5 / LeRobot / video / model / eval data columns
+                            (pipeline_page.py, fragment data/pipeline/_fragments/table.html). No submit / review:
+                            build cells just show whether the files exist; "▶ Claude" buttons only show a prompt
+                            to paste into an interactive Claude Code session; "采集" / "转换" / "上传" open a
+                            plan dialog first (scripts/internal/group_jobs.py)
     data/TASK_BUILD.html, SYNC_STATUS.html, MODELS_EVAL.html
                             small pages that jump to the matching tab (old links keep working)
     data/SYNC_STATUS.md     human-readable Markdown table
@@ -2331,7 +2330,7 @@ def pipeline_parts(out_dir: Path) -> tuple[dict[str, str], str]:
 
         boxes = {key: pipeline_page.fragment_box(key, out_dir) for key in pipeline_page.FRAGMENTS}
         return boxes, pipeline_page.merged_assets()
-    except Exception:  # noqa: BLE001 - 审核区出问题不影响看板本身
+    except Exception:  # noqa: BLE001 - 看板部分出问题不影响其他内容
         print("[sync_status] pipeline parts failed:\n" + traceback.format_exc(), flush=True)
         return {}, ""
 
@@ -2464,7 +2463,7 @@ def html_page(snapshot: dict, refresh: int, out_dir: Path = DEFAULT_OUT) -> str:
     }
     if (autoRefreshSeconds > 0) {
       autoRefreshTimer = setTimeout(() => {
-        // 有没写完的审核说明、打开着的对话框时先不刷新
+        // 有没写完的字、打开着的对话框时先不刷新
         const typing = Array.from(document.querySelectorAll('textarea, input[type=text]')).some(
           (el) => el.value.trim() || el === document.activeElement
         );
@@ -3351,10 +3350,6 @@ class StatusRequestHandler(SimpleHTTPRequestHandler):
             return self._download_model()
         if path == "/api/wandb/sync":
             return self._sync_wandb()
-        if path.startswith("/api/pipeline/"):
-            return self._pipeline(path.rsplit("/", 1)[1])
-        if path in ("/api/edit/load", "/api/edit/save"):
-            return self._edit(path.rsplit("/", 1)[1])
         if path in ("/api/assets/load", "/api/assets/save"):
             return self._asset_links(path.rsplit("/", 1)[1])
         if path.startswith("/api/group/"):
@@ -3437,58 +3432,6 @@ class StatusRequestHandler(SimpleHTTPRequestHandler):
             return self._json({"error": "dry-run 超时"}, status=504)
         return self._json({"started": True,
                            "message": f"已启动 {task} 的{group_jobs.job_label(job)},日志 {job['log']}"})
-
-    def _pipeline(self, action: str):
-        """流水线页上的操作:批准 / 驳回 / 重新提交 / 选资产 / 从种子开始(转成 rsj_pipeline.py 等命令行)。"""
-        import pipeline_page
-
-        config = type(self).job_config
-        out_dir = Path(config.get("out_dir") or DEFAULT_OUT)
-        try:
-            length = int(self.headers.get("Content-Length") or 0)
-            payload = json.loads(self.rfile.read(min(length, 1 << 16)) or b"{}")
-            command = pipeline_page.action_command(action, payload)
-        except (ValueError, json.JSONDecodeError) as error:
-            return self._json({"error": str(error)}, status=400)
-
-        def render():
-            write_pipeline_page(out_dir)
-
-        if pipeline_page.ACTIONS[action]:
-            try:
-                launch_job("pipeline", shell_runner(command, ROOT_DIR), out_dir, render)
-            except RuntimeError as error:
-                return self._json({"error": str(error)}, status=409)
-            return self._json({"started": True})
-        try:
-            code, output = pipeline_page.run_action(command, ROOT_DIR)
-        except subprocess.TimeoutExpired:
-            return self._json({"error": "超时"}, status=504)
-        render()
-        if code != 0:
-            return self._json({"error": "未执行", "output": output}, status=409)
-        return self._json({"output": output})
-
-    def _edit(self, action: str):
-        """点开一格后的编辑区:``load`` 返回这一格能改的东西,``save`` 回填到 JSON / YAML / Python(pipeline_edit.py)。"""
-        import pipeline_edit
-
-        try:
-            length = int(self.headers.get("Content-Length") or 0)
-            payload = json.loads(self.rfile.read(min(length, 4 << 20)) or b"{}")
-            group, key = str(payload.get("group") or ""), str(payload.get("key") or "")
-            if action == "load":
-                return self._json(pipeline_edit.load(group, key))
-            result = pipeline_edit.save(group, key, payload.get("slot"), str(payload.get("text") or ""),
-                                        str(payload.get("version") or ""))
-        except (ValueError, json.JSONDecodeError) as error:
-            return self._json({"error": f"请求不合法:{error}"}, status=400)
-        except pipeline_edit.EditError as error:
-            return self._json({"error": str(error)}, status=409)
-        config = type(self).job_config
-        threading.Thread(target=write_pipeline_page, args=(Path(config.get("out_dir") or DEFAULT_OUT),),
-                         daemon=True).start()  # 格子里的状态 / 信息跟着更新
-        return self._json(result)
 
     def _asset_links(self, action: str):
         """assets 格的「填资产链接」:``load`` 给该组现有的 label → 命令,``save`` 检查后回填资产 JSON。"""

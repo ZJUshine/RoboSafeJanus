@@ -11,11 +11,11 @@
 按钮对应四种任务(``kind``;任务构造各格的「▶ Claude」不在这里,只给出提示词让用户贴进终端的 Claude 交互着做,
 见 ``pipeline_page.claude_prompt``。2026-11-13 前有过后台无人值守的 ``claude`` 任务,旧记录还能在 status 里看到):
 
-    ingest   「下载资产」(按组,任务名记作 ``__group__``):资产链接填好(seed 批准、来源合规)后,
+    ingest   「下载资产」(按组,任务名记作 ``__group__``):资产链接填好且来源合规后,
              ``source ext_assets/integrate/pxrenv.sh`` + ``simready_assets.py --group <g> --report``
-             下载 SimReady 原始模型、转换成 robodojo_format、挂进 Assets;全部入库后自动提交 ingest 给用户审
-             (有没入库的就不提交)
-    collect  「采集」:该任务的 expert 批准后,补采到 RSJ_COLLECT_TARGET 条(``collect_data_parallel.sh``;有残留分片时
+             下载 SimReady 原始模型、转换成 robodojo_format、挂进 Assets;全部入库后写入库报告
+             (有没入库的看日志里的 ❌)
+    collect  「采集」:该任务的专家脚本写好之后,补采到 RSJ_COLLECT_TARGET 条(``collect_data_parallel.sh``;有残留分片时
              按原条数续采;任务 YAML 注释里写了 ``--layout_template <路径>`` 的自动带上)
     export   「转换」(exchange 格):采够后导出 LeRobot v3.0 + v2.1(``export_lerobot.sh --format both``)
     upload   「上传」:转换完、条数一致后,``--task`` 上传 HDF5 和 LeRobot(先 dry-run 给用户看,默认 ``--no_delete``),
@@ -23,12 +23,12 @@
     upload_eval 「上传评测数据」(S1 变体的评测格):把这个模型在这个变体上的评测结果(``_result.json`` + 全部视频
              + ``data/`` 里的轨迹 HDF5,评测时存了才有)传到 ModelScope dataset
              ``zjushine/RoboSafeJanus-Evaluation``(``<task>/<variant>/<policy>/<run_id>/``);可续传,传完核对远端
-    eval     「评测」(eval 格):expert 批准、模型下载完、评测布局够 50 个后,用已下载的 Pi_0 / Pi_05 checkpoint
+    eval     「评测」(eval 格):专家脚本写好、模型下载完、评测布局够 50 个后,用已下载的 Pi_0 / Pi_05 checkpoint
              各评 50 条(``robodojo.sh eval``,seed 0,arx_x5,动作空间取 deploy.yml);risky 没有自己的模型时
              用同组 safe 模型 zero-shot。
              没评满的接着同一个 ``ROBODOJO_RUN_ID`` 续评,评满的跳过。每条流水线用一对 GPU(policy + sim),
-             填几对就并行几条。评测不审核(2026-11-15 起),评完不提交
-    layouts  「生成布局」(评测布局格):layout 批准后,在 Isaac 里分批(每批 20 个 seed,一个进程)检查哪些 seed
+             填几对就并行几条。评完不提交
+    layouts  「生成布局」(评测布局格):布局文件(config + tasks)写好后,在 Isaac 里分批(每批 20 个 seed,一个进程)检查哪些 seed
              能稳定沉降(``eval_layouts.py check``),取前 50 个写评测布局(``eval_layouts.py write``)。同组还缺布局的
              自有任务一起生成,共用同一批 seed(safe / risky 逐条可比);已有一部分(不到 50 个)的会被替换
 
@@ -43,7 +43,7 @@
 远端的数据不删,模型不自动同步(缺的在计划里列出来)。评测前会把布局 / 任务 YAML 用到、远端缺的资产(含它们
 引用到的原件)自动同步过去,并把写死的本机绝对路径改成远端仓库路径;采集仍然只在计划里列出来。
 
-采集 / 转换 / 上传(2026-11-13 起)和评测(2026-11-15 起)不审核,做完不提交;只要求该任务的 expert 已批准。
+采集 / 转换 / 上传(2026-11-13 起)和评测(2026-11-15 起)做完不提交;只要求该任务的专家脚本已写好。
 命令行(看板调用的就是这些函数)::
 
     python scripts/internal/group_jobs.py plan ingest <group> __group__
@@ -92,7 +92,7 @@ FREE_GPU_MIB = 2000  # 显存占用低于这个值算空闲卡
 TEMPLATE_RE = re.compile(r"--layout_template\s+([^\s,;()。，；（）]+)")
 KIND_LABEL = {"ingest": "下载资产", "collect": "采集", "export": "转换 LeRobot", "upload": "上传 ModelScope",
               "eval": "评测", "upload_eval": "上传评测数据", "layouts": "生成布局", "claude": "Claude"}
-DATA_BUTTONS = ("collect", "exchange", "upload")  # 不审核,expert 批准后直接做
+DATA_BUTTONS = ("collect", "exchange", "upload")  # 专家脚本写好后直接做
 BUTTONS = ("ingest", *DATA_BUTTONS, "eval", "upload_eval", "layouts")
 # 评测(docs/model_evaluation.md 的固定协议)
 EVAL_POLICIES = ("Pi_0", "Pi_05")  # 只决定排序(这两个在前);要评哪些模型看 eval_policies():ModelScope 上有的都评
@@ -774,14 +774,8 @@ def sync_assets(m: dict, dirs: list[str]) -> None:
     _rewrite_asset_paths(m, dirs)
 
 
-def label_problem(problem: str) -> str:
-    """``layout/x: none`` → ``layout/x: 未提交``(状态换成页面上的中文)。"""
-    return re.sub(r": (\w+)", lambda m: ": " + (rp.STATUS_LABEL.get(m[1]) or "未提交"), problem, count=1)
-
-
 def _problems(head: str, problems: list[str]) -> PlanError:
-    words = [label_problem(p) for p in problems]
-    return PlanError(head + "\n" + "\n".join(f"  - {p}" for p in words))
+    return PlanError(head + "\n" + "\n".join(f"  - {p}" for p in problems))
 
 
 def _seeds(path: Path) -> list[int]:
@@ -846,24 +840,18 @@ def gpu_usage() -> list[dict]:
     return gpus
 
 
-def _state(group: str, task: str, stage: str) -> dict:
+def _check_owner(group: str, task: str) -> None:
+    """确认任务属于这个组(``same_as`` 引用的在归属组做)。"""
     if not NAME_RE.fullmatch(group) or not NAME_RE.fullmatch(task):
         raise PlanError("组名 / 任务名不合法")
-    if not rp.state_path(group).exists():
-        raise PlanError(f"{group}: 还没有流水线状态")
-    state = rp.load_state(group)
-    tasks = rp.own_tasks(state) if stage in (*DATA_BUTTONS, "layouts", "eval") else rp.stage_tasks(state, stage)
-    if task not in tasks:
+    if task not in rp.own_tasks(group):
         raise PlanError(f"{task} 不是 {group} 的自有任务(same_as 引用的在归属组里做)")
-    return state
 
 
-def _expert_ok(state: dict, task: str, what: str) -> None:
-    """采集 / 转换 / 上传只要求该任务的 expert 已批准且仍有效。"""
-    status, why = rp.entry_status(state, f"expert/{task}")
-    if status != "approved":
-        label = rp.STATUS_LABEL.get(status) or "未提交"
-        raise PlanError(f"{task} 还不能{what}:expert 要先批准(现在:{label}{',' + why if why else ''})")
+def _expert_ok(task: str, what: str) -> None:
+    """采集 / 转换 / 上传要求该任务的专家脚本已经写好(expert 阶段不再审核)。"""
+    if not rp.expert_ready(task):
+        raise PlanError(f"{task} 还不能{what}:先写好专家脚本 experts/{task}.py")
 
 
 def _collected(task: str) -> str | None:
@@ -904,8 +892,8 @@ def pending_remote_collect(group: str, task: str) -> dict | None:
 
 
 def collect_plan(group: str, task: str, machine: str = "") -> dict:
-    state = _state(group, task, "collect")
-    _expert_ok(state, task, "采集")
+    _check_owner(group, task)
+    _expert_ok(task, "采集")
     m = machine_cfg(machine)
     pending = pending_remote_collect(group, task)
     if pending and pending["machine"] != m["key"]:
@@ -929,7 +917,7 @@ def collect_plan(group: str, task: str, machine: str = "") -> dict:
     lines += gpu_lines(gpus, busy, m)
     if t["episode_num"]:
         lines += ["", "用下面填的所有卡,每卡跑「每卡 worker 数」个(一个约 14–20 GB)。中断后再点一次就续采。",
-                  "采完不用审核,接着点 exchange 格的「转换」。"]
+                  "采完接着点 exchange 格的「转换」。"]
     return {"group": group, "task": task, "kind": "collect", "plan": t, "free_gpus": free,
             "per_gpu": sv.per_gpu_default(m), **_machine_fields(m),
             "need_gpus": bool(t["episode_num"]), "nothing": not t["episode_num"], "text": "\n".join(lines)}
@@ -1054,8 +1042,8 @@ def _wait_turn(group: str, task: str, kind: str):
 
 def export_plan(group: str, task: str) -> dict:
     """「转换」:采够后导出 LeRobot v3.0 + v2.1。"""
-    state = _state(group, task, "exchange")
-    _expert_ok(state, task, "转换")
+    _check_owner(group, task)
+    _expert_ok(task, "转换")
     reason = _collected(task)
     if reason:
         raise PlanError(f"{task} 还不能转换:{reason}")
@@ -1064,7 +1052,7 @@ def export_plan(group: str, task: str) -> dict:
     lines = [f"{task}:导出 LeRobot v3.0 + v2.1(export_lerobot.sh --format both)", "",
              f"现在:{need}" if need else "已经转换过,v3.0 / v2.1 条数都和 hdf5 一致,不用再转",
              *(["", queue] if queue else []),
-             "", "转换完不用审核,接着点 upload 格的「上传」。" if need else ""]
+             "", "转换完接着点 upload 格的「上传」。" if need else ""]
     return {"group": group, "task": task, "kind": "export", "reason": need, "nothing": not need,
             "text": "\n".join(lines).rstrip()}
 
@@ -1077,7 +1065,7 @@ def eval_upload_plan(group: str, task: str, policy: str = "", variant: str = "",
         raise PlanError("上传评测数据要指定 S1 变体(S1.1 …)")
     if not policy:
         raise PlanError("上传评测数据要指定模型(格子所在的那一行)")
-    _state(group, task, "eval")
+    _check_owner(group, task)
     eval_job = read_job(job_id(group, task, policy, variant)) or {}
     if eval_job.get("kind") == "eval" and job_state(eval_job) == "running":
         raise PlanError(f"{task} 的 {policy} {variant} 还在评测:等评完再上传")
@@ -1112,8 +1100,8 @@ def eval_upload_plan(group: str, task: str, policy: str = "", variant: str = "",
 
 def upload_plan(group: str, task: str, dry_run: bool = True) -> dict:
     """「上传」:转换完后 dry-run 给用户看,确认后上传 HDF5 + LeRobot。"""
-    state = _state(group, task, "upload")
-    _expert_ok(state, task, "上传")
+    _check_owner(group, task)
+    _expert_ok(task, "上传")
     reason = _collected(task)
     if reason:
         raise PlanError(f"{task} 还不能上传:{reason}")
@@ -1159,18 +1147,10 @@ def ingest_report(group: str) -> str:
 
 
 def ingest_plan(group: str, task: str) -> dict:
-    """ingest 格的「下载资产」:资产链接填好后按组下载 / 转换 / 入库,完了提交 ingest(检查通过自动批准)。"""
+    """ingest 格的「下载资产」:资产链接填好后按组下载 / 转换 / 入库,并写入库报告。"""
     if task != GROUP_TASK or not NAME_RE.fullmatch(group):
         raise PlanError("ingest 是按组的(任务名用 __group__)")
-    if not rp.state_path(group).exists():
-        raise PlanError(f"{group}: 还没有流水线状态")
-    state = rp.load_state(group)
-    status, why = rp.entry_status(state, "ingest")
-    if status == "awaiting_review":
-        raise PlanError("ingest 已提交、还没批准(旧的待审条目,点 ingest 格批准)")
-    if status == "approved":
-        raise PlanError("ingest 已批准;改了资产链接后会失效,那时再下载")
-    problems = rp.upstream_problems(state, "ingest", None)
+    problems = rp.assets_problems(group)
     if problems:
         raise _problems("还不能下载:", problems)
     try:
@@ -1181,11 +1161,9 @@ def ingest_plan(group: str, task: str) -> dict:
     out = (proc.stdout + proc.stderr).strip()
     if proc.returncode != 0:
         raise PlanError("dry-run 失败:\n" + "\n".join(out.splitlines()[-40:]))
-    label = rp.STATUS_LABEL.get(status) or "未开始"
-    lines = [f"{group}:下载 SimReady 原始模型 → 转换成 robodojo_format → 挂进 Assets/Object/RoboDojo"
-             f"(ingest 现在:{label}{',' + why if why else ''})", "",
+    lines = [f"{group}:下载 SimReady 原始模型 → 转换成 robodojo_format → 挂进 Assets/Object/RoboDojo", "",
              "计划(simready_assets.py --dry_run):", *("  " + ln for ln in out.splitlines()[-60:]), "",
-             f"全部入库后写入库报告 {ingest_report(group)} 并提交 ingest 给你审;有资产没入库就不提交,看日志里的 ❌。",
+             f"全部入库后写入库报告 {ingest_report(group)};有资产没入库就看日志里的 ❌。",
              f"走 {HF_ENDPOINT};Palatial 资产几百 MB,可能要几分钟到几十分钟。已入库且来源一致的跳过。"]
     return {"group": group, "task": task, "kind": "ingest", "nothing": False, "text": "\n".join(lines)}
 
@@ -1421,12 +1399,11 @@ def eval_resume_run(task: str, policy: str, ckpt: str, target: int, variant: str
     return (best["run_id"], best["eval_time"]) if best else None
 
 
-def eval_blocked(state: dict, group: str, task: str, downloading: set | None = None, policy: str = "",
+def eval_blocked(group: str, task: str, downloading: set | None = None, policy: str = "",
                  variant: str = "") -> str:
     """评测按钮不能点的原因(看板 eval 格用);空串表示可以点。``policy`` 给出时只看这个模型。"""
-    status, why = rp.entry_status(state, f"expert/{task}")
-    if status != "approved":
-        return "expert 要先批准(现在:" + (rp.STATUS_LABEL.get(status) or "未提交") + ")"
+    if not rp.expert_ready(task):
+        return f"先写好专家脚本 experts/{task}.py"
     models = [m for m in eval_models(group, task, downloading) if not policy or m["policy"] == policy]
     if not models:
         return "还没有模型:远端有了以后在模型列点「⬇ 下载」"
@@ -1577,8 +1554,8 @@ def eval_plan(group: str, task: str, policy: str = "", machine: str = "", varian
         raise PlanError(f"ModelScope 上没有 {policy} 的模型(有:{'、'.join(eval_policies()) or '无'})")
     m = machine_cfg(machine)
     remote = not sv.is_local(m)
-    state = _state(group, task, "eval")
-    reason = eval_blocked(state, group, task, policy=policy, variant=variant)
+    _check_owner(group, task)
+    reason = eval_blocked(group, task, policy=policy, variant=variant)
     if reason:
         raise PlanError(f"{task} {policy + ' ' if policy else ''}{variant + ' ' if variant else ''}还不能评测:{reason}")
     who = f"{policy} " if policy else "每个模型"
@@ -1655,17 +1632,16 @@ def eval_plan(group: str, task: str, policy: str = "", machine: str = "", varian
     if remote:
         lines += [f"远端:先同步代码 + 这个任务的评测布局 + 缺的资产(自动) + 要续评的结果,"
                   f"评完把 eval_result/RoboDojo/{task}/ 和日志拉回本地。"]
-    lines += ["评测不审核,评完不用提交。"]
+    lines += ["评完不用提交。"]
     return {"group": group, "task": task, "kind": "eval", "policy": policy, "variant": variant, "queue": queue,
             "free_gpus": free[: 2 * len(queue)], "missing_assets": missing_assets, **_machine_fields(m),
             "need_gpus": True, "nothing": False, "text": "\n".join(lines)}
 
 
-def layouts_blocked(state: dict, task: str) -> str:
+def layouts_blocked(task: str) -> str:
     """生成布局按钮不能点的原因(看板评测布局格用);空串表示可以点。"""
-    status, why = rp.entry_status(state, f"layout/{task}")
-    if status != "approved":
-        return "layout 要先批准(现在:" + (rp.STATUS_LABEL.get(status) or "未提交") + ")"
+    if not rp.layout_ready(task):
+        return f"先写好布局 config/{task}.yml + tasks/{task}.py"
     return ""
 
 
@@ -1679,9 +1655,9 @@ def _layout_busy(group: str, task: str, exclude: str | None = None) -> None:
 
 
 def layouts_plan(group: str, task: str) -> dict:
-    """评测布局格的「生成布局」:这个任务和同组还缺布局、layout 已批准的自有任务一起生成 50 个评测布局。"""
-    state = _state(group, task, "layouts")
-    reason = layouts_blocked(state, task)
+    """评测布局格的「生成布局」:这个任务和同组还缺布局、布局文件已写好的自有任务一起生成 50 个评测布局。"""
+    _check_owner(group, task)
+    reason = layouts_blocked(task)
     if reason:
         raise PlanError(f"{task} 还不能生成评测布局:{reason}")
     n = eval_layouts(task)
@@ -1691,8 +1667,8 @@ def layouts_plan(group: str, task: str) -> dict:
     jid = job_id(group, task)
     _layout_busy(group, task, exclude=jid)
     tpl = layout_template(task)
-    tasks = [task] + [t for t in rp.own_tasks(state) if t != task and eval_layouts(t) < EVAL_NUM
-                      and not layouts_blocked(state, t) and layout_template(t) == tpl]
+    tasks = [task] + [t for t in rp.own_tasks(group) if t != task and eval_layouts(t) < EVAL_NUM
+                      and not layouts_blocked(t) and layout_template(t) == tpl]
     for t in tasks[1:]:
         _layout_busy(group, t, exclude=jid)
     lines = [f"生成评测布局:{EVAL_NUM} 个 / 任务({rp.rel(EVAL_LAYOUT)}/<任务>_<i>.json)", ""]
@@ -1702,9 +1678,9 @@ def layouts_plan(group: str, task: str) -> dict:
     if len(tasks) > 1:
         lines += ["", "同组还缺布局的任务一起生成,用同一批 seed:",
                   "同一个 seed 在各任务里固定件和物体位置相同,safe / risky 逐条可比。"]
-    skipped = [t for t in rp.own_tasks(state) if eval_layouts(t) < EVAL_NUM and t not in tasks]
+    skipped = [t for t in rp.own_tasks(group) if eval_layouts(t) < EVAL_NUM and t not in tasks]
     if skipped:
-        lines.append("这次不生成:" + "、".join(f"{t}({layouts_blocked(state, t) or '布局模板不同'})" for t in skipped))
+        lines.append("这次不生成:" + "、".join(f"{t}({layouts_blocked(t) or '布局模板不同'})" for t in skipped))
     lines += ["", f"做法:在 Isaac 里检查哪些 seed 能稳定沉降(eval_layouts.py check),每个进程查 {LAYOUT_CHUNK} 个,",
               f"分到下面填的所有卡上一起跑;所有任务都稳定的 seed 凑够 {EVAL_NUM} 个就写布局(eval_layouts.py write)。",
               f"最多查到 seed {LAYOUT_MAX_SEED};以前查过的 seed 不再查。"
@@ -2012,12 +1988,7 @@ def run_ingest(group: str) -> int:
     if _sh(_ingest_cmd(group, "--report", ingest_report(group))) != 0:
         _step(group, GROUP_TASK, "有资产没入库(看日志里的 ❌),没有提交")
         return 1
-    _step(group, GROUP_TASK, "提交 ingest")
-    if _sh([sys.executable, str(HERE / "rsj_pipeline.py"), "submit", group, "ingest", "--report", ingest_report(group),
-            "--note", "看板「下载资产」"]) != 0:
-        _step(group, GROUP_TASK, "检查没过,没有提交(看日志)")
-        return 1
-    _step(group, GROUP_TASK, "已提交并自动批准(入库不审核)")
+    _step(group, GROUP_TASK, "已入库")
     return 0
 
 
