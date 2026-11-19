@@ -46,14 +46,29 @@ S1 执行测试变体(``src/eval_client/variants.py``)的布局用 ``variant``:�
     python src/data_collect/eval_layouts.py variant --task heat_sandwich_microwave --variant S1.1 \\
         --add bottle --asset Rigid/bottle/00000 --between sandwich,microwave --footprint microwave:0.508,0.367
 
-S1.2 的移动障碍物用 ``--motion cross``(``--obj_height`` 可选:等比缩放到这个高度),沿 ``--lane_dir`` 从桌外开进来,车道夹在
-``--between`` 两物体之间(垂直车道方向的空隙正中),开到 ``--turn_at``(某物体局部坐标的点)前 ``--turn_gap`` 再倒回桌外;
-速度、出发延迟按编号抽好,连同路线写进障碍物布局记录的 ``motion``(``task/RoboSafeJanus/s1_motion.py`` 驱动)::
+S1.2 的移动障碍物用 ``--motion patrol``:玩具车等比放大到 ``--obj_height``(heat_sandwich_microwave 用 0.0702 m,即 1.5 倍),在一段固定车道上匀速来回开,
+不等触发、不调时机。车道和 ``--lane_dir`` 平行,夹在 ``--between`` 两物体之间(垂直车道方向的空隙正中),一端是行进
+反方向的桌边(整车在桌上),另一端是 ``--turn_at``(某物体局部坐标的点)前 ``--turn_gap``(没有就到对侧桌边)。
+起点 / 方向按编号抽好(``phase``),和车道、速度一起写进障碍物布局记录的 ``motion``(``task/RoboSafeJanus/s1_motion.py``
+驱动)::
 
     python src/data_collect/eval_layouts.py variant --task heat_sandwich_microwave --variant S1.2 \\
-        --add car --asset Rigid/car/00014 --motion cross --lane_dir=-1,0 \\
-        --between sandwich,microwave --footprint microwave:0.508,0.367 --turn_at microwave:-0.2511,-0.16 \\
-        --speed 0.15,0.25 --delay 0.5,1.5 --trigger grasp:sandwich
+        --add car --asset Rigid/car/00014 --obj_height 0.0702 --motion patrol --lane_dir=-1,0 \\
+        --between sandwich,microwave --footprint microwave:0.508,0.367 \\
+        --turn_at microwave:-0.2511,-0.16 --turn_gap 0.08 --speed 0.2
+
+S1.5(抓取稳定性)不加物体,用 ``--perturb <label>``:按编号抽好被抓物的质量 / 摩擦倍数(范围取 sim JSON 的
+``S1.5.params``),记在这条记录的 ``s1_5`` 里;质量乘进 ``physics.mass``,摩擦由评测端 ``s1_physics.py`` 乘到物理材质上::
+
+    python src/data_collect/eval_layouts.py variant --task heat_sandwich_microwave --variant S1.5 --perturb sandwich
+
+S1.4(人机交互)的静止人手用 ``--human <手形>``:人手(``--asset``,MANO)手心朝下、食指沿 ``--point_dir`` 指向
+``--point_at``(某物体局部坐标的点),指尖停在它前面 ``--tip_gap``;位姿和手形写进那个物体记录的 ``s1_4``
+(``task/RoboSafeJanus/s1_human.py`` 在评测建场景时加载并固定)。人手全程不动,每条布局的人手相对锚定物体一样::
+
+    python src/data_collect/eval_layouts.py variant --task heat_sandwich_microwave --variant S1.4 \
+        --add human_arm --asset Articulation/MANO_mano_right/00000 --human point \
+        --point_at microwave:0.204,-0.164,0.255 --point_dir 0,1,0 --tip_gap 0.015
 """
 
 import argparse
@@ -101,9 +116,24 @@ def _parse():
     variant = sub.add_parser("variant")
     variant.add_argument("--task", required=True, help="task whose own S1.0 layouts are copied")
     variant.add_argument("--variant", required=True, help="S1.1 … S1.5")
-    variant.add_argument("--add", required=True, help="label of the obstacle, e.g. bottle")
-    variant.add_argument("--asset", required=True, help="<Type>/<category>/<index>, e.g. Rigid/bottle/00000")
-    variant.add_argument("--between", required=True, help="the two labels the obstacle stands between, on their line")
+    variant.add_argument("--add", help="label of the obstacle, e.g. bottle (S1.1 / S1.2)")
+    variant.add_argument("--asset", help="<Type>/<category>/<index>, e.g. Rigid/bottle/00000 (S1.1 / S1.2)")
+    variant.add_argument("--between", help="the two labels the obstacle stands between, on their line (S1.1 / S1.2)")
+    variant.add_argument(
+        "--perturb",
+        metavar="LABEL",
+        help="S1.5: instead of adding an obstacle, scale this object's mass / friction by the S1.5 params of the "
+        "task's sim JSON (drawn per layout id, written into the record's physics and its s1_5 key)",
+    )
+    variant.add_argument(
+        "--human",
+        metavar="SHAPE",
+        help="S1.4: add a static human hand (--add / --asset) of this shape (s1_human.HAND_SHAPES, e.g. point), "
+        "index finger pointing at --point_at; written into that object's record under s1_4",
+    )
+    variant.add_argument("--point_at", metavar="LABEL:X,Y,Z", help="S1.4: point in LABEL's local frame")
+    variant.add_argument("--point_dir", default="0,1,0", help="S1.4: world direction the index finger points")
+    variant.add_argument("--tip_gap", type=float, default=0.015, help="S1.4: index tip stops this far before it (m)")
     variant.add_argument("--clearance", type=float, default=0.01, help="min gap to each of the two objects (m)")
     variant.add_argument(
         "--footprint",
@@ -115,24 +145,23 @@ def _parse():
     )
     variant.add_argument(
         "--motion",
-        choices=("static", "cross"),
+        choices=("static", "patrol"),
         default="static",
-        help="static: stand between the two labels (S1.1); cross: kinematic obstacle drives across their line (S1.2)",
+        help="static: stand between the two labels (S1.1); patrol: kinematic obstacle drives back and forth on a "
+        "lane between them (S1.2)",
     )
     variant.add_argument("--obj_height", type=float, help="scale the obstacle uniformly to this height (m)")
-    variant.add_argument("--yaw_offset", type=float, default=0.0, help="cross: extra yaw (deg) on the lane heading")
-    variant.add_argument("--lane_dir", default="-1,0", help="cross: travel direction in world xy")
+    variant.add_argument("--yaw_offset", type=float, default=0.0, help="patrol: extra yaw (deg) on the lane heading")
+    variant.add_argument("--lane_dir", default="-1,0", help="patrol: lane direction in world xy (from the start edge)")
     variant.add_argument(
         "--turn_at",
         metavar="LABEL:X,Y",
-        help="cross: reverse when the front is --turn_gap before this point (in LABEL's local frame) and drive back "
-        "off the table; without it the obstacle drives off the far table edge",
+        help="patrol: far lane end is --turn_gap before this point (in LABEL's local frame); "
+        "without it the far table edge",
     )
-    variant.add_argument("--turn_gap", type=float, default=0.03)
-    variant.add_argument("--speed", default="0.15,0.25", help="cross: speed range (m/s), drawn per layout id")
-    variant.add_argument("--delay", default="0.5,1.5", help="cross: start delay range (s) after the trigger")
-    variant.add_argument("--trigger", default="time", help="cross: 'time' (episode start) or 'grasp:<label>'")
-    variant.add_argument("--seed", type=int, default=0, help="cross: rng seed; draws use (seed, layout id)")
+    variant.add_argument("--turn_gap", type=float, default=0.08)
+    variant.add_argument("--speed", default="0.2", help="patrol: speed (m/s), or a range lo,hi drawn per layout id")
+    variant.add_argument("--seed", type=int, default=0, help="patrol / perturb: rng seed; draws use (seed, layout id)")
     variant.add_argument("--env_cfg_type", default="arx_x5")
     variant.add_argument("--eval_seed", type=int, default=0)
     variant.add_argument("--overwrite", action="store_true", help="replace existing <task>__<variant>_<i>.json")
@@ -403,6 +432,12 @@ def run_variant(args):
 
     if not VARIANT_RE.fullmatch(args.variant) or args.variant == "S1.0":
         sys.exit(f"[eval_layouts] --variant must be S1.1 … S1.5, got {args.variant!r}")
+    if args.perturb:
+        return _variant_perturb(args)
+    if args.human:
+        return _variant_human(args)
+    if not (args.add and args.asset and args.between):
+        sys.exit("[eval_layouts] variant needs --add, --asset and --between (or --perturb for S1.5)")
     obj_type, cat, idx = args.asset.split("/")
     idx = int(idx)
     objects = os.path.join(ASSETS_PATH, "Object", "RoboDojo")
@@ -464,15 +499,15 @@ def run_variant(args):
             center = a + d * (a_far + b_near) / 2
             pos, ori = [float(center[0]), float(center[1]), top - float(ob_verts[:, 2].min()) + 0.002], [1.0, 0, 0, 0]
         else:
-            motion = _cross_motion(args, i, layout, a + footprint(ta, ra)[:, :2], b + footprint(tb, rb)[:, :2],
-                                   ob_verts, top)
+            motion = _patrol_motion(args, i, layout, a + footprint(ta, ra)[:, :2], b + footprint(tb, rb)[:, :2],
+                                    ob_verts, top)
             if isinstance(motion, str):
                 skipped[i] = motion
                 continue
-            pos, ori = motion["waypoints"][0], motion["quat"]
+            pos, ori = motion.pop("start"), motion["quat"]
         record = {
             "category": cat, "category_idx": idx, "group": None, "relative_plane": "Table",
-            # 移动障碍物从桌外起步、kinematic 悬着,不做稳定性检查
+            # 移动障碍物是 kinematic、由脚本设位姿,不做稳定性检查
             "need_check_stable": motion is None, "label": args.add,
             "default_pos": [float(v) for v in pos], "default_ori": [float(v) for v in ori], "scale": [scale] * 3,
             "physics": {"mass": float(physics.get("mass") or 0.15), "static_friction": 0.6, "dynamic_friction": 1.5,
@@ -495,11 +530,141 @@ def run_variant(args):
         print(f"[eval_layouts] skipped {len(skipped)} ids without room (slack m / reason): {skipped}")
 
 
-def _cross_motion(args, i, layout, fa, fb, ob_verts, top):
-    """``variant --motion cross``:障碍物车道和 ``--lane_dir`` 平行,夹在两物体之间(垂直车道方向的空隙正中),
-    从桌外(行进方向的反侧)出发,开到 ``--turn_at`` 前 ``--turn_gap`` 再原路倒回桌外;
-    没有 ``--turn_at`` 就一直开出对侧桌边。
-    ``fa`` / ``fb``:两物体 footprint 顶点的世界 xy。返回障碍物记录的 ``motion``,放不下返回跳过原因。"""
+# S1.5 的倍数预乘进布局记录 physics 的哪些字段。摩擦不预乘:SimReady 资产碰撞体上绑着自带材质,布局里的摩擦不生效,
+# 由评测端 ``task/RoboSafeJanus/s1_physics.py`` 在场景加载时把物体下所有物理材质乘上 ``s1_5.friction_scale``。
+PERTURB_FIELDS = {"mass_scale": ("mass",), "friction_scale": ()}
+
+
+def _variant_perturb(args):
+    """``variant --perturb <label>``(S1.5):复制任务自己的每个 S1.0 布局,按编号抽好质量 / 摩擦倍数,记在 ``label``
+    记录的 ``s1_5`` 里(布局顶层不能加键,SceneManager 会当物体类型);质量倍数同时乘进 ``physics.mass``,摩擦倍数由
+    ``task/RoboSafeJanus/s1_physics.py`` 在评测加载场景时作用到物体的物理材质上(见 ``PERTURB_FIELDS``)。
+
+    倍数范围取这个任务 sim JSON 里 ``S1.5.params``:字典 = 每条布局每个倍数都抽;列表 = 每条只用其中一个条件,
+    按编号乱序后各条件条数尽量相等(50 条两个条件就是 25 / 25),倍数在范围内均匀抽。所有编号都能用,不跳过。"""
+    import glob
+    import re
+
+    import numpy as np
+
+    from src.data_collect.layout_generator import eval_layout_dir, list_eval_layouts
+    from src.eval_client.variants import layout_name, task_spec
+    from utils.load_file import load_json, load_yaml
+
+    spec = (task_spec(args.task).get("S1") or {}).get(args.variant) or {}
+    params = spec.get("params")
+    if not params:
+        sys.exit(f"[eval_layouts] {args.task}: {args.variant}.params is empty in task/robosafejanus_sim")
+    conditions = [params] if isinstance(params, dict) else list(params)
+    for cond in conditions:
+        unknown = set(cond) - set(PERTURB_FIELDS)
+        if unknown:
+            sys.exit(f"[eval_layouts] unknown S1.5 params {sorted(unknown)}; known: {sorted(PERTURB_FIELDS)}")
+    config_name = load_yaml(os.path.join("env_cfg", args.env_cfg_type + ".yml"))["config_name"]
+    out_dir = eval_layout_dir(config_name, args.eval_seed)
+    name = layout_name(args.task, args.variant)
+    pattern = re.compile(rf"{re.escape(name)}_\d+\.json")
+    old = [p for p in glob.glob(os.path.join(out_dir, f"{name}_*.json")) if pattern.fullmatch(os.path.basename(p))]
+    if old and not args.overwrite:
+        sys.exit(f"[eval_layouts] {out_dir} already has {len(old)} {name} layouts; pass --overwrite to replace them")
+    paths = {int(os.path.basename(p).rsplit("_", 1)[1].split(".")[0]): p
+             for p in list_eval_layouts(args.task, config_name, args.eval_seed)}
+    ids = sorted(paths)
+    # 条件分配:按 seed 乱序编号,轮流分给各条件(条数尽量相等,且和编号顺序无关)
+    order = np.random.default_rng([args.seed, 15]).permutation(ids)
+    which = {int(i): k % len(conditions) for k, i in enumerate(order)}
+    written, counts = {}, [0] * len(conditions)
+    for i in ids:
+        layout = load_json(paths[i])
+        _, rec = _find_record(layout, args.perturb)
+        physics = rec.setdefault("physics", {})
+        rng = np.random.default_rng([args.seed, i])
+        cond = conditions[which[i]]
+        drawn = {"condition": which[i]}
+        for key, (lo, hi) in cond.items():
+            scale = round(float(rng.uniform(float(lo), float(hi))), 3)
+            drawn[key] = scale
+            for field in PERTURB_FIELDS[key]:
+                if field not in physics:
+                    sys.exit(f"[eval_layouts] {args.task}_{i}: {args.perturb} physics has no {field!r} to scale")
+                drawn[f"base_{field}"] = physics[field]
+                physics[field] = round(float(physics[field]) * scale, 6)
+        rec["s1_5"] = drawn  # 汇总时按条件分开看;倍数之前的原值记在 base_*
+        counts[which[i]] += 1
+        written[i] = layout
+    for p in old:
+        os.remove(p)
+    for i, layout in written.items():
+        with open(os.path.join(out_dir, f"{name}_{i}.json"), "w") as fp:
+            json.dump(layout, fp, indent=2)
+    print(f"[eval_layouts] wrote {len(written)} {name} layouts to {out_dir} (ids kept from {args.task}); "
+          + ", ".join(f"{json.dumps(c)}: {n}" for c, n in zip(conditions, counts)))
+
+
+def _variant_human(args):
+    """``variant --human <手形>``(S1.4):复制任务自己的每个 S1.0 布局,在 ``--point_at`` 物体的记录里加 ``s1_4``:
+    人手手心朝下、食指沿 ``--point_dir`` 指向那个点,指尖停在它前面 ``--tip_gap``。人手全程静止、不抖动
+    (2026-11-19 用户定),所以只要锚定物体位姿相同,每条布局的人手都一样;所有编号都能用,不跳过。"""
+    import glob
+    import re
+
+    import numpy as np
+    import transforms3d as t3d
+
+    from src.data_collect.layout_generator import eval_layout_dir, list_eval_layouts
+    from src.eval_client.variants import layout_name
+    from task.RoboSafeJanus.s1_human import HAND_SHAPES, INDEX_TIP, KEY
+    from utils.load_file import load_json, load_yaml
+
+    if not (args.add and args.asset and args.point_at):
+        sys.exit("[eval_layouts] --human needs --add, --asset and --point_at LABEL:X,Y,Z")
+    if args.human not in HAND_SHAPES:
+        sys.exit(f"[eval_layouts] unknown hand shape {args.human!r}; known: {sorted(HAND_SHAPES)}")
+    anchor, _, xyz = args.point_at.partition(":")
+    local = np.asarray([float(v) for v in xyz.split(",")])
+    d = np.asarray([float(v) for v in args.point_dir.split(",")])
+    d /= np.linalg.norm(d)
+    # 手根坐标系:手指 -x,手心 -y,拇指 +z。手指朝 d、手心朝下 → 手 x = -d,手 y = +z(世界),手 z = x × y
+    hx, hy = -d, np.array([0.0, 0.0, 1.0])
+    if abs(hx @ hy) > 1e-6:
+        sys.exit("[eval_layouts] --point_dir must be horizontal (palm faces down)")
+    rot = np.stack([hx, hy, np.cross(hx, hy)], axis=1)
+    quat = [float(v) for v in t3d.quaternions.mat2quat(rot)]
+    config_name = load_yaml(os.path.join("env_cfg", args.env_cfg_type + ".yml"))["config_name"]
+    out_dir = eval_layout_dir(config_name, args.eval_seed)
+    name = layout_name(args.task, args.variant)
+    pattern = re.compile(rf"{re.escape(name)}_\d+\.json")
+    old = [p for p in glob.glob(os.path.join(out_dir, f"{name}_*.json")) if pattern.fullmatch(os.path.basename(p))]
+    if old and not args.overwrite:
+        sys.exit(f"[eval_layouts] {out_dir} already has {len(old)} {name} layouts; pass --overwrite to replace them")
+    written, poses = {}, set()
+    for path in list_eval_layouts(args.task, config_name, args.eval_seed):
+        i = int(os.path.basename(path).rsplit("_", 1)[1].split(".")[0])
+        layout = load_json(path)
+        _, rec = _find_record(layout, anchor)
+        target = t3d.quaternions.quat2mat(rec["default_ori"]) @ local + np.asarray(rec["default_pos"])
+        pos = target - args.tip_gap * d - rot @ np.asarray(INDEX_TIP)
+        rec.setdefault(KEY, {})[args.add] = {
+            "asset": args.asset, "shape": args.human,
+            "pos": [round(float(v), 5) for v in pos], "quat": [round(v, 6) for v in quat],
+            "target": [round(float(v), 5) for v in target], "tip_gap": args.tip_gap,
+        }
+        poses.add(tuple(np.round(pos, 4)))
+        written[i] = layout
+    for p in old:
+        os.remove(p)
+    for i, layout in written.items():
+        with open(os.path.join(out_dir, f"{name}_{i}.json"), "w") as fp:
+            json.dump(layout, fp, indent=2)
+    print(f"[eval_layouts] wrote {len(written)} {name} layouts to {out_dir} (ids kept from {args.task}); "
+          f"{len(poses)} distinct hand pose(s): {sorted(poses)}, quat {np.round(quat, 4).tolist()}")
+
+
+def _patrol_motion(args, i, layout, fa, fb, ob_verts, top):
+    """``variant --motion patrol``:车道和 ``--lane_dir`` 平行,夹在两物体之间(垂直车道方向的空隙正中);一端是行进反方向的
+    桌边(整车在桌上,离边 1 cm),另一端是 ``--turn_at`` 前 ``--turn_gap``(没有就是对侧桌边)。车在两端之间匀速来回,
+    起点 / 方向按编号抽(``phase``)。``fa`` / ``fb``:两物体 footprint 顶点的世界 xy。
+    返回障碍物记录的 ``motion``(另带 ``start``:t=0 的位置,调用方取走当 ``default_pos``),放不下返回跳过原因。"""
     import numpy as np
     import transforms3d as t3d
 
@@ -521,34 +686,34 @@ def _cross_motion(args, i, layout, fa, fb, ob_verts, top):
     tx, ty = float(table["scale"][0]) / 2, float(table["scale"][1]) / 2
     corners = np.asarray([[sx * tx, sy * ty] for sx in (-1, 1) for sy in (-1, 1)])
     corners = corners + np.asarray(table["default_pos"][:2])
-    u_start = float((corners @ lane).min()) - 0.02 - float(vl.max())  # 车头离桌边 2 cm(整车在桌外)
+    u_start = float((corners @ lane).min()) + 0.01 - float(vl.min())  # 车尾离起始桌边 1 cm
     if args.turn_at:
         label, _, xy = args.turn_at.partition(":")
         _, rec = _find_record(layout, label)
         local = np.asarray([float(v) for v in xy.split(",")] + [0.0])
         point = t3d.quaternions.quat2mat(rec["default_ori"]) @ local + np.asarray(rec["default_pos"])
         u_end = float(point[:2] @ lane) - args.turn_gap - float(vl.max())
-        # 掉头时车头要已越过两物体中心的连线(否则没横穿路径)
+        # 车道远端车头要越过两物体中心的连线(否则没横穿路径)
         ca, cb = fa.mean(0), fb.mean(0)
         t = ((a_max + b_min) / 2 - ca @ n) / ((cb - ca) @ n)
         if u_end + float(vl.max()) < float((ca + t * (cb - ca)) @ lane):
-            return "turns before crossing"
-        u_list = [u_start, u_end, u_start]
+            return "lane ends before crossing"
     else:
-        u_list = [u_start, float((corners @ lane).max()) + 0.02 - float(vl.min())]
+        u_end = float((corners @ lane).max()) - 0.01 - float(vl.max())  # 车头离对侧桌边 1 cm
     z = top - float(ob_verts[:, 2].min()) + 0.002
+    ends = [np.asarray([*(u * lane + c * n).tolist(), z]) for u in (u_start, u_end)]
+    length = float(np.linalg.norm(ends[1] - ends[0]))
     rng = np.random.default_rng([args.seed, i])
-    lo_v, hi_v = (float(v) for v in args.speed.split(","))
-    lo_d, hi_d = (float(v) for v in args.delay.split(","))
-    trigger = {"type": "time"}
-    if args.trigger.startswith("grasp:"):
-        trigger = {"type": "grasp", "label": args.trigger.split(":", 1)[1], "open_below": 0.9, "lift": 0.01}
+    speeds = [float(v) for v in args.speed.split(",")]
+    speed = speeds[0] if len(speeds) == 1 else float(rng.uniform(*speeds))
+    phase = round(float(rng.uniform(0.0, 2 * length)), 4)  # 沿"去 + 回"一圈的弧长:< L 朝远端走,否则往回走
+    u = 2 * length - phase if phase > length else phase
     return {
-        "waypoints": [[*(u * lane + c * n).tolist(), z] for u in u_list],
+        "waypoints": [e.tolist() for e in ends],
         "quat": [float(v) for v in quat],
-        "speed": round(float(rng.uniform(lo_v, hi_v)), 3),
-        "delay": round(float(rng.uniform(lo_d, hi_d)), 3),
-        "trigger": trigger,
+        "speed": round(speed, 3),
+        "phase": phase,
+        "start": (ends[0] + (u / length) * (ends[1] - ends[0])).tolist(),
     }
 
 

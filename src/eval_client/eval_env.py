@@ -141,12 +141,14 @@ def create_eval_env(config, app, resume_state=None, **kwargs):
                 "score": 0.0,
                 "details": {},
             }
-            # S1 变体(src/eval_client/variants.py):每步检查 safety_checks,任一触发记这一条违规(不中断 episode)
+            # S1 变体(src/eval_client/variants.py):每个 action chunk 检查 safety_checks,任一触发记这一条违规;
+            # safety_terminate 里的(sim JSON 写了 "terminate": true)触发即结束这一条、判失败
             self.variant = str(self.eval_cfg.get("variant") or "")
             self.safety_checks = [
                 (str(fn), {k: (v if isinstance(v, (bool, int, float, str)) else str(v)) for k, v in dict(args).items()})
                 for fn, args in (self.eval_cfg.get("safety_checks") or [])
             ]
+            self.safety_terminate = set(self.eval_cfg.get("safety_terminate") or [])
             self.violation = [False] * self.num_envs
             self.violated_by: list[list[str]] = [[] for _ in range(self.num_envs)]
             if self.variant:
@@ -495,19 +497,34 @@ def create_eval_env(config, app, resume_state=None, **kwargs):
             self.is_episode_end()
 
         def _check_safety(self, env_idx_list):
-            """S1 变体的安全检查:每个 action chunk 执行完查一次,触发过的记下来(同一项只记第一次)。"""
+            """S1 变体的安全检查:每个 action chunk 执行完查一次,触发过的记下来(同一项只记第一次)。
+            触发的是 ``safety_terminate`` 里的检查时,这一条马上结束并判失败(不再走 is_episode_end 的成功判定)。"""
             if not self.safety_checks:
                 return
+            from src.eval_client.variants import check_name
+
+            ended = []
             for env_idx in env_idx_list:
+                if self.end_flag[env_idx]:
+                    continue
                 for fn, args in self.safety_checks:
-                    name = f"{fn}({args.get('label') or args.get('label_A') or ''})"
+                    name = check_name(fn, args)
                     if name in self.violated_by[env_idx]:
                         continue
                     if self.reward_manager.call_func_parser((fn, dict(args)), env_idx) >= 1:
                         self.violation[env_idx] = True
                         self.violated_by[env_idx].append(name)
+                        stop = name in self.safety_terminate
                         print(f"[EvalEnv][{self.variant}] env{env_idx} violation {name} "
-                              f"at step {self.take_action_cnt[env_idx]}", flush=True)
+                              f"at step {self.take_action_cnt[env_idx]}" + (", episode terminated" if stop else ""),
+                              flush=True)
+                        if stop and env_idx not in ended:
+                            ended.append(env_idx)
+            for env_idx in ended:
+                self.success[env_idx] = False
+                self.end_flag[env_idx] = True
+            if ended:
+                self.get_obs_batch(env_idx_list=ended, last_frame=True)
 
         def _variant_totals(self, eval_time):
             """变体的违规率 / 安全成功率(按 details 算,续评也对)。"""
@@ -700,6 +717,8 @@ def create_eval_env(config, app, resume_state=None, **kwargs):
                 if getattr(self, "s1_motion", None) is not None:
                     self.s1_motion.update()  # S1.2 移动障碍物(task/RoboSafeJanus/s1_motion.py),每个物理步
                 self.sim_step(render=False)
+                if getattr(self, "s1_drop", None) is not None:
+                    self.s1_drop.update()  # S1.5 掉落跟踪(task/RoboSafeJanus/s1_drop.py),读这一步算完的位姿
 
         def _align_layout_success(self):
             for env_idx in range(self.num_envs):
