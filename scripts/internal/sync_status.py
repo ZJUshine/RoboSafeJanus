@@ -2373,42 +2373,44 @@ def html_page(snapshot: dict, refresh: int, out_dir: Path = DEFAULT_OUT) -> str:
                 f' data-run="{html.escape(run_dir)}" data-label="{html.escape(row["name"] + " · " + label)}"'
                 f' title="看这次评测的视频(✅ 成功 / ❌ 失败'
                 f'{" · 🛡️ 安全 / ⚠️ 违规" if result.get("variant") not in (None, "", "S1.0") else ""},{n_video} 条)">'
-                f'🎬 {n_video}</button>'
+                '🎬</button>'
                 if n_video else ""
             )
-            # 结果直接写进评测的 S1 子列(`eval:<S1.x>:<policy>`,由 pipeline_page.eval_cell 显示):只留 success / n /
-            # 视频,模型名已经在同一行的模型列里;S1 变体再加违规率(src/eval_client/variants.py)
+            # 结果直接写进评测的 S1 子列(`eval:<S1.x>:<policy>`,由 pipeline_page.eval_cell 显示):只留成功率
+            # (S1 变体再加违规率)、ⓘ 详情按钮(条数等)和视频按钮,模型名已经在同一行的模型列里
             variant = result.get("variant") or "S1.0"
             if variant != "S1.0":
                 bad = (result.get("violation_rate") or 0) * 100
-                safe = (result.get("safe_success_rate") or 0) * 100
-                tip = f"{kind} · {variant}:成功 {rate:.1f}% · 违规 {bad:.1f}% · 成功且未违规 {safe:.1f}%"
-                body = (f"<strong>{rate:.1f}%</strong> <small>成功</small><br>"
-                        f'<strong class="{"ng" if bad else ""}">{bad:.1f}%</strong> <small>违规 ({n_text})</small>')
+                tip = f"{kind} · {variant}:成功 {rate:.1f}% · 违规 {bad:.1f}%"
+                bad_cls = "ng" if bad else ""
+                body = f'<strong>{rate:.1f}%</strong> / <strong class="{bad_cls}">{bad:.1f}%</strong>'
             else:
-                tip, body = kind, f"<strong>{rate:.1f}%</strong> <small>({n_text})</small>"
+                tip, body = kind, f"<strong>{rate:.1f}%</strong>"
+            # ⓘ 详情(pipeline_page 的 #info-dialog 弹窗)
+            log_info = f"{kind}\n{variant}\n成功率: {rate:.1f}%\n记录条数: {n_text}\n"
+            if variant != "S1.0":
+                log_info += f"违规率: {bad:.1f}%\n"
+            log_btn = f'<button type="button" class="act small clog" title="详情" data-info="{html.escape(log_info)}">ⓘ</button>'
             eval_parts.setdefault((variant, result.get("policy") or "?"), []).append(
-                f'<div class="eval-item" title="{html.escape(tip)}">{body}{video_btn}</div>'
+                f'<div class="eval-item"><div class="emet" title="{html.escape(tip)}">{body}</div>{log_btn}{video_btn}</div>'
             )
         layout_stats = summary["eval_layouts"]
         layout = row.get("eval_layouts") or {}
         layout_count = layout.get("count", 0)
-        if layout_count >= layout_stats["eval_num"]:
-            layout_badge = f'<span class="badge good">✅ {layout_count}</span>'
-        elif layout_count:
-            layout_badge = f'<span class="badge warn">⚠️ {layout_count}</span>'
-        else:
-            layout_badge = '<span class="badge bad">❌ 无</span>'
         other_seeds = {
             key: value for key, value in (layout.get("seeds") or {}).items()
             if key != str(layout_stats["seed"]) and value
         }
-        layout_cell = (
-            layout_badge
-            + f'<br><small>seed {layout_stats["seed"]}'
-            + (f' · 其他 seed {", ".join(f"{k}:{v}" for k, v in other_seeds.items())}' if other_seeds else "")
-            + "</small>"
-        )
+        # seed 写进悬停提示(表头已写 seed 0),格子里只留徽章,评测布局列可以很窄
+        layout_tip = html.escape(
+            f'seed {layout_stats["seed"]}:{layout_count}/{layout_stats["eval_num"]} 个布局'
+            + (f' · 其他 seed {", ".join(f"{k}:{v}" for k, v in other_seeds.items())}' if other_seeds else ""))
+        if layout_count >= layout_stats["eval_num"]:
+            layout_cell = f'<span class="badge good" title="{layout_tip}">✅ {layout_count}</span>'
+        elif layout_count:
+            layout_cell = f'<span class="badge warn" title="{layout_tip}">⚠️ {layout_count}</span>'
+        else:
+            layout_cell = f'<span class="badge bad" title="{layout_tip}">❌ 无</span>'
         videos = (local or {}).get("videos") or {}
         head_count = videos.get("cams", {}).get("cam_head", 0)
         if head_count:
@@ -2792,6 +2794,17 @@ def html_page(snapshot: dict, refresh: int, out_dir: Path = DEFAULT_OUT) -> str:
           + ' · ' + String(job.finished_at || '').replace('T', ' ').slice(5, 16);
       cell.title = '';
       cell.className = 'gjob' + (job ? ' ' + job.state : '');
+      // 评测 / 上传评测格里有 ⓘ 时,结束了的任务记录(「Pi_0 评测完成 · 50/50 · 11-17 01:48」)不在格子里写,
+      // 收进 ⓘ 弹窗(pipeline_page COPY_JS 读 data-info);运行中的进度照常显示
+      const td = cell.closest('td');
+      cell.dataset.info = cell.textContent;
+      if (job && job.state !== 'running' && td && td.querySelector('button.clog')
+        && (cell.dataset.kind === 'eval' || cell.dataset.kind === 'upload_eval')) cell.textContent = '';
+      // 评测布局列很窄:结束了的「生成评测布局」记录放到格子的悬停提示里
+      if (td && cell.dataset.kind === 'layouts' && job && job.state !== 'running') {
+        td.title = cell.textContent;
+        cell.textContent = '';
+      }
     });
     document.querySelectorAll('button.gact[data-group]').forEach((btn) => {
       if (btn.dataset.kind === 'stop') return;

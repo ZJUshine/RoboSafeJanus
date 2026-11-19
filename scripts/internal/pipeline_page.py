@@ -200,8 +200,9 @@ def stage_info(state: dict, stage: str, task: str) -> dict | None:
         if not text:
             return None
         n = sum(len([x for x in m.split(",") if x.strip()]) for m in re.findall(r"label:\s*\[([^\]]*)\]", text))
-        return {**info, "main": f"{n} 个物体",
-                "small": "固定布局模板" if re.search(r"--layout_template\s", text) else "随机布局"}
+        # 随机 / 固定模板只放悬停提示,格子里只写物体个数(布局列窄)
+        mode = "固定布局模板" if re.search(r"--layout_template\s", text) else "随机布局"
+        return {**info, "main": f"{n} 个物体", "tip": f"{mode} · config/{task}.yml"}
     if stage == "expert":
         if not rp.expert_ready(task):
             return None
@@ -272,7 +273,7 @@ def build_cell(state: dict, stage: str, task: str | None = None, span: int = 1, 
     klass = "good" if done else ("todo" if (info["main"] or info["lines"]) else "idle")
     rs = f' rowspan="{span}"' if span > 1 else ""
     tip = "\n".join(x for x in ("已完成" if done else (why or "没开始"), info["tip"]) if x)
-    return (f'<td class="st {klass}"{rs} title="{esc(tip)}">{"".join(parts)}{extra}</td>')
+    return (f'<td class="st {klass} s-{stage}"{rs} title="{esc(tip)}">{"".join(parts)}{extra}</td>')
 
 # 总览宽表里穿插的数据列:sync_status 每次重建时把每个任务的格子写进 CELLS_FILE
 CELLS_FILE = "pipeline/_fragments/cells.json"
@@ -375,7 +376,7 @@ def layouts_button(state: dict, task: str) -> str:
     tip = blocked or f"在 Isaac 里查能稳定沉降的 seed,写 {gj.EVAL_NUM} 个评测布局(同组缺布局的任务一起,共用 seed)"
     dis = " disabled data-blocked=1" if blocked else ""
     return (f'<button class="gact" data-kind="layouts" data-group="{esc(g)}" data-task="{esc(task)}" '
-            f'title="{esc(tip)}"{dis}>⊕ 生成布局</button>'
+            f'title="{esc(tip)}"{dis}>⊕</button>'
             f'<div class="gjob" data-group="{esc(g)}" data-task="{esc(task)}" data-kind="layouts"></div>')
 
 
@@ -406,7 +407,7 @@ def eval_button(state: dict, task: str, policy: str = "", variant: str = "") -> 
     pol = f' data-policy="{esc(policy)}"' if policy else ""
     pol += f' data-variant="{esc(variant)}"' if variant else ""
     return (f'<button class="gact" data-kind="eval" data-group="{esc(g)}" data-task="{esc(task)}"{pol} '
-            f'title="{esc(tip)}"{dis}>▶ 评测</button>'
+            f'title="{esc(tip)}"{dis}>▶</button>'
             f'<div class="gjob" data-group="{esc(g)}" data-task="{esc(task)}" data-kind="eval"{pol}></div>')
 
 
@@ -419,7 +420,7 @@ def eval_upload_button(state: dict, task: str, policy: str, variant: str, done: 
            f"ModelScope {gj.EVAL_REPO};点了先列计划,确认后后台传(中断可续传)")
     return (f'<button class="gact" data-kind="upload_eval" data-group="{esc(state["group"])}" '
             f'data-task="{esc(task)}" data-policy="{esc(policy)}" data-variant="{esc(variant)}" '
-            f'title="{esc(tip)}">⬆ 上传</button>'
+            f'title="{esc(tip)}">⬆</button>'
             f'<div class="gjob" data-group="{esc(state["group"])}" data-task="{esc(task)}" '
             f'data-kind="upload_eval" data-policy="{esc(policy)}" data-variant="{esc(variant)}"></div>')
 
@@ -514,7 +515,7 @@ def variant_button(state: dict, task: str, variant: str) -> str:
     title = f"{variant} · {task} · {state['group']}"
     tip = "给出提示词,复制到终端里的 Claude Code 交互着做这个 S1 变体,做完格子里就能评"
     return (f'<button type="button" class="act small cprompt" data-title="{esc(title)}" '
-            f'data-prompt="{esc(variant_prompt(state, task, variant))}" title="{esc(tip)}">▶ Claude</button>')
+            f'data-prompt="{esc(variant_prompt(state, task, variant))}" title="{esc(tip)}">🤖</button>')
 
 
 def variant_cell(state: dict, task: str, policy: str, variant: str, buttons: bool, result: str = "",
@@ -524,7 +525,7 @@ def variant_cell(state: dict, task: str, policy: str, variant: str, buttons: boo
     import group_jobs as gj
 
     if variant not in task_variants(state, task):
-        return '<td class="pc st idle" title="设计里这个任务没有这个 S1 变体"><small>不适用</small></td>'
+        return '<td class="pc vc st idle" title="设计里这个任务没有这个 S1 变体"><small>不适用</small></td>'
     if variant in EVAL_VARIANTS:
         extra = ""
         base = "" if variant == "S1.0" else variant  # S1.0 的布局就叫 <task>_<i>.json
@@ -535,10 +536,10 @@ def variant_cell(state: dict, task: str, policy: str, variant: str, buttons: boo
            "(robodojo.sh eval 只跑 S1.0;sim JSON 里这个变体的场景 / safety 检查要先实现)")
     btn = (f'<button class="gact" data-kind="eval" data-group="{esc(state["group"])}" data-task="{esc(task)}" '
            f'data-policy="{esc(policy)}" data-variant="{esc(variant)}" title="{esc(tip)}" disabled data-blocked=1>'
-           '▶ 评测</button>') if buttons else ""
+           '▶</button>') if buttons else ""
     more = variant_button(state, task, variant) if buttons and first else ""
-    return (f'<td class="pc st jc idle" title="{esc(tip)}"><span class="jmain">—</span><br>'
-            f'<small>未接入</small>{btn}{more}</td>')
+    return (f'<td class="pc vc st jc idle" title="{esc(tip)}"><div class="ecell"><div class="emet">'
+            f'<span class="jmain">—</span><br><small>未接入</small></div>{btn}{more}</div></td>')
 
 
 def eval_cell(state: dict, task: str, policy: str, buttons: bool, result: str = "", variant: str = "",
@@ -565,17 +566,24 @@ def eval_cell(state: dict, task: str, policy: str, buttons: bool, result: str = 
         klass = "good" if done >= target else ("todo" if done else "idle")
         main = f"{done}/{target} 条"
         small = "zero-shot" if model["zero_shot"] else ""
-    if result and model is not None and done < target:  # 没评满:结果块下面补一句进度
-        result += f'<small class="muted">已评 {done}/{target}</small>'
     btn = eval_button(state, task, policy, variant) if buttons else ""
     up = eval_upload_button(state, task, policy, variant, done) if buttons and variant and done else ""
+    # 原来的小字(zero-shot / 没有模型 / 没有布局 / 已评几条)改进 ⓘ 详情弹窗(#info-dialog)
+    if model and target:
+        log_info = f"Zero-shot: {model['zero_shot']}\n任务: {task}\n策略: {policy}\n进度: {done}/{target}"
+    else:
+        log_info = f"任务: {task}\n策略: {policy}\n{small}"
+    # 有结果块时每块自带 ⓘ(sync_status 写的),格子本身不再加;这一格的信息挂在 td 的 data-cellinfo 上,
+    # 点哪个 ⓘ 都会带上(连同 .gjob 的任务记录,见 COPY_JS)
+    log_btn = "" if result else f'<button type="button" class="act small clog" title="详情" data-info="{esc(log_info)}">ⓘ</button>'
+    cellinfo = f' data-cellinfo="{esc(log_info)}"' if result else ""
+
     if result:  # sync_status 已经写成 .eval-item 块(每个 ckpt 一块),直接用
         body = result
     else:
-        body = f'<span class="jmain">{esc(main)}</span>'
-        if small:
-            body += f"<br><small>{esc(small)}</small>"
-    return f'<td class="pc st jc {klass}">{body}{btn}{up}{extra}</td>'
+        body = f'<div class="emet"><span class="jmain">{esc(main)}</span></div>'
+    # .ecell:指标(.emet)各占一行,按钮(ⓘ / 🎬 / ▶ 评测 / ⬆ 上传)排在指标下面同一排
+    return f'<td class="pc vc st jc {klass}"{cellinfo}><div class="ecell">{body}{log_btn}{btn}{up}{extra}</div></td>'
 
 
 def link_button(state: dict, label: str = "🔗 填资产链接") -> str:
@@ -762,7 +770,8 @@ def group_task_table(states: list[dict], *, phases: bool = False, filterable: bo
                     if buttons and col == "eval_layout" and t["name"]:
                         src = state if t["name"] in rp.own_tasks(g) else by_group.get(t["owner"] or "")
                         extra = layouts_button(src, t["name"]) if src else ""
-                    row.append(f'<td class="dc">{value or "<small>—</small>"}{extra}</td>')
+                    lc = " lc" if col == "eval_layout" else ""
+                    row.append(f'<td class="dc{lc}">{value or "<small>—</small>"}{extra}</td>')
                 elif col == "assets":
                     if i == 0:
                         row.append(assets_cell(state, n * k, buttons))
@@ -887,6 +896,9 @@ ASSETS_DIALOG_HTML = (
 def merged_assets() -> str:
     """页面用的样式和脚本:组件样式、读取片段、资产链接与提示词对话框。"""
     return (f'<style>{scoped_css()}</style><div id="pipe-toast" class="pipe-ui" hidden></div>'
+            f'<dialog id="info-dialog" class="pipe-ui"><div class="pdhead"><div class="grow">详情</div>'
+            f'<button id="info-close" type="button" class="act small">关闭</button></div>'
+            f'<div class="pdbody"></div></dialog>'
             f'{ASSETS_DIALOG_HTML}{PROMPT_DIALOG_HTML}<script>{ROUTE_JS}{COPY_JS}{ASSETS_JS}{PROMPT_JS}{FIT_JS}</script>')
 
 
@@ -913,7 +925,7 @@ COMPONENT_CSS = """
   table.pipe { margin-bottom: 4px; }
   table.pipe th, table.pipe td { text-align: center; vertical-align: middle; white-space: nowrap; }
   /* 单元格允许换行(按钮不换):表格自然宽度小一些,FIT_JS 再把整张表等比缩到一屏 */
-  table.pipe td, table.pipe th { white-space: normal; padding: 4px 5px; }
+  table.pipe td, table.pipe th { white-space: normal; padding: 1px 2px; font-size: 11px; }
   table.pipe td button { white-space: nowrap; }
   table.pipe th.rowhead { text-align: left; }
   table.pipe th.phead { background: var(--panel); border-bottom: 2px solid var(--border); }
@@ -1004,6 +1016,28 @@ PAGE_CSS = """
     border: 1px solid var(--border); border-radius: 7px; padding: 8px 10px; resize: vertical; }
   #prompt-dialog .abar { display: flex; gap: 8px; align-items: center; }
   table.pipe td.st button.cprompt { margin-top: 5px; display: block; margin-left: auto; margin-right: auto; }
+  table.pipe td.st button.clog { margin-left: 4px; padding: 2px 5px; font-size: 10px; }
+  table.pipe td.st.jc .ecell { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 3px; }
+  table.pipe td.st.jc .ecell .eval-item { display: contents; }
+  table.pipe td.st.jc .ecell .emet, table.pipe td.st.jc .ecell .gjob { flex-basis: 100%; margin: 0; }
+  table.pipe td.st.jc .ecell .gjob:empty { display: none; }
+  table.pipe td.st.jc .ecell button { margin: 0; }
+  /* S1.0–S1.5 各变体列(td.vc)一样宽,一排放得下 4 个图标按钮;按钮统一大小(ⓘ 和 emoji 图标一样高) */
+  table.pipe td.vc { width: 108px; min-width: 108px; max-width: 108px; }
+  /* 任务构造的布局列:只写物体个数,随机 / 固定模板在悬停提示里 */
+  table.pipe td.st.s-layout { width: 72px; min-width: 72px; max-width: 72px; }
+  /* 评测布局列:只放徽章 + ⊕,seed 和生成记录在悬停提示里 */
+  table.pipe td.dc.lc { width: 56px; min-width: 56px; max-width: 56px; }
+  table.pipe td.dc.lc button.gact { margin: 3px auto 0; padding: 1px 8px; }
+  table.pipe td.st.vc .ecell { gap: 2px 1px; }
+  table.pipe td.st.vc .ecell button { box-sizing: border-box; height: 24px; min-width: 24px; padding: 0 3px;
+    font-size: 13px; line-height: 22px; border-radius: 6px; display: inline-flex; align-items: center;
+    justify-content: center; }
+  #info-dialog { width: min(400px, calc(100% - 48px)); max-height: calc(100vh - 64px); padding: 0; display: none; }
+  #info-dialog[open] { display: flex; flex-direction: column; }
+  #info-dialog::backdrop { background: rgba(0, 0, 0, .35); }
+  #info-dialog .pdhead { display: flex; gap: 10px; align-items: center; padding: 12px 18px; border-bottom: 1px solid var(--border); }
+  #info-dialog .pdbody { overflow: auto; padding: 12px 18px 16px; white-space: pre-wrap; font-size: 13px; }
   #assets-dialog { width: min(1000px, calc(100% - 48px)); max-height: calc(100vh - 64px); padding: 0; display: none; }
   #assets-dialog[open] { display: flex; flex-direction: column; }
   #assets-dialog::backdrop { background: rgba(0, 0, 0, .35); }
@@ -1049,7 +1083,21 @@ COPY_JS = """
     toast.className = 'pipe-ui';
     toast.hidden = false;
   }
+  // Info Dialog handler
+  const infoDialog = document.getElementById('info-dialog');
   document.addEventListener('click', (ev) => {
+    const clog = ev.target.closest('.pipe-ui button.clog');
+    if (clog) {
+      // 按钮自己的信息 + 所在格子的信息(data-cellinfo)+ 格子里评测 / 上传任务的记录(.gjob 的 data-info)
+      const td = clog.closest('td');
+      const parts = [clog.dataset.info];
+      if (td && td.dataset.cellinfo) parts.push(td.dataset.cellinfo);
+      if (td) td.querySelectorAll('.gjob').forEach((g) => { if (g.dataset.info) parts.push(g.dataset.info); });
+      infoDialog.querySelector('.pdbody').textContent = parts.map((t) => (t || '').trim()).filter(Boolean).join('\\n');
+      infoDialog.showModal();
+    }
+    if (ev.target.matches('#info-close')) infoDialog.close();
+
     const copy = ev.target.closest('.pipe-ui code.copy');
     if (!copy) return;
     if (navigator.clipboard) navigator.clipboard.writeText(copy.textContent);
