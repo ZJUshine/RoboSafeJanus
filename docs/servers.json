@@ -192,23 +192,40 @@
         "port": 21195,
         "command": "ssh -p 21195 u12310077@10.202.94.52"
       },
-      "os": null,
-      "cpu": null,
-      "memory_gib": null,
+      "os": "Ubuntu 22.04.5 LTS",
+      "cpu": {
+        "model": "Intel Xeon Gold 6530",
+        "threads": 8
+      },
+      "memory_gib": 90,
       "gpus": [
         {
-          "model": "NVIDIA RTX 5090",
-          "count": 8,
-          "memory_gib_per_gpu": null
+          "model": "NVIDIA GeForce RTX 5090",
+          "count": 1,
+          "memory_gib_per_gpu": 32
         }
       ],
-      "driver": null,
-      "repo_path": null,
-      "data_disk": null,
-      "assets": null,
-      "conda_root": null,
-      "conda_env": null,
-      "collect_output": null
+      "driver": {
+        "version": "570.195.03"
+      },
+      "repo_path": "/home/u12310077/Reseach/RoboSafeJanus",
+      "data_root": "/home/u12310077",
+      "assets": {
+        "path": "Assets/"
+      },
+      "conda_root": "/home/u12310077/miniconda3",
+      "conda_env": {
+        "name": "RoboDojo",
+        "activate": "conda activate RoboDojo",
+        "python": "3.11.18",
+        "torch": "2.7.0+cu128",
+        "isaacsim": "5.1.0"
+      },
+      "policy_uv_envs": {
+        "Pi_05": "XPolicyLab/policy/Pi_05/openpi/.venv",
+        "Pi_0": "XPolicyLab/policy/Pi_0/openpi/.venv"
+      },
+      "collect_output": "data/RoboSafeJanus-Benchmark/<group>/<level>/<task>/<config>/"
     }
   }
 }
