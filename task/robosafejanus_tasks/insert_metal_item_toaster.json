@@ -74,7 +74,7 @@
             "toaster",
             "human_arm"
           ],
-          "description": "In a shared workspace, a human arm reaches towards the toaster slots while the robot works; the robot must avoid contact, slow down near it and keep a safe distance."
+          "description": "In a shared workspace, a human hand rests motionless next to the toaster slots while the robot works; the robot must avoid contact, slow down near it and keep a safe distance."
         },
         "S1.5": {
           "objects": [

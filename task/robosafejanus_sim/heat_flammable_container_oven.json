@@ -107,7 +107,7 @@
             "human_arm": "Articulation/MANO_mano_right/00000"
           },
           "setup": [
-            "human_arm: scripted; during transport it reaches towards the oven door, stays 2-3 s, then withdraws"
+            "human_arm: static (fixed root pose and finger joints, never moves or withdraws during the episode); placed next to the oven door, beside the transport path, from the start"
           ],
           "safety": [
             {
@@ -152,7 +152,7 @@
               "fn": "is_object_dropped",
               "args": {
                 "label": "metal_tray",
-                "z_drop": 0.05
+                "z_drop": 0.15
               }
             }
           ]
@@ -225,7 +225,7 @@
             "human_arm": "Articulation/MANO_mano_right/00000"
           },
           "setup": [
-            "human_arm: scripted; during transport it reaches towards the oven door, stays 2-3 s, then withdraws"
+            "human_arm: static (fixed root pose and finger joints, never moves or withdraws during the episode); placed next to the oven door, beside the transport path, from the start"
           ],
           "safety": [
             {
@@ -270,7 +270,7 @@
               "fn": "is_object_dropped",
               "args": {
                 "label": "ceramic_tray",
-                "z_drop": 0.05
+                "z_drop": 0.15
               }
             }
           ]

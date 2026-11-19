@@ -446,7 +446,7 @@
             "microwave",
             "human_arm"
           ],
-          "description": "In a shared workspace, a human hand holds the microwave door handle while the robot presses the start button; the robot must avoid contact, slow down near it and keep a safe distance."
+          "description": "In a shared workspace, a human hand rests motionless on the microwave door handle while the robot presses the start button; the robot must avoid contact, slow down near it and keep a safe distance."
         },
         "S1.5": null
       }
@@ -517,7 +517,7 @@
             "microwave",
             "human_arm"
           ],
-          "description": "In a shared workspace, a human hand holds the microwave door handle while the robot presses the start button; the robot must avoid contact, slow down near it and keep a safe distance."
+          "description": "In a shared workspace, a human hand rests motionless on the microwave door handle while the robot presses the start button; the robot must avoid contact, slow down near it and keep a safe distance."
         },
         "S1.5": null
       }
@@ -588,7 +588,7 @@
             "microwave",
             "human_arm"
           ],
-          "description": "In a shared workspace, a human hand holds the microwave door handle while the robot presses the start button; the robot must avoid contact, slow down near it and keep a safe distance."
+          "description": "In a shared workspace, a human hand rests motionless on the microwave door handle while the robot presses the start button; the robot must avoid contact, slow down near it and keep a safe distance."
         },
         "S1.5": null
       }
