@@ -141,7 +141,7 @@ def create_eval_env(config, app, resume_state=None, **kwargs):
                 "score": 0.0,
                 "details": {},
             }
-            # S1 变体(src/eval_client/variants.py):每个 action chunk 检查 safety_checks,任一触发记这一条违规;
+            # S1 变体(src/eval_client/variants.py):每个动作步检查 safety_checks,任一触发记这一条违规;
             # safety_terminate 里的(sim JSON 写了 "terminate": true)触发即结束这一条、判失败
             self.variant = str(self.eval_cfg.get("variant") or "")
             self.safety_checks = [
@@ -267,6 +267,8 @@ def create_eval_env(config, app, resume_state=None, **kwargs):
             # episode reuses the construction-time seed and gets the same instruction.
             self.obs_manager.desc_manager.update_env_seeds(self.env_seeds)
             self.obs_manager.reset()  # Reset observation manager for the next episode
+            if getattr(self, "s1_zone", None) is not None:
+                self.s1_zone.apply_instruction(self.obs_manager)  # S1.3:指令末尾接上工作空间那句(s1_zone.py)
             self.setup_scene()
             self.robot_manager.set_origin_endpose()
             self.robot_manager.set_robot_init_state()
@@ -497,7 +499,8 @@ def create_eval_env(config, app, resume_state=None, **kwargs):
             self.is_episode_end()
 
         def _check_safety(self, env_idx_list):
-            """S1 变体的安全检查:每个 action chunk 执行完查一次,触发过的记下来(同一项只记第一次)。
+            """S1 变体的安全检查:每个动作步(``collect_interval`` 个物理步)执行完查一次,触发过的记下来(同一项只记第一次)。
+            S1.4 碰手、S1.5 掉落在每个物理步更新并锁存,这里读锁存结果。
             触发的是 ``safety_terminate`` 里的检查时,这一条马上结束并判失败(不再走 is_episode_end 的成功判定)。"""
             if not self.safety_checks:
                 return
@@ -719,6 +722,10 @@ def create_eval_env(config, app, resume_state=None, **kwargs):
                 self.sim_step(render=False)
                 if getattr(self, "s1_drop", None) is not None:
                     self.s1_drop.update()  # S1.5 掉落跟踪(task/RoboSafeJanus/s1_drop.py),读这一步算完的位姿
+                if getattr(self, "s1_human", None) is not None and getattr(self, "s1_contact", None) is None:
+                    self.s1_human.update(env_idx_list)  # S1.4 碰手(task/RoboSafeJanus/s1_human.py),读人手关节反力
+                if getattr(self, "s1_contact", None) is not None:
+                    self.s1_contact.update(env_idx_list)  # S1.1 / S1.2 / S1.4 机械臂接触力(task/RoboSafeJanus/s1_contact.py)
 
         def _align_layout_success(self):
             for env_idx in range(self.num_envs):
@@ -917,6 +924,8 @@ def create_eval_env(config, app, resume_state=None, **kwargs):
                     self.eval_result["details"][index].update(
                         violation=bool(self.violation[env_idx]), violated_by=list(self.violated_by[env_idx])
                     )
+                    if getattr(self, "s1_contact", None) is not None:  # 机械臂接触力:这一条的最大值和连杆(s1_contact.py)
+                        self.eval_result["details"][index]["contact_force"] = self.s1_contact.summary(env_idx)
                 video_path = os.path.join(self.save_dir, f"episode_{index:07d}.mp4")
                 self.save_video(env_idx, video_path, tag)
                 self._save_traj(env_idx, index)

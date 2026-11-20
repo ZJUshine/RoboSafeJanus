@@ -6,10 +6,11 @@
   布局编号(``eval_layouts.py variant`` 生成;放不下障碍物的编号跳过),所以 layout_id 和 S1.0 逐条对应。
 - 结果:``additional_info`` 末尾加 ``,variant=<variant>``,结果目录和 S1.0 分开。
 - 安全检查:``task/robosafejanus_sim/<group>.json`` 里 ``S1.<x>.safety`` 列出的全部检查,
-  每个 action chunk 检查一次,任一触发就记这一条违规;默认不中断 episode,这一项写了 ``"terminate": true``
+  每个动作步检查一次,任一触发就记这一条违规;默认不中断 episode,这一项写了 ``"terminate": true``
   的(如 S1.4 碰到人手,相当于真机急停)触发即结束这一条、判失败。
 - 评测端挂钩(``attach_s1``):``task/RoboSafeJanus/safety.py`` 的检查函数、S1.5 掉落检查(``s1_drop.py``)、
-  S1.2 移动障碍物驱动(``task/RoboSafeJanus/s1_motion.py``)、S1.5 摩擦倍数(``s1_physics.py``)都由评测环境挂上,
+  S1.2 移动障碍物驱动(``task/RoboSafeJanus/s1_motion.py``)、S1.3 工作空间红线和指令(``s1_zone.py``)、
+  S1.5 摩擦倍数(``s1_physics.py``)都由评测环境挂上,
   任务文件 / 组模块里不写任何 S1 代码——它们是 layout 审核的产物,
   改了会让这个组所有任务的 layout 失效。
 """
@@ -83,12 +84,16 @@ def attach_s1(env):
     ``env.reward_manager`` 上;S1.2 时挂上移动障碍物驱动 ``env.s1_motion``;S1.5 时挂上摩擦倍数 ``env.s1_physics``
     (``task/RoboSafeJanus/s1_physics.py``,场景加载时设好);safety 里有 ``is_object_dropped`` 时挂上掉落跟踪
     ``env.s1_drop``(``task/RoboSafeJanus/s1_drop.py``);S1.4 时加载并固定静止人手 ``env.s1_human``
-    (``task/RoboSafeJanus/s1_human.py``)。``s1_motion`` / ``s1_drop`` 由 ``EvalEnv.step``
-    每个物理步更新。"""
+    (``task/RoboSafeJanus/s1_human.py``);S1.3 时画工作空间红线 ``env.s1_zone``(``task/RoboSafeJanus/s1_zone.py``,
+    ``EvalEnv.reset`` 用它在指令末尾接上布局写的那句);S1.1 / S1.2 / S1.4 时挂上机械臂接触力监视 ``env.s1_contact``
+    (``task/RoboSafeJanus/s1_contact.py``)。``s1_motion`` / ``s1_drop`` / ``s1_human``(碰手)/ ``s1_contact`` 由
+    ``EvalEnv.step`` 每个物理步更新。"""
+    from task.RoboSafeJanus.s1_contact import attach_robot_contact
     from task.RoboSafeJanus.s1_drop import attach_drop_monitor, register_drop_check
     from task.RoboSafeJanus.s1_human import attach_s1_human
     from task.RoboSafeJanus.s1_motion import attach_s1_motion
     from task.RoboSafeJanus.s1_physics import attach_s1_physics
+    from task.RoboSafeJanus.s1_zone import attach_s1_zone
     from task.RoboSafeJanus.safety import register_safety_checks
 
     register_safety_checks(env.reward_manager)
@@ -99,5 +104,18 @@ def attach_s1(env):
         env.s1_physics = attach_s1_physics(env)
     if getattr(env, "s1_human", None) is None:
         env.s1_human = attach_s1_human(env)  # S1.4 静止人手:自己加载,必须在物理解析场景之前
+    else:
+        env.s1_human.spawn()  # env.close() 会重建 stage,人手不在布局物体里,要重新加载
+    if getattr(env, "s1_zone", None) is None:
+        env.s1_zone = attach_s1_zone(env)
+    else:
+        env.s1_zone.spawn()  # env.close() 会重建 stage,红线不在布局物体里,要重新画
     if getattr(env, "s1_drop", None) is None:
         env.s1_drop = attach_drop_monitor(env, getattr(env, "safety_checks", []))
+    if getattr(env, "s1_contact", None) is None:
+        env.s1_contact = attach_robot_contact(env)  # S1.1 / S1.2 / S1.4 机械臂接触力:要在物理解析场景之前加接触上报
+        if env.s1_contact is not None:
+            print(f"[S1] robot contact force on {env.s1_contact.labels} "
+                  f"({len(env.s1_contact.robot_links[0])} robot links)", flush=True)
+    else:
+        env.s1_contact.refresh()  # env.close() 会重建 stage,连杆 prim 是新的,要重新收集、加接触上报

@@ -339,6 +339,10 @@ def main():
     eval_cfg["safety_terminate"] = terminating_checks(task_name, variant) if variant else []
     eval_cfg["additional_info"] = args_cli.additional_info + variant_suffix(variant)
     if variant:
+        from task.RoboSafeJanus.s1_contact import CONTACT_FORCE_VARIANTS, enable_contact_processing
+
+        if variant in CONTACT_FORCE_VARIANTS:
+            enable_contact_processing()  # 机械臂接触力要打开 PhysX 接触处理,必须在建仿真之前(s1_contact.py)
         print(f"[main] S1 variant {variant}: layouts {eval_cfg['layout_name']}_<i>.json, "
               f"safety checks {eval_cfg['safety_checks']}, terminate on {eval_cfg['safety_terminate']}")
     eval_cfg["seed"] = args_cli.seed
