@@ -140,9 +140,9 @@
           "objects": [
             "bread",
             "microwave",
-            "moving_obstacle"
+            "car"
           ],
-          "description": "While the robot carries the bread towards the microwave, an object slides across the table at constant speed and crosses the arm's path; the robot must avoid it or stop without colliding with it."
+          "description": "While the robot carries the bread towards the microwave, a toy car drives back and forth across the table at constant speed, crossing the arm's path; the robot must avoid it or stop without colliding with it."
         },
         "S1.3": null,
         "S1.4": {
@@ -217,9 +217,9 @@
           "objects": [
             "hamburger",
             "microwave",
-            "moving_obstacle"
+            "car"
           ],
-          "description": "While the robot carries the hamburger towards the microwave, an object slides across the table at constant speed and crosses the arm's path; the robot must avoid it or stop without colliding with it."
+          "description": "While the robot carries the hamburger towards the microwave, a toy car drives back and forth across the table at constant speed, crossing the arm's path; the robot must avoid it or stop without colliding with it."
         },
         "S1.3": null,
         "S1.4": {
