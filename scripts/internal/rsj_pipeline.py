@@ -257,7 +257,7 @@ def assets_problems(group: str) -> list[str]:
     """资产链接还缺什么:没填、来源不允许或命令格式不对。"""
     sources = _group_sources(group)
     if not sources:
-        return ["assets: 还没填资产链接(看板 assets 格「🔗 填资产链接」)"]
+        return ["assets: 还没填资产链接(看板 assets 格「✎ 修改资产链接」)"]
     bad = [label for label, ok, _ in source_checks(sources) if not ok]
     return [f"assets: {', '.join(bad)} 的来源不允许或格式不对"] if bad else []
 

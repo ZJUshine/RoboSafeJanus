@@ -61,6 +61,9 @@ from urllib.parse import parse_qs, urlparse
 
 ROOT_DIR = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT_DIR))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from ui_icons import icon  # noqa: E402  看板格子里的线性图标
+
 from src.data_collect.benchmark_layout import (  # noqa: E402
     DEFAULT_SAVE_DIR,
     LEVELS,
@@ -1354,23 +1357,23 @@ def model_item_html(model: dict, task: str, group: bool, wandb: list[dict] | Non
     wb = "<br>" + wb if wb else ""
     if not model.get("latest_step"):  # 远端只有 run 级文件、没有能认出的 step 目录:不能说"已下载"
         return (f'<div class="mdl" title="{html.escape(tip)}">'
-                f'<small class="warn">❔ 远端没认出 checkpoint</small>{wb}</div>')
+                f'<small class="warn">{icon("warn")} 远端没认出 checkpoint</small>{wb}</div>')
     if not model.get("needs_download"):
-        return f'<div class="mdl" title="{html.escape(tip)}"><small class="good">✅ 已下载</small>{wb}</div>'
+        return f'<div class="mdl" title="{html.escape(tip)}"><small class="good">{icon("check")} 已下载</small>{wb}</div>'
     partial = model.get("partial_steps") or []
     have = [*local, *(f"{s} 没下完" for s in partial)]
     tip += " · " + (f"本地 {', '.join(have)}" if have else "本地没有")
     if model_downloading(model, running or set()):
         got = model_local_bytes(model, DEFAULT_MODEL)
         pct = f" {min(99, 100 * got // model['size'])}%" if model.get("size") else ""
-        return f'<div class="mdl" title="{html.escape(tip)}"><small>⬇ 下载中{pct}</small>{wb}</div>'
+        return f'<div class="mdl" title="{html.escape(tip)}"><small>{icon("download")} 下载中{pct}</small>{wb}</div>'
     size = human_bytes(model.get("size") or 0)
     label = f"{policy}/{key}"
     button = (
         f'<button class="download-model-btn mdl-btn" type="button" data-policy="{html.escape(policy)}"'
         f' data-task="{html.escape(key)}" data-size="{html.escape(size)}" data-label="{html.escape(label)}"'
         f' title="下载 {html.escape(label)} 的 step {html.escape(latest)}(约 {html.escape(size)}),'
-        f'完成后链接到 checkpoints">⬇ 下载 {html.escape(size)}</button>'
+        f'完成后链接到 checkpoints">{icon("download")} 下载 {html.escape(size)}</button>'
     )
     return f'<div class="mdl" title="{html.escape(tip)}">{button}{wb.removeprefix("<br>")}</div>'
 
@@ -1437,14 +1440,14 @@ def wandb_item_html(model: dict, wandb: list[dict]) -> str:
     text = " · ".join(bits)
     url = next((r.get("url") for g in full + part for r in reversed(g) if r.get("url")), "")
     if not todo:
-        body = ("✅ " if not part else "⚠️ ") + text
+        body = (icon("check") + " " if not part else icon("warn") + " ") + text
         body = f'<a target="_blank" rel="noopener" href="{html.escape(url)}">{body} ↗</a>' if url else body
         return f'<small class="wb" title="{html.escape(tip)}">{body}</small>'
     label = f"{policy}/{key}"
     button = (f'<button class="sync-wandb-btn mdl-btn" type="button" data-policy="{html.escape(policy)}"'
               f' data-task="{html.escape(key)}" data-label="{html.escape(label)}"'
               f' title="先下载缺失的 wandb 目录,再按时间顺序上传到 W&amp;B 官方(点了先列计划,确认后后台运行)">'
-              '⟳ 同步 W&amp;B</button>')
+              f'{icon("refresh")} 同步 W&amp;B</button>')
     return f'<small class="wb" title="{html.escape(tip)}">{text}</small>{button}'
 
 
@@ -2190,10 +2193,12 @@ BASE_CSS = """
     --bg: #f6f7f9; --panel: #ffffff; --panel-2: #f2f4f7; --border: #e1e4e8; --line: #eef0f3;
     --text: #1f2328; --muted: #656d76; --faint: #8c959f; --accent: #0969da; --hover: #f5f7fa;
     --good-bg: #dafbe1; --good-fg: #116329; --good: #2da44e;
+    --good-cell: #ebf7ef; --bad-cell: #fdeeee;
     --warn-bg: #fff4c2; --warn-fg: #7d4e00; --warn: #d4a72c;
     --bad-bg: #ffebe9; --bad-fg: #a40e26;
     --safe-bg: rgba(46, 160, 67, .16); --safe-fg: #116329;
     --risky-bg: rgba(248, 81, 73, .14); --risky-fg: #a40e26;
+    --hover-veil: rgba(15, 23, 42, .045);
     --radius: 10px;
     --mono: ui-monospace, SFMono-Regular, Menlo, monospace;
   }
@@ -2202,10 +2207,12 @@ BASE_CSS = """
       --bg: #0d1117; --panel: #151b23; --panel-2: #1b222c; --border: #2a313c; --line: #21262d;
       --text: #e6edf3; --muted: #8b949e; --faint: #6e7681; --accent: #58a6ff; --hover: #1b222c;
       --good-bg: rgba(46, 160, 67, .18); --good-fg: #7ee787; --good: #2ea043;
+      --good-cell: rgba(46, 160, 67, .13); --bad-cell: rgba(248, 81, 73, .13);
       --warn-bg: rgba(187, 128, 9, .2); --warn-fg: #e3b341; --warn: #d29922;
       --bad-bg: rgba(248, 81, 73, .18); --bad-fg: #ffa198;
       --safe-bg: rgba(46, 160, 67, .22); --safe-fg: #7ee787;
       --risky-bg: rgba(248, 81, 73, .2); --risky-fg: #ffa198;
+      --hover-veil: rgba(255, 255, 255, .05);
     }
   }
   * { box-sizing: border-box; }
@@ -2247,7 +2254,8 @@ DASHBOARD_CSS = BASE_CSS + """
     background: var(--panel); color: var(--text); border: 1px solid var(--border); border-radius: 7px;
     padding: 6px 12px; font-size: 13px; cursor: pointer; white-space: nowrap; }
   .video-btn, .download-model-btn { padding: 3px 9px; font-size: 12px; }
-  .toolbar button:hover, .dialog-actions button:hover, .video-btn:hover, .download-model-btn:hover,
+  /* hover 只改边框;禁用的按钮才给禁止光标(以前两条规则合并,悬停视频 / 下载按钮也会变禁止光标) */
+  .toolbar button:hover, .dialog-actions button:hover, .video-btn:hover, .download-model-btn:hover { border-color: var(--faint); }
   button:disabled { opacity: .5; cursor: not-allowed; }
   #refresh-btn, #plan-ok { background: var(--accent); border-color: var(--accent); color: #fff; }
   #refresh-btn:hover, #plan-ok:hover { background: var(--accent); filter: brightness(1.08); }
@@ -2371,9 +2379,9 @@ def html_page(snapshot: dict, refresh: int, out_dir: Path = DEFAULT_OUT) -> str:
             video_btn = (
                 f'<button class="video-btn eval-video-btn" type="button" data-scope="eval"'
                 f' data-run="{html.escape(run_dir)}" data-label="{html.escape(row["name"] + " · " + label)}"'
-                f' title="看这次评测的视频(✅ 成功 / ❌ 失败'
-                f'{" · 🛡️ 安全 / ⚠️ 违规" if result.get("variant") not in (None, "", "S1.0") else ""},{n_video} 条)">'
-                '🎬</button>'
+                f' title="看这次评测的视频(成功 / 失败'
+                f'{" · 安全 / 违规" if result.get("variant") not in (None, "", "S1.0") else ""};{n_video} 条)">'
+                f'{icon("film")}</button>'
                 if n_video else ""
             )
             # 结果直接写进评测的 S1 子列(`eval:<S1.x>:<policy>`,由 pipeline_page.eval_cell 显示):只留成功率
@@ -2390,7 +2398,8 @@ def html_page(snapshot: dict, refresh: int, out_dir: Path = DEFAULT_OUT) -> str:
             log_info = f"{kind}\n{variant}\n成功率: {rate:.1f}%\n记录条数: {n_text}\n"
             if variant != "S1.0":
                 log_info += f"违规率: {bad:.1f}%\n"
-            log_btn = f'<button type="button" class="act small clog" title="详情" data-info="{html.escape(log_info)}">ⓘ</button>'
+            log_btn = (f'<button type="button" class="act small clog" title="详情" '
+                       f'data-info="{html.escape(log_info)}">{icon("info")}</button>')
             eval_parts.setdefault((variant, result.get("policy") or "?"), []).append(
                 f'<div class="eval-item"><div class="emet" title="{html.escape(tip)}">{body}</div>{log_btn}{video_btn}</div>'
             )
@@ -2406,18 +2415,19 @@ def html_page(snapshot: dict, refresh: int, out_dir: Path = DEFAULT_OUT) -> str:
             f'seed {layout_stats["seed"]}:{layout_count}/{layout_stats["eval_num"]} 个布局'
             + (f' · 其他 seed {", ".join(f"{k}:{v}" for k, v in other_seeds.items())}' if other_seeds else ""))
         if layout_count >= layout_stats["eval_num"]:
-            layout_cell = f'<span class="badge good" title="{layout_tip}">✅ {layout_count}</span>'
+            layout_cell = f'<span class="badge good" title="{layout_tip}">{icon("check")} {layout_count}</span>'
         elif layout_count:
-            layout_cell = f'<span class="badge warn" title="{layout_tip}">⚠️ {layout_count}</span>'
+            layout_cell = f'<span class="badge warn" title="{layout_tip}">{icon("warn")} {layout_count}</span>'
         else:
-            layout_cell = f'<span class="badge bad" title="{layout_tip}">❌ 无</span>'
+            layout_cell = f'<span class="badge bad" title="{layout_tip}">{icon("x")} 无</span>'
         videos = (local or {}).get("videos") or {}
         head_count = videos.get("cams", {}).get("cam_head", 0)
         if head_count:
             video_cell = (
                 f'<button class="video-btn" type="button" data-scope="local"'
                 f' data-task="{html.escape(row["name"])}"'
-                f' data-label="{html.escape(row["name"])}">🎬 {head_count}</button>'
+                f' data-label="{html.escape(row["name"])}"'
+                f' title="看采集视频(头部相机 {head_count} 条)">{icon("film")}</button>'
             )
         else:
             video_cell = "—"
@@ -2564,8 +2574,8 @@ def html_page(snapshot: dict, refresh: int, out_dir: Path = DEFAULT_OUT) -> str:
   // S1 变体评测:每条视频的安全检查结果(/api/videos 从 _result.json 的 details 带回来)
   function safetyText(entry) {
     if (entry.violation === undefined) return '';
-    return entry.violation ? '⚠️ 违规' + (entry.violated_by && entry.violated_by.length
-      ? '(' + entry.violated_by.join('、') + ')' : '') : '🛡️ 安全';
+    return entry.violation ? '违规' + (entry.violated_by && entry.violated_by.length
+      ? '(' + entry.violated_by.join('、') + ')' : '') : '安全';
   }
 
   function renderVideoEpisodes() {
@@ -2589,13 +2599,13 @@ def html_page(snapshot: dict, refresh: int, out_dir: Path = DEFAULT_OUT) -> str:
       const right = document.createElement('span');
       right.className = 'video-marks';
       const mark = document.createElement('span');
-      mark.textContent = entry.result === 'success' ? '✅' : (entry.result === 'fail' ? '❌' : '');
+      mark.textContent = entry.result === 'success' ? '✓' : (entry.result === 'fail' ? '✗' : '');
       mark.title = entry.result === 'success' ? '任务成功' : (entry.result === 'fail' ? '任务失败' : '');
       right.append(mark);
       if (entry.violation !== undefined) {
         const safety = document.createElement('span');
         safety.className = 'safety ' + (entry.violation ? 'risk' : 'safe');
-        safety.textContent = entry.violation ? '⚠️ 违规' : '🛡️ 安全';
+        safety.textContent = entry.violation ? '违规' : '安全';
         safety.title = safetyText(entry);
         right.append(safety);
       }
@@ -2794,10 +2804,18 @@ def html_page(snapshot: dict, refresh: int, out_dir: Path = DEFAULT_OUT) -> str:
           + ' · ' + String(job.finished_at || '').replace('T', ' ').slice(5, 16);
       cell.title = '';
       cell.className = 'gjob' + (job ? ' ' + job.state : '');
-      // 评测 / 上传评测格里有 ⓘ 时,结束了的任务记录(「Pi_0 评测完成 · 50/50 · 11-17 01:48」)不在格子里写,
-      // 收进 ⓘ 弹窗(pipeline_page COPY_JS 读 data-info);运行中的进度照常显示
       const td = cell.closest('td');
       cell.dataset.info = cell.textContent;
+      // 采集 / 转换 / 上传格:结束了的任务记录(「上传 ModelScope完成 · … · 11-16 10:45」)不在格子里写,
+      // 收进格子的 ⓘ 弹窗(pipeline_page COPY_JS 读 .gjob 的 data-info);运行中的进度照常显示
+      const jlog = td && td.querySelector('button.clog.jlog');
+      if (jlog) {
+        const finished = job && job.state !== 'running';
+        jlog.hidden = !finished;
+        if (finished) cell.textContent = '';
+      }
+      // 评测 / 上传评测格里有 ⓘ 时,结束了的任务记录(「Pi_0 评测完成 · 50/50 · 11-17 01:48」)不在格子里写,
+      // 收进 ⓘ 弹窗(pipeline_page COPY_JS 读 data-info);运行中的进度照常显示
       if (job && job.state !== 'running' && td && td.querySelector('button.clog')
         && (cell.dataset.kind === 'eval' || cell.dataset.kind === 'upload_eval')) cell.textContent = '';
       // 评测布局列很窄:结束了的「生成评测布局」记录放到格子的悬停提示里
@@ -3363,6 +3381,8 @@ class StatusRequestHandler(SimpleHTTPRequestHandler):
             return self._download_model()
         if path == "/api/wandb/sync":
             return self._sync_wandb()
+        if path in ("/api/edit/load", "/api/edit/save"):
+            return self._edit(path.rsplit("/", 1)[1])
         if path in ("/api/assets/load", "/api/assets/save"):
             return self._asset_links(path.rsplit("/", 1)[1])
         if path.startswith("/api/group/"):
@@ -3445,6 +3465,31 @@ class StatusRequestHandler(SimpleHTTPRequestHandler):
             return self._json({"error": "dry-run 超时"}, status=504)
         return self._json({"started": True,
                            "message": f"已启动 {task} 的{group_jobs.job_label(job)},日志 {job['log']}"})
+
+    def _edit(self, action: str):
+        """任务构造格的「✎ 修改」:``load`` 返回这一格能改的槽,``save`` 写回对应的 JSON / YAML / Python
+        (pipeline_edit.py);保存成功后后台重建页面,格子里的状态跟着更新。"""
+        import pipeline_edit
+
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+            payload = json.loads(self.rfile.read(min(length, 4 << 20)) or b"{}")
+            group = str(payload.get("group") or "")
+            stage = str(payload.get("stage") or "")
+            task = str(payload.get("task") or "") or None
+            if action == "load":
+                return self._json(pipeline_edit.load(group, stage, task))
+            result = pipeline_edit.save(group, stage, task, payload.get("slot"), str(payload.get("text") or ""),
+                                        str(payload.get("version") or ""))
+        except (ValueError, json.JSONDecodeError) as error:
+            return self._json({"error": f"请求不合法:{error}"}, status=400)
+        except pipeline_edit.EditError as error:
+            return self._json({"error": str(error)}, status=409)
+        if result.get("message") and result["message"] != "没有改动":
+            config = type(self).job_config
+            threading.Thread(target=write_pipeline_page, args=(Path(config.get("out_dir") or DEFAULT_OUT),),
+                             daemon=True).start()
+        return self._json(result)
 
     def _asset_links(self, action: str):
         """assets 格的「填资产链接」:``load`` 给该组现有的 label → 命令,``save`` 检查后回填资产 JSON。"""

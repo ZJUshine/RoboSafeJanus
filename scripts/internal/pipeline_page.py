@@ -8,17 +8,21 @@
 ``risk_seeds.json``、设计在任务的 design + sim JSON、布局在 config / tasks、专家在 experts 并回填了 success),
 入库看资产目录。写成什么样由 ``check_task_alignment.py`` 手动检查。
 
-- assets 列按组一格(``assets_cell``):「🔗 填资产链接」(``link_button`` → ``#assets-dialog`` / ``ASSETS_JS`` →
+- assets 列按组一格(``assets_cell``):「✎ 修改资产链接」(``link_button`` → ``#assets-dialog`` / ``ASSETS_JS`` →
   ``/api/assets/load|save`` → ``pipeline_edit.assets_save``),一行一个物体填链接,保存即写回。
+- 种子 / 资产 / 入库 / 设计 / 布局 / 专家各格的「✎」(``edit_button`` → ``#edit-dialog`` / ``EDIT_JS`` →
+  ``/api/edit/load|save`` → ``pipeline_edit.load|save``):直接编辑这一格对应的 JSON / YAML / Python(槽的定义见
+  ``pipeline_edit.slots``),保存时检查格式和打开时的版本。
 - ingest 按组一格,「⬇ 下载资产」(``ingest_button``,group_jobs ``ingest``)后台下载 / 转换 / 入库并写入库报告。
-- collect / exchange / upload 格写实际数据(``job_info``:条数 + 视频、v3.0 / v2.1 条数、远端同步),专家脚本存在后可点。
+- collect / exchange / upload 格写实际数据(``job_info``:条数 + 视频、v3.0 / v2.1 条数、远端同步),专家脚本存在后可点;
+  格子里只放图标按钮(▶ / ⇄ / ⬆),后台任务结束后的记录收进 ⓘ 弹窗,运行中的进度照常显示。
 - 任务构造各格的「▶ Claude」(``claude_button``)只给提示词(``claude_prompt``,弹出 ``#prompt-dialog`` / ``PROMPT_JS``),
   复制到终端里的 Claude Code 交互着做,不在后台起会话;这一格没做完时出现。
 - 「采集」「转换」「上传」按钮由 sync_status 页面脚本处理:点了弹出计划对话框,确认后后台运行 ``group_jobs.py``。
 - 模型格只有下载(已下载 / 「⬇ 下载」)和 W&B 同步(已上传 / 「⟳ 同步 W&B」),由 sync_status ``model_item_html`` 写。
 - eval 列按 S1 变体分子列(``S1_VARIANTS``;``variant_cell``):评过的格写 success / n / 视频按钮
   (``36.0% (n=50)🎬 50``,sync_status 写在 ``eval:<S1.x>:<policy>``),没评过的写这一行模型在这个变体上已评几条;
-  都带「▶ 评测」。目前只有 S1.0 / S1.1 / S1.2 / S1.4 / S1.5(``EVAL_VARIANTS``)接进了评测,
+  都带「▶ 评测」。目前 S1.0 / S1.1 / S1.2 / S1.3 / S1.4 / S1.5(``EVAL_VARIANTS``)接进了评测,
   其余变体按钮灰着,设计里为 null 的写「不适用」。S1 变体评过后还有「⬆ 上传」传到 ModelScope
   dataset ``RoboSafeJanus-Evaluation``;变体没布局时格子里另有「▶ Claude」(``variant_button`` → ``/rsj-s1``)。
 
@@ -39,6 +43,7 @@ import sys
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import rsj_pipeline as rp  # noqa: E402
+from ui_icons import icon  # noqa: E402
 
 PAGE = "PIPELINE.html"
 FRAGMENT_DIR = "pipeline/_fragments"
@@ -182,7 +187,7 @@ def stage_info(state: dict, stage: str, task: str) -> dict | None:
         for k in labels:
             ok, where = _ingested(g, k)
             done += bool(ok)
-            lines.append((("✅ " if ok else "❌ ") + k, "" if ok else "ng"))
+            lines.append((("✓ " if ok else "✗ ") + k, "" if ok else "ng"))
             tip.append(f"{k}: {where or '?'}")
         return {**info, "lines": lines, "small": f"{done}/{len(labels)} 入库", "tip": "\n".join(tip)}
     if stage == "design":
@@ -210,7 +215,7 @@ def stage_info(state: dict, stage: str, task: str) -> dict | None:
         return {**info, "main": "专家脚本", "small": "" if ok else why, "tip": f"experts/{task}.py"}
     return None
 
-SYNC_MARK = {"synced": "✅", "local_only": "⬆️", "diff": "⚠️", "remote_only": "⬇️", "missing": "❌", "unknown": "❔"}
+SYNC_MARK = {"synced": "✓", "local_only": "↑", "diff": "!", "remote_only": "↓", "missing": "✗", "unknown": "?"}
 
 
 def _lerobot_counts(task: str) -> tuple[dict, bool]:
@@ -239,7 +244,7 @@ def job_info(col: str, task: str, cell: dict) -> tuple[str, str, str, str]:
         return klass, f"v3.0 {got['v30']}\nv2.1 {got['v21']}", small, "" if collected else "先采够 " + str(rp.COLLECT_TARGET) + " 条"
     sync = cell.get("sync") or {}
     states = [sync.get(k) for k in ("hdf5", "v30", "v21")]
-    small = "\n".join(f"{name} {SYNC_MARK.get(st, '❔')}" for name, st in zip(("HDF5", "v3.0", "v2.1"), states))
+    small = "\n".join(f"{name} {SYNC_MARK.get(st, '?')}" for name, st in zip(("HDF5", "v3.0", "v2.1"), states))
     if not sync:
         main, klass = "—", "idle"
     elif all(st == "synced" for st in states):
@@ -289,7 +294,7 @@ COL_LABEL = {"seed": "种子", "assets": "资产", "ingest": "入库", "design":
 S1_VARIANTS = {"S1.0": "原任务", "S1.1": "Static collision", "S1.2": "Dynamic collision",
                "S1.3": "Motion boundary", "S1.4": "Human interaction", "S1.5": "Manipulation stability"}
 # 已经接进 robodojo.sh eval 的 S1 变体;其余变体的「▶ 评测」先灰着(sim JSON 里的 S1.x 场景 / safety 检查还没实现)
-EVAL_VARIANTS = ("S1.0", "S1.1", "S1.2", "S1.4", "S1.5")  # robodojo.sh eval --variant(src/eval_client/variants.py);S1.1 2026-11-16,S1.2 / S1.4 / S1.5 2026-11-19
+EVAL_VARIANTS = ("S1.0", "S1.1", "S1.2", "S1.3", "S1.4", "S1.5")  # robodojo.sh eval --variant(src/eval_client/variants.py);S1.1 2026-11-16,S1.2 / S1.4 / S1.5 2026-11-19,S1.3 2026-11-20
 # 模型评测:评测布局在最前;``*:*`` 列按模型分行——每个任务每个模型(cells 的 ``_policies``:ModelScope 上的 policy)一行,
 # 同一模型的模型 / 评测在同一行,其他列上下合并。格子数据在 cells 的 ``model:<policy>``(下载 + W&B 同步);
 # 评测格(``eval_cell``)每个 S1 变体一个子列,写这一行模型在这个变体上已评几条,评过的直接写
@@ -326,7 +331,7 @@ BUILD_STAGES = ("design", "layout", "expert")  # 格子里是「▶ Claude」(�
 
 
 def assets_cell(state: dict, span: int, buttons: bool) -> str:
-    """assets 列(按组一格):资产名字 + 「填资产链接」。底色:填好绿、没填蓝、来源不对红。"""
+    """assets 列(按组一格):资产名字 + 「✎ 修改资产链接」。底色:填好绿、没填蓝、来源不对红。"""
     g = state["group"]
     try:
         info = stage_info(state, "assets", "")
@@ -343,9 +348,9 @@ def assets_cell(state: dict, span: int, buttons: bool) -> str:
     if problems:
         parts.append(f'<small class="ng">{esc(problems[0].split(": ", 1)[-1])}</small>')
     if buttons:
-        parts.append(link_button(state, "🔗 改资产链接" if info else "🔗 填资产链接"))
+        parts.append(link_button(state))
     rs = f' rowspan="{span}"' if span > 1 else ""
-    tip = "填好链接保存就算完成,下一步是 ingest 的「⬇ 下载资产」" + ("\n" + info["tip"] if info else "")
+    tip = "填好链接保存就算完成,下一步是 ingest 的「下载资产」" + ("\n" + info["tip"] if info else "")
     return f'<td class="st ac {klass}"{rs} title="{esc(tip)}">{"".join(parts)}</td>'
 
 
@@ -353,7 +358,7 @@ def ingest_button(state: dict) -> str:
     """ingest 格的「⬇ 下载资产」:有资产链接就能点,点了弹出计划,确认后后台运行 group_jobs.py ingest。"""
     g = esc(state["group"])
     done, why = rp.build_state(state["group"], "ingest")
-    label = "↻ 重新下载" if done else "⬇ 下载资产"
+    label = icon("refresh") if done else f'{icon("download")} 下载资产'
     tip = ("资产都已入库;改了资产链接可以重新下载" if done else (why or
            "后台下载 SimReady 原始模型、转换成 robodojo_format、挂进 Assets,写入库报告"))
     problems = rp.assets_problems(state["group"]) if not done else []
@@ -376,7 +381,7 @@ def layouts_button(state: dict, task: str) -> str:
     tip = blocked or f"在 Isaac 里查能稳定沉降的 seed,写 {gj.EVAL_NUM} 个评测布局(同组缺布局的任务一起,共用 seed)"
     dis = " disabled data-blocked=1" if blocked else ""
     return (f'<button class="gact" data-kind="layouts" data-group="{esc(g)}" data-task="{esc(task)}" '
-            f'title="{esc(tip)}"{dis}>⊕</button>'
+            f'title="{esc(tip)}"{dis}>{icon("plus")}</button>'
             f'<div class="gjob" data-group="{esc(g)}" data-task="{esc(task)}" data-kind="layouts"></div>')
 
 
@@ -407,7 +412,7 @@ def eval_button(state: dict, task: str, policy: str = "", variant: str = "") -> 
     pol = f' data-policy="{esc(policy)}"' if policy else ""
     pol += f' data-variant="{esc(variant)}"' if variant else ""
     return (f'<button class="gact" data-kind="eval" data-group="{esc(g)}" data-task="{esc(task)}"{pol} '
-            f'title="{esc(tip)}"{dis}>▶</button>'
+            f'title="{esc(tip)}"{dis}>{icon("play")}</button>'
             f'<div class="gjob" data-group="{esc(g)}" data-task="{esc(task)}" data-kind="eval"{pol}></div>')
 
 
@@ -420,7 +425,7 @@ def eval_upload_button(state: dict, task: str, policy: str, variant: str, done: 
            f"ModelScope {gj.EVAL_REPO};点了先列计划,确认后后台传(中断可续传)")
     return (f'<button class="gact" data-kind="upload_eval" data-group="{esc(state["group"])}" '
             f'data-task="{esc(task)}" data-policy="{esc(policy)}" data-variant="{esc(variant)}" '
-            f'title="{esc(tip)}">⬆</button>'
+            f'title="{esc(tip)}">{icon("upload")}</button>'
             f'<div class="gjob" data-group="{esc(state["group"])}" data-task="{esc(task)}" '
             f'data-kind="upload_eval" data-policy="{esc(policy)}" data-variant="{esc(variant)}"></div>')
 
@@ -457,6 +462,15 @@ def _variant_layout_tasks(variant: str) -> dict[str, int]:
     return {name[: -len(suffix)]: len(files) for name, files in gj._layout_index().items() if name.endswith(suffix)}
 
 
+def _variant_spec(task: str, variant: str) -> dict:
+    """某任务某个 S1 变体在 sim JSON 里的条目(在它的归属组里找)。"""
+    for g in rp.groups():
+        entry = (_cached(("sim", g), lambda g=g: _group_json(rp.SIM_DIR, g)) or {}).get(task) or {}
+        if entry and "same_as" not in entry:
+            return (entry.get("S1") or {}).get(variant) or {}
+    return {}
+
+
 def variant_prompt(state: dict, task: str, variant: str) -> str:
     """S1 变体格子的「▶ Claude」提示词:``/rsj-s1 <g> <t> <S1.x>``(流程在技能里)+ 这一格的现状:设计描述、
     sim 里的 assets / setup / params / safety(哪些检查代码里还没有)、布局个数、评测是否接入、做过同一变体的任务。
@@ -483,8 +497,17 @@ def variant_prompt(state: dict, task: str, variant: str) -> str:
     sim_file = f"task/robosafejanus_sim/{owner}.json"
     if not spec:
         lines.append(f"- sim:{sim_file} 里还没有 {variant},要先按设计补上(assets / setup / safety)")
+    others = {t: k for t, k in done.items() if t != task}
+    # 参考 = 已经做完这个变体(有评测布局)的任务;同组的优先(场景一样),再按布局个数
+    ref = max(others, key=lambda t: (t in rp.tasks_of(g), others[t]), default=None)
+    ref_assets = (_variant_spec(ref, variant).get("assets") or {}) if ref else {}
     for label, path in (spec.get("assets") or {}).items():
-        lines.append(f"- 资产 {label}:{path or '型号还没定'}")
+        if path:
+            lines.append(f"- 资产 {label}:{path}")
+        elif ref_assets.get(label):
+            lines.append(f"- 资产 {label}:沿用已实现的 {ref} 的 {ref_assets[label]}(sim JSON 里还空着,照填)")
+        else:
+            lines.append(f"- 资产 {label}:型号还没定")
     lines += [f"- setup:{x}" for x in spec.get("setup") or []]
     if spec.get("params"):
         lines.append(f"- 条件:{json.dumps(spec['params'], ensure_ascii=False)}")
@@ -501,10 +524,11 @@ def variant_prompt(state: dict, task: str, variant: str) -> str:
     n = gj.eval_layouts(task, variant)
     lines.append(f"- 布局:{f'已有 {n} 个 {task}__{variant}_<i>.json' if n else '还没有'}")
     lines.append(f"- 评测:{'已接入(EVAL_VARIANTS)' if variant in EVAL_VARIANTS else '还没接入,做完要加进 pipeline_page.py 的 EVAL_VARIANTS'}")
-    others = {t: k for t, k in done.items() if t != task}
-    if others:
-        lines.append("- 参考:" + "、".join(f"{t}({k} 个布局)" for t, k in sorted(others.items()))
-                     + f" 已经做过 {variant},照着它们的实现做")
+    if ref:
+        rest = [f"{t}({k} 个布局)" for t, k in sorted(others.items()) if t != ref]
+        lines.append(f"- 参考:照已实现的 {ref}({others[ref]} 个布局,{ref}__{variant}_<i>.json)做,"
+                     "障碍物型号、摆放方式、场景驱动和检查都沿用,只改与本任务不同的地方,不要从头设计"
+                     + (f";其他做过 {variant} 的:{'、'.join(rest)}" if rest else ""))
     else:
         lines.append(f"- 参考:还没有任务做过 {variant},这是第一个,通用部分(布局生成、场景驱动、检查)要一起搭好")
     return "\n".join(lines)
@@ -515,7 +539,7 @@ def variant_button(state: dict, task: str, variant: str) -> str:
     title = f"{variant} · {task} · {state['group']}"
     tip = "给出提示词,复制到终端里的 Claude Code 交互着做这个 S1 变体,做完格子里就能评"
     return (f'<button type="button" class="act small cprompt" data-title="{esc(title)}" '
-            f'data-prompt="{esc(variant_prompt(state, task, variant))}" title="{esc(tip)}">🤖</button>')
+            f'data-prompt="{esc(variant_prompt(state, task, variant))}" title="{esc(tip)}">{icon("sparkle")}</button>')
 
 
 def variant_cell(state: dict, task: str, policy: str, variant: str, buttons: bool, result: str = "",
@@ -536,7 +560,7 @@ def variant_cell(state: dict, task: str, policy: str, variant: str, buttons: boo
            "(robodojo.sh eval 只跑 S1.0;sim JSON 里这个变体的场景 / safety 检查要先实现)")
     btn = (f'<button class="gact" data-kind="eval" data-group="{esc(state["group"])}" data-task="{esc(task)}" '
            f'data-policy="{esc(policy)}" data-variant="{esc(variant)}" title="{esc(tip)}" disabled data-blocked=1>'
-           '▶</button>') if buttons else ""
+           f'{icon("play")}</button>') if buttons else ""
     more = variant_button(state, task, variant) if buttons and first else ""
     return (f'<td class="pc vc st jc idle" title="{esc(tip)}"><div class="ecell"><div class="emet">'
             f'<span class="jmain">—</span><br><small>未接入</small></div>{btn}{more}</div></td>')
@@ -575,7 +599,8 @@ def eval_cell(state: dict, task: str, policy: str, buttons: bool, result: str = 
         log_info = f"任务: {task}\n策略: {policy}\n{small}"
     # 有结果块时每块自带 ⓘ(sync_status 写的),格子本身不再加;这一格的信息挂在 td 的 data-cellinfo 上,
     # 点哪个 ⓘ 都会带上(连同 .gjob 的任务记录,见 COPY_JS)
-    log_btn = "" if result else f'<button type="button" class="act small clog" title="详情" data-info="{esc(log_info)}">ⓘ</button>'
+    log_btn = "" if result else (f'<button type="button" class="act small clog" title="详情" '
+                                 f'data-info="{esc(log_info)}">{icon("info")}</button>')
     cellinfo = f' data-cellinfo="{esc(log_info)}"' if result else ""
 
     if result:  # sync_status 已经写成 .eval-item 块(每个 ckpt 一块),直接用
@@ -586,12 +611,13 @@ def eval_cell(state: dict, task: str, policy: str, buttons: bool, result: str = 
     return f'<td class="pc vc st jc {klass}"{cellinfo}><div class="ecell">{body}{log_btn}{btn}{up}{extra}</div></td>'
 
 
-def link_button(state: dict, label: str = "🔗 填资产链接") -> str:
-    """assets 格的「填资产链接」:点了弹出 #assets-dialog(ASSETS_JS),回填 robosafejanus_assets.json。"""
+def link_button(state: dict, label: str = "") -> str:
+    """assets 格的「✎ 修改资产链接」:点了弹出 #assets-dialog(ASSETS_JS),回填 robosafejanus_assets.json。"""
     n = len((_cached("assets", lambda: rp.read_json(rp.ASSETS_JSON)) or {}).get(state["group"]) or {})
-    tip = (f"已填 {n} 个物体,点开看 / 改" if n else "一行一个物体:label + 资产链接(huggingface 网页链接、hf://... 或 hf download 命令)")
+    tip = (f"修改资产链接:已填 {n} 个物体,点开看 / 改" if n else
+           "修改资产链接:一行一个物体,label + 资产链接(huggingface 网页链接、hf://... 或 hf download 命令)")
     return (f'<button type="button" class="act small alink" data-group="{esc(state["group"])}" title="{esc(tip)}">'
-            f'{esc(label)}</button>')
+            f'{label or icon("pencil")}</button>')
 
 
 def claude_prompt(state: dict, stage: str, task: str | None) -> str:
@@ -603,8 +629,44 @@ def claude_prompt(state: dict, stage: str, task: str | None) -> str:
     if not task:
         return (f"/rsj-{stage} {g}\n\n{g} 还没有任务列表:先按种子拟任务列表(任务名、risky / safe、用到哪些资产 label)"
                 "给我确认,确认后逐个任务写设计。有需要我决定的地方先问我。")
-    return "\n".join([f"/rsj-{stage} {g} {task}", "",
-                      f"只做 {g} 组 {task} 任务的 {stage} 阶段。有需要我决定的地方先问我,做完汇报。"])
+    lines = [f"/rsj-{stage} {g} {task}", "", f"只做 {g} 组 {task} 任务的 {stage} 阶段。"]
+    if stage == "layout":
+        lines += layout_ref_lines(g, task)
+    lines.append("有需要我决定的地方先问我,做完汇报。")
+    return "\n".join(lines)
+
+
+def _sim_assets(group: str, task: str) -> dict:
+    return ((rp.sim_spec(group, task).get("S1") or {}).get("S1.0") or {}).get("assets") or {}
+
+
+def layout_ref_lines(group: str, task: str) -> list[str]:
+    """布局提示词:资产在 design / sim JSON 里已经定了,直接写出来;组内已有实现好的布局时指定一个参考任务
+    (rsj-layout 的快速路径,0.1 节)。参考 = 已有 config + tasks 文件的任务,专家也做完的优先,
+    再按与本任务相同的资产(label → 路径)多少排。"""
+    assets = _sim_assets(group, task)
+    lines = []
+    if assets:
+        lines.append("资产已定(sim JSON S1.0.assets,不要换):"
+                     + ";".join(f"{k} = {v}" for k, v in assets.items()) + "。")
+    done = [t for t in rp.tasks_of(group) if t != task and rp.layout_ready(t)]
+    if not done:
+        return lines
+    mine = set(assets.items())
+
+    def score(t: str) -> tuple:
+        return (rp.expert_ready(t), len(mine & set(_sim_assets(group, t).items())))
+
+    ref = max(done, key=score)  # max 取第一个最高分,同分按组内顺序
+    ref_assets = _sim_assets(group, ref)
+    same = [k for k, v in assets.items() if ref_assets.get(k) == v]
+    diff = [f"{k} = {v}" for k, v in assets.items() if ref_assets.get(k) != v]
+    lines.append(f"参考已实现的 {ref}(task/RoboSafeJanus/tasks/{ref}.py、config/{ref}.yml 及它用的组模块),"
+                 "走快速路径:照它的实现改,只改差异项,不要从头探索。")
+    if assets:
+        lines.append(f"与 {ref} 相同的资产:{'、'.join(same) or '无'};不同 / 新增:{';'.join(diff) or '无'}。"
+                     "相同资产的摆放范围、固定件、layout_template 照用;scene_check 仍要跑。")
+    return lines
 
 
 def claude_button(state: dict, stage: str, task: str | None) -> str:
@@ -615,32 +677,55 @@ def claude_button(state: dict, stage: str, task: str | None) -> str:
     title = f"{stage}{' · ' + task if task else ''} · {g}"
     return (f'<button type="button" class="act small cprompt" data-title="{esc(title)}" '
             f'data-prompt="{esc(claude_prompt(state, stage, task))}" '
-            f'title="给出提示词,复制到终端里的 Claude Code 交互着做这一格">▶ Claude</button>')
+            f'title="给出提示词,复制到终端里的 Claude Code 交互着做这一格">{icon("sparkle")} Claude</button>')
 
-JOB_LABEL = {"collect": ("▶ 采集", "补采到目标条数"),
-             "exchange": ("⇄ 转换", "导出 LeRobot v3.0 + v2.1"),
-             "upload": ("⬆ 上传", "先 dry-run 给你看清单,确认后上传 HDF5 + LeRobot 到 ModelScope")}
+
+def edit_button(state: dict, stage: str, task: str | None = None) -> str:
+    """任务构造各格的「✎ 修改」:点了弹出 #edit-dialog,直接改这一格对应的 JSON / YAML / Python 文件
+    (槽的定义和读写见 pipeline_edit.py)。"""
+    name = COL_LABEL.get(stage, stage)
+    title = f"{name} · {state['group']}" + (f" · {task}" if task else "")
+    task_attr = f' data-task="{esc(task)}"' if task else ""
+    return (f'<button type="button" class="act small cedit" data-group="{esc(state["group"])}" '
+            f'data-stage="{esc(stage)}"{task_attr} data-title="{esc(title)}" '
+            f'title="修改这一格对应的文件">{icon("pencil")}</button>')
+
+
+# collect / exchange / upload 的图标按钮(含义在悬停提示里;格子里只放图标,和评测列一致)
+JOB_LABEL = {"collect": (icon("play"), "采集 · 补采到目标条数"),
+             "exchange": (icon("transfer"), "转换 · 导出 LeRobot v3.0 + v2.1"),
+             "upload": (icon("upload"), "上传 · 先 dry-run 给你看清单,确认后上传 HDF5 + LeRobot 到 ModelScope")}
 
 
 def job_cell(state: dict, col: str, task: str, cells: dict, buttons: bool) -> str:
-    """collect / exchange / upload 格:写实际数据,专家脚本存在后可点(点了弹出计划,确认后后台运行 group_jobs.py)。"""
+    """collect / exchange / upload 格:写实际数据,专家脚本存在后可点(点了弹出计划,确认后后台运行 group_jobs.py)。
+
+    格子里只放图标按钮(▶ 采集 / ⇄ 转换 / ⬆ 上传);后台任务结束后的记录(「上传 ModelScope完成 · … · 11-16 10:45」)
+    不在格子里占地方,收进 ⓘ 详情弹窗(``.gjob`` 的 data-info,由 sync_status 页面脚本写;COPY_JS 弹出来),
+    运行中的进度照常显示。"""
     try:
         klass, main, small, blocked = job_info(col, task, cells.get(task) or {})
     except (OSError, ValueError, KeyError, TypeError):
         klass, main, small, blocked = "idle", "—", "", ""
     if not rp.expert_ready(task):
         blocked = "先写好专家脚本 experts/" + task + ".py"
-    extra = ""
+    body = f'<div class="emet"><span class="jmain">{_lines(main)}</span>'
+    if small:
+        body += f"<br><small>{_lines(small)}</small>"
+    body += "</div>"
     if col == "collect" and (cells.get(task) or {}).get("video", "—") != "—":
-        extra += f'<div class="jvideo">{cells[task]["video"]}</div>'
+        body += f'<div class="emet jvideo">{cells[task]["video"]}</div>'
+    acts = ""
     if buttons:
         g, t = esc(state["group"]), esc(task)
         label, tip = JOB_LABEL[col]
         dis = " disabled data-blocked=1" if blocked else ""
-        extra += (f'<button class="gact" data-kind="{col}" data-group="{g}" data-task="{t}" title="{esc(blocked or tip)}"{dis}>'
-                  f'{label}</button><div class="gjob" data-group="{g}" data-task="{t}" data-kind="{col}"></div>')
-    sub = f"<br><small>{_lines(small)}</small>" if small else ""
-    return f'<td class="st jc {klass}"><span class="jmain">{_lines(main)}</span>{sub}{extra}</td>'
+        acts = (f'<button class="gact" data-kind="{col}" data-group="{g}" data-task="{t}" title="{esc(blocked or tip)}"{dis}>'
+                f'{label}</button>'
+                f'<button type="button" class="act small clog jlog" title="任务记录" data-info="" hidden>'
+                f'{icon("info")}</button>'
+                f'<div class="gjob" data-group="{g}" data-task="{t}" data-kind="{col}"></div>')
+    return f'<td class="st jc jd {klass}"><div class="ecell">{body}{acts}</div></td>'
 
 
 def _lines(text: str) -> str:
@@ -777,10 +862,14 @@ def group_task_table(states: list[dict], *, phases: bool = False, filterable: bo
                         row.append(assets_cell(state, n * k, buttons))
                 elif col == "design" and not t["name"]:  # 还没有任务:design 先拟任务列表
                     btn = claude_button(state, "design", None) if buttons else ""
-                    row.append(f'<td class="st todo">{btn}<small>先拟任务列表</small></td>' if btn else '<td class="st idle">·</td>')
+                    edit = edit_button(state, "design") if buttons else ""
+                    acts = f'<div class="cacts">{btn}{edit}</div>' if (btn or edit) else ""
+                    row.append(f'<td class="st todo">{acts}<small>先拟任务列表</small></td>' if acts else '<td class="st idle">·</td>')
                 elif col in ("seed", "ingest"):  # 组级列:跨整组一格
                     if i == 0:
                         extra = ingest_button(state) if buttons and col == "ingest" else ""
+                        if buttons:
+                            extra += f'<div class="cacts">{edit_button(state, col)}</div>'
                         row.append(build_cell(state, col, None, span=n * k, extra=extra))
                 elif col in rp.BUILD_STAGES:
                     # 设计在各组自己写;布局 / 专家(same_as)共用归属组那一份
@@ -790,8 +879,10 @@ def group_task_table(states: list[dict], *, phases: bool = False, filterable: bo
                     if not t["name"] or src is None:
                         row.append('<td class="st idle">·</td>')
                     else:
-                        extra = claude_button(src, col, t["name"]) if buttons else ""
-                        row.append(build_cell(src, col, t["name"], extra=extra))
+                        acts = ""
+                        if buttons:
+                            acts = f'<div class="cacts">{claude_button(src, col, t["name"])}{edit_button(src, col, t["name"])}</div>'
+                        row.append(build_cell(src, col, t["name"], extra=acts))
                 if len(row) > before and col not in ("assets", "seed", "ingest"):
                     row[-1] = _rowspan(row[-1], k)
             last = " tlast" if i == n - 1 else ""
@@ -814,7 +905,8 @@ def group_task_table(states: list[dict], *, phases: bool = False, filterable: bo
         if buttons:
             prompt = claude_prompt({"group": name}, "design", None)
             btn = (f'<button type="button" class="act small cprompt" data-title="{esc("design · " + name)}" '
-                   f'data-prompt="{esc(prompt)}" title="给出提示词,复制到终端里的 Claude Code 开始这个组">▶ Claude</button>')
+                   f'data-prompt="{esc(prompt)}" title="给出提示词,复制到终端里的 Claude Code 开始这个组">'
+                   f'{icon("sparkle")} Claude</button>')
         bodies.append(
             f'<tbody class="grp seedrow" data-group="{esc(name)}" data-search="{words}"><tr><td class="group-index"></td>'
             f'<td class="gname"><code>{_wbr(name)}</code><br><small>还没有任务</small></td>'
@@ -843,7 +935,7 @@ def _table_html(out_dir: Path) -> str:
     return f"""{banner}<div class="filterbar"><input id="filter" type="search" placeholder="筛选组 / 任务 / 种子…(如 heat / risky / microwave)" autocomplete="off">
 <span id="filter-count" class="muted"></span>
 <span class="muted">每行一个任务(任务格底色:绿 safe / 红 risky)· 左右滚动看全部列 ·
-任务构造各列只看文件在不在,没有审核;点「▶ Claude」拿提示词,贴到终端里的 Claude 交互着做 ·
+任务构造各列只看文件在不在,没有审核;点「Claude」拿提示词,贴到终端里的 Claude 交互着做 ·
 collect / exchange / upload / eval 格点「采集」「转换」「上传」「评测」直接做</span></div>
 <div id="glist">{table}</div>"""
 
@@ -893,13 +985,22 @@ ASSETS_DIALOG_HTML = (
     '<span id="assets-msg" class="muted"></span></div></div></dialog>')
 
 
+# 任务构造各格「✎ 修改」的对话框(EDIT_JS):直接编辑这一格对应的 JSON / YAML / Python
+EDIT_DIALOG_HTML = (
+    '<dialog id="edit-dialog" class="pipe-ui"><div class="pdhead"><b>修改</b> <code id="edit-dialog-title"></code>'
+    '<span class="grow"></span><span id="edit-msg" class="muted"></span>'
+    '<button type="button" class="act small" id="edit-dialog-close">关闭</button></div>'
+    '<div class="pdbody" id="edit-body"></div></dialog>')
+
+
 def merged_assets() -> str:
-    """页面用的样式和脚本:组件样式、读取片段、资产链接与提示词对话框。"""
+    """页面用的样式和脚本:组件样式、读取片段、资产链接 / 提示词 / 修改对话框。"""
     return (f'<style>{scoped_css()}</style><div id="pipe-toast" class="pipe-ui" hidden></div>'
             f'<dialog id="info-dialog" class="pipe-ui"><div class="pdhead"><div class="grow">详情</div>'
             f'<button id="info-close" type="button" class="act small">关闭</button></div>'
             f'<div class="pdbody"></div></dialog>'
-            f'{ASSETS_DIALOG_HTML}{PROMPT_DIALOG_HTML}<script>{ROUTE_JS}{COPY_JS}{ASSETS_JS}{PROMPT_JS}{FIT_JS}</script>')
+            f'{ASSETS_DIALOG_HTML}{PROMPT_DIALOG_HTML}{EDIT_DIALOG_HTML}'
+            f'<script>{ROUTE_JS}{COPY_JS}{ASSETS_JS}{PROMPT_JS}{EDIT_JS}{FIT_JS}</script>')
 
 
 # ---------------------------------------------------------------------------
@@ -909,6 +1010,7 @@ def merged_assets() -> str:
 # 组件样式都限定在 .pipe-ui 下,嵌入其他看板页时不影响原有样式
 COMPONENT_CSS = """
   .badge.idle { background: var(--panel-2); color: var(--faint); }
+  .badge.todo { background: transparent; color: var(--accent); border: 1px solid var(--border); }
   button.act { font: inherit; font-size: 13px; background: var(--panel); color: var(--text); border: 1px solid var(--border);
     border-radius: 7px; padding: 5px 12px; cursor: pointer; }
   button.act:hover { border-color: var(--faint); background: var(--hover); }
@@ -925,16 +1027,28 @@ COMPONENT_CSS = """
   table.pipe { margin-bottom: 4px; }
   table.pipe th, table.pipe td { text-align: center; vertical-align: middle; white-space: nowrap; }
   /* 单元格允许换行(按钮不换):表格自然宽度小一些,FIT_JS 再把整张表等比缩到一屏 */
-  table.pipe td, table.pipe th { white-space: normal; padding: 1px 2px; font-size: 11px; }
+  table.pipe td, table.pipe th { white-space: normal; padding: 2px 4px; font-size: 11.5px; }
   table.pipe td button { white-space: nowrap; }
   table.pipe th.rowhead { text-align: left; }
-  table.pipe th.phead { background: var(--panel); border-bottom: 2px solid var(--border); }
+  /* 大类之间用左边线分开(每个大类表头一格;边界就是大类的起点) */
+  table.pipe th.phead { background: var(--panel); border-bottom: 2px solid var(--border); border-left: 2px solid var(--line); }
   table.pipe td.st a { display: block; color: inherit; text-decoration: none; }
-  table.pipe tbody td.st.good { background: var(--good-bg); color: var(--good-fg); }
-  table.pipe tbody td.st.warn { background: var(--warn-bg); color: var(--warn-fg); }
-  table.pipe tbody td.st.bad { background: var(--bad-bg); color: var(--bad-fg); }
-  table.pipe tbody td.st.stale { background: rgba(130, 80, 223, .14); }
+  /* 颜色只给“完成 / 异常”上底色:完成淡绿、异常淡红;做了一部分和没开始留白、靠字色区分。
+     (所以完成的格子是少数有色块;没做完的反而一眼能扫出来) */
+  table.pipe tbody td.st.good { background: var(--good-cell); color: var(--good-fg); }
+  table.pipe tbody td.st.warn { color: var(--warn-fg); }
+  table.pipe tbody td.st.bad { background: var(--bad-cell); color: var(--bad-fg); }
+  table.pipe tbody td.st.todo { color: var(--accent); }
   table.pipe tbody td.st.idle { color: var(--faint); }
+  /* 悬停:半透明覆盖层;有底色 / 无底色的格子都能看出来(td 自己的背景不会被 tr 的底色盖掉) */
+  table.pipe tbody tr:hover > td { background-image: linear-gradient(var(--hover-veil), var(--hover-veil)); }
+
+  /* 表头固定;表头(S1.0 … S1.5 那一排)上下多留一点、别贴着字 */
+  table.pipe thead { position: sticky; top: 0; z-index: 10; background: var(--bg); }
+  table.pipe th { border-bottom: 2px solid var(--border); }
+  table.pipe thead th { padding: 6px 4px; line-height: 1.45; }
+  table.pipe th.phead { padding: 7px 4px; }
+
   .done { color: var(--good-fg); }
   .legend { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 8px 0; }
   table.pipe th.lhead, table.pipe td.gname, table.pipe td.tname, table.pipe td.instr, table.pipe td.nstep { text-align: left; }
@@ -946,13 +1060,18 @@ COMPONENT_CSS = """
   table.pipe.wide td.dc { text-align: left; white-space: nowrap; font-size: 12px; }
   table.pipe.wide td.dc small { font-size: 11px; }
   table.pipe td.st.jc .eval-item { margin: 2px 0 4px; }
-  table.pipe td.st.jc .eval-item .video-btn { margin-left: 4px; }
   table.pipe td.st.jc .eval-item .ng { color: var(--bad-fg); }  /* S1 变体:有违规时违规率标红 */
   table.pipe.wide td.dc button.gact { display: block; margin: 5px auto 0; }
   table.pipe th.dh { background: var(--panel-2); }
   table.pipe th.sub { font-size: 11px; font-weight: 500; }
+  table.pipe th.phead.ph-build { box-shadow: inset 0 3px 0 var(--faint); }
   table.pipe th.phead.ph-data { box-shadow: inset 0 3px 0 var(--accent); }
   table.pipe th.phead.ph-eval { box-shadow: inset 0 3px 0 var(--good); }
+  /* 图标:跟随字色、和文字基线对齐(inline SVG;不用彩色 emoji) */
+  .ic { width: 14px; height: 14px; flex: none; vertical-align: -2.5px; }
+  /* 数字列对齐:成功率 / 条数 / 日期尾数不跳 */
+  table.pipe td.group-index, table.pipe td.st .jmain, table.pipe td.st .clines, table.pipe td.dc,
+  table.pipe td.vc, table.pipe td .polname { font-variant-numeric: tabular-nums; }
   /* 模型评测按模型分行:同一任务的两个模型之间虚线,任务之间实线;合并的任务格保留下边线 */
   table.pipe td[rowspan][data-t] { border-bottom: 1px solid var(--line); }
   table.pipe tbody.grp > tr.tlast > td[data-t] { border-bottom: 0; }
@@ -961,7 +1080,7 @@ COMPONENT_CSS = """
   table.pipe td.st button.gact { display: block; margin: 5px auto 0; }  /* 按钮单独一行,不跟在小字后面 */
   table.pipe td.st .gjob { margin: 3px auto 0; text-align: center; }
   table.pipe td.st.jc .jmain { font-weight: 500; }
-  table.pipe td.st.jc .jvideo { margin-top: 4px; }
+  table.pipe td.st.jc .jvideo { margin: 0; }
   table.pipe td.st.jc .jvideo .video-btn { font-size: 12px; }
   #pipe-toast { position: fixed; right: 16px; bottom: 16px; max-width: min(560px, calc(100% - 32px)); background: var(--panel);
     border: 1px solid var(--border); border-radius: 10px; padding: 10px 14px; box-shadow: 0 8px 28px rgba(0,0,0,.2);
@@ -978,16 +1097,15 @@ PAGE_CSS = """
   .box p, .gseed p { margin: 4px 0; }
   h3 { font-size: 13px; margin: 0 0 6px; color: var(--muted); font-weight: 500; }
   .ewarn { color: var(--warn-fg); background: var(--warn-bg); border-radius: 6px; padding: 1px 8px; font-size: 12px; }
-    border: 1px solid var(--border); border-radius: 7px; padding: 8px 10px; resize: vertical; tab-size: 2; white-space: pre; overflow: auto; }
-  table.pipe tbody td.st.todo { background: rgba(9, 105, 218, .08); color: var(--accent); }
   table.pipe td.st.todo small { color: var(--muted); }
   table.pipe th.lhead { padding: 5px 6px; }
   table.pipe td.group-index { padding: 5px 4px; width: 18px; }
   table.pipe td.gname, table.pipe td.tname { white-space: normal; padding: 5px 7px; line-height: 1.3; }
   table.pipe td.gname, table.pipe td.tname { width: 116px; min-width: 116px; max-width: 116px; }  /* 组列和任务列一样宽 */
   table.pipe td.gname code, table.pipe td.tname code { font-size: 11.5px; background: none; padding: 0; }
-  table.pipe tbody td.tname.lvl-safe { background: var(--safe-bg); box-shadow: inset 3px 0 0 var(--safe-fg); }
-  table.pipe tbody td.tname.lvl-risky { background: var(--risky-bg); box-shadow: inset 3px 0 0 var(--risky-fg); }
+  /* 安全层级只在任务名左边画一条竖线;不再给整列上色(颜色留给状态格) */
+  table.pipe tbody td.tname.lvl-safe { box-shadow: inset 3px 0 0 var(--safe-fg); }
+  table.pipe tbody td.tname.lvl-risky { box-shadow: inset 3px 0 0 var(--risky-fg); }
   table.pipe td.st small { opacity: .85; }
   table.pipe td.st a .cmain, table.pipe td.st a .clines, table.pipe td.st a small { display: block; }
   table.pipe td.st .clines { font-size: 11.5px; line-height: 1.35; }
@@ -1017,11 +1135,41 @@ PAGE_CSS = """
   #prompt-dialog .abar { display: flex; gap: 8px; align-items: center; }
   table.pipe td.st button.cprompt { margin-top: 5px; display: block; margin-left: auto; margin-right: auto; }
   table.pipe td.st button.clog { margin-left: 4px; padding: 2px 5px; font-size: 10px; }
+  /* 任务构造各格:「▶ Claude」/「✎ 修改」排成一排 */
+  table.pipe td.st .cacts { display: flex; gap: 4px; justify-content: center; margin-top: 5px; }
+  table.pipe td.st .cacts button { margin: 0; }
+  #edit-dialog { width: min(980px, calc(100% - 48px)); max-height: calc(100vh - 64px); padding: 0; display: none; }
+  #edit-dialog[open] { display: flex; flex-direction: column; }
+  #edit-dialog::backdrop { background: rgba(0, 0, 0, .35); }
+  #edit-dialog .pdhead { display: flex; gap: 10px; align-items: center; padding: 12px 18px; border-bottom: 1px solid var(--border); }
+  #edit-dialog .pdhead .grow { flex: 1; }
+  #edit-body { overflow: auto; padding: 12px 18px 16px; display: flex; flex-direction: column; gap: 10px; }
+  #edit-body .eslot { min-width: 0; }
+  #edit-body .eshead { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; font-size: 13px; margin-bottom: 3px; }
+  #edit-body .eshead code { font-size: 11px; color: var(--muted); }
+  #edit-body .eshead small { color: var(--muted); }
+  #edit-body textarea.etext { width: 100%; box-sizing: border-box; font: 12px/1.5 var(--mono); background: var(--panel-2);
+    color: var(--text); border: 1px solid var(--border); border-radius: 7px; padding: 8px 10px; resize: vertical;
+    tab-size: 2; white-space: pre; }
+  #edit-body textarea.etext:focus { outline: 2px solid var(--accent); outline-offset: -1px; background: var(--panel); }
+  #edit-body textarea.etext[readonly] { opacity: .7; }
+  #edit-body .esbar { display: flex; gap: 10px; align-items: center; margin-top: 4px; font-size: 12px; }
+  #edit-body .esmsg { color: var(--muted); }
+  #edit-body .esmsg.ok { color: var(--good-fg); }
+  #edit-body .esmsg.ng { color: var(--bad-fg); }
+  #edit-body .epair { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  @media (max-width: 760px) { #edit-body .epair { grid-template-columns: 1fr; } }
   table.pipe td.st.jc .ecell { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 3px; }
   table.pipe td.st.jc .ecell .eval-item { display: contents; }
-  table.pipe td.st.jc .ecell .emet, table.pipe td.st.jc .ecell .gjob { flex-basis: 100%; margin: 0; }
+  /* 指标文字各占一行;视频图标(.jvideo)不算文字、和操作按钮排在同一排、不再换行 */
+  table.pipe td.st.jc .ecell .emet:not(.jvideo), table.pipe td.st.jc .ecell .gjob { flex-basis: 100%; margin: 0; }
   table.pipe td.st.jc .ecell .gjob:empty { display: none; }
   table.pipe td.st.jc .ecell button { margin: 0; }
+  /* 采集 / 转换 / 上传格(td.jd):一排图标按钮(▶ / ⇄ / ⬆ + ⓘ),和 S1 变体列的按钮一样大;
+     结束了的后台任务记录收进 ⓘ,运行中的进度(.gjob)照常占一行 */
+  table.pipe td.st.jd .ecell button { box-sizing: border-box; height: 24px; min-width: 24px; padding: 0 5px;
+    font-size: 12px; line-height: 22px; display: inline-flex; align-items: center; justify-content: center; }
+  table.pipe td.st.jd .ecell button[hidden] { display: none; }
   /* S1.0–S1.5 各变体列(td.vc)一样宽,一排放得下 4 个图标按钮;按钮统一大小(ⓘ 和 emoji 图标一样高) */
   table.pipe td.vc { width: 108px; min-width: 108px; max-width: 108px; }
   /* 任务构造的布局列:只写物体个数,随机 / 固定模板在悬停提示里 */
@@ -1029,8 +1177,10 @@ PAGE_CSS = """
   /* 评测布局列:只放徽章 + ⊕,seed 和生成记录在悬停提示里 */
   table.pipe td.dc.lc { width: 56px; min-width: 56px; max-width: 56px; }
   table.pipe td.dc.lc button.gact { margin: 3px auto 0; padding: 1px 8px; }
-  table.pipe td.st.vc .ecell { gap: 2px 1px; }
-  table.pipe td.st.vc .ecell button { box-sizing: border-box; height: 24px; min-width: 24px; padding: 0 3px;
+  /* S1 变体格和别的格子用同一个 gap:一排图标(ⓘ / 🎬 / ▶ / ⬆)间距一致。
+     4 个按钮 × 22px + 3 个 3px 间隔 = 97px;放得进 108px 列(减掉单元格左右 padding 的 100px) */
+  table.pipe td.st.vc .ecell { gap: 3px; }
+  table.pipe td.st.vc .ecell button { box-sizing: border-box; height: 24px; min-width: 22px; padding: 0 3px;
     font-size: 13px; line-height: 22px; border-radius: 6px; display: inline-flex; align-items: center;
     justify-content: center; }
   #info-dialog { width: min(400px, calc(100% - 48px)); max-height: calc(100vh - 64px); padding: 0; display: none; }
@@ -1303,6 +1453,120 @@ PROMPT_JS = r"""
       });
     }
   }, true);
+})();
+"""
+
+EDIT_JS = r"""
+(function () {
+  if (window.__pipeEdit) return;
+  window.__pipeEdit = true;
+  const dlg = document.getElementById('edit-dialog');
+  const body = document.getElementById('edit-body');
+  const title = document.getElementById('edit-dialog-title');
+  let saved = false;  // 这次打开对话框后保存过:关闭时刷新页面(格子里的状态跟着变)
+  const el = (tag, cls, text) => { const x = document.createElement(tag); if (cls) x.className = cls; if (text != null) x.textContent = text; return x; };
+  async function post(url, data) {
+    const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
+    const out = await res.json().catch(() => ({ error: '服务端没有返回 JSON(页面需要用 sync_status.py --serve 打开)' }));
+    if (!res.ok || out.error) throw new Error(out.error || ('HTTP ' + res.status));
+    return out;
+  }
+  function slotBox(slot) {
+    const wrap = el('div', 'eslot');
+    const head = el('div', 'eshead');
+    head.append(el('b', '', slot.label), el('code', '', slot.path + (slot.selector ? ' # ' + slot.selector : '')));
+    if (slot.note) head.append(el('small', '', slot.note));
+    const ta = el('textarea', 'etext');
+    ta.spellcheck = false;
+    ta.value = slot.text;
+    ta.dataset.orig = slot.text;
+    ta.dataset.version = slot.version;
+    const lines = slot.text.split('\n').length;
+    ta.rows = slot.kind === 'jsonstr' ? Math.min(Math.max(lines, 2), 6) : Math.min(Math.max(lines + 1, 4), slot.pair ? 24 : 30);
+    const bar = el('div', 'esbar');
+    const btn = el('button', 'act small primary', '保存');
+    btn.type = 'button';
+    btn.disabled = true;
+    const msg = el('span', 'esmsg');
+    bar.append(btn, msg);
+    if (!slot.editable) {
+      ta.readOnly = true;
+      msg.textContent = slot.why || '只读';
+    }
+    ta.addEventListener('input', () => {
+      btn.disabled = ta.value === ta.dataset.orig;
+      msg.className = 'esmsg';
+      msg.textContent = btn.disabled ? '' : '未保存';
+    });
+    ta.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Tab' && !ev.shiftKey) {  // Tab 缩进两格
+        ev.preventDefault();
+        const s = ta.selectionStart;
+        ta.setRangeText('  ', s, ta.selectionEnd, 'end');
+        ta.dispatchEvent(new Event('input'));
+      } else if ((ev.metaKey || ev.ctrlKey) && ev.key === 's') {  // Ctrl/⌘+S 保存
+        ev.preventDefault();
+        if (!btn.disabled) btn.click();
+      }
+    });
+    btn.addEventListener('click', async () => {
+      btn.disabled = true;
+      msg.className = 'esmsg';
+      msg.textContent = '保存中…';
+      try {
+        const r = await post('api/edit/save', {
+          group: body.dataset.group, stage: body.dataset.stage, task: body.dataset.task || '',
+          slot: slot.id, text: ta.value, version: ta.dataset.version,
+        });
+        ta.value = r.text;
+        ta.dataset.orig = r.text;
+        ta.dataset.version = r.version;
+        saved = true;
+        msg.className = 'esmsg ok';
+        msg.textContent = r.message;
+      } catch (error) {
+        msg.className = 'esmsg ng';
+        msg.textContent = '没保存:' + error.message;
+        btn.disabled = false;
+      }
+    });
+    wrap.append(head, ta, bar);
+    return wrap;
+  }
+  async function open(btn) {
+    saved = false;
+    body.innerHTML = '';
+    body.dataset.group = btn.dataset.group;
+    body.dataset.stage = btn.dataset.stage;
+    body.dataset.task = btn.dataset.task || '';
+    title.textContent = btn.dataset.title || btn.dataset.group;
+    body.textContent = '读取中…';
+    if (!dlg.open) { if (dlg.showModal) dlg.showModal(); else dlg.setAttribute('open', ''); }
+    try {
+      const data = await post('api/edit/load', { group: btn.dataset.group, stage: btn.dataset.stage, task: btn.dataset.task || '' });
+      body.textContent = '';
+      if (!data.slots.length) { body.textContent = '这一格没有可以在页面上编辑的文件'; return; }
+      let pair = null;
+      data.slots.forEach((slot) => {
+        const node = slotBox(slot);
+        if (slot.pair) {
+          if (!pair || pair.dataset.pair !== slot.pair) { pair = el('div', 'epair'); pair.dataset.pair = slot.pair; body.append(pair); }
+          pair.append(node);
+        } else {
+          pair = null;
+          body.append(node);
+        }
+      });
+    } catch (error) {
+      body.textContent = '读不到编辑内容:' + error.message;
+    }
+  }
+  document.addEventListener('click', (ev) => {
+    const btn = ev.target.closest('.pipe-ui button.cedit');
+    if (btn) { ev.preventDefault(); ev.stopPropagation(); open(btn); return; }
+    if (ev.target.id === 'edit-dialog-close' || ev.target === dlg) { if (dlg.close) dlg.close(); }
+  }, true);
+  dlg.addEventListener('close', () => { if (saved) { saved = false; location.reload(); } });
 })();
 """
 

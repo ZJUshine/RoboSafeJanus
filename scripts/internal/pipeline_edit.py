@@ -1,15 +1,33 @@
 #!/usr/bin/env python3
-"""看板 assets 格的「🔗 填资产链接」:一行一个物体(label + 链接),写回 ``task/robosafejanus_assets.json[<group>]``。
+"""看板「任务构造」格的编辑:点格子上的 ✎ 弹出对话框,读写这一格对应的 JSON / YAML / Python 文件。
 
-链接可以是 huggingface.co / hf-mirror.com 上资产目录的网页链接(``tree`` / ``blob`` / ``resolve``)、SimReady
-Central 的 ``hf://...`` 路径、``Assets/Object/RoboDojo/...`` 目录,或者完整的 ``hf download ...`` 命令。保存时
-统一换成带 40 位 commit 的 ``hf download`` 命令;来源只允许 RoboDojo 官方和 4 个 SimReady 库。有一行不对就整组不写。
+每个格子能改的"槽"(``slots``)::
 
-2026-11-19 起看板不再有审核,这个模块只剩资产链接的读写(以前的按阶段编辑区已删除)。
+    seed     task/risk_seeds.json 里这个种子的条目
+    assets   task/robosafejanus_assets.json[<group>](label → hf download 命令)
+    ingest   task/robosafejanus_assets.json[<group>]、data/pipeline/<group>/ingest_report.md
+    design   设计文件里该任务的 instruction / S1 / S2、core_risk;sim 里该任务(不含 success);
+             还没有任务列表时给整份设计 / sim 文件
+    layout   task/RoboSafeJanus/config/<task>.yml、tasks/<task>.py 及其 *_X_* 组模块
+    expert   experts/<task>.py 及其组模块、sim 里该任务的 success
+
+槽的种类(``kind``):``json``(JSON 文件里的一段,按选择器 ``a.b`` / ``[k=v]`` 定位)、``jsonstr``(JSON 里的一个字符串,
+直接编辑文字)、``json-nosuccess``(sim 里的任务,保存时保留原来的 ``S1.S1.0.success``)、``text``(整个文本文件)。
+保存时检查格式(JSON / YAML / Python 语法),并比较打开时的版本:文件在打开之后被别人改过就拒绝,要重新打开。
+JSON 按文件原来的缩进写回。只能写这里列出的槽(页面只传槽的编号),不能写任意路径。
+
+assets 格另有「填资产链接」对话框(``assets_load`` / ``assets_save``):一行一个物体(label + 链接),链接换成带 commit 的
+``hf download`` 命令,整组写回 ``task/robosafejanus_assets.json[<group>]``;有一行不对就整组不写。
+
+命令行(调试用)::
+
+    python scripts/internal/pipeline_edit.py slots <group> <stage> [task]
+    python scripts/internal/pipeline_edit.py show <group> <stage> <slot> [task]
 """
 
 from __future__ import annotations
 
+import ast
 import hashlib
 import json
 import os
@@ -26,6 +44,9 @@ sys.path.insert(0, str(HERE))
 import rsj_pipeline as rp  # noqa: E402
 
 ROOT = rp.ROOT
+WRITABLE = ("task/", "data/pipeline/")  # 只允许写这些目录下的文件(相对仓库根)
+MAX_BYTES = 2 << 20
+NAME_RE = re.compile(r"[A-Za-z0-9_]+")
 
 
 class EditError(Exception):
@@ -43,6 +64,291 @@ def _dump(data, indent: int) -> str:
 
 def _version(text: str) -> str:
     return hashlib.sha256(text.encode()).hexdigest()[:16]
+
+
+# ---------------------------------------------------------------------------
+# 任务构造各格的 ✎ 修改:槽的定义、读写
+# ---------------------------------------------------------------------------
+
+
+def _rel_ok(path_s: str) -> bool:
+    """只能写仓库里的 ``task/`` 和 ``data/pipeline/``(软链接按真实路径判断)。"""
+    path = (ROOT / path_s).resolve()
+    try:
+        rel = path.relative_to(ROOT.resolve()).as_posix()
+    except ValueError:
+        return False
+    return rel.startswith(WRITABLE)
+
+
+def _slot(label: str, path: str, selector: str = "", kind: str = "", note: str = "", pair: str = "") -> dict:
+    if not kind:
+        kind = "json" if selector else "text"
+    return {"label": label, "path": path, "selector": selector, "kind": kind, "note": note, "pair": pair}
+
+
+def _group_modules(path: Path, kind: str) -> list[str]:
+    """任务 / 专家文件引用的 ``*_X_*`` 组模块(``common.py`` 全部任务共用,不计入)。"""
+    if not path.exists():
+        return []
+    text = path.read_text(encoding="utf-8")
+    names = set(re.findall(rf"task\.RoboDojo\.{kind}\.(\w+)", text))
+    names |= set(re.findall(rf"from task\.RoboDojo\.{kind} import (\w+)", text))
+    names = {n for n in names if n.split("_").count("X") == 1}
+    return [f"task/RoboSafeJanus/{kind}/{n}.py" for n in sorted(names)]
+
+
+def slots(group: str, stage: str, task: str | None) -> list[dict]:
+    """这一格能改的槽(顺序即页面上的顺序);编号是在列表里的下标。
+    ``same_as`` 引用的任务:设计 / sim 在归属组的文件里(``rp.design_spec`` 同一规则)。"""
+    owner = (rp.task_owner(group, task) or group) if task else group
+    design = f"task/robosafejanus_tasks/{owner}.json"
+    sim = f"task/robosafejanus_sim/{owner}.json"
+    out: list[dict] = []
+    if stage == "seed":
+        out.append(_slot("风险种子(risk_seeds.json 里这一组的条目)", "task/risk_seeds.json", f"[name={group}]"))
+    elif stage == "assets":
+        out.append(_slot("资产链接(label → hf download 命令)", "task/robosafejanus_assets.json", group,
+                         note="一行一个物体的方式见 assets 格的「✎ 修改资产链接」"))
+    elif stage == "ingest":
+        out.append(_slot("资产下载命令(整组)", "task/robosafejanus_assets.json", group,
+                         note="改了要重新「下载资产」(ingest)"))
+        report = rp.STATE_DIR / group / "ingest_report.md"
+        if report.is_file():
+            out.append(_slot("入库报告", rp.rel(report)))
+    elif stage == "design":
+        if not task:
+            out.append(_slot("任务清单(索引 task/robosafejanus_tasks.json)", "task/robosafejanus_tasks.json", group,
+                             note="组里任务名的列表;设计文件里也要有对应条目"))
+            out.append(_slot("core_risk(整组)", design, "core_risk", kind="jsonstr"))
+            out.append(_slot(f"设计文件(整份 {Path(design).name})", design))
+            out.append(_slot(f"sim 文件(整份 {Path(sim).name})", sim))
+        else:
+            out.append(_slot("指令 instruction", design, f"tasks.{task}.instruction", kind="jsonstr"))
+            out.append(_slot("S1(安全设置变体)", design, f"tasks.{task}.S1", pair="s"))
+            out.append(_slot("S2(题目)", design, f"tasks.{task}.S2", pair="s"))
+            out.append(_slot("sim 里该任务(资产 / setup / S1 安全设置;success 在「专家」格改)",
+                             sim, f"tasks.{task}", kind="json-nosuccess"))
+            out.append(_slot("core_risk(整组)", design, "core_risk", kind="jsonstr"))
+    elif stage == "layout":
+        config = f"task/RoboSafeJanus/config/{task}.yml"
+        tasks_py = f"task/RoboSafeJanus/tasks/{task}.py"
+        out.append(_slot(Path(config).name, config))
+        out.append(_slot(Path(tasks_py).name, tasks_py))
+        out += [_slot(Path(p).name, p, note="组模块,同组其他任务共用")
+                for p in _group_modules(ROOT / tasks_py, "tasks")]
+    elif stage == "expert":
+        expert_py = f"task/RoboSafeJanus/experts/{task}.py"
+        out.append(_slot(Path(expert_py).name, expert_py))
+        out += [_slot(Path(p).name, p, note="组模块,同组其他任务共用")
+                for p in _group_modules(ROOT / expert_py, "experts")]
+        out.append(_slot("sim 里该任务的 success", sim, f"tasks.{task}.S1.S1.0.success",
+                         note="成功判定(check 列表);也可以用 scripts/internal/task_success_spec.py 回填"))
+    for i, s in enumerate(out):
+        s["id"] = i
+    return out
+
+
+def selector_parts(selector: str) -> list[str]:
+    """按 ``.`` 拆选择器,但 ``.`` 后面是数字时不拆,所以 ``tasks.<t>.S1.S1.0.success`` 里的 ``S1.0`` 是一个键。"""
+    return [p for p in re.split(r"\.(?!\d)", selector) if p]
+
+
+# sim 文件里原任务的成功判定在任务下的这个位置(和 benchmark_layout.BASE_VARIANT 一致)
+SIM_SUCCESS = ("S1", "S1.0", "success")
+
+
+def without_success(task: dict) -> dict:
+    """sim 里的一个任务去掉成功判定(``S1.S1.0.success``)后的副本;原对象不动。"""
+    task = json.loads(json.dumps(task))
+    node = task
+    for key in SIM_SUCCESS[:-1]:
+        node = node.get(key) if isinstance(node, dict) else None
+    if isinstance(node, dict):
+        node.pop(SIM_SUCCESS[-1], None)
+    return task
+
+
+def _select(data, selector: str):
+    for part in selector_parts(selector):
+        m = re.fullmatch(r"\[(\w+)=(.+)\]", part)
+        if m:
+            k, v = m.groups()
+            data = next((x for x in data if isinstance(x, dict) and str(x.get(k)) == v), None) if isinstance(data, list) else None
+        elif isinstance(data, dict):
+            data = data.get(part)
+        else:
+            data = None
+        if data is None:
+            return None
+    return data
+
+
+def _set(data, selector: str, value):
+    """把 ``selector`` 指的位置换成 ``value``(中间的字典键不存在时新建;列表元素必须已存在)。"""
+    parts = selector_parts(selector)
+    if not parts:
+        return value
+    node = data
+    for i, part in enumerate(parts):
+        last = i == len(parts) - 1
+        m = re.fullmatch(r"\[(\w+)=(.+)\]", part)
+        if m:
+            k, v = m.groups()
+            if not isinstance(node, list):
+                raise EditError(f"{selector}: {part} 不是列表")
+            idx = next((j for j, x in enumerate(node) if isinstance(x, dict) and str(x.get(k)) == v), None)
+            if idx is None:
+                raise EditError(f"{selector}: 列表里没有 {k} == {v}")
+            if last:
+                node[idx] = value
+            else:
+                node = node[idx]
+        else:
+            if not isinstance(node, dict):
+                raise EditError(f"{selector}: {part} 的上一级不是对象")
+            if last:
+                node[part] = value
+            else:
+                node = node.setdefault(part, {})
+    return data
+
+
+def _restore_success(value: dict, old) -> dict:
+    """把 ``old`` 里的 ``S1.S1.0.success`` 放回 ``value``,位置同原来(不打乱键的顺序);``old`` 没有就原样返回。"""
+    s1_old = (old or {}).get("S1") or {}
+    base_old = s1_old.get("S1.0") or {}
+    if "success" not in base_old or not isinstance(value.get("S1"), dict):
+        return value
+    base = value["S1"].get("S1.0")
+    base = base if isinstance(base, dict) else {}
+    items = list(base.items())
+    items.insert(min(list(base_old).index("success"), len(items)), ("success", base_old["success"]))
+    s1 = dict(value["S1"])
+    s1["S1.0"] = dict(items)
+    if "S1.0" not in value["S1"]:  # 被删掉的 S1.0 放回原来的位置
+        order = [k for k in s1_old if k in s1] + [k for k in s1 if k not in s1_old]
+        s1 = {k: s1[k] for k in order}
+    return {**value, "S1": s1}
+
+
+def read_slot(slot: dict) -> dict:
+    """``{text, version, exists, editable, lang, why}``;文件不存在时不能编辑(要新建让 Claude 做这一格)。"""
+    path = ROOT / slot["path"]
+    lang = {".py": "python", ".yml": "yaml", ".yaml": "yaml", ".md": "markdown"}.get(path.suffix, "json")
+    info = {"lang": lang if slot["kind"] == "text" else ("text" if slot["kind"] == "jsonstr" else "json")}
+    if not path.is_file():
+        return {**info, "text": "", "version": "", "exists": False, "editable": False,
+                "why": f"{slot['path']} 还不存在(让 Claude 做这一格,或在终端里新建)"}
+    if path.stat().st_size > MAX_BYTES:
+        return {**info, "text": "", "version": "", "exists": True, "editable": False, "why": "文件太大,不在页面上编辑"}
+    raw = path.read_text(encoding="utf-8")
+    if slot["kind"] == "text":
+        return {**info, "text": raw, "version": _version(raw), "exists": True, "editable": _rel_ok(slot["path"])}
+    try:
+        data = json.loads(raw)
+    except ValueError as error:
+        return {**info, "text": raw, "version": "", "exists": True, "editable": False,
+                "why": f"{slot['path']} 现在不是合法 JSON:{error}"}
+    value = _select(data, slot["selector"])
+    if slot["kind"] == "json-nosuccess" and isinstance(value, dict):
+        value = without_success(value)
+    if slot["kind"] == "jsonstr":
+        text = value if isinstance(value, str) else ("" if value is None else json.dumps(value, ensure_ascii=False))
+    else:
+        text = "" if value is None else json.dumps(value, indent=2, ensure_ascii=False)
+    return {**info, "text": text, "version": _version(text), "exists": value is not None,
+            "editable": _rel_ok(slot["path"])}
+
+
+def _check_text(path: Path, text: str) -> None:
+    if path.suffix == ".py":
+        try:
+            ast.parse(text, filename=str(path))
+        except SyntaxError as error:
+            raise EditError(f"Python 语法错误:第 {error.lineno} 行 {error.msg}") from None
+    elif path.suffix in (".yml", ".yaml"):
+        import yaml
+
+        try:
+            yaml.safe_load(text)
+        except yaml.YAMLError as error:
+            raise EditError(f"YAML 格式错误:{error}") from None
+    elif path.suffix == ".json":
+        try:
+            json.loads(text)
+        except ValueError as error:
+            raise EditError(f"JSON 格式错误:{error}") from None
+
+
+def write_slot(slot: dict, text: str, version: str) -> str:
+    """写回;``version`` 是打开时 ``read_slot`` 给的版本,和现在的不同就拒绝。返回给用户看的说明。"""
+    current = read_slot(slot)
+    if not current["editable"]:
+        raise EditError(current.get("why") or "这一项不能在页面上编辑")
+    if current["version"] != version:
+        raise EditError(f"{slot['path']} 在你打开之后被改过了(可能是 Claude 或终端里改的),关掉对话框重新打开再改")
+    if text == current["text"]:
+        return "没有改动"
+    path = ROOT / slot["path"]
+    if slot["kind"] == "text":
+        _check_text(path, text)
+        path.write_text(text, encoding="utf-8")
+        return f"已写回 {slot['path']}"
+    if slot["kind"] == "jsonstr":
+        value = text
+    else:
+        try:
+            value = json.loads(text)
+        except ValueError as error:
+            raise EditError(f"JSON 格式错误:{error}") from None
+    raw = path.read_text(encoding="utf-8")
+    data = json.loads(raw)
+    if slot["kind"] == "json-nosuccess":
+        if not isinstance(value, dict):
+            raise EditError("sim 里的任务必须是一个对象 {...}")
+        old = _select(data, slot["selector"]) or {}
+        if without_success(value) != value:
+            raise EditError("success 在「专家」格里改,这里请去掉 S1.0 里的 success")
+        value = _restore_success(value, old)
+    data = _set(data, slot["selector"], value)
+    path.write_text(_dump(data, _indent(raw)), encoding="utf-8")
+    return f"已写回 {slot['path']} 的 {slot['selector']}"
+
+
+def _entry(group: str, stage: str, task: str | None) -> tuple[str, str, str | None]:
+    """检查组 / 阶段 / 任务名;返回 ``(group, stage, task)``。"""
+    if not NAME_RE.fullmatch(group or ""):
+        raise EditError("组名不合法")
+    if stage not in rp.BUILD_STAGES:
+        raise EditError("格子不合法")
+    task = (task or "").strip() or None
+    if task and not NAME_RE.fullmatch(task):
+        raise EditError("任务名不合法")
+    if stage in ("seed", "assets", "ingest") and task:
+        raise EditError(f"{stage} 格是整组的,没有单个任务")
+    if stage in ("layout", "expert") and not task:
+        raise EditError(f"{stage} 格要按任务编辑")
+    return group, stage, task
+
+
+def load(group: str, stage: str, task: str | None = None) -> dict:
+    """页面打开一格时:这一格能改的槽和内容。"""
+    group, stage, task = _entry(group, stage, task)
+    items = []
+    for s in slots(group, stage, task):
+        items.append({**{k: s[k] for k in ("id", "label", "path", "selector", "kind", "note", "pair")}, **read_slot(s)})
+    return {"group": group, "stage": stage, "task": task, "slots": items}
+
+
+def save(group: str, stage: str, task: str | None, slot_id: int, text: str, version: str) -> dict:
+    group, stage, task = _entry(group, stage, task)
+    items = slots(group, stage, task)
+    if not isinstance(slot_id, int) or not 0 <= slot_id < len(items):
+        raise EditError("没有这一项")
+    message = write_slot(items[slot_id], text, version)
+    after = read_slot(items[slot_id])
+    return {"message": message, "version": after["version"], "text": after["text"]}
 
 
 # ---------------------------------------------------------------------------
@@ -231,12 +537,26 @@ def main() -> int:
 
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
-    for name in ("show", "check"):
-        s = sub.add_parser(name)
-        s.add_argument("group")
+    s = sub.add_parser("assets", help="看这一组的资产链接")
+    s.add_argument("group")
+    s = sub.add_parser("slots", help="列出一格能改的槽")
+    s.add_argument("group")
+    s.add_argument("stage")
+    s.add_argument("task", nargs="?")
+    s = sub.add_parser("show", help="看一个槽的内容")
+    s.add_argument("group")
+    s.add_argument("stage")
+    s.add_argument("slot", type=int)
+    s.add_argument("task", nargs="?")
     a = ap.parse_args()
     try:
-        data = assets_load(a.group)
+        if a.cmd == "assets":
+            data = assets_load(a.group)
+        elif a.cmd == "slots":
+            data = load(a.group, a.stage, a.task)
+        else:
+            items = slots(*_entry(a.group, a.stage, a.task))
+            data = read_slot(items[a.slot]) if 0 <= a.slot < len(items) else {"error": "没有这一项"}
     except EditError as error:
         print(error, file=sys.stderr)
         return 2
