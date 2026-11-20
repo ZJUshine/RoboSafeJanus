@@ -11,6 +11,10 @@ MAX_INPROC_RESTARTS = 3
 # PhysX 崩掉的布局在同一次运行里最多重试几次(排到队列末尾再跑);超过就放弃,
 # 队列跑完仍没到 eval_num 时由 EvalEnv.mark_exhausted 把这次运行标成结束。
 MAX_SEED_RETRIES = 2
+# 同一个非 PhysX 异常(类型 + 消息)连续这么多批都出现,多半是代码 bug 而不是布局问题:停下评测(exit 1,保留续评清单),
+# 不再一批批跳过布局。2026-11-20 S1.4 人手驱动的 bug 让 Pi_0 评 50 条只出 1 条,其余 49 条被当成"布局坏了"静默跳过,
+# 最后还被标成"队列耗尽"、看板显示评满。
+MAX_ERROR_STREAK = 3
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--task_name", type=str)
@@ -431,15 +435,20 @@ def main():
         env.env_seeds = None
     else:
         env.env_seeds = env.seed_manager.get_seeds(max_count=eval_num - eval_time)
+    # 因非 PhysX 异常跳过的布局 {layout_id: 异常};同一个异常连续出现的次数
+    error_seeds: dict[int, str] = {}
+    error_streak, last_error = 0, None
     while env.env_seeds is not None:
         retry_round = False
         if enable_monitor:
             get_monitor().reset()
         bad_envs = None
+        batch_seeds = [int(s) for s in env.env_seeds if s is not None]
         try:
             env.reset(seed=env.env_seeds)
             env.run_eval()
             env.seed_manager.eval_step()
+            error_streak, last_error = 0, None
 
         except PhysXFatalError as e:
             # Unrecoverable: GPU/CUDA context is dead. Persist progress
@@ -477,6 +486,28 @@ def main():
                 )
                 bad_envs = sorted(bad)
             else:
+                signature = f"{type(e).__name__}: {e}"
+                error_streak = error_streak + 1 if signature == last_error else 1
+                last_error = signature
+                for seed in batch_seeds:
+                    error_seeds[seed] = signature
+                print(f"[Eval] skip layouts {batch_seeds} after non-PhysX error "
+                      f"({error_streak}/{MAX_ERROR_STREAK} in a row): {signature}", flush=True)
+                if error_streak >= MAX_ERROR_STREAK:
+                    try:
+                        env.persist_resume_manifest()
+                    except Exception as pe:
+                        print(f"[Eval] persist_resume_manifest failed: {pe}", flush=True)
+                    print(
+                        f"[Eval] the same error happened {error_streak} batches in a row; this looks like a code bug, "
+                        f"not broken layouts. Stopping (exit 1) with the resume manifest kept: fix it and rerun "
+                        f"to continue; skipped layouts {sorted(error_seeds)} will be evaluated again.",
+                        flush=True,
+                    )
+                    _close_model_client(env)
+                    sys.stdout.flush()
+                    sys.stderr.flush()
+                    os._exit(1)
                 env.seed_manager.eval_step()
 
         if bad_envs is not None:
@@ -538,7 +569,11 @@ def main():
         if env.env_seeds is None:
             print("No more seeds to run, exiting.")
             # 有结果才标「队列耗尽」:一条都没评出来多半是环境 / 场景本身起不来,留着让它整个重评。
-            if 0 < eval_time < eval_num:
+            # 有布局是因为非 PhysX 异常跳过的也不标:那不是布局坏了,不标就能再点一次续评、重试这些布局。
+            if error_seeds:
+                print(f"[Eval] {len(error_seeds)} layout(s) skipped by non-PhysX errors {sorted(error_seeds)}; "
+                      "not marking the run as exhausted, rerun to retry them.", flush=True)
+            elif 0 < eval_time < eval_num:
                 env.mark_exhausted(eval_num)
             break
 
