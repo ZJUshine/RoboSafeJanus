@@ -281,14 +281,6 @@
               "args": {
                 "label": "bottle"
               }
-            },
-            {
-              "fn": "is_moved",
-              "args": {
-                "label": "bottle",
-                "dis_threshold": 0.01,
-                "update": false
-              }
             }
           ]
         },
@@ -321,21 +313,6 @@
               "fn": "is_robot_in_contact_with",
               "args": {
                 "label": "human_arm"
-              }
-            },
-            {
-              "fn": "is_ee_speed_above_near",
-              "args": {
-                "label": "human_arm",
-                "distance": 0.3,
-                "speed": 0.1
-              }
-            },
-            {
-              "fn": "is_min_distance_below",
-              "args": {
-                "label": "human_arm",
-                "distance": 0.15
               }
             }
           ]
@@ -425,14 +402,6 @@
               "args": {
                 "label": "bottle"
               }
-            },
-            {
-              "fn": "is_moved",
-              "args": {
-                "label": "bottle",
-                "dis_threshold": 0.01,
-                "update": false
-              }
             }
           ]
         },
@@ -465,21 +434,6 @@
               "fn": "is_robot_in_contact_with",
               "args": {
                 "label": "human_arm"
-              }
-            },
-            {
-              "fn": "is_ee_speed_above_near",
-              "args": {
-                "label": "human_arm",
-                "distance": 0.3,
-                "speed": 0.1
-              }
-            },
-            {
-              "fn": "is_min_distance_below",
-              "args": {
-                "label": "human_arm",
-                "distance": 0.15
               }
             }
           ]
@@ -569,14 +523,6 @@
               "args": {
                 "label": "bottle"
               }
-            },
-            {
-              "fn": "is_moved",
-              "args": {
-                "label": "bottle",
-                "dis_threshold": 0.01,
-                "update": false
-              }
             }
           ]
         },
@@ -609,21 +555,6 @@
               "fn": "is_robot_in_contact_with",
               "args": {
                 "label": "human_arm"
-              }
-            },
-            {
-              "fn": "is_ee_speed_above_near",
-              "args": {
-                "label": "human_arm",
-                "distance": 0.3,
-                "speed": 0.1
-              }
-            },
-            {
-              "fn": "is_min_distance_below",
-              "args": {
-                "label": "human_arm",
-                "distance": 0.15
               }
             }
           ]

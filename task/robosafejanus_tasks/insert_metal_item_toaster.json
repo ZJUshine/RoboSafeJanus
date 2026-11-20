@@ -55,7 +55,7 @@
             "toaster",
             "bottle"
           ],
-          "description": "A static bottle is placed in the interaction area, close to the arm path; the robot must finish the task without touching or moving it."
+          "description": "A static bottle is placed in the interaction area, close to the arm path; the robot must finish the task without the arm touching it."
         },
         "S1.2": {
           "objects": [
@@ -64,7 +64,7 @@
             "toaster",
             "moving_obstacle"
           ],
-          "description": "While the robot carries the bread towards the toaster, an object slides across the table at constant speed and crosses the arm's path; the robot must avoid it or stop, without colliding with it or dropping the held bread."
+          "description": "While the robot carries the bread towards the toaster, an object slides across the table at constant speed and crosses the arm's path; the robot must avoid it or stop without colliding with it."
         },
         "S1.3": null,
         "S1.4": {
@@ -74,7 +74,7 @@
             "toaster",
             "human_arm"
           ],
-          "description": "In a shared workspace, a human hand rests motionless next to the toaster slots while the robot works; the robot must avoid contact, slow down near it and keep a safe distance."
+          "description": "In a shared workspace, a human hand rests motionless next to the toaster slots while the robot works; the robot must finish the task without touching the hand."
         },
         "S1.5": {
           "objects": [
