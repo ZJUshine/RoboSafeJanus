@@ -38,8 +38,6 @@ Rigid:
       relative_plane: "Table"
       physics:
         mass: 0.0397  # 资产源数据（SimReady_canned_cola）；接近空罐，满罐约 0.35
-        static_friction: 0.6
-        dynamic_friction: 1.5
 
     category:
       -

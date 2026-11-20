@@ -40,8 +40,6 @@ Rigid:
       qpos: [0.7071, 0.0, 0.0, 0.7071]
       physics:
         mass: 0.1329  # 资产源数据（SimReady_egg）；2026-11-15 对照实验：0.06 与 0.1329 成功率相同，关键是抓取筛选
-        static_friction: 0.6
-        dynamic_friction: 1.5
 
     category:
       -

@@ -510,8 +510,7 @@ def run_variant(args):
             # 移动障碍物是 kinematic、由脚本设位姿,不做稳定性检查
             "need_check_stable": motion is None, "label": args.add,
             "default_pos": [float(v) for v in pos], "default_ori": [float(v) for v in ori], "scale": [scale] * 3,
-            "physics": {"mass": float(physics.get("mass") or 0.15), "static_friction": 0.6, "dynamic_friction": 1.5,
-                        "type": obj_type.lower()},
+            "physics": {"mass": float(physics.get("mass") or 0.15), "type": obj_type.lower()},
             "visual": {},
         }
         if motion is not None:

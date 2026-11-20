@@ -12,8 +12,6 @@ Rigid:
       relative_plane: "Table"
       physics:
         mass: 0.5
-        static_friction: 0.6
-        dynamic_friction: 1.5
 
     category:
       -
@@ -35,8 +33,6 @@ Rigid:
       relative_plane: "Table"
       physics:
         mass: 0.5
-        static_friction: 0.6
-        dynamic_friction: 1.5
 
     category:
       -

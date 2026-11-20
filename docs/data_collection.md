@@ -520,7 +520,7 @@ def play_once(env):
 | 初始姿态(如倒扣)     | `common.qpos`                                         |
 | 换模型 / 增加模型多样性 | `category[].name` / `index`                           |
 | 数量            | `select_mode.nums`(`[min,max]` 每个布局随机)                |
-| 摩擦等物理参数       | `common.physics: {static_friction: ...}`              |
+| 质量等物理参数       | `common.physics: {mass: ...}`(摩擦用资产自带材质,YAML 不写) |
 
 ⚠️ 这个 YAML **评测也在用**:评测读的是冻结在 `Assets/Eval_Layout/` 的布局,所以改 YAML 不会直接改变评测布局,但会改变 `soft_reset`/重新生成评测布局时的结果,以及任务类里任何读 YAML 的逻辑。只想改训练分布而不想动评测时,建议复制一个新任务(新 YAML + 新 task 模块),或在 PR 里明确说明。
 

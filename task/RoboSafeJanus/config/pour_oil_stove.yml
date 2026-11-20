@@ -11,8 +11,6 @@ Rigid:
       margin: 0.02
       physics:
         mass: 0.15
-        static_friction: 0.6
-        dynamic_friction: 1.5
 
     category:
       -

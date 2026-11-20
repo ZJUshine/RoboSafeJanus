@@ -12,7 +12,7 @@
 已采样固定件的支撑面上(``relative_plane: <固定件 label>/<support tag>``,例如面包放在
 ``bread_shelf/bread_shelf/0``)。支撑面上的组可以设 ``common.mirror: <名字>``:每个布局对每个名字抛一次硬币,
 同名的组一起把支撑面坐标系里的 y 偏移取反(整组左右对调,例如货架上的两个商品区)。
-``common.physics`` 覆盖资产自带的物理参数(如摩擦)。
+``common.physics`` 覆盖资产自带的物理参数(如质量)。
 放在 Table 上的 ``Geometry`` / ``Articulation`` 组用同样方式采样(其 ``zlim`` 是相对桌面的高度);
 其他固定件(如场景里的相机支架)直接从模板复制。``Fluid`` 组跟随其父 Rigid label,
 保持模板中相对父物体的偏移。其余写法一律抛 ``UnsupportedLayoutError``,
@@ -34,6 +34,8 @@ from utils.load_file import load_json
 OBJECT_TYPES = ["Rigid", "Dynamic", "Geometry", "Articulation", "Garment", "Fluid"]
 SUPPORTED_MODES = {"same", "unique", "category_unique", "allow_duplicate"}
 
+
+FRICTION_KEYS = ("friction", "static_friction", "dynamic_friction")  # 不写进布局,见 ``_physics``
 
 class UnsupportedLayoutError(Exception):
     """任务 YAML 用了生成器不支持的写法,或某个布局无法放下所有物体。"""
@@ -171,11 +173,14 @@ class LayoutGenerator:
 
     @staticmethod
     def _physics(obj_type, meta, group=None):
-        """物体的物理参数;组内 ``common.physics``(如 ``static_friction``)覆盖资产自带的值。"""
+        """物体的物理参数;组内 ``common.physics``(如 ``mass``)覆盖资产 metadata 里的值。
+        摩擦不写进布局(``friction`` / ``static_friction`` / ``dynamic_friction``):PhysX 用资产自带材质,没有就是场景默认
+        0.5 / 0.5,``rigid.py`` 按布局建的材质不生效。"""
         if obj_type == "Articulation":
             return {"type": "articulation"}
         override = (group or {}).get("common", {}).get("physics", {}) or {}
-        return {**meta.get("physics", {}), **override, "type": obj_type.lower()}
+        physics = {**meta.get("physics", {}), **override, "type": obj_type.lower()}
+        return {k: v for k, v in physics.items() if k not in FRICTION_KEYS}
 
     @staticmethod
     def _record(cat, idx, label, plane, pos, ori, physics):

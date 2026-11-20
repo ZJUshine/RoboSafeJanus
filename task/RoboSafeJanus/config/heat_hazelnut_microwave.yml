@@ -40,8 +40,6 @@ Rigid:
         mass: 0.0020  # 资产源数据（robodojo_format 的 SimReady/hazelnut，未缩放）；x3.0 变体按体积为 0.054。
                       # 注意变体 metadata 的 0.54 是错的：scaled_variant 缩放的是 ext_link 估出来的 0.02（< 0.02 kg 按
                       # bbox 体积 x 300 估），这里按源数据填，运行时会覆盖成 0.002 kg
-        static_friction: 0.6
-        dynamic_friction: 1.5
 
     category:
       -

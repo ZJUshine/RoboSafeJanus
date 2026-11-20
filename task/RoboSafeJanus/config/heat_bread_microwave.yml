@@ -39,8 +39,6 @@ Rigid:
       relative_plane: "Table"
       physics:
         mass: 0.5  # 资产源数据(SimReady_bread,未缩放);按体积缩放为 2.13;rigid.py 运行时截到 0.5
-        static_friction: 0.6
-        dynamic_friction: 1.5
 
     category:
       -
