@@ -42,6 +42,50 @@
       },
       "collect_output": "data/RoboSafeJanus-Benchmark/<group>/<level>/<task>/<config>/"
     },
+    "judgement": {
+      "role": "remote",
+      "description": "实验室 4× RTX 4090 服务器(judgement,用共享盘 /mnt/data 上的 clone,尚无 conda 环境)",
+      "ssh": {
+        "user": "xuancun",
+        "host": "10.14.101.145",
+        "port": 31415,
+        "command": "ssh -p 31415 xuancun@10.14.101.145"
+      },
+      "os": "Ubuntu 22.04.2 LTS",
+      "cpu": {
+        "model": "Intel Xeon Silver 4210R",
+        "threads": 40
+      },
+      "memory_gib": 220,
+      "gpus": [
+        {
+          "model": "NVIDIA GeForce RTX 4090",
+          "count": 4,
+          "memory_gib_per_gpu": 24
+        }
+      ],
+      "driver": {
+        "version": "580.178.04",
+        "cuda": "13.0",
+        "isaac_sim_compatible": true,
+        "required_major": 580
+      },
+      "notes": "共享集群节点:beegfs 的 home + data 都挂上(/mnt/home、/mnt/data);仓库用共享盘上的 clone(/mnt/data/xuancun/RoboSafeJanus),conda 也用共享盘的 /mnt/data/xuancun/miniconda3,文件属 hierophant 的 xuancun(uid 1004/1005),本机 xuancun 是 uid 1003,靠 777/666 权限读写(miniconda3 与 envs 已 chmod 2777),已 git config safe.directory(仓库 + 三个子模块);无免密 sudo;/ 盘 916G、/mnt/beeond 492G",
+      "repo_path": "/mnt/data/xuancun/RoboSafeJanus",
+      "data_root": "/mnt/data",
+      "assets": {
+        "path": "Assets/"
+      },
+      "conda_root": "/mnt/data/xuancun/miniconda3",
+      "conda_env": {
+        "name": "RoboDojo",
+        "activate": "conda activate RoboDojo",
+        "python": "3.11.18",
+        "torch": "2.7.0+cu128",
+        "isaacsim": "5.1.0"
+      },
+      "collect_output": "data/RoboSafeJanus-Benchmark/<group>/<level>/<task>/<config>/"
+    },
     "autodl-A18": {
       "role": "remote",
       "description": "远端采集 / 评测服务器",
@@ -141,8 +185,8 @@
       "ssh": {
         "user": "root",
         "host": "hz01-ssh.gpuhome.cc",
-        "port": 30144,
-        "command": "ssh -p 30144 root@hz01-ssh.gpuhome.cc"
+        "port": 30173,
+        "command": "ssh -p 30173 root@hz01-ssh.gpuhome.cc"
       },
       "os": "Ubuntu 24.04.4 LTS",
       "cpu": {
@@ -153,7 +197,7 @@
       "gpus": [
         {
           "model": "NVIDIA RTX 6000D",
-          "count": 1,
+          "count": 2,
           "memory_gib_per_gpu": 84
         }
       ],

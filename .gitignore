@@ -30,3 +30,5 @@ Untitled
 
 # Wandb
 wandb/
+# 本地评测环境文件(可能含 API key)
+.env.*
