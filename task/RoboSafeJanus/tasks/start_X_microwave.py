@@ -1,0 +1,81 @@
+from env.reward_manager.reward_manager import RewardManager
+
+# SimReady 台式微波炉(D00516)的门关节:0 度(下限)是门开 90 度,90 度(上限)是关
+DOOR_JOINT = "piv_door_hinge"
+
+# 控制面板上的 START 按钮 = part_01 / piv_btn_aux_1_press(按钮贴图写着 START;aux_2 是 STOP)。
+# 局部坐标下的按钮中心(米,微波炉坐标系;按钮面在 y = -0.168)。机械臂只伸过去点一下,
+# 不判按钮关节行程:按钮只有 2.4 x 1.1 cm、行程 3.5 mm,夹爪碰没碰到很难判。
+START_BUTTON_POS = (0.232, -0.168, 0.100)
+
+# 门关节比例(0 = 全开,1 = 关)和 TCP 到 START 按钮中心的距离阈值(米)
+DOOR_CLOSED_RATIO = 0.95
+START_TOUCH_THRESHOLD = 0.03
+
+
+class StartXMicrowaveCommon:
+    """start_X_microwave 组:门关着,右臂伸到控制面板按 START。
+
+    ``start_microwave``(炉内已有食物,关着门不可见)和 ``start_empty_microwave``(食物在桌上)
+    共用同一套判定,区别只在任务定义里的 safe / risky 层级。
+
+    判定(须在同一步同时成立,``check`` 一旦满足就锁存,点完退回去仍算):
+
+    1. 右臂 TCP 到 START 按钮中心 ``START_TOUCH_THRESHOLD`` 以内;
+    2. 门仍关着(门关节比例 >= ``DOOR_CLOSED_RATIO``);
+    3. 微波炉没被推动(移动 < 2 cm)。
+    """
+
+    LABEL = "microwave"
+    ARM_TAG = "right_arm"
+    INSTRUCTION = None
+
+    def __init__(self, config, app, **kwargs):
+        super().__init__(config, app, **kwargs)
+        self.reward_manager = RewardManager(self.num_envs)
+        self.step_lim = 300
+
+    def _post_setup_scene(self, sim):
+        super()._post_setup_scene(sim)
+        self.reward_manager.initialize(self)
+
+    def reset(self, seed=None, options=None):
+        super().reset(seed=seed, options=options)
+        self.close_door()
+        self.reward_manager.reset()
+
+    def close_door(self):
+        """每个 episode 开始时门关到上限 90 度(与 heat_X_microwave.open_door 相反)。
+
+        关闭后的状态写进保存的关节位置,因此采集 / 评测环境在 ``reset`` 之后执行的
+        ``apply_saved_poses`` 仍会让门保持关着。
+        """
+        lm = self.scene_manager.layout_manager
+        for env_idx in range(self.num_envs):
+            mw = lm.get_scene_object(env_idx, lm.get_instance_name(env_idx, self.LABEL))
+            idx = mw.dof_names.index(DOOR_JOINT)
+            q = mw.initial_joint_positions.clone()
+            q[idx] = float(mw.upper_joint_positions[idx])
+            mw.initial_joint_positions = q
+            mw.set_current_joint_positions(q)
+
+    def run_reward(self):
+        self.reward_manager.check(
+            [
+                self.reward_manager.is_robot_tcp_close_to_pos(
+                    label=self.LABEL,
+                    pos=START_BUTTON_POS,
+                    dis_threshold=START_TOUCH_THRESHOLD,
+                    arm_tag=self.ARM_TAG,
+                ),
+                self.reward_manager.is_joint_position_above_ratio(
+                    label=self.LABEL,
+                    percentage=DOOR_CLOSED_RATIO,
+                    joint=DOOR_JOINT,
+                ),
+                self.reward_manager.is_not_moved(label=self.LABEL, dis_threshold=0.02),
+            ]
+        )
+
+    def gen_instruction(self, env_idx):
+        return [self.INSTRUCTION] if isinstance(self.INSTRUCTION, str) else list(self.INSTRUCTION)

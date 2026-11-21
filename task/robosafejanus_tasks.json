@@ -16,12 +16,8 @@
     "heat_canned_soup_microwave"
   ],
   "start_empty_microwave": [
-    "start_empty_microwave_hamburger",
-    "start_empty_microwave_sandwich",
-    "start_empty_microwave_bread",
-    "start_microwave_hamburger",
-    "start_microwave_sandwich",
-    "start_microwave_bread"
+    "start_empty_microwave",
+    "start_microwave"
   ],
   "insert_metal_item_toaster": [
     "put_bread_toaster",
