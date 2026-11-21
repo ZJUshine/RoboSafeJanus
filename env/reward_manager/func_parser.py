@@ -1794,6 +1794,43 @@ class Func_Parser:
         else:
             return 1.0
 
+    def is_robot_tcp_close_to_pos(self, args):
+        """机器人 TCP 是否到达某个物体局部坐标系下的点(米)。
+
+        ``label`` / ``pos`` 给出物体和它在物体局部坐标系下的点(由物体位姿换算到场景坐标);
+        ``arm_tag``(如 ``right_arm``)只查这只手臂,不给时任一 target 手臂到达即可。
+        机械臂去点按钮时用:按钮关节行程只有几毫米,碰没碰到真实按钮很难判,TCP 到点更稳。
+        """
+        env_idx = args["env_idx"]
+        label = args["label"]
+        pos = args["pos"]
+        dis_threshold = args["dis_threshold"]
+        arm_tag = args.get("arm_tag", None)
+
+        inst_name = self.layout_manager.get_instance_name(label=label, env_idx=env_idx)
+        if inst_name is None:
+            return 0.0
+        obj_pos, obj_rot = self.layout_manager.get_instance_pose(inst_name=inst_name, env_idx=env_idx)
+        if obj_pos is None or obj_rot is None:
+            return 0.0
+        obj_pos = np.asarray(obj_pos, dtype=float).reshape(-1)[:3]
+        rot_mat = t3d.quaternions.quat2mat(np.asarray(obj_rot, dtype=float).reshape(-1)[:4])
+        target = obj_pos + rot_mat @ np.asarray(pos, dtype=float).reshape(-1)[:3]
+
+        robots = [robot for robot in self.robot_manager.robot_list if robot.type == "target"]
+        if arm_tag is not None:
+            robots = [robot for robot in robots if robot.arm_name == arm_tag]
+            if not robots:
+                print(f"Robot {arm_tag} not found for is_robot_tcp_close_to_pos check.")
+                return 0.0
+        for robot in robots:
+            endpose = self.robot_manager.get_real_endpose(robot)[env_idx]
+            if endpose is None:
+                continue
+            if np.linalg.norm(np.asarray(endpose, dtype=float).reshape(-1)[:3] - target) < dis_threshold:
+                return 1.0
+        return 0.0
+
     def is_AB_xy_distance_within_threshold(self, args):
         env_idx = args["env_idx"]
         label_A = args["label_A"]
@@ -1864,25 +1901,39 @@ class Func_Parser:
                 return 1.0
         return 0.0
 
+    def _joint_names_for_ratio_check(self, args, check_name):
+        """比率判据要检查的关节名列表。
+
+        ``args`` 里直接给 ``joint``(关节名或列表)时用它:SimReady 资产通常没有
+        ``passive.functional`` 注解,按 ``tag`` 查永远是空列表。没给 ``joint`` 时按原来的 ``tag``
+        从 metadata 里取。查不到 metadata 时返回 None。
+        """
+        joint = args.get("joint", None)
+        if joint is not None:
+            return [joint] if isinstance(joint, str) else list(joint)
+        env_idx = args["env_idx"]
+        inst_name = self.layout_manager.get_instance_name(label=args["label"], env_idx=env_idx)
+        _data = self.layout_manager.get_instance_metadata(inst_name=inst_name, env_idx=env_idx)
+        if not _data or "passive" not in _data or "functional" not in _data["passive"]:
+            print(f"Instance {inst_name} has no passive functional info for {check_name} check.")
+            return None
+        tag = args.get("tag", None)
+        for key, item in _data["passive"]["functional"].items():
+            if key == tag:
+                joints = item.get("parent_joint", [])
+                return [joints] if isinstance(joints, str) else joints
+        return []
+
     def is_joint_position_below_ratio(self, args):
         env_idx = args["env_idx"]
         label = args["label"]
         percentage = args["percentage"]
-        tag = args.get("tag", None)
 
+        joint_list = self._joint_names_for_ratio_check(args, "is_joint_position_below_ratio")
+        if not joint_list:
+            return 0.0
         inst_name = self.layout_manager.get_instance_name(label=label, env_idx=env_idx)
         inst = self.layout_manager.get_scene_object(inst_name=inst_name, env_idx=env_idx)
-        _data = self.layout_manager.get_instance_metadata(inst_name=inst_name, env_idx=env_idx)
-        if "passive" not in _data or "functional" not in _data["passive"]:
-            print(f"Instance {inst_name} has no passive functional info for is_joint_position_below_ratio check.")
-            return 0.0
-        joint_list = []
-        for key, item in _data["passive"]["functional"].items():
-            if key == tag:
-                joint_list = item.get("parent_joint", [])
-                if isinstance(joint_list, str):
-                    joint_list = [joint_list]
-                break
 
         for joint in joint_list:
             info = inst.get_joint_info(joint)
@@ -1902,21 +1953,12 @@ class Func_Parser:
         env_idx = args["env_idx"]
         label = args["label"]
         percentage = args["percentage"]
-        tag = args.get("tag", None)
 
+        joint_list = self._joint_names_for_ratio_check(args, "is_joint_position_above_ratio")
+        if not joint_list:
+            return 0.0
         inst_name = self.layout_manager.get_instance_name(label=label, env_idx=env_idx)
         inst = self.layout_manager.get_scene_object(inst_name=inst_name, env_idx=env_idx)
-        _data = self.layout_manager.get_instance_metadata(inst_name=inst_name, env_idx=env_idx)
-        if "passive" not in _data or "functional" not in _data["passive"]:
-            print(f"Instance {inst_name} has no passive functional info for is_joint_position_above_ratio check.")
-            return 0.0
-        joint_list = []
-        for key, item in _data["passive"]["functional"].items():
-            if key == tag:
-                joint_list = item.get("parent_joint", [])
-                if isinstance(joint_list, str):
-                    joint_list = [joint_list]
-                break
 
         for joint in joint_list:
             info = inst.get_joint_info(joint)

@@ -867,6 +867,10 @@ class RewardManager:
         }
         return ("is_robot_not_back_to_origin", args)
 
+    def is_robot_tcp_close_to_pos(self, label, pos, dis_threshold=0.02, arm_tag=None):
+        args = {"label": label, "pos": list(pos), "dis_threshold": dis_threshold, "arm_tag": arm_tag}
+        return ("is_robot_tcp_close_to_pos", args)
+
     def is_A_up_B(self, label_A, label_B, z_threshold_min=0.05, z_threshold_max=None):
         args = {
             "label_A": label_A,
@@ -1039,16 +1043,16 @@ class RewardManager:
         }
         return ("is_functional_point_lower_than_root_point", args)
 
-    def is_joint_position_below_ratio(self, label, percentage=0.3, tag=None):
-        args = {"label": label, "percentage": percentage, "tag": tag}
+    def is_joint_position_below_ratio(self, label, percentage=0.3, tag=None, joint=None):
+        args = {"label": label, "percentage": percentage, "tag": tag, "joint": joint}
         return ("is_joint_position_below_ratio", args)
 
     def is_A_xy_distance_close_to_pos(self, label, pos, dis_threshold=0.03):
         args = {"label": label, "pos": pos, "dis_threshold": dis_threshold}
         return ("is_A_xy_distance_close_to_pos", args)
 
-    def is_joint_position_above_ratio(self, label, percentage=0.7, tag=None):
-        args = {"label": label, "percentage": percentage, "tag": tag}
+    def is_joint_position_above_ratio(self, label, percentage=0.7, tag=None, joint=None):
+        args = {"label": label, "percentage": percentage, "tag": tag, "joint": joint}
         return ("is_joint_position_above_ratio", args)
 
     def is_joint_position_ratio_change_from_above_to_below(
