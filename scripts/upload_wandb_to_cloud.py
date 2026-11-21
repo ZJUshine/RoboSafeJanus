@@ -40,13 +40,19 @@ from urllib.parse import urlparse
 import urllib.request
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-RUN_RE = re.compile(r"^(?:offline-)?run-\d{8}_\d{6}-[A-Za-z0-9]+$")
+# run 目录名的最后一段是 run id:wandb 自动生成的是 8 位字母数字,但训练脚本可以自己设
+# (``WANDB_RUN_ID`` / ``name=``),所以还允许 ``_`` 和 ``-``(LingBot_VA 的
+# ``va_insert_metal_item_toaster_safe_tasks_s0`` 就是这种)。
+RUN_RE = re.compile(r"^(?:offline-)?run-\d{8}_\d{6}-[A-Za-z0-9_-]+$")
 # 训练机写进 run 文件的 project 名不一定和官方仓库统一:同一个 run 续训后 project 可能改名
 # (LingBot 的续训 run 自带 ``LingBotVLA``,仓库里统一叫 ``RoboSafeJanus-lingbot-vla``),不覆盖就会
 # 把续训那段传到另一个 project,曲线被拆成两半。没给 ``--project`` 时按 policy 用这里的默认值。
 PROJECT_BY_POLICY = {"LingBot_VLA": "RoboSafeJanus-lingbot-vla"}
-URL_RE = re.compile(r"https?://[^\s]*(?:/runs/|/r/)[A-Za-z0-9]+")
-BRACKET_RE = re.compile(r"\[([^/\s\]]+)/([^/\s\]]+)/([A-Za-z0-9]+)\]")
+URL_RE = re.compile(r"https?://[^\s]*(?:/runs/|/r/)[A-Za-z0-9_-]+")
+BRACKET_RE = re.compile(r"\[([^/\s\]]+)/([^/\s\]]+)/([A-Za-z0-9_-]+)\]")
+# ``wandb sync`` 打印的是 ``[project/run_id]``(2 段,run id 可能带下划线);``[entity/project/run_id]``
+# 那种 3 段的留给需要实体名的场景。
+PROJECT_RUN_RE = re.compile(r"\[([^/\s\]]+)/([A-Za-z0-9_-]+)\]")
 # 在 W&B 上删过的 run id 会留墓碑,``wandb sync`` 再建同一个 id 会 410:
 # ``run <id> was previously created and deleted; try a new run id``
 TOMBSTONE_RE = re.compile(r"run ([A-Za-z0-9]+) was previously created and deleted")
@@ -206,10 +212,15 @@ def uploaded_run(output: str, key: str) -> tuple[str, int | None]:
     """上传后官方 W&B 上这个 run 的 ``(网页地址, summary 里的 _step)``;查不到时 ``("", None)``。
 
     ``wandb sync`` 打印的是 ``[project/run_id]`` 和训练机部署(如 CoreWeave)的地址,entity 要另查。"""
-    match = re.search(r"\[([^/\s\]]+)/([A-Za-z0-9]+)\] setting up run", output)
-    if not match:
-        return "", None
-    project, run_id = match.groups()
+    match = re.search(r"\[([^/\s\]]+)/([A-Za-z0-9_-]+)\] setting up run", output)
+    if match:
+        project, run_id = match.groups()
+    else:
+        # 没有 "setting up run" 行(离线 run 同步时常见),退回 ``[project/run_id]`` 行
+        match = PROJECT_RUN_RE.search(output)
+        if not match:
+            return "", None
+        project, run_id = match.groups()
     try:
         entity = args.entity or wandb_query("{ viewer { entity } }", key)["viewer"]["entity"]
         host = urlparse(args.base_url).netloc

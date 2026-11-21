@@ -6,7 +6,8 @@
 ``XPolicyLab/policy/<POLICY>/checkpoints/<run>``,这样 ``--ckpt <run>`` 就能直接用于 eval
 (``--no_link`` 关闭)。已存在且不是软链接的 ``checkpoints/<run>`` 不会被覆盖。
 OpenWAM 的 step 是 run 根目录下的权重文件 ``checkpoint_step_<n>.safetensors``(``--step`` 传文件名),
-``checkpoints/<run>`` 整个 run 目录软链接即可。
+FastWAM 的是子目录下的 ``checkpoints/weights/step_<n>.pt``(``--step`` 传这个相对路径),
+这两种都整个 run 目录软链接即可。
 GR00T_N17 的 step 目录叫 ``checkpoint-<n>``,其中 json 的 ``model_name`` 是训练机 Cosmos 路径:
 ``checkpoints/<run>`` 会建成逐文件链接的真目录，这几个 json 复制后改成本机路径(镜像不改)。
 
@@ -87,11 +88,24 @@ files = api.list_repo_files(args.repo_id, "model", revision=args.revision, recur
 
 # 只有纯数字(Pi_0 / Pi_05)、step_<n> / global_step_<n>(LingBot_VLA)或 checkpoint-<n>(GR00T_N17,
 # HF Trainer 的目录名)才是 checkpoint step;assets/、wandb/ 等是 run 级附属内容。
-# OpenWAM 的 step 是 run 根目录下的单个权重文件 checkpoint_step_<n>.safetensors。
+# 权重文件本身也是一个 step:OpenWAM 的 checkpoint_step_<n>.safetensors 在 run 根目录,
+# FastWAM 的 checkpoints/weights/step_<n>.pt 在子目录里。
 STEP_RE = re.compile(
     r"^(?:(?:checkpoint[_-])?(?:global_)?step|checkpoint)[_-]?\d+(?:\.(?:safetensors|pt|pth|ckpt|bin))?$|^\d+$",
     re.IGNORECASE,
 )
+
+
+def step_relpath(rel_parts):
+    """run 目录下一个文件的 step 路径(相对 run 目录,可能带子目录);不是 checkpoint 时 None。
+    和 scripts/internal/sync_status.py 的 step_relpath 一致。"""
+    for index, part in enumerate(rel_parts[:-1]):
+        if STEP_RE.match(part):
+            return "/".join(rel_parts[:index + 1])
+    if rel_parts and STEP_RE.match(rel_parts[-1]):
+        return "/".join(rel_parts)
+    return None
+
 
 # (policy, task, run) -> step -> [(path, size)];顶层 README / .gitattributes 等不是 checkpoint,忽略
 runs = defaultdict(lambda: defaultdict(list))
@@ -106,18 +120,12 @@ for f in files:
     policy, task, run = parts[:3]
     if not (matches(policy, args.policy) and matches(task, args.task) and matches(run, args.run)):
         continue
-    if len(parts) == 4:
-        if STEP_RE.match(parts[3]):  # 单文件 step(OpenWAM),--step 传文件名
-            runs[(policy, task, run)][parts[3]].append((f.path, f.size or 0))
-        else:
-            run_files[(policy, task, run)].append((f.path, f.size or 0))
-        continue
-    step = parts[3]
     # wandb/ 是训练日志目录,由 download_wandb_from_modelscope.py 单独处理,
     # 不能当成一个 step,否则 --step latest 会误选它。
-    if step == "wandb":
+    if "wandb" in parts[3:]:
         continue
-    if STEP_RE.match(step):
+    step = step_relpath(parts[3:])  # step 目录 / 权重文件(--step 传这个名字,可能是 checkpoints/weights/step_<n>.pt)
+    if step:
         runs[(policy, task, run)][step].append((f.path, f.size or 0))
     else:
         # assets/ 等 run 级附属子目录:不跟 --step 走。
