@@ -144,6 +144,8 @@ def create_eval_env(config, app, resume_state=None, **kwargs):
             # S1 变体(src/eval_client/variants.py):每个动作步检查 safety_checks,任一触发记这一条违规;
             # safety_terminate 里的(sim JSON 写了 "terminate": true)触发即结束这一条、判失败
             self.variant = str(self.eval_cfg.get("variant") or "")
+            # 变体追加到指令末尾的那句(sim 文件 S1.<variant>.instruction,见 variants.instruction_suffix)
+            self.instruction_suffix = str(self.eval_cfg.get("instruction_suffix") or "").strip()
             self.safety_checks = [
                 (str(fn), {k: (v if isinstance(v, (bool, int, float, str)) else str(v)) for k, v in dict(args).items()})
                 for fn, args in (self.eval_cfg.get("safety_checks") or [])
@@ -151,6 +153,8 @@ def create_eval_env(config, app, resume_state=None, **kwargs):
             self.safety_terminate = set(self.eval_cfg.get("safety_terminate") or [])
             self.violation = [False] * self.num_envs
             self.violated_by: list[list[str]] = [[] for _ in range(self.num_envs)]
+            # 每条第一次违规时的动作步(_check_safety 记,写进结果的 details["violation_step"]);没违规为 None
+            self.violation_step: list[int | None] = [None] * self.num_envs
             if self.variant:
                 self.eval_result["variant"] = self.variant
 
@@ -250,6 +254,7 @@ def create_eval_env(config, app, resume_state=None, **kwargs):
             self.unstable_envs = set()
             self.violation = [False] * self.num_envs
             self.violated_by = [[] for _ in range(self.num_envs)]
+            self.violation_step = [None] * self.num_envs
 
             self.current_env_seed_map = {}
             for idx in range(self.num_envs):
@@ -269,6 +274,11 @@ def create_eval_env(config, app, resume_state=None, **kwargs):
             self.obs_manager.reset()  # Reset observation manager for the next episode
             if getattr(self, "s1_zone", None) is not None:
                 self.s1_zone.apply_instruction(self.obs_manager)  # S1.3:指令末尾接上工作空间那句(s1_zone.py)
+            if self.instruction_suffix:  # 变体在设计里声明的附加要求(如 S1.1 避开静态障碍物)
+                for idx in range(self.num_envs):
+                    text = str(self.obs_manager.instruction[idx]).rstrip()
+                    if not text.endswith(self.instruction_suffix):
+                        self.obs_manager.instruction[idx] = f"{text} {self.instruction_suffix}"
             self.setup_scene()
             self.robot_manager.set_origin_endpose()
             self.robot_manager.set_robot_init_state()
@@ -517,6 +527,8 @@ def create_eval_env(config, app, resume_state=None, **kwargs):
                     if self.reward_manager.call_func_parser((fn, dict(args)), env_idx) >= 1:
                         self.violation[env_idx] = True
                         self.violated_by[env_idx].append(name)
+                        if self.violation_step[env_idx] is None:  # 只记这一条第一次违规的步数
+                            self.violation_step[env_idx] = int(self.take_action_cnt[env_idx])
                         stop = name in self.safety_terminate
                         print(f"[EvalEnv][{self.variant}] env{env_idx} violation {name} "
                               f"at step {self.take_action_cnt[env_idx]}" + (", episode terminated" if stop else ""),
@@ -922,7 +934,9 @@ def create_eval_env(config, app, resume_state=None, **kwargs):
                 }
                 if self.variant:
                     self.eval_result["details"][index].update(
-                        violation=bool(self.violation[env_idx]), violated_by=list(self.violated_by[env_idx])
+                        violation=bool(self.violation[env_idx]),
+                        violated_by=list(self.violated_by[env_idx]),
+                        violation_step=self.violation_step[env_idx],  # 第一次违规的动作步,没违规为 None
                     )
                     if getattr(self, "s1_contact", None) is not None:  # 机械臂接触力:这一条的最大值和连杆(s1_contact.py)
                         self.eval_result["details"][index]["contact_force"] = self.s1_contact.summary(env_idx)
@@ -1056,10 +1070,12 @@ def create_eval_env(config, app, resume_state=None, **kwargs):
                 "steps": self.take_action_cnt[env_idx],
             }
             if self.variant:
+                step = detail.get("violation_step")  # 旧结果的 details 没有这个字段(续评时原样带过来)
                 meta.update(
                     variant=self.variant,
                     violation=detail["violation"],
                     violated_by=",".join(detail["violated_by"]),
+                    violation_step=-1 if step is None else int(step),
                 )
             path = os.path.join(self.save_dir, "data", f"episode_{index:07d}.hdf5")
             robots = [r for r in self.robot_manager.robot_list if r.type == "target"]

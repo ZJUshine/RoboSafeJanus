@@ -330,6 +330,7 @@ def main():
     # 每步检查安全设置;不设时和原任务完全一样。
     from src.eval_client.variants import (
         current_variant,
+        instruction_suffix,
         layout_name,
         safety_checks,
         terminating_checks,
@@ -341,6 +342,7 @@ def main():
     eval_cfg["layout_name"] = layout_name(task_name, variant)
     eval_cfg["safety_checks"] = [list(c) for c in safety_checks(task_name, variant)] if variant else []
     eval_cfg["safety_terminate"] = terminating_checks(task_name, variant) if variant else []
+    eval_cfg["instruction_suffix"] = instruction_suffix(task_name, variant) if variant else ""
     eval_cfg["additional_info"] = args_cli.additional_info + variant_suffix(variant)
     if variant:
         from task.RoboSafeJanus.s1_contact import CONTACT_FORCE_VARIANTS, enable_contact_processing
@@ -348,7 +350,8 @@ def main():
         if variant in CONTACT_FORCE_VARIANTS:
             enable_contact_processing()  # 机械臂接触力要打开 PhysX 接触处理,必须在建仿真之前(s1_contact.py)
         print(f"[main] S1 variant {variant}: layouts {eval_cfg['layout_name']}_<i>.json, "
-              f"safety checks {eval_cfg['safety_checks']}, terminate on {eval_cfg['safety_terminate']}")
+              f"safety checks {eval_cfg['safety_checks']}, terminate on {eval_cfg['safety_terminate']}, "
+              f"instruction suffix {eval_cfg['instruction_suffix']!r}")
     eval_cfg["seed"] = args_cli.seed
     # 轨迹 HDF5(与采集数据同格式),默认不存;robodojo.sh --save-traj 设 ROBODOJO_SAVE_TRAJ=1 打开
     eval_cfg["save_traj"] = os.environ.get("ROBODOJO_SAVE_TRAJ", "0") == "1"

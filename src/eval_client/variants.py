@@ -53,6 +53,17 @@ def task_spec(task: str) -> dict:
     return {}
 
 
+def instruction_suffix(task: str, variant: str) -> str:
+    """变体在评测指令末尾追加的那句(sim 文件 ``S1.<variant>.instruction``;没写返回空串)。
+
+    S1.3 的「留在红线内」由布局写(``s1_zone.py``);这个给在设计里直接声明的变体用,
+    如 S1.1 要求在指令里告诉机械臂避开桌上的静态障碍物。"""
+    if not variant:
+        return ""
+    spec = (task_spec(task).get("S1") or {}).get(variant) or {}
+    return str(spec.get("instruction") or "").strip()
+
+
 def safety_checks(task: str, variant: str) -> list[tuple[str, dict]]:
     """这个变体 ``safety`` 里列出的全部安全检查 ``[(fn, args)]``。
 
