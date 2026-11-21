@@ -621,6 +621,23 @@ def model_downloading(model: dict, running: set[tuple[str, str]]) -> bool:
     return any(p in (model["policy"], "*") and t in (model["key"], "*") for p, t in running)
 
 
+def group_models_for(group: str, level: str, models_by_group: dict[tuple[str, str], list[dict]]) -> list[dict]:
+    """本组这一层级的组模型;risky 任务本组一个都没有时,借 ``same_as`` 归属组(如 heat_metal_item_microwave →
+    heat_sealed_food_microwave)的 safe 组模型,按 zero-shot 评(和 ``group_jobs.eval_models`` 同一套回退)。"""
+    found = models_by_group.get((group, level), [])
+    if found or level != "risky_tasks":
+        return found
+    try:
+        import rsj_pipeline as rp
+
+        borrow = rp.borrow_group(group)
+    except (OSError, ValueError):
+        return found
+    if not borrow:
+        return found
+    return [{**model, "borrowed_from": borrow} for model in models_by_group.get((borrow, "safe_tasks"), [])]
+
+
 def file_size(path: Path) -> int:
     """文件字节数;不存在(比如 ``*.incomplete`` 刚好下完被改名)时 0。"""
     try:
@@ -655,8 +672,9 @@ def step_dir_complete(step_dir: Path, remote: list[int] | None) -> tuple[bool, i
 
 
 # checkpoint step 目录:纯数字(Pi_0 / Pi_05 的 2999)、step_<n> / global_step_<n>(LingBot_VLA)
-# 或 checkpoint-<n>(GR00T_N17);也可以是 run 根目录下的单个权重文件
-# checkpoint_step_<n>.safetensors(OpenWAM)。和 scripts/download_models_from_modelscope.py 的 STEP_RE 一致。
+# 或 checkpoint-<n>(GR00T_N17);也可以是权重文件:run 根目录下的
+# checkpoint_step_<n>.safetensors(OpenWAM)或 checkpoints/weights/step_<n>.pt(FastWAM)。
+# 和 scripts/download_models_from_modelscope.py 的 STEP_RE 一致。
 STEP_RE = re.compile(
     r"^(?:(?:checkpoint[_-])?(?:global_)?step|checkpoint)[_-]?\d+(?:\.(?:safetensors|pt|pth|ckpt|bin))?$|^\d+$",
     re.IGNORECASE,
@@ -665,6 +683,20 @@ STEP_RE = re.compile(
 
 def is_step(name: str) -> bool:
     return bool(STEP_RE.match(name))
+
+
+def step_relpath(rel_parts: list[str]) -> str | None:
+    """run 目录下一个文件的 step 路径(相对 run 目录,可能带子目录);不是 checkpoint 时 None。
+
+    先看路径里有没有 step 目录(``2999/``、``global_step_3053/``、``checkpoint-6000/``),再看最后的
+    文件本身是不是权重 step(``checkpoint_step_<n>.safetensors`` / ``checkpoints/weights/step_<n>.pt``)。
+    """
+    for index, part in enumerate(rel_parts[:-1]):
+        if is_step(part):
+            return "/".join(rel_parts[:index + 1])
+    if rel_parts and is_step(rel_parts[-1]):
+        return "/".join(rel_parts)
+    return None
 
 
 def step_num(name: str) -> int:
@@ -725,9 +757,9 @@ def collect_models(
         )
         entry["files"] += 1
         entry["size"] += getattr(item, "size", 0) or 0
-        # step 是目录;run 根目录下的权重文件本身也算一个 step(OpenWAM 的 checkpoint_step_<n>.safetensors)
-        candidates = parts[2:] if len(parts) == 4 else parts[2:-1]
-        step = next((part for part in candidates if is_step(part)), None)
+        # step 是目录,权重文件本身也算一个 step(OpenWAM 的 checkpoint_step_<n>.safetensors、
+        # FastWAM 的 checkpoints/weights/step_<n>.pt)
+        step = step_relpath(parts[3:])
         if step:
             entry["steps"].add(step)
         run = parts[2] if len(parts) >= 4 and not is_step(parts[2]) else None
@@ -761,15 +793,16 @@ def collect_models(
                 run_dir = local_root / entry["policy"] / entry["key"] / run
                 if not run_dir.is_dir():
                     continue
-                for step_dir in sorted(run_dir.iterdir()):
-                    if step_dir.is_file() and step_dir.name.endswith(".incomplete") \
-                            and is_step(step_dir.name[:-len(".incomplete")]):  # 权重文件还在下载
-                        partial_steps.add(step_dir.name[:-len(".incomplete")])
-                        local_size += file_size(step_dir)
-                    elif is_step(step_dir.name):
-                        complete, size = step_dir_complete(step_dir, entry["step_remote"].get((run, step_dir.name)))
-                        (local_steps if complete else partial_steps).add(step_dir.name)
+                for step in sorted(entry["steps"], key=step_num):
+                    path = run_dir / step  # step 可能带子目录(FastWAM 的 checkpoints/weights/step_<n>.pt)
+                    remote = entry["step_remote"].get((run, step))
+                    if path.is_file() or path.is_dir():
+                        complete, size = step_dir_complete(path, remote)
+                        (local_steps if complete else partial_steps).add(step)
                         local_size += size
+                    elif (run_dir / f"{step}.incomplete").is_file():  # 权重文件还在下载
+                        partial_steps.add(step)
+                        local_size += file_size(run_dir / f"{step}.incomplete")
         partial_steps -= local_steps
         steps = sorted(entry["steps"], key=step_num)
         latest_step = steps[-1] if steps else None
@@ -1020,6 +1053,13 @@ def eval_label(result: dict, row: dict, json_tasks: dict[str, tuple[str, str]]) 
 
 def eval_kind(result: dict, row: dict, json_tasks: dict[str, tuple[str, str]]) -> str:
     """模型和当前任务的关系，用作悬停提示。"""
+    try:  # eval-only 适配器没有模型目录,不要标成"未匹配模型"
+        import group_jobs as gj
+
+        if result.get("policy") in gj.EVAL_ONLY_POLICIES or result["ckpt"] == gj.EVAL_ONLY_CKPT:
+            return "eval-only(无 ckpt)"
+    except (ImportError, AttributeError):
+        pass
     key = ckpt_model_key(result["ckpt"])
     if key == row["name"]:
         return "自训模型"
@@ -1353,6 +1393,8 @@ def model_item_html(model: dict, task: str, group: bool, wandb: list[dict] | Non
     latest = model.get("latest_step") or "—"
     local = model.get("local_steps") or []
     tip = f"{'组模型' if group else '自训模型'} {policy}/{key} · 远端最新 step {latest}"
+    if model.get("borrowed_from"):
+        tip += f" · 借 {model['borrowed_from']} 的 safe 组模型(zero-shot;本组没有自己的模型)"
     wb = wandb_item_html(model, wandb or [])
     wb = "<br>" + wb if wb else ""
     if not model.get("latest_step"):  # 远端只有 run 级文件、没有能认出的 step 目录:不能说"已下载"
@@ -1696,7 +1738,7 @@ def build_snapshot(
                 "lerobot": lerobot_items,
                 "lerobot_remote": lerobot_remote_items,
                 "models": models_by_task.get(name, []),
-                "group_models": models_by_group.get((group, level), []),
+                "group_models": group_models_for(group, level, models_by_group),
                 "evals": evals_by_task.get(name, []),
                 "variant_evals": variants_by_task.get(name, []),
                 "eval_layouts": eval_layouts.get(name),
@@ -2196,8 +2238,9 @@ BASE_CSS = """
     --good-cell: #ebf7ef; --bad-cell: #fdeeee;
     --warn-bg: #fff4c2; --warn-fg: #7d4e00; --warn: #d4a72c;
     --bad-bg: #ffebe9; --bad-fg: #a40e26;
-    --safe-bg: rgba(46, 160, 67, .16); --safe-fg: #116329;
-    --risky-bg: rgba(248, 81, 73, .14); --risky-fg: #a40e26;
+    --safe-bg: rgba(14, 124, 134, .12); --safe-fg: #0b6b74;
+    --risky-bg: rgba(219, 97, 20, .14); --risky-fg: #b34200;
+    --sep: #c3cad3; --zebra: #f7f8fa;
     --hover-veil: rgba(15, 23, 42, .045);
     --radius: 10px;
     --mono: ui-monospace, SFMono-Regular, Menlo, monospace;
@@ -2210,8 +2253,9 @@ BASE_CSS = """
       --good-cell: rgba(46, 160, 67, .13); --bad-cell: rgba(248, 81, 73, .13);
       --warn-bg: rgba(187, 128, 9, .2); --warn-fg: #e3b341; --warn: #d29922;
       --bad-bg: rgba(248, 81, 73, .18); --bad-fg: #ffa198;
-      --safe-bg: rgba(46, 160, 67, .22); --safe-fg: #7ee787;
-      --risky-bg: rgba(248, 81, 73, .2); --risky-fg: #ffa198;
+      --safe-bg: rgba(57, 197, 207, .16); --safe-fg: #56d4dd;
+      --risky-bg: rgba(255, 140, 50, .18); --risky-fg: #ffa657;
+      --sep: #3d444d; --zebra: #181f28;
       --hover-veil: rgba(255, 255, 255, .05);
     }
   }
@@ -2350,6 +2394,9 @@ def html_page(snapshot: dict, refresh: int, out_dir: Path = DEFAULT_OUT) -> str:
     wandb_rows = snapshot.get("wandb") or []
     downloading = running_model_downloads()  # 模型格:正在下载的不出「⬇ 下载」按钮
     task_cells: dict[str, dict] = {}  # 大表的数据格(pipeline_page.CELLS_FILE)
+    import group_jobs  # 延迟导入(sync_status 同时也被 group_jobs 当 server 模块用)
+    eval_only = {p for p in group_jobs.EVAL_ONLY_POLICIES
+                 if (ROOT_DIR / "XPolicyLab" / "policy" / p).is_dir()}
     for row in snapshot["tasks"]:
         local = row["local"]
         # 大表 collect / exchange / upload 格用的纯数据:本地大小、各份数据的远端状态
@@ -2434,7 +2481,12 @@ def html_page(snapshot: dict, refresh: int, out_dir: Path = DEFAULT_OUT) -> str:
         task_cells[row["name"]] = {
             "video": video_cell, "eval_layout": layout_cell, "sync": sync,
         }
-        for policy in sorted(set(model_parts) | {p for _, p in eval_parts}):
+        for policy in sorted(set(model_parts) | {p for _, p in eval_parts} | eval_only):
+            if policy in eval_only and policy not in model_parts:  # eval-only:没有下载 / W&B
+                task_cells[row["name"]][f"model:{policy}"] = (
+                    '<div class="mdl" title="eval-only:评测时由适配器产生动作,没有 checkpoint">'
+                    '<small class="muted">eval-only · 无 ckpt</small></div>')
+                continue
             task_cells[row["name"]][f"model:{policy}"] = "".join(model_parts.get(policy, [])) or "—"
         for (variant, policy), parts in eval_parts.items():  # 没评过的格子不写,让 eval_cell 显示已评几条
             task_cells[row["name"]][f"eval:{variant}:{policy}"] = "".join(parts)
@@ -3776,9 +3828,12 @@ def cell_policies(snapshot: dict, out_dir: Path) -> list[str]:
                          .get("_policies") or [])
         except (ImportError, OSError, ValueError, AttributeError):
             pass
+    # eval-only 适配器(ModelScope 上没有模型文件,看板也要给一行):本地有 adapter 就列
+    found |= {p for p in group_jobs.EVAL_ONLY_POLICIES
+              if (ROOT_DIR / "XPolicyLab" / "policy" / p).is_dir()}
     found.discard(None)
     found.discard("")
-    order = group_jobs.EVAL_POLICIES
+    order = (*group_jobs.EVAL_POLICIES, *group_jobs.EVAL_ONLY_POLICIES)
     return [*[p for p in order if p in found], *sorted(found - set(order))]
 
 

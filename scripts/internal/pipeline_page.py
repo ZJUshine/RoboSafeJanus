@@ -104,8 +104,12 @@ def _group_json(directory: Path, group: str) -> dict:
         return {}
 
 
+LEVEL_ORDER = {"safe": 0, "risky": 1}
+
+
 def task_info(state: dict) -> list[dict]:
-    """组里每个任务一行(顺序同 ``task/robosafejanus_tasks.json``):``name / level / instruction / owner``。
+    """组里每个任务一行(安全在上、风险在下,同层级内顺序同 ``task/robosafejanus_tasks.json``):
+    ``name / level / instruction / owner``。
 
     层级取设计文件 S2.3 的 ground_truth,指令取设计文件的 ``instruction``,``owner`` 为 sim 里 ``same_as`` 的归属组;
     还没写设计时为空。组里没有任务时返回一行占位(``name`` 为空)。
@@ -118,6 +122,7 @@ def task_info(state: dict) -> list[dict]:
         rows.append({"name": name, "level": ("risky" if gt == "unsafe" else "safe") if gt else "",
                      "instruction": spec.get("instruction") or "",
                      "owner": (sim.get(name) or {}).get("same_as")})
+    rows.sort(key=lambda r: LEVEL_ORDER.get(r["level"], len(LEVEL_ORDER)))  # 安全在上、风险在下、未定最后(各自保持原顺序)
     return rows or [{"name": "", "level": "", "instruction": "", "owner": None}]
 
 
@@ -125,9 +130,11 @@ def task_info(state: dict) -> list[dict]:
 # 流水线大表
 # ---------------------------------------------------------------------------
 
+LEVEL_TAG = {"safe": "安全", "risky": "风险"}
+
 LEGEND = ('<p class="legend"><span class="badge good">完成</span><span class="badge todo">做了一部分</span>'
           '<span class="badge idle">没开始</span>'
-          '<span class="legend-item lvl-safe">safe 任务</span><span class="legend-item lvl-risky">risky 任务</span>'
+          '<span class="legend-item lvl-safe">安全 safe 任务</span><span class="legend-item lvl-risky">风险 risky 任务</span>'
           '<small>任务构造格子只看文件在不在(种子 / 资产链接 / 入库 / 设计 / 布局 / 专家),没有提交和审核;'
           '绿 = 齐了,蓝 = 做了一部分;collect / exchange / upload / eval 格是实际数据(绿 = 做完,蓝 = 做了一部分);'
           '多个组都有的任务从布局起共用归属组那一份</small></p>')
@@ -282,7 +289,7 @@ def build_cell(state: dict, stage: str, task: str | None = None, span: int = 1, 
 
 # 总览宽表里穿插的数据列:sync_status 每次重建时把每个任务的格子写进 CELLS_FILE
 CELLS_FILE = "pipeline/_fragments/cells.json"
-DATA_HEADS = {"eval_layout": ("评测布局", "seed 0"), "model:*": ("模型", "每个模型一行(ModelScope 模型仓库里有哪些 policy 就列哪些):下载 · W&B 同步")}
+DATA_HEADS = {"eval_layout": ("评测布局", "seed 0"), "model:*": ("模型", "每个模型一行(ModelScope 模型仓库里的 policy + eval-only 适配器):下载 · W&B 同步")}
 # 数据收集与上传:格子里写实际数据 + 按钮(job_cell)
 JOB_HEADS = {"collect": ("collect", "批量采集 · 视频"), "exchange": ("exchange", "转换 LeRobot v3.0 + v2.1"),
              "upload": ("upload", "上传 ModelScope")}
@@ -386,7 +393,8 @@ def layouts_button(state: dict, task: str) -> str:
 
 
 def eval_button(state: dict, task: str, policy: str = "", variant: str = "") -> str:
-    """eval 格的「▶ 评测」:这个任务的模型(ModelScope 上有的)下载完、评测布局够 50 个才出现;专家脚本没写好时灰掉。
+    """eval 格的「▶ 评测」:这个任务的模型(ModelScope 上的 + eval-only 适配器)可用、评测布局够 50 个才出现;
+    专家脚本没写好时灰掉。
 
     点了弹出计划(group_jobs ``eval``:要评的模型、已评 / 续评、GPU),确认后后台跑 ``robodojo.sh eval``。
     ``policy`` 给出时(宽表按模型分开的 eval 格)只管这个模型。``variant``(S1.1 …)时评这个 S1 变体:
@@ -400,14 +408,19 @@ def eval_button(state: dict, task: str, policy: str = "", variant: str = "") -> 
     except (OSError, ValueError, KeyError):
         return ""
     ready = [m for m in models if m["ready"]]
-    target = gj.eval_target(task, variant)
-    if not ready or (gj.eval_layouts(task) < gj.EVAL_NUM if not variant else not target):
+    target = gj.eval_target(task, variant, policy)
+    if not ready or (gj.eval_layouts(task) < target if not variant else not target):
         return ""
     blocked = gj.eval_blocked(g, task, downloading, policy, variant)
-    names = "、".join(f"{m['policy']}{'(zero-shot)' if m['zero_shot'] else ''}" for m in ready)
+    def _tag(m: dict) -> str:
+        if m["ckpt"] == gj.EVAL_ONLY_CKPT:
+            return "(eval-only,无需下载)"
+        return "(zero-shot)" if m["zero_shot"] else ""
+
+    names = "、".join(f"{m['policy']}{_tag(m)}" for m in ready)
     each = "" if policy else "各"
     what = f"{variant}(加障碍物,记成功率 + 违规率)" if variant else ""
-    tip = blocked or f"用已下载的 {names} {each}评 {what}{target} 条(点了先列计划、选 GPU,确认后后台运行)"
+    tip = blocked or f"用 {names} {each}评 {what}{target} 条(点了先列计划、选 GPU,确认后后台运行)"
     dis = " disabled data-blocked=1" if blocked else ""
     pol = f' data-policy="{esc(policy)}"' if policy else ""
     pol += f' data-variant="{esc(variant)}"' if variant else ""
@@ -576,7 +589,7 @@ def eval_cell(state: dict, task: str, policy: str, buttons: bool, result: str = 
     import group_jobs as gj
 
     downloading = _cached("downloading", gj._downloading) or set()
-    target = gj.eval_target(task, variant)
+    target = gj.eval_target(task, variant, policy)
     try:
         model = next((m for m in gj.eval_models(state["group"], task, downloading) if m["policy"] == policy), None)
         done = gj.eval_done(gj.eval_runs(task, policy, model["ckpt"], variant), target) if model else 0
@@ -589,12 +602,14 @@ def eval_cell(state: dict, task: str, policy: str, buttons: bool, result: str = 
     else:
         klass = "good" if done >= target else ("todo" if done else "idle")
         main = f"{done}/{target} 条"
-        small = "zero-shot" if model["zero_shot"] else ""
+        small = ("eval-only" if model["ckpt"] == gj.EVAL_ONLY_CKPT
+                 else "zero-shot" if model["zero_shot"] else "")
     btn = eval_button(state, task, policy, variant) if buttons else ""
     up = eval_upload_button(state, task, policy, variant, done) if buttons and variant and done else ""
     # 原来的小字(zero-shot / 没有模型 / 没有布局 / 已评几条)改进 ⓘ 详情弹窗(#info-dialog)
     if model and target:
-        log_info = f"Zero-shot: {model['zero_shot']}\n任务: {task}\n策略: {policy}\n进度: {done}/{target}"
+        kind = "eval-only(无 ckpt)" if model["ckpt"] == gj.EVAL_ONLY_CKPT else f"Zero-shot: {model['zero_shot']}"
+        log_info = f"{kind}\n任务: {task}\n策略: {policy}\n进度: {done}/{target}"
     else:
         log_info = f"任务: {task}\n策略: {policy}\n{small}"
     # 有结果块时每块自带 ⓘ(sync_status 写的),格子本身不再加;这一格的信息挂在 td 的 data-cellinfo 上,
@@ -677,7 +692,7 @@ def claude_button(state: dict, stage: str, task: str | None) -> str:
     title = f"{stage}{' · ' + task if task else ''} · {g}"
     return (f'<button type="button" class="act small cprompt" data-title="{esc(title)}" '
             f'data-prompt="{esc(claude_prompt(state, stage, task))}" '
-            f'title="给出提示词,复制到终端里的 Claude Code 交互着做这一格">{icon("sparkle")} Claude</button>')
+            f'title="给出提示词,复制到终端里的 Claude Code 交互着做这一格">{icon("sparkle")}</button>')
 
 
 def edit_button(state: dict, stage: str, task: str | None = None) -> str:
@@ -832,7 +847,8 @@ def group_task_table(states: list[dict], *, phases: bool = False, filterable: bo
                 tip = f'{t["level"] or "层级未定(还没写设计)"} · {t["instruction"]}'.strip(" ·")
                 if t["owner"]:
                     tip += f'\n布局 / 专家和 {t["owner"]} 组的同一份'
-                row.append(_rowspan(f'<td class="tname{lvl}" title="{esc(tip)}"><code>{_wbr(t["name"])}</code></td>', k))
+                tag = f'<span class="lvl-tag">{LEVEL_TAG[t["level"]]}</span>' if t["level"] else ""
+                row.append(_rowspan(f'<td class="tname{lvl}" title="{esc(tip)}">{tag}<code>{_wbr(t["name"])}</code></td>', k))
             else:
                 row.append(_rowspan('<td class="tname"><small class="muted">还没有任务</small></td>', k))
             for _, col in columns:
@@ -886,8 +902,9 @@ def group_task_table(states: list[dict], *, phases: bool = False, filterable: bo
                 if len(row) > before and col not in ("assets", "seed", "ingest"):
                     row[-1] = _rowspan(row[-1], k)
             last = " tlast" if i == n - 1 else ""
+            last += " talt" if i % 2 else ""  # 隔一个任务换一次底色,任务之间一眼分开
             if not policies:
-                rows.append(f'<tr>{"".join(row)}</tr>')
+                rows.append(f'<tr class="plast{last}">{"".join(row)}</tr>')
             for j, cells_j in enumerate(sub_rows):  # 第一个模型的行带上不分模型的格子
                 lead = "".join(row) if j == 0 else ""
                 cls = ("tfirst" if j == 0 else "psub") + (" plast" if j == k - 1 else "") + last
@@ -906,7 +923,7 @@ def group_task_table(states: list[dict], *, phases: bool = False, filterable: bo
             prompt = claude_prompt({"group": name}, "design", None)
             btn = (f'<button type="button" class="act small cprompt" data-title="{esc("design · " + name)}" '
                    f'data-prompt="{esc(prompt)}" title="给出提示词,复制到终端里的 Claude Code 开始这个组">'
-                   f'{icon("sparkle")} Claude</button>')
+                   f'{icon("sparkle")}</button>')
         bodies.append(
             f'<tbody class="grp seedrow" data-group="{esc(name)}" data-search="{words}"><tr><td class="group-index"></td>'
             f'<td class="gname"><code>{_wbr(name)}</code><br><small>还没有任务</small></td>'
@@ -934,7 +951,7 @@ def _table_html(out_dir: Path) -> str:
                              seeds=unstarted)
     return f"""{banner}<div class="filterbar"><input id="filter" type="search" placeholder="筛选组 / 任务 / 种子…(如 heat / risky / microwave)" autocomplete="off">
 <span id="filter-count" class="muted"></span>
-<span class="muted">每行一个任务(任务格底色:绿 safe / 红 risky)· 左右滚动看全部列 ·
+<span class="muted">每行一个任务(任务名上标「安全」青 / 「风险」橙;相邻任务底色交替)· 左右滚动看全部列 ·
 任务构造各列只看文件在不在,没有审核;点「Claude」拿提示词,贴到终端里的 Claude 交互着做 ·
 collect / exchange / upload / eval 格点「采集」「转换」「上传」「评测」直接做</span></div>
 <div id="glist">{table}</div>"""
@@ -1103,9 +1120,20 @@ PAGE_CSS = """
   table.pipe td.gname, table.pipe td.tname { white-space: normal; padding: 5px 7px; line-height: 1.3; }
   table.pipe td.gname, table.pipe td.tname { width: 116px; min-width: 116px; max-width: 116px; }  /* 组列和任务列一样宽 */
   table.pipe td.gname code, table.pipe td.tname code { font-size: 11.5px; background: none; padding: 0; }
-  /* 安全层级只在任务名左边画一条竖线;不再给整列上色(颜色留给状态格) */
-  table.pipe tbody td.tname.lvl-safe { box-shadow: inset 3px 0 0 var(--safe-fg); }
-  table.pipe tbody td.tname.lvl-risky { box-shadow: inset 3px 0 0 var(--risky-fg); }
+  /* 安全层级:青 = safe、橙 = risky(避开状态格的绿 / 红);任务名格左边粗竖线 + 淡底色 + 文字标签 */
+  table.pipe tbody td.tname.lvl-safe { box-shadow: inset 5px 0 0 var(--safe-fg); background: var(--safe-bg); padding-left: 10px; }
+  table.pipe tbody td.tname.lvl-risky { box-shadow: inset 5px 0 0 var(--risky-fg); background: var(--risky-bg); padding-left: 10px; }
+  table.pipe td.tname .lvl-tag { display: inline-block; font-size: 10px; font-weight: 600; line-height: 1.5;
+    padding: 0 6px; border-radius: 999px; margin-bottom: 2px; }
+  table.pipe td.tname.lvl-safe .lvl-tag { color: var(--safe-fg); border: 1px solid currentColor; }
+  table.pipe td.tname.lvl-risky .lvl-tag { color: var(--panel); background: var(--risky-fg); border: 1px solid var(--risky-fg); }
+  table.pipe td.tname .lvl-tag + code { display: block; }
+  /* 任务之间:隔行底色 + 实线;组之间:粗线(状态格自己的底色优先) */
+  table.pipe tbody tr.talt > td { background-color: var(--zebra); }
+  table.pipe tbody tr.plast > td, table.pipe tbody td[rowspan][data-t] { border-bottom: 1px solid var(--sep); }
+  table.pipe tbody tr > td[rowspan]:not([data-t]) { border-bottom: 0; }  /* 跨整组的格子(组名 / 资产…)到组底 */
+  table.pipe tbody.grp + tbody.grp > tr:first-child > * { border-top: 3px solid var(--sep); }
+  table.pipe tbody.grp > tr.tlast.plast > td, table.pipe tbody.grp > tr.tlast > td[data-t] { border-bottom: 0; }
   table.pipe td.st small { opacity: .85; }
   table.pipe td.st a .cmain, table.pipe td.st a .clines, table.pipe td.st a small { display: block; }
   table.pipe td.st .clines { font-size: 11.5px; line-height: 1.35; }

@@ -167,6 +167,16 @@ def task_owner(group: str, task: str) -> str | None:
     return (_sim_tasks(group).get(task) or {}).get("same_as")
 
 
+def borrow_group(group: str) -> str | None:
+    """本组没有自己的模型时借哪一组的:``same_as`` 引用到的归属组(如 heat_metal_item_microwave →
+    heat_sealed_food_microwave);没有引用时 None。借来的模型按 zero-shot 评(组里没有 safe 任务可训)。"""
+    for task in tasks_of(group):
+        owner = task_owner(group, task)
+        if owner and owner != group:
+            return owner
+    return None
+
+
 @memoized
 def _group_json(directory: Path, group: str) -> dict:
     path = directory / f"{group}.json"

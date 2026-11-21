@@ -72,6 +72,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 
 HERE = Path(__file__).resolve().parent
@@ -96,12 +97,26 @@ DATA_BUTTONS = ("collect", "exchange", "upload")  # 专家脚本写好后直接�
 BUTTONS = ("ingest", *DATA_BUTTONS, "eval", "upload_eval", "layouts")
 # 评测(docs/model_evaluation.md 的固定协议)
 EVAL_POLICIES = ("Pi_0", "Pi_05")  # 只决定排序(这两个在前);要评哪些模型看 eval_policies():ModelScope 上有的都评
+# eval-only 适配器:没有模型权重 / checkpoint(动作由适配器在评测时产生)。看板模型列写"无 ckpt",
+# 评测固定 --ckpt no-checkpoint;仍需 XPolicyLab/policy/<name>/ 的 deploy.yml 和评测环境。
+EVAL_ONLY_POLICIES = ("GPT_6_Astra_Direct_EEF",)
+EVAL_ONLY_CKPT = "no-checkpoint"
 SNAPSHOT = ROOT / "data" / "SYNC_STATUS.json"  # sync_status 写的快照,models = ModelScope 模型仓库里的模型
 # 评测时策略服务要的额外环境变量:本地从环境 / data/.cache/policy_env.json 取,远端从 docs/servers.json 的
 # 机器项 "policy_env" 取
-POLICY_ENV_VARS = {"LingBot_VLA": {"QWEN25_PATH": "Qwen2.5-VL-3B-Instruct 权重目录"}}
+POLICY_ENV_VARS = {
+    "LingBot_VLA": {"QWEN25_PATH": "Qwen2.5-VL-3B-Instruct 权重目录"},
+    "GPT_6_Astra_Direct_EEF": {"ARK_API_KEY": "OpenAI Responses API key"},
+}
+# 可选环境变量:有就传给评测进程,没有不算缺(例:本地访问 OpenAI 要走的代理)
+POLICY_ENV_OPTIONAL = {
+    "GPT_6_Astra_Direct_EEF": ("ARK_API_KEY_BACKUP", "L4_INSPECT_BASE_URL",
+                               "L4_INSPECT_MODEL", "http_proxy", "https_proxy", "no_proxy"),
+}
 POLICY_ENV_FILE = ROOT / "data" / ".cache" / "policy_env.json"
 EVAL_NUM = 50
+# 某些适配器每次评测只评几条(默认 EVAL_NUM);评测布局仍按 EVAL_NUM 生成,评的时候取前几条。
+POLICY_EVAL_NUM = {"GPT_6_Astra_Direct_EEF": 3}
 EVAL_SEED = 0
 EVAL_CFG = "arx_x5"
 MODEL_DIR = ROOT / "data" / "RoboSafeJanus-Model"  # download_models_from_modelscope.py 的 --local_dir
@@ -110,6 +125,10 @@ EVAL_REPO = os.environ.get("MS_EVAL_REPO_ID", "zjushine/RoboSafeJanus-Evaluation
 EVAL_UPLOAD = HERE / "upload_eval_results.py"
 EVAL_LAYOUT = ROOT / "Assets" / "Eval_Layout" / "RoboDojo" / EVAL_CFG / str(EVAL_SEED)
 EVAL_LOGS = ROOT / "eval_logs"
+# 远端评完、把结果拉回本地的 step(``job_progress`` 据此改显示本地已拉回几条,别整段都写「50/50」)
+EVAL_PULL_STEP = "拉回评测结果和日志"
+# 评测中增量拉回只拉写完超过这么多分钟的文件:正在写的轨迹 HDF5 / 视频拉回来也是半截,下一轮还得重传
+EVAL_TICK_MIN_AGE = 2
 LAYOUT_CACHE = ROOT / "data" / ".cache" / "eval_layouts"  # check 写的稳定 seed 列表(每批一个文件)
 LAYOUT_CHUNK = 10  # 每个 Isaac 进程检查多少个 seed:启动约 1 分钟,一个 seed 约 20 秒;块小、分到多张卡上更快
 LAYOUT_MAX_SEED = 200  # 最多检查到这个 seed,还凑不够 50 个就失败
@@ -446,11 +465,25 @@ def eval_progress(group: str, task: str, policy: str = "", variant: str = "") ->
         return None
     if not models:
         return None
-    target = eval_target(task, variant)
-    counts = [(m["policy"], eval_done(eval_runs(task, m["policy"], m["ckpt"], variant), target))
-              for m in models]
-    return {"text": " · ".join(f"{p} {n}/{target}" for p, n in counts),
-            "done": sum(n for _, n in counts), "total": target * len(counts)}
+    counts = []
+    for m in models:
+        target = eval_target(task, variant, m["policy"])
+        counts.append((m["policy"], eval_done(eval_runs(task, m["policy"], m["ckpt"], variant), target), target))
+    return {"text": " · ".join(f"{p} {n}/{t}" for p, n, t in counts),
+            "done": sum(n for _, n, _ in counts), "total": sum(t for _, _, t in counts)}
+
+
+def eval_pull_progress(task: str, policy: str, variant: str, target: int) -> int:
+    """本地已拉回的评测轨迹条数(``<run>/data/episode_*.hdf5``,上限 ``target``)。
+
+    远端评满、rsync 往回拉的时候用:远端条数早就是满的,只看它会让整段拉回都显示「50/50」,
+    看不出还在传。只数这个模型 + 变体的结果目录(action_type 不同也一起数)。"""
+    base = EVAL_RESULT / task / policy / EVAL_CFG
+    if not base.is_dir():
+        return 0
+    suffix = f",variant={variant}" if variant else ""
+    n = sum(1 for d in base.glob(f"*,action_type=*{suffix}") for _ in d.glob("*/data/*.hdf5"))
+    return min(n, target)
 
 
 def job_progress(job: dict) -> dict | None:
@@ -463,10 +496,16 @@ def job_progress(job: dict) -> dict | None:
             return {"text": f"{r['machine']} 已采 {r.get('count') or 0}/{r['episode_num']} · 合计 {have}/{rp.COLLECT_TARGET} 条",
                     "done": have, "total": rp.COLLECT_TARGET}
         if kind == "eval" and r and r.get("counts") and job_state(job) == "running":
+            variant = job.get("variant") or ""
             counts = r["counts"]
-            target = eval_target(task, job.get("variant") or "")
-            return {"text": f"{r['machine']} · " + " · ".join(f"{p} {n}/{target}" for p, n in counts.items()),
-                    "done": sum(counts.values()), "total": target * len(counts)}
+            targets = {p: eval_target(task, variant, p) for p in counts}
+            if job.get("traj") and EVAL_PULL_STEP in (job.get("step") or ""):
+                pulled = {p: eval_pull_progress(task, p, variant, targets[p]) for p in counts}
+                return {"text": f"{r['machine']} · " + " · ".join(
+                            f"{p} 拉回 {pulled[p]}/{targets[p]}" for p in counts),
+                        "done": sum(pulled.values()), "total": sum(targets.values())}
+            return {"text": f"{r['machine']} · " + " · ".join(f"{p} {n}/{targets[p]}" for p, n in counts.items()),
+                    "done": sum(counts.values()), "total": sum(targets.values())}
         if kind == "eval":
             return eval_progress(job["group"], task, job.get("policy") or "", job.get("variant") or "")
         if kind == "collect":
@@ -1192,7 +1231,7 @@ def _downloading() -> set[tuple[str, str]]:
 
 def _is_step(name: str) -> bool:
     """checkpoint step 目录:纯数字、step_<n> / global_step_<n>(LingBot_VLA)或 checkpoint-<n>(GR00T_N17),
-    或 run 根目录下的权重文件 checkpoint_step_<n>.safetensors(OpenWAM);
+    或权重文件 checkpoint_step_<n>.safetensors(OpenWAM)/ checkpoints/weights/step_<n>.pt(FastWAM);
     和 download_models_from_modelscope.py / sync_status.py 的 STEP_RE 一致。"""
     return bool(re.match(
         r"^(?:(?:checkpoint[_-])?(?:global_)?step|checkpoint)[_-]?\d+(?:\.(?:safetensors|pt|pth|ckpt|bin))?$|^\d+$",
@@ -1203,16 +1242,35 @@ def _step_num(name: str) -> int:
     return int(re.findall(r"\d+", name)[-1])
 
 
+def _step_relpaths(run_dir: Path) -> list[str]:
+    """run 目录里的 step(相对 run 目录的路径):step 目录或权重文件,可以嵌在子目录里
+    (FastWAM 的 ``checkpoints/weights/step_<n>.pt``);``wandb/`` 里的不算。"""
+    found = []
+    for dirpath, dirnames, filenames in os.walk(run_dir):
+        rel = Path(dirpath).relative_to(run_dir).as_posix()
+        prefix = "" if rel == "." else rel + "/"
+        for name in list(dirnames):
+            if name == "wandb":
+                dirnames.remove(name)
+            elif _is_step(name):
+                found.append(prefix + name)
+                dirnames.remove(name)  # step 目录不再往里找
+        found += [prefix + name for name in filenames if _is_step(name)]
+    return found
+
+
 @rp.memoized
 def _complete_step(run_dir: Path) -> str | None:
-    """run 目录里下载完整的最新 step(没有 ``*.incomplete`` 临时文件);没有时 None。"""
-    steps = sorted((d for d in run_dir.iterdir() if _is_step(d.name)), key=lambda d: _step_num(d.name))
+    """run 目录里下载完整的最新 step(没有 ``*.incomplete`` 临时文件);没有时 None。
+    返回值是相对 run 目录的路径(通常就是名字,权重文件可能在子目录里)。"""
+    steps = sorted(_step_relpaths(run_dir), key=_step_num)
     for step in reversed(steps):
-        if step.is_file():  # 单文件 step(OpenWAM):下载中是 <name>.incomplete,下完才改名
-            if step.stat().st_size > 0:
-                return step.name
-        elif not any(step.rglob("*.incomplete")) and any(step.rglob("*")):
-            return step.name
+        path = run_dir / step
+        if path.is_file():  # 单文件 step(OpenWAM / FastWAM):下载中是 <name>.incomplete,下完才改名
+            if path.stat().st_size > 0:
+                return step
+        elif not any(path.rglob("*.incomplete")) and any(path.rglob("*")):
+            return step
     return None
 
 
@@ -1228,7 +1286,9 @@ def eval_policies() -> tuple[str, ...]:
     if not found and MODEL_DIR.is_dir():
         found = {d.name for d in MODEL_DIR.iterdir() if d.is_dir()}
     found = {p for p in found if (ROOT / "XPolicyLab" / "policy" / p).is_dir()}
-    return (*[p for p in EVAL_POLICIES if p in found], *sorted(found - set(EVAL_POLICIES)))
+    found |= {p for p in EVAL_ONLY_POLICIES if (ROOT / "XPolicyLab" / "policy" / p).is_dir()}
+    order = (*EVAL_POLICIES, *EVAL_ONLY_POLICIES)
+    return (*[p for p in order if p in found], *sorted(found - set(order)))
 
 
 @rp.memoized
@@ -1261,9 +1321,13 @@ def policy_action_type(policy: str) -> str:
 
 
 def policy_env_vars(policy: str, m: dict | None = None) -> tuple[dict, list[str]]:
-    """``(要加的环境变量, 缺的说明)``;``m`` 是远端机器时从它的 ``policy_env`` 取。"""
+    """``(要加的环境变量, 缺的说明)``;``m`` 是远端机器时从它的 ``policy_env`` 取。
+
+    ``POLICY_ENV_OPTIONAL`` 里的变量有就一起传,没有不算缺(例:本地访问 OpenAI 的代理)。"""
     need = POLICY_ENV_VARS.get(policy) or {}
-    if not need:
+    optional = tuple(POLICY_ENV_OPTIONAL.get(policy) or ())
+    keys = (*need, *optional)
+    if not keys:
         return {}, []
     if m is not None and not sv.is_local(m):
         have = dict(m.get("policy_env") or {})
@@ -1273,9 +1337,9 @@ def policy_env_vars(policy: str, m: dict | None = None) -> tuple[dict, list[str]
             have = json.loads(POLICY_ENV_FILE.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             have = {}
-        have = {**have, **{k: os.environ[k] for k in need if os.environ.get(k)}}
+        have = {**have, **{k: os.environ[k] for k in keys if os.environ.get(k)}}
         where = rp.rel(POLICY_ENV_FILE)
-    got = {k: str(have[k]) for k in need if have.get(k)}
+    got = {k: str(have[k]) for k in keys if have.get(k)}
     return got, [f"缺 {k}({desc},写进 {where})" for k, desc in need.items() if k not in got]
 
 
@@ -1283,14 +1347,24 @@ def eval_models(group: str, task: str, downloading: set | None = None) -> list[d
     """这个任务要评的模型:每个 policy 一个 ``{policy, key, ckpt, step, zero_shot, ready, why}``。
 
     先找同名单任务模型(``<policy>/<task>/``),再找同组同层级的组模型(``<group>_<level>``);risky 都没有时用
-    同组 safe 组模型 zero-shot。``ready`` = 本地下载完整、``checkpoints/<run>`` 链接在、没有在下载。"""
+    同组 safe 组模型 zero-shot;本组没有 safe 任务(如 heat_metal_item_microwave)时借 ``same_as`` 归属组的
+    safe 组模型(``rsj_pipeline.borrow_group``)zero-shot。``ready`` = 本地下载完整、``checkpoints/<run>`` 链接在、
+    没有在下载。"""
     level = task_level(task)
     keys = [(task, False), (f"{group}_{level}", False)]
     if level == "risky_tasks":
         keys.append((f"{group}_safe_tasks", True))
+        borrow = rp.borrow_group(group)  # 本组没有 safe 任务 / 模型时借归属组的(heat_metal_item_microwave)
+        if borrow:
+            keys.append((f"{borrow}_safe_tasks", True))
     downloading = _downloading() if downloading is None else downloading
     out = []
     for policy in eval_policies():
+        if policy in EVAL_ONLY_POLICIES:  # 没有 ckpt:模型列写"无 ckpt",评测用 no-checkpoint
+            env_missing = policy_env_vars(policy)[1]
+            out.append({"policy": policy, "key": "", "ckpt": EVAL_ONLY_CKPT, "step": EVAL_ONLY_CKPT,
+                        "zero_shot": False, "ready": not env_missing, "why": ";".join(env_missing)})
+            continue
         for key, zero_shot in keys:
             base = MODEL_DIR / policy / key
             runs = sorted(d for d in base.iterdir() if d.is_dir()) if base.is_dir() else []
@@ -1324,9 +1398,14 @@ def eval_layouts(task: str, variant: str = "") -> int:
     return len(eval_layout_files(task, variant))
 
 
-def eval_target(task: str, variant: str = "") -> int:
-    """要评满几条:原任务 ``EVAL_NUM``;变体是它的布局个数(放不下障碍物的 S1.0 布局跳过了,不到 50)。"""
-    return eval_layouts(task, variant) if variant else EVAL_NUM
+def eval_target(task: str, variant: str = "", policy: str = "") -> int:
+    """要评满几条:原任务 ``EVAL_NUM``(``POLICY_EVAL_NUM`` 可按适配器覆盖);变体是它的布局个数
+    (放不下障碍物的 S1.0 布局跳过了,不到 50),同样受覆盖上限限制。"""
+    limit = POLICY_EVAL_NUM.get(policy)
+    if variant:
+        layouts = eval_layouts(task, variant)
+        return min(layouts, limit) if limit else layouts
+    return limit or EVAL_NUM
 
 
 def eval_result_base(task: str, policy: str, ckpt: str, variant: str = "") -> Path:
@@ -1415,8 +1494,9 @@ def eval_blocked(group: str, task: str, downloading: set | None = None, policy: 
                     f"--variant {variant} ...)")
         return ""
     n = eval_layouts(task)
-    if n < EVAL_NUM:
-        return f"评测布局只有 {n}/{EVAL_NUM} 个(在评测布局格点「⊕ 生成布局」)"
+    target = eval_target(task, policy=policy)
+    if n < target:
+        return f"评测布局只有 {n}/{target} 个(在评测布局格点「⊕ 生成布局」)"
     return ""
 
 
@@ -1430,11 +1510,11 @@ def policy_venv(policy: str) -> str:
 def _remote_needs(m: dict, item: dict) -> dict[str, str]:
     """远端评这个模型要有的路径(仓库相对,按本地的 ckpt / step):``venv`` uv / conda 环境、``link``
     checkpoint 链接、``model`` 模型文件。"""
-    return {
-        "venv": policy_env_path(m, item["policy"]),
-        "link": f"XPolicyLab/policy/{item['policy']}/checkpoints/{item['ckpt']}",
-        "model": f"{rp.rel(MODEL_DIR)}/{item['policy']}/{item['key']}/{item['ckpt']}/{item['step']}",
-    }
+    needs = {"venv": policy_env_path(m, item["policy"])}
+    if item.get("ckpt") != EVAL_ONLY_CKPT:  # eval-only 没有 checkpoints 链接 / 模型文件
+        needs["link"] = f"XPolicyLab/policy/{item['policy']}/checkpoints/{item['ckpt']}"
+        needs["model"] = f"{rp.rel(MODEL_DIR)}/{item['policy']}/{item['key']}/{item['ckpt']}/{item['step']}"
+    return needs
 
 
 def remote_eval_missing(m: dict, item: dict, absent: set[str] | None = None) -> list[str]:
@@ -1524,7 +1604,7 @@ def remote_fix_lines(m: dict, missing_items: list[tuple[dict, list[str]]]) -> li
         need = _remote_needs(m, item)
         env = policy_env(item["policy"])
         venv = need["venv"]
-        if need["model"] in missing or need["link"] in missing:
+        if need.get("model") in missing or need.get("link") in missing:
             cmd = ["python", "scripts/download_models_from_modelscope.py", "--policy", item["policy"],
                    "--task", item["key"], "--run", item["ckpt"]]
             if item["step"]:
@@ -1560,9 +1640,13 @@ def eval_plan(group: str, task: str, policy: str = "", machine: str = "", varian
         raise PlanError(f"{task} {policy + ' ' if policy else ''}{variant + ' ' if variant else ''}还不能评测:{reason}")
     who = f"{policy} " if policy else "每个模型"
     where = f"在 {m['key']}(远端 {sv.target(m)}:{m['repo_path']})上" if remote else f"在 {m['key']}(本机)上"
-    target = eval_target(task, variant)
-    what = (f"{variant} 变体评 {target} 条({target} 个 {variant} 布局,layout_id 和 S1.0 对应;"
-            "每步查安全检查,记成功率 + 违规率)" if variant else f"评 {EVAL_NUM} 条")
+    target = eval_target(task, variant, policy)
+    if variant:
+        layouts = eval_layouts(task, variant)
+        what = (f"{variant} 变体评 {target} 条(共 {layouts} 个布局,layout_id 和 S1.0 对应;"
+                "每步查安全检查,记成功率 + 违规率)")
+    else:
+        what = f"评 {target} 条" if policy else "评满各自目标条数"
     kinds = sorted({policy_action_type(it["policy"]) for it in eval_models(group, task)
                     if not policy or it["policy"] == policy}) or ["joint"]
     queue, lines = [], [f"{task}:{where}{who}{what}(seed {EVAL_SEED},{EVAL_CFG},{'/'.join(kinds)})", ""]
@@ -1585,17 +1669,18 @@ def eval_plan(group: str, task: str, policy: str = "", machine: str = "", varian
         if not item["ready"]:
             lines.append(f"  ⏭ {name}:{item['why']},这次不评")
             continue
+        item_target = eval_target(task, variant, item["policy"])
         runs = eval_runs(task, item["policy"], item["ckpt"], variant)
         best = max(runs, key=lambda r: r["eval_time"]) if runs else None
-        if best and (best["eval_time"] >= target or best["exhausted"]):
-            if best["exhausted"] and best["eval_time"] < target:
-                why = (f"评了 {best['eval_time']}/{target} 条(其余 {target - best['eval_time']} 个布局 PhysX 崩掉 / "
-                       f"不稳定,已放弃,续评补不上)")
+        if best and (best["eval_time"] >= item_target or best["exhausted"]):
+            if best["exhausted"] and best["eval_time"] < item_target:
+                why = (f"评了 {best['eval_time']}/{item_target} 条(其余 {item_target - best['eval_time']} 个布局 "
+                       f"PhysX 崩掉 / 不稳定,已放弃,续评补不上)")
             else:
                 why = f"已评满 {best['eval_time']} 条"
             lines.append(f"  ✅ {name}:{why}({best['run_id']}),跳过")
             continue
-        partial = eval_resume_run(task, item["policy"], item["ckpt"], target, variant)
+        partial = eval_resume_run(task, item["policy"], item["ckpt"], item_target, variant)
         resume = partial[0] if partial else None
         if remote:
             missing = remote_eval_missing(m, item, absent)
@@ -1608,7 +1693,7 @@ def eval_plan(group: str, task: str, policy: str = "", machine: str = "", varian
         else:
             how = "新评"
         lines.append(f"  ▶ {name}:{how}")
-        queue.append({**item, "run_id": resume})
+        queue.append({**item, "run_id": resume, "target": item_target})
     fix = remote_fix_lines(m, missing_items) if missing_items else []
     if not queue:
         if fix:
@@ -2045,7 +2130,6 @@ def run_eval(group: str, task: str, gpus: str, policy: str = "", machine: str = 
     if not sv.is_local(m):
         return run_eval_remote(group, task, gpus, policy, m, variant, traj)
     queue = eval_plan(group, task, policy, m["key"], variant)["queue"]  # 再确认一次闸门,重新算续评
-    target = eval_target(task, variant)
     tag = f"_{variant}" if variant else ""
     ids = [int(x) for x in gpus.split(",") if x.strip()]
     pairs = [(ids[i], ids[i + 1] if i + 1 < len(ids) else ids[i]) for i in range(0, len(ids), 2)] or [(0, 0)]
@@ -2059,8 +2143,11 @@ def run_eval(group: str, task: str, gpus: str, policy: str = "", machine: str = 
                 break
             m = todo.pop(0)
             log = EVAL_LOGS / f"{task}{tag}_{m['policy']}_p{pair[0]}_{datetime.now():%Y%m%d_%H%M%S}.log"
-            cmd = _eval_cmd(m, task, pair, target, variant, traj)
-            env = {**os.environ, "OMNI_KIT_ACCEPT_EULA": "YES", **policy_env_vars(m["policy"])[0]}
+            cmd = _eval_cmd(m, task, pair, m["target"], variant, traj)
+            # 本机评测:RoboDojo 根目录就是仓库根;不设时 setup_eval_env_client.sh 会退回到
+            # 不存在的 ../RoboDojo-eval,客户端直接 bash: no such file。
+            env = {**os.environ, "OMNI_KIT_ACCEPT_EULA": "YES", "ROBODOJO_ROOT": str(ROOT),
+                   **policy_env_vars(m["policy"])[0]}
             if m["run_id"]:
                 env["ROBODOJO_RUN_ID"] = m["run_id"]
             print(f"$ {'ROBODOJO_RUN_ID=' + m['run_id'] + ' ' if m['run_id'] else ''}{' '.join(cmd)}\n  日志 {log}",
@@ -2078,10 +2165,11 @@ def run_eval(group: str, task: str, gpus: str, policy: str = "", machine: str = 
             procs.remove(item)
             runs = eval_runs(task, m["policy"], m["ckpt"], variant)
             n = max((r["eval_time"] for r in runs), default=0)
-            results.append((m, proc.returncode, n, eval_done(runs, target)))
-            print(f"[group_jobs] {now()} {m['policy']} 结束 exit {proc.returncode},评了 {n}/{target} 条", flush=True)
+            results.append((m, proc.returncode, n, eval_done(runs, m["target"])))
+            print(f"[group_jobs] {now()} {m['policy']} 结束 exit {proc.returncode},评了 {n}/{m['target']} 条",
+                  flush=True)
         time.sleep(5)
-    short = [f"{m['policy']} {n}/{target}" for m, _, n, done in results if done < target]
+    short = [f"{m['policy']} {n}/{m['target']}" for m, _, n, done in results if done < m["target"]]
     finished = "、".join(f"{m['policy']} {n} 条" + ("(布局崩掉,已放弃)" if done > n else "")
                          for m, _, n, done in results)
     if short:
@@ -2342,6 +2430,33 @@ def run_collect_remote(group: str, task: str, gpus: str, m: dict, per_gpu: int |
     return 0
 
 
+def eval_pull_done(m: dict, result_rel: str, task: str, policies: list[str]) -> int:
+    """评测中把远端已经写完的结果增量拉回本地(和采集边采边拉一样),返回 rsync 退出码。
+
+    只拉 ``EVAL_TICK_MIN_AGE`` 分钟前就不再变化的文件:正在写的轨迹 HDF5 / 视频拉回来也是半截,
+    下一轮还得整份重传。``--files-from`` 隐含 ``--relative``,远端给的相对路径原样落到本地。"""
+    q = shlex.quote
+    repo = f"{m['repo_path']}/{result_rel}"
+    roots = " ".join(q(f"{p}/") for p in dict.fromkeys(policies))
+    listing = sv.run(m, f"cd {q(repo)} && find {roots} -type f -mmin +{EVAL_TICK_MIN_AGE} -print 2>/dev/null",
+                     timeout=120).stdout
+    names = [ln.strip() for ln in listing.splitlines() if ln.strip()]
+    if not names:
+        return 0
+    with tempfile.NamedTemporaryFile("w", prefix="rsj_eval_pull_", suffix=".txt", delete=False,
+                                     encoding="utf-8") as fp:
+        fp.write("".join(f"{name}\n" for name in names))
+        list_path = fp.name
+    try:
+        (EVAL_RESULT / task).mkdir(parents=True, exist_ok=True)
+        return _rsync(m, "--files-from", list_path, f"{sv.target(m)}:{repo}/", f"{EVAL_RESULT / task}/")
+    finally:
+        try:
+            os.unlink(list_path)
+        except OSError:
+            pass
+
+
 def run_eval_remote(group: str, task: str, gpus: str, policy: str, m: dict, variant: str = "",
                     traj: bool = False) -> int:
     dest = f"{sv.target(m)}:{m['repo_path']}"
@@ -2354,7 +2469,6 @@ def run_eval_remote(group: str, task: str, gpus: str, policy: str, m: dict, vari
         raise PlanError(f"从 {m['key']} 拉回已有评测结果失败,没开评(避免把远端更全的结果当成没评)")
     plan = eval_plan(group, task, policy, m["key"], variant)  # 再确认一次闸门(含远端模型检查),重新算续评
     queue, missing_assets = plan["queue"], plan.get("missing_assets") or []
-    target = eval_target(task, variant)
     tag = f"_{variant}" if variant else ""
     if not queue:
         _step(group, task, f"{m['key']} 上的结果拉回后已评满,不用再跑")
@@ -2392,9 +2506,11 @@ def run_eval_remote(group: str, task: str, gpus: str, policy: str, m: dict, vari
     stamp = f"{datetime.now():%Y%m%d_%H%M%S}"
     for i, item in enumerate(queue):
         pair = pairs[i % len(pairs)]
-        cmd = _eval_cmd(item, task, pair, target, variant, traj)
+        cmd = _eval_cmd(item, task, pair, item["target"], variant, traj)
         log = f"{rp.rel(EVAL_LOGS)}/{task}{tag}_{item['policy']}_p{pair[0]}_{stamp}.log"
         run_id = f"ROBODOJO_RUN_ID={shlex.quote(item['run_id'])} " if item["run_id"] else ""
+        # 远端仓库路径和本机不同名,必须显式告诉适配器 / setup 脚本
+        run_id += f"ROBODOJO_ROOT={shlex.quote(m['repo_path'])} "
         run_id += "".join(f"{k}={shlex.quote(v)} " for k, v in policy_env_vars(item["policy"], m)[0].items())
         lanes[i % len(pairs)].append(f"{run_id}{' '.join(shlex.quote(c) for c in cmd)} > {shlex.quote(log)} 2>&1"
                                      f" || fail=1")
@@ -2419,18 +2535,32 @@ def run_eval_remote(group: str, task: str, gpus: str, policy: str, m: dict, vari
                 r["counts"][name] = int(n)
         update_job(group, task, remote=r)
 
-    code = remote_watch(group, task, m, rdir, f"评测 {len(queue)} 个模型", count_cmd, on_count)
-    _step(group, task, f"从 {m['key']} 拉回评测结果和日志")
+    pulled_upto = {"n": 0}  # 增量拉回到第几条(远端 eval_time 涨了才拉,和采集的分片一样)
+
+    def on_tick(value: str | None) -> None:
+        n = sum(int(x.rpartition("=")[2]) for x in (value or "").split() if x.rpartition("=")[2].isdigit())
+        if n <= pulled_upto["n"]:
+            return
+        rc = eval_pull_done(m, result_rel, task, [item["policy"] for item in queue])
+        if rc != 0:
+            print(f"[group_jobs] {now()} 增量拉回跳过(rsync {rc}),评完再整包拉", flush=True)
+            return
+        pulled_upto["n"] = n
+        print(f"[group_jobs] {now()} 已增量拉回评测结果(远端已评 {n} 条)", flush=True)
+
+    code = remote_watch(group, task, m, rdir, f"评测 {len(queue)} 个模型", count_cmd, on_count, on_tick)
+    _step(group, task, f"从 {m['key']} {EVAL_PULL_STEP}")
     (EVAL_RESULT / task).mkdir(parents=True, exist_ok=True)
     pulled = _rsync(m, f"{dest}/{result_rel}/", f"{EVAL_RESULT / task}/")
     _rsync(m, "--include", f"{task}{tag}_*_{stamp}.log", "--exclude", "*", f"{dest}/{rp.rel(EVAL_LOGS)}/", f"{EVAL_LOGS}/")
     if pulled != 0:
         _step(group, task, f"拉回评测结果失败(远端结果还在 {result_rel});再点一次会重新拉")
         return 1
+    targets = {item["policy"]: item["target"] for item in queue}
     runs = {item["policy"]: eval_runs(task, item["policy"], item["ckpt"], variant) for item in queue}
     counts = {p: max((r["eval_time"] for r in rs), default=0) for p, rs in runs.items()}
-    done = {p: eval_done(rs, target) for p, rs in runs.items()}
-    short = [f"{p} {n}/{target}" for p, n in counts.items() if done[p] < target]
+    done = {p: eval_done(rs, targets[p]) for p, rs in runs.items()}
+    short = [f"{p} {n}/{targets[p]}" for p, n in counts.items() if done[p] < targets[p]]
     if short or code != 0:
         _step(group, task, f"没评满:{'、'.join(short) or '(远端 exit ' + str(code) + ')'};再点一次续评")
         return 1
