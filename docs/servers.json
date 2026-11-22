@@ -104,7 +104,7 @@
       "gpus": [
         {
           "model": "NVIDIA RTX PRO 6000 Blackwell Server Edition",
-          "count": 1,
+          "count": 4,
           "memory_gib_per_gpu": 96
         }
       ],
@@ -120,7 +120,7 @@
         "path": "data/RoboSafeJanus-Asset/Assets"
       },
       "model_root": "/root/autodl-fs/model",
-      "conda_root": "/root/miniconda3",
+      "conda_root": "/root/autodl-tmp/miniconda3",
       "conda_env": {
         "name": "RoboDojo",
         "activate": "conda activate RoboDojo",
@@ -132,6 +132,9 @@
         "Pi_05": "XPolicyLab/policy/Pi_05/openpi/.venv",
         "Pi_0": "XPolicyLab/policy/Pi_0/openpi/.venv",
         "GR00T_N17": "XPolicyLab/policy/GR00T_N17/gr00t_n17/.venv"
+      },
+      "policy_env": {
+        "QWEN25_PATH": "/root/autodl-fs/model/Qwen/Qwen2.5-VL-3B-Instruct"
       },
       "collect_output": "data/RoboSafeJanus-Benchmark/<group>/<level>/<task>/<config>/"
     },
