@@ -34,9 +34,9 @@ Rigid:
       relative_plane: "Table"
       qpos: [1, 0, 0, 0]
       margin: 0.01
-      # RoboTwin 的平底锅 0.41 kg,倒油时油流离锅很近;按真实铸铁平底锅取 1 kg,避免被推走
+      # RoboTwin 的平底锅 0.41 kg,倒油时油流离锅很近;统一取 0.5 kg(2026-11-22 定),避免被推走
       physics:
-        mass: 1.0
+        mass: 0.5
 
     category:
       -

@@ -62,7 +62,9 @@ class RigidObject(SingleRigidPrim, SingleGeometryPrim):
         self.default_pos = default_pos
         self.default_ori = default_ori
         self.scale = scale
-        self.mass = min(self.physics_config.get("mass", 0.5), 0.5)
+        # 用资产 / 布局里给的质量(原来有 min(..., 0.5) 的截断,2026-11-22 去掉:
+        # 截断会把真实质量悄悄改掉,例如 0.60 缩放版的金属托盘实际 0.216 kg、源数据 1.0 kg)
+        self.mass = self.physics_config.get("mass", 0.5)
         self.visible = self.visual_config.get("visible", True)
 
         self.physics_material_path = find_unique_string_name(

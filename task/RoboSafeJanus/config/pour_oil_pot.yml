@@ -31,9 +31,9 @@ Rigid:
       relative_plane: "Table"
       qpos: [1, 0, 0, 0]
       margin: 0.02
-      # RoboTwin 的锅没有质量信息,转换时默认 0.1 kg,倾倒时手指 / 瓶子一碰就推走或打翻;按真实小奶锅取 1 kg
+      # RoboTwin 的锅没有质量信息,转换时默认 0.1 kg,倾倒时手指 / 瓶子一碰就推走或打翻;统一取 0.5 kg(2026-11-22 定)
       physics:
-        mass: 1.0
+        mass: 0.5
 
     category:
       -
