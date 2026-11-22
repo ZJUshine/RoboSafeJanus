@@ -11,7 +11,7 @@
 | 项目 | 约定 |
 | :-- | :-- |
 | 评测范围 | 任务定义(`task/robosafejanus_tasks`) 中的组;每组评测**全部** safe + risky 任务 |
-| 机器 | 本地 8× RTX 5880 Ada、远端 1× RTX PRO 6000(`autodl-A18` / `autodl-A40`,两者共用一块 AutoFS)、或远端 8× RTX 5090;见 `docs/servers.json` |
+| 机器 | 本地 8× RTX 5880 Ada、远端 1× RTX PRO 6000(`autodl-A40`)、或远端 8× RTX 5090;见 `docs/servers.json` |
 | 环境 | sim: conda `RoboDojo`;policy: `uv`(如 Pi_05 / Pi_0)或策略自己的 conda 环境 |
 | env config | `arx_x5` |
 | action type | `joint` |
@@ -449,7 +449,7 @@ python src/data_collect/eval_layouts.py write \
 | :-- | :-- | :-- |
 | 本地 8× RTX 5880 Ada | 最多 3 条(6 卡) | 留卡给临时调试/采集;旧报告按 3 条执行 |
 | 远端 8× RTX 5090 | 4 条(8 卡) | pod 上专用评测 |
-| 远端 1× RTX PRO 6000(`autodl-A18` / `autodl-A40`) | 1 条 | 只有一张卡,policy 和 sim 共用;两台机器共用同一仓库,同一 `(task, ckpt)` 不要在两台上同时跑 |
+| 远端 1× RTX PRO 6000(`autodl-A40`) | 1 条 | 只有一张卡,policy 和 sim 共用 |
 
 约束:
 

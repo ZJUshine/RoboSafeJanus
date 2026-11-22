@@ -44,7 +44,7 @@
     },
     "judgement": {
       "role": "remote",
-      "description": "实验室 4× RTX 4090 服务器(judgement,用共享盘 /mnt/data 上的 clone,尚无 conda 环境)",
+      "description": "实验室 4× RTX 4090 服务器(judgement,普通远端:SSH + rsync 同步,仓库和 conda 在 beegfs 挂载上)",
       "ssh": {
         "user": "xuancun",
         "host": "10.14.101.145",
@@ -70,7 +70,7 @@
         "isaac_sim_compatible": true,
         "required_major": 580
       },
-      "notes": "共享集群节点:beegfs 的 home + data 都挂上(/mnt/home、/mnt/data);仓库用共享盘上的 clone(/mnt/data/xuancun/RoboSafeJanus),conda 也用共享盘的 /mnt/data/xuancun/miniconda3,文件属 hierophant 的 xuancun(uid 1004/1005),本机 xuancun 是 uid 1003,靠 777/666 权限读写(miniconda3 与 envs 已 chmod 2777),已 git config safe.directory(仓库 + 三个子模块);无免密 sudo;/ 盘 916G、/mnt/beeond 492G",
+      "notes": "共享集群节点:beegfs 的 home + data 都挂上(/mnt/home、/mnt/data);仓库和 conda 在 /mnt/data 上(见 repo_path / conda_root),同步与其他远端一样走 SSH + rsync;文件属 hierophant 的 xuancun(uid 1004/1005),本机 xuancun 是 uid 1003,靠 777/666 权限读写(miniconda3 与 envs 已 chmod 2777),已 git config safe.directory(仓库 + 三个子模块);无免密 sudo;/ 盘 916G、/mnt/beeond 492G",
       "repo_path": "/mnt/data/xuancun/RoboSafeJanus",
       "data_root": "/mnt/data",
       "assets": {
@@ -81,50 +81,6 @@
         "name": "RoboDojo",
         "activate": "conda activate RoboDojo",
         "python": "3.11.18",
-        "torch": "2.7.0+cu128",
-        "isaacsim": "5.1.0"
-      },
-      "collect_output": "data/RoboSafeJanus-Benchmark/<group>/<level>/<task>/<config>/"
-    },
-    "autodl-A18": {
-      "role": "remote",
-      "description": "远端采集 / 评测服务器",
-      "ssh": {
-        "user": "root",
-        "host": "connect.westd.seetacloud.com",
-        "port": 50801,
-        "command": "ssh -p 50801 root@connect.westd.seetacloud.com"
-      },
-      "os": "Ubuntu 22.04.5 LTS",
-      "cpu": {
-        "model": null,
-        "threads": 208
-      },
-      "memory_gib": 1007,
-      "gpus": [
-        {
-          "model": "NVIDIA RTX PRO 6000 Blackwell Server Edition",
-          "count": 1,
-          "memory_gib_per_gpu": 96
-        }
-      ],
-      "driver": {
-        "version": "580.95.05",
-        "cuda": "13.x",
-        "isaac_sim_compatible": true,
-        "required_major": 580
-      },
-      "repo_path": "/root/autodl-fs/RoboDojo",
-      "data_root": "/root/autodl-fs",
-      "assets": {
-        "path": "data/RoboSafeJanus-Asset/Assets"
-      },
-      "model_root": "/root/autodl-fs/model",
-      "conda_root": "/root/miniconda3",
-      "conda_env": {
-        "name": "RoboDojo",
-        "activate": "conda activate RoboDojo",
-        "python": "3.11.17",
         "torch": "2.7.0+cu128",
         "isaacsim": "5.1.0"
       },

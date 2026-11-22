@@ -10,7 +10,7 @@
 命令行(调试用)::
 
     python scripts/internal/servers.py list            # 机器列表、能不能用
-    python scripts/internal/servers.py gpus autodl-A18 # 远端 GPU 显存占用
+    python scripts/internal/servers.py gpus autodl-A40 # 远端 GPU 显存占用
 """
 
 from __future__ import annotations
