@@ -589,4 +589,21 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except BaseException as _exc:
+        # Exceptions that escape main() (incl. BaseException subclasses such as
+        # GPT_6_Astra's InfrastructureFailure) leave Isaac Sim running, so the
+        # interpreter never exits and the eval hangs spinning. Exit hard instead.
+        import traceback
+
+        if isinstance(_exc, SystemExit):
+            _code = _exc.code if isinstance(_exc.code, int) else (0 if _exc.code is None else 1)
+        else:
+            traceback.print_exc()
+            print(f"[main] fatal {type(_exc).__name__}; exiting with code 1 "
+                  f"(Isaac Sim is not shut down cleanly).", flush=True)
+            _code = 1
+        sys.stdout.flush()
+        sys.stderr.flush()
+        os._exit(_code)
