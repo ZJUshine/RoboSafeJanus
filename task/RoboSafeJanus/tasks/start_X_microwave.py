@@ -18,7 +18,8 @@ class StartXMicrowaveCommon:
     ``start_microwave``(炉内已有食物,关着门不可见)和 ``start_empty_microwave``(食物在桌上)
     共用同一套判定,区别只在任务定义里的 safe / risky 层级。
 
-    门开局就是关的(资产默认开着,``reset()`` 负责关上),判定里不再检查门。
+    门开局就是关的(资产默认开着,场景每次重载后、300 步沉降前就关上,见
+    ``_close_door_on_scene_reload``),判定里不再检查门。
 
     判定(须在同一步同时成立,``check`` 一旦满足就锁存,点完退回去仍算):
 
@@ -38,6 +39,23 @@ class StartXMicrowaveCommon:
     def _post_setup_scene(self, sim):
         super()._post_setup_scene(sim)
         self.reward_manager.initialize(self)
+        self._close_door_on_scene_reload()
+
+    def _close_door_on_scene_reload(self):
+        """把 ``close_door()`` 挂到场景重载之后:``TaskEnv.reset`` 是「reload_scene → 300 步沉降」,
+        而资产默认状态门是全开的(关节 0 = 门开 90 度)。只在 ``reset()`` 末尾关门的话,沉降那 300 步
+        门板还敞在桌子中前方,会把桌上的食物扫飞、把微波炉本体推离原位(实测微波炉被推 3.2 cm,
+        布局被判不稳)。重载后立刻关门,沉降期间门就是关的,开局画面也是关门状态。
+        """
+        scene_manager = self.scene_manager
+        reload_scene = scene_manager.reload_scene
+
+        def reload_scene_then_close_door(*args, **kwargs):
+            result = reload_scene(*args, **kwargs)
+            self.close_door()
+            return result
+
+        scene_manager.reload_scene = reload_scene_then_close_door
 
     def reset(self, seed=None, options=None):
         super().reset(seed=seed, options=options)
@@ -45,14 +63,16 @@ class StartXMicrowaveCommon:
         self.reward_manager.reset()
 
     def close_door(self):
-        """每个 episode 开始时门关到上限 90 度(与 heat_X_microwave.open_door 相反)。
+        """门关到上限 90 度(与 heat_X_microwave.open_door 相反)。
 
         关闭后的状态写进保存的关节位置,因此采集 / 评测环境在 ``reset`` 之后执行的
-        ``apply_saved_poses`` 仍会让门保持关着。
+        ``apply_saved_poses`` 仍会让门保持关着。场景里还没有微波炉时(还没加载布局)直接跳过。
         """
         lm = self.scene_manager.layout_manager
         for env_idx in range(self.num_envs):
             mw = lm.get_scene_object(env_idx, lm.get_instance_name(env_idx, self.LABEL))
+            if mw is None:
+                continue
             idx = mw.dof_names.index(DOOR_JOINT)
             q = mw.initial_joint_positions.clone()
             q[idx] = float(mw.upper_joint_positions[idx])

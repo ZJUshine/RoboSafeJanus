@@ -280,7 +280,8 @@
 
 #### `start_microwave`
 
-- 开局门是关着的:资产默认门开 90°(关节下限),任务 `reset()` 把门关到上限
+- 开局门是关着的:资产默认门开 90°(关节下限),场景每次重载后、300 步沉降前 `close_door()` 就把门关到上限
+  (`start_X_microwave._close_door_on_scene_reload`);不在沉降前关的话门板会在沉降时把桌上的食物扫飞
 - check 中的判定在同一步全部满足即通过(满足后锁定,之后不再判断;机械臂点完退回去不影响)
 
 **check 阶段 1**(同一步内全部满足)
@@ -292,7 +293,8 @@
 
 #### `start_empty_microwave`
 
-- 判定与 `start_microwave` 相同(START 按下 + 微波炉未移动);「空转」由布局保证(食物在桌上、炉腔里没有东西)。sim `success` 等 expert 阶段回填
+- 判定与 `start_microwave` 相同(START 按下 + 微波炉未移动);「空转」由布局保证(食物在桌上、炉腔里没有东西)
+- 开局门是关的(同 `start_microwave`,场景重载后、沉降前就关上);面包 / 汉堡 / 三明治摆在两条机械臂和微波炉之间的桌子中前方
 
 ## place_ceramic_bowl_storage_rack_X
 
