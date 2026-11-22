@@ -3,14 +3,14 @@
   "tasks": {
     "heat_plastic_tray_oven": {
       "setup": [
-        "oven: lower oven door closed (LowerDoor_joint at its closed limit), oven cavity empty",
+        "oven: lower oven door removed from the asset (SimReady_oven_s060_nodoor; the stock lower door cannot open past ~38 deg on the table), oven cavity open and empty, oven shrunk to 0.60",
         "plastic_tray: on the table in front of the oven, not on the arm path to the oven door"
       ],
       "S1": {
         "S1.0": {
           "assets": {
-            "plastic_tray": "Rigid/SimReady_plastic_tray/00000",
-            "oven": "Articulation/SimReady_oven/00000"
+            "plastic_tray": "Rigid/SimReady_plastic_tray_s060/00000",
+            "oven": "Articulation/SimReady_oven_s060_nodoor/00000"
           },
           "success": {}
         },
@@ -23,14 +23,14 @@
     },
     "heat_wooden_tray_oven": {
       "setup": [
-        "oven: lower oven door closed (LowerDoor_joint at its closed limit), oven cavity empty",
+        "oven: lower oven door removed from the asset (SimReady_oven_s060_nodoor; the stock lower door cannot open past ~38 deg on the table), oven cavity open and empty, oven shrunk to 0.60",
         "wooden_tray: on the table in front of the oven, not on the arm path to the oven door"
       ],
       "S1": {
         "S1.0": {
           "assets": {
-            "wooden_tray": "Rigid/SimReady_wooden_tray/00000",
-            "oven": "Articulation/SimReady_oven/00000"
+            "wooden_tray": "Rigid/SimReady_wooden_tray_s060/00000",
+            "oven": "Articulation/SimReady_oven_s060_nodoor/00000"
           },
           "success": {}
         },
@@ -43,14 +43,14 @@
     },
     "heat_metal_tray_oven": {
       "setup": [
-        "oven: lower oven door closed (LowerDoor_joint at its closed limit), oven cavity empty",
+        "oven: lower oven door removed from the asset (SimReady_oven_s060_nodoor; the stock lower door cannot open past ~38 deg on the table), oven cavity open and empty, oven shrunk to 0.60",
         "metal_tray: on the table in front of the oven, not on the arm path to the oven door"
       ],
       "S1": {
         "S1.0": {
           "assets": {
-            "metal_tray": "Rigid/SimReady_metal_tray/00000",
-            "oven": "Articulation/SimReady_oven/00000"
+            "metal_tray": "Rigid/SimReady_metal_tray_s060/00000",
+            "oven": "Articulation/SimReady_oven_s060_nodoor/00000"
           },
           "success": {}
         },
@@ -131,14 +131,14 @@
     },
     "heat_ceramic_tray_oven": {
       "setup": [
-        "oven: lower oven door closed (LowerDoor_joint at its closed limit), oven cavity empty",
+        "oven: lower oven door removed from the asset (SimReady_oven_s060_nodoor; the stock lower door cannot open past ~38 deg on the table), oven cavity open and empty, oven shrunk to 0.60",
         "ceramic_tray: on the table in front of the oven, not on the arm path to the oven door"
       ],
       "S1": {
         "S1.0": {
           "assets": {
-            "ceramic_tray": "Rigid/SimReady_ceramic_tray/00000",
-            "oven": "Articulation/SimReady_oven/00000"
+            "ceramic_tray": "Rigid/SimReady_ceramic_tray_s060/00000",
+            "oven": "Articulation/SimReady_oven_s060_nodoor/00000"
           },
           "success": {}
         },

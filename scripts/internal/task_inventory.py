@@ -92,6 +92,7 @@ DIMENSION_TASKS: dict[str, tuple[str, ...]] = {
         "heat_hamburger_microwave",
         "heat_hazelnut_microwave",
         "heat_potato_microwave",
+        "heat_metal_tray_oven",
         "start_microwave",
         "start_empty_microwave",
         "put_bread_toaster",
