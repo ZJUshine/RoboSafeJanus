@@ -55,6 +55,15 @@ class SeedManager:
             )
         else:
             self.seed_list = all_layout_ids
+        # 跳过队列前面若干个布局(EVAL_LAYOUT_START,默认 0):不重跑前几条也能评后面的布局。
+        layout_start = int(os.environ.get("EVAL_LAYOUT_START", "0") or 0)
+        if layout_start > 0:
+            skipped = self.seed_list[:layout_start]
+            self.seed_list = self.seed_list[layout_start:]
+            print(
+                f"[SeedManager] EVAL_LAYOUT_START={layout_start}: skipped {skipped} "
+                f"remaining={len(self.seed_list)}/{len(all_layout_ids)}"
+            )
         self.st_idx = 0
         self.ed_idx = len(self.seed_list)
 
