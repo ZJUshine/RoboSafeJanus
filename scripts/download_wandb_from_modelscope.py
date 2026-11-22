@@ -32,6 +32,9 @@ try:
 except ImportError:
     sys.exit('[download_wandb] modelscope_hub not found; run: pip install -U "modelscope>=1.40"')
 
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from src.data_collect.modelscope_listing import list_repo_files  # noqa: E402
+
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 parser = argparse.ArgumentParser()
@@ -65,7 +68,7 @@ def matches(name, patterns):
 
 
 api = HubApi(endpoint=args.endpoint)
-files = api.list_repo_files(args.repo_id, "model", revision=args.revision, recursive=True)
+files = list_repo_files(api, args.repo_id, "model", revision=args.revision)
 
 # wandb 前缀 -> [(path, size)]; 前缀本身形如 <POLICY>/<task>/<run>/wandb/<run-dir>
 runs = defaultdict(list)

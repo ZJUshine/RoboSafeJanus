@@ -720,10 +720,12 @@ def list_modelscope(repo_id: str, endpoint: str | None) -> dict[str, int]:
     """``{远端路径: 字节数}``。"""
     from modelscope_hub import HubApi
 
+    from src.data_collect.modelscope_listing import list_repo_files
+
     api = HubApi(endpoint=endpoint)
     if not api.repo_exists(repo_id, "dataset"):
         raise RuntimeError(f"dataset {repo_id} 不存在或无权限")
-    return {f.path: f.size for f in api.list_repo_files(repo_id, "dataset", recursive=True) if not f.is_dir}
+    return {f.path: f.size for f in list_repo_files(api, repo_id, "dataset") if not f.is_dir}
 
 
 def check_remote(

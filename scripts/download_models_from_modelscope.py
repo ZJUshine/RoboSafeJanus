@@ -42,6 +42,9 @@ try:
 except ImportError:
     sys.exit('[download_models] modelscope_hub not found; run: pip install -U "modelscope>=1.40"')
 
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from src.data_collect.modelscope_listing import list_repo_files  # noqa: E402
+
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 parser = argparse.ArgumentParser()
@@ -84,7 +87,7 @@ def step_key(step):
 
 
 api = HubApi(endpoint=args.endpoint)
-files = api.list_repo_files(args.repo_id, "model", revision=args.revision, recursive=True)
+files = list_repo_files(api, args.repo_id, "model", revision=args.revision)
 
 # 只有纯数字(Pi_0 / Pi_05)、step_<n> / global_step_<n>(LingBot_VLA)或 checkpoint-<n>(GR00T_N17,
 # HF Trainer 的目录名)才是 checkpoint step;assets/、wandb/ 等是 run 级附属内容。

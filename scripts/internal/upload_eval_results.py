@@ -22,6 +22,9 @@ import sys
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
 EVAL_RESULT = ROOT / "eval_result" / "RoboDojo"
+sys.path.insert(0, str(ROOT))
+from src.data_collect.modelscope_listing import list_repo_files  # noqa: E402
+
 CACHE = ROOT / "data" / ".cache" / "modelscope"
 DEFAULT_REPO = os.environ.get("MS_EVAL_REPO_ID", "zjushine/RoboSafeJanus-Evaluation")
 # 结果 + 全部相机视频 + 轨迹 + S1 过程记录(后两个有才传)
@@ -61,7 +64,7 @@ def local_files(run_dir: Path) -> list[tuple[str, int]]:
 def remote_sizes(api, repo: str) -> tuple[dict[str, int | None], str | None]:
     """远端 ``{路径: 大小}``;列不出来时返回 ``({}, 原因)``。"""
     try:
-        items = api.list_repo_files(repo, "dataset", recursive=True)
+        items = list_repo_files(api, repo, "dataset")
     except Exception as error:  # noqa: BLE001 - 远端列不出来时按全部要传处理
         return {}, f"{type(error).__name__}: {error}"
     out: dict[str, int | None] = {}

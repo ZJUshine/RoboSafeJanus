@@ -348,10 +348,12 @@ def list_repo_files(repo_id: str, repo_type: str) -> tuple[list, str | None]:
     """ModelScope 仓库的全部文件 ``(files, 出错说明)``;看板要能在远端异常时继续。"""
     try:
         from modelscope_hub import HubApi
+
+        from src.data_collect.modelscope_listing import list_repo_files as list_repo_files_by_dir
     except ImportError:
         return [], "未安装 modelscope_hub"
     try:
-        return HubApi().list_repo_files(repo_id, repo_type, recursive=True), None
+        return list_repo_files_by_dir(HubApi(), repo_id, repo_type), None
     except Exception as error:  # noqa: BLE001 - a dashboard must survive API failures
         return [], f"{type(error).__name__}: {error}"
 

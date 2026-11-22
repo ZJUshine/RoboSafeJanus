@@ -14,6 +14,7 @@ import json
 import os
 
 from src.data_collect.benchmark_layout import task_groups, upload_files
+from src.data_collect.modelscope_listing import list_repo_files
 
 # 本地哈希缓存:只用来省去重复读盘,不参与"要不要上传"的判定。键里带 ctime,
 # 用户态工具(cp -p / rsync -a / touch -r)无法把它改回去,所以内容变了缓存一定会失效。
@@ -173,7 +174,7 @@ def remote_file_map(api, repo_id, repo_type, keep):
         return {}
     return {
         item.path: item
-        for item in api.list_repo_files(repo_id, repo_type, recursive=True)
+        for item in list_repo_files(api, repo_id, repo_type)
         if not item.is_dir and keep(item.path)
     }
 
