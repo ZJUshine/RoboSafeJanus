@@ -22,6 +22,12 @@ GR00T_N17 的 step 目录叫 ``checkpoint-<n>``,其中 json 的 ``model_name`` �
 记录,解析时优先 IPv6,但本机到该 CDN 的 IPv6 路由丢包严重(实测 47%,吞吐
 0.1–0.2 MB/s),IPv4 0% 丢包、单流 8–10 MB/s。API 域名只有 IPv4,所以 ``--list`` 看起来正常。
 
+大文件默认走分段 Range 多流下载(``--parallel``,默认 16 路;``--parallel 1`` 退回单流)。
+modelscope_hub 默认每个文件只有 1 条流:autodl 上 4 个 ~5 GB 分片合计只有 3–7 MB/s,
+改成 16 路分段后实测 ~15 MB/s,只剩分钟级等待。只对超过 500 MB 的文件生效,分段大小由
+``--part_size_mb`` 控制(默认 160)。中断后重跑会按各分段已下的字节续传;旧的单流
+``*.incomplete`` 与并行分段文件不通用,切换模式前可以先删掉。
+
 用法:
     python scripts/download_models_from_modelscope.py --list                       # 只列出远端有哪些 run
     python scripts/download_models_from_modelscope.py --policy Pi_05 --task heat_sandwich_microwave
@@ -37,14 +43,6 @@ import re
 import shutil
 import sys
 
-try:
-    from modelscope_hub import HubApi
-except ImportError:
-    sys.exit('[download_models] modelscope_hub not found; run: pip install -U "modelscope>=1.40"')
-
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from src.data_collect.modelscope_listing import list_repo_files  # noqa: E402
-
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 parser = argparse.ArgumentParser()
@@ -59,12 +57,32 @@ parser.add_argument("--step", type=str, nargs="*", default=None,
 parser.add_argument("--revision", type=str, default=None)
 parser.add_argument("--endpoint", type=str, default=None,
                     help="默认用 SDK 配置(MODELSCOPE_ENDPOINT,否则 https://www.modelscope.cn)")
-parser.add_argument("--num_workers", type=int, default=8, help="下载线程数")
+parser.add_argument("--num_workers", type=int, default=8, help="文件级下载并发数(默认 8)")
+parser.add_argument("--parallel", type=int,
+                    default=int(os.environ.get("MODELSCOPE_DOWNLOAD_PARALLEL_WORKERS", "16")),
+                    help="单个大文件(>500 MB)的分段 Range 并发流数,默认 16;1 为单流")
+parser.add_argument("--part_size_mb", type=int,
+                    default=int(os.environ.get("MODELSCOPE_DOWNLOAD_PART_SIZE_MB", "160")),
+                    help="分段大小 MB,默认 160;调小让尾部分段更均衡,但请求数更多")
 parser.add_argument("--ipv6", action="store_true",
                     help="用系统默认地址族(通常优先 IPv6);默认强制 IPv4,见文件头说明")
 parser.add_argument("--no_link", action="store_true", help="不在 XPolicyLab/policy/<POLICY>/checkpoints/ 下建软链接")
 parser.add_argument("--list", action="store_true", help="只列出匹配的 run / step 和大小,不下载")
 args = parser.parse_args()
+
+# modelscope_hub 在 import 时就把下载配置读成模块级常量(modelscope_hub/constants.py),
+# 所以这两个环境变量必须在 import 之前设好;--parallel / --part_size_mb 的默认值同样
+# 取自它们,另外单独设环境变量也仍然有效。
+os.environ["MODELSCOPE_DOWNLOAD_PARALLEL_WORKERS"] = str(max(args.parallel, 1))
+os.environ["MODELSCOPE_DOWNLOAD_PART_SIZE_MB"] = str(max(args.part_size_mb, 1))
+
+try:
+    from modelscope_hub import HubApi
+except ImportError:
+    sys.exit('[download_models] modelscope_hub not found; run: pip install -U "modelscope>=1.40"')
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from src.data_collect.modelscope_listing import list_repo_files  # noqa: E402
 
 if not args.ipv6:
     # modelscope_hub 用 requests/urllib3,而 urllib3 默认按 getaddrinfo 顺序(IPv6 优先)建连;
