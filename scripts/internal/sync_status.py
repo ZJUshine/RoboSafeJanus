@@ -3187,7 +3187,6 @@ def html_page(snapshot: dict, refresh: int, out_dir: Path = DEFAULT_OUT) -> str:
       let gpuInput = null;
       let perGpuInput = null;
       let deleteBox = null;
-      let trajBox = null;
       if (['collect', 'eval', 'layouts'].includes(plan.kind) && plan.need_gpus) {
         const label = document.createElement('label');
         label.textContent = {eval: '用哪几张 GPU(两两一对:policy 卡,sim 卡):',
@@ -3210,11 +3209,11 @@ def html_page(snapshot: dict, refresh: int, out_dir: Path = DEFAULT_OUT) -> str:
         fields.append(label);
       }
       if (plan.kind === 'eval') {
-        const label = document.createElement('label');
-        trajBox = document.createElement('input');
-        trajBox.type = 'checkbox';
-        label.append(trajBox, ' 同时保存轨迹 HDF5(和采集数据同格式,每条约 50 MB,在结果目录 data/ 下;'
-          + '续评时只有这次新评的条数有轨迹)');
+        const label = document.createElement('div');
+        label.textContent = plan.variant
+          ? '每条都保存轨迹 HDF5(和采集数据同格式,每条约 50–110 MB,在结果目录 data/ 下;'
+            + 'S1.1–S1.4 另存接触力 / 位置过程 s1_trace/)'
+          : 'S1.0 原任务不存轨迹(只存视频和成功率)';
         fields.append(label);
       }
       if (plan.kind === 'upload' && plan.deletes) {
@@ -3235,7 +3234,6 @@ def html_page(snapshot: dict, refresh: int, out_dir: Path = DEFAULT_OUT) -> str:
         if (gpuInput) params.set('gpus', gpuInput.value.trim());
         if (perGpuInput && perGpuInput.value.trim()) params.set('per_gpu', perGpuInput.value.trim());
         if (deleteBox && deleteBox.checked) params.set('delete', '1');
-        if (trajBox && trajBox.checked) params.set('traj', '1');
         try {
           const started = await api(base + '&' + params.toString(), {method: 'POST'});
           if (machine) { try { localStorage.setItem('rsj-machine-' + kind, machine); } catch (e) { /* 无痕模式 */ } }

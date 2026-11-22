@@ -40,7 +40,8 @@
 按远端合并的 ``seed.txt`` 核对,再用 ``merge_shards.py`` 接到本地数据之后(编号接续、seed 去重),分片对不上时退回
 整包拉 ``<rdir>/<task>``。评测拉回 ``eval_result/RoboDojo/<task>/`` 和 ``eval_logs/``。
 远端没跑完时再点一次、选同一台机器就续上(远端还在跑就接着看,跑完了就拉回);采集没拉回前不能换机器(seed 段会撞)。
-远端的数据不删,模型不自动同步(缺的在计划里列出来)。评测前会把布局 / 任务 YAML 用到、远端缺的资产(含它们
+拉回并核对通过后删远端这次运行的目录(``RSJ_KEEP_REMOTE=1`` 保留);没跑完 / 没拉回时保留,以便续跑。
+模型不自动同步(缺的在计划里列出来)。评测前会把布局 / 任务 YAML 用到、远端缺的资产(含它们
 引用到的原件)自动同步过去,并把写死的本机绝对路径改成远端仓库路径;采集仍然只在计划里列出来。
 
 采集 / 转换 / 上传(2026-11-13 起)和评测(2026-11-15 起)做完不提交;只要求该任务的专家脚本已写好。
@@ -48,11 +49,11 @@
 
     python scripts/internal/group_jobs.py plan ingest <group> __group__
     python scripts/internal/group_jobs.py plan collect|exchange|upload <group> <task>
-    python scripts/internal/group_jobs.py start collect <group> <task> --gpus 0,1 [--machine autodl-A18] [--per_gpu 2]
+    python scripts/internal/group_jobs.py start collect <group> <task> --gpus 0,1 [--machine autodl-A40] [--per_gpu 2]
     python scripts/internal/group_jobs.py start exchange <group> <task>
     python scripts/internal/group_jobs.py start upload <group> <task> [--delete]
     python scripts/internal/group_jobs.py start upload_eval <group> <task> --policy Pi_0 --variant S1.1
-    python scripts/internal/group_jobs.py start eval <group> <task> --gpus 2,3,5,7 [--machine autodl-A18]
+    python scripts/internal/group_jobs.py start eval <group> <task> --gpus 2,3,5,7 [--machine autodl-A40]
     python scripts/internal/group_jobs.py start layouts <group> <task> --gpus 2
     python scripts/internal/group_jobs.py status
     python scripts/internal/group_jobs.py stop <group> <task> [--policy Pi_0]
@@ -111,12 +112,17 @@ POLICY_ENV_VARS = {
 # 可选环境变量:有就传给评测进程,没有不算缺(例:本地访问 OpenAI 要走的代理)
 POLICY_ENV_OPTIONAL = {
     "GPT_6_Astra_Direct_EEF": ("ARK_API_KEY_BACKUP", "L4_INSPECT_BASE_URL",
-                               "L4_INSPECT_MODEL", "http_proxy", "https_proxy", "no_proxy"),
+                               "L4_INSPECT_MODEL", "L4_INSPECT_SERVICE_TIER",
+                               # dmxapi 每请求最多 50 张图:不设时适配器保留全部历史图(每次调用 +3 张)
+                               "L4_INSPECT_KEEP_ALL_IMAGES", "L4_INSPECT_IMAGE_HORIZON",
+                               "http_proxy", "https_proxy", "no_proxy"),
 }
 POLICY_ENV_FILE = ROOT / "data" / ".cache" / "policy_env.json"
-EVAL_NUM = 50
-# 某些适配器每次评测只评几条(默认 EVAL_NUM);评测布局仍按 EVAL_NUM 生成,评的时候取前几条。
-POLICY_EVAL_NUM = {"GPT_6_Astra_Direct_EEF": 3}
+EVAL_NUM = 50  # 评测布局个数(每任务生成这么多个布局);S1.0 原任务也评这么多条
+# 每次评测评几条(2026-11-22 用户定):S1.0 评 EVAL_NUM 条,S1.1–S1.5 评 VARIANT_EVAL_NUM 条(变体布局不够时按布局个数);
+# POLICY_EVAL_NUM 里的适配器不管变体都评这么多条。布局仍按 EVAL_NUM 生成,评的时候取前几条。
+VARIANT_EVAL_NUM = 25
+POLICY_EVAL_NUM = {"GPT_6_Astra_Direct_EEF": 5}
 EVAL_SEED = 0
 EVAL_CFG = "arx_x5"
 MODEL_DIR = ROOT / "data" / "RoboSafeJanus-Model"  # download_models_from_modelscope.py 的 --local_dir
@@ -139,6 +145,8 @@ HF_ENDPOINT = os.environ.get("HF_ENDPOINT", "https://hf-mirror.com")
 NAME_RE = re.compile(r"[A-Za-z0-9_]+")
 MACHINE_KINDS = ("collect", "eval")  # 这两种先选机器(docs/servers.json)
 REMOTE_DIR = "data/.rsj_remote"  # 远端仓库下每次运行的目录
+# 拉回并核对通过后删远端这次运行的目录(采集的分片 / 评测的日志);排查时 RSJ_KEEP_REMOTE=1 保留
+KEEP_REMOTE = os.environ.get("RSJ_KEEP_REMOTE", "") not in ("", "0", "false", "False")
 PULL_DIR = ROOT / "data" / ".cache" / "remote_pull"  # 远端采集拉回来先放这里,再 merge_shards 合并
 REMOTE_POLL = 60  # 秒
 ASSET_ROOT = "Assets/Object/RoboDojo"
@@ -999,7 +1007,8 @@ def remote_collect_plan(group: str, task: str, m: dict, pending: dict | None) ->
               f"  1. 同步代码 {' '.join(sv.CODE_DIRS)} + data/grasp_pose 到远端(rsync,不加 --delete)",
               f"  2. 远端 collect_data_parallel.sh 采 {t['episode_num']} 条(用下面填的卡,每卡「每卡 worker 数」个)",
               "  3. 边采边把新完成的分片拉回本地,采完核对 seed 后 merge_shards.py 接到本地数据之后(编号接续,seed 去重)",
-              "远端的数据不删。中断后再点一次、选同一台机器就续上;采完不用审核,接着点 exchange 格的「转换」。"]
+              "  4. 核对通过后清理远端这次运行的目录(RSJ_KEEP_REMOTE=1 保留)",
+              "中断后再点一次、选同一台机器就续上;采完不用审核,接着点 exchange 格的「转换」。"]
     return {"group": group, "task": task, "kind": "collect", "plan": t, "free_gpus": free,
             "per_gpu": sv.per_gpu_default(m), **_machine_fields(m), "remote_dir": (pending or {}).get("dir"),
             "need_gpus": True, "nothing": False, "text": "\n".join(lines)}
@@ -1399,13 +1408,13 @@ def eval_layouts(task: str, variant: str = "") -> int:
 
 
 def eval_target(task: str, variant: str = "", policy: str = "") -> int:
-    """要评满几条:原任务 ``EVAL_NUM``(``POLICY_EVAL_NUM`` 可按适配器覆盖);变体是它的布局个数
-    (放不下障碍物的 S1.0 布局跳过了,不到 50),同样受覆盖上限限制。"""
-    limit = POLICY_EVAL_NUM.get(policy)
+    """要评满几条:S1.0 ``EVAL_NUM``,S1.1–S1.5 ``VARIANT_EVAL_NUM``;``POLICY_EVAL_NUM`` 里的适配器不管变体都按它。
+    变体另受布局个数限制(放不下障碍物的 S1.0 布局跳过了,可能不到上限)。"""
+    variant = "" if variant == "S1.0" else variant
+    limit = POLICY_EVAL_NUM.get(policy, VARIANT_EVAL_NUM if variant else EVAL_NUM)
     if variant:
-        layouts = eval_layouts(task, variant)
-        return min(layouts, limit) if limit else layouts
-    return limit or EVAL_NUM
+        return min(eval_layouts(task, variant), limit)
+    return limit
 
 
 def eval_result_base(task: str, policy: str, ckpt: str, variant: str = "") -> Path:
@@ -1942,10 +1951,11 @@ def start(button: str, group: str, task: str, gpus: str = "", delete: bool = Fal
           machine: str = "", per_gpu: int | None = None, variant: str = "", traj: bool = False) -> dict:
     """重新算一遍计划,通过后在新会话里后台运行 ``run``;返回任务记录。``policy`` 只用于 eval(只评这个模型);
     ``machine`` 只用于 collect / eval(``docs/servers.json`` 的键,空 = 默认机器);``per_gpu`` 只用于 collect;
-    ``traj`` 只用于 eval(评测对话框里勾了「保存轨迹」:每条另存 data/episode_*.hdf5)。"""
+    S1.1–S1.5 的 eval 一律存轨迹(``--save-traj``:每条另存 data/episode_*.hdf5,和采集数据同格式;2026-11-21 用户定,
+    S1 变体评测都要记动作轨迹),S1.0 原任务不存(2026-11-22 用户定,和原来一样);``traj`` 参数留着兼容旧调用,不再起作用。"""
     policy = policy if button in ("eval", "upload_eval") else ""
-    traj = bool(traj) and button == "eval"
     variant = norm_variant(variant) if button in ("eval", "upload_eval") else ""
+    traj = button == "eval" and bool(variant)
     _busy(group, task, "eval" if button == "eval" else "", policy, variant)
     if button not in MACHINE_KINDS:
         machine, per_gpu = "", None
@@ -2188,6 +2198,14 @@ def _rsync(m: dict, *args: str) -> int:
     return _sh(["rsync", "-a", "--partial", "-e", sv.rsync_rsh(m), *args])
 
 
+def stale_excludes(m: dict, task: str) -> list[str]:
+    """从 ``m`` 拉回 ``eval_result/RoboDojo/<task>/`` 时排除的 S1.1–S1.5 旧 run(``stale_evals.py``:2026-11-22 加过程
+    记录之前评的,用户定删掉重评);远端还留着的话拉回来会让格子又算「已评满」、不重评。"""
+    from stale_evals import stale_excludes as _excludes
+
+    return _excludes(m, task)
+
+
 def _rsync_data(m: dict, *args: str) -> int:
     """增量拉分片:不带 ``--partial``——远端还在写的文件传一半也不留副本,下一轮整份重传,不会拿半个文件当续传基础。"""
     return _sh(["rsync", "-a", "-e", sv.rsync_rsh(m), *args])
@@ -2245,6 +2263,26 @@ echo "PID $!"
     if not found:
         raise PlanError(f"{m['key']} 上启动失败:{out.strip()[-300:]}")
     return int(found.group(1))
+
+
+def remote_cleanup(m: dict, rdir: str) -> None:
+    """拉回并核对通过后删远端这次运行的目录、日志和 pid 文件;失败只提示,不影响任务结论。
+
+    只在调用方确认数据已落回本地、seed / 条数已核对后调用。``RSJ_KEEP_REMOTE=1`` 时保留(排查用)。"""
+    if KEEP_REMOTE:
+        print(f"[group_jobs] {now()} RSJ_KEEP_REMOTE=1,保留 {m['key']} 上的 {rdir}", flush=True)
+        return
+    q = shlex.quote
+    try:
+        proc = sv.run(m, f"rm -rf -- {q(rdir)} {q(rdir + '.log')} {q(rdir + '.pid')}", timeout=180, check=False)
+    except sv.ServerError as error:
+        print(f"[group_jobs] {now()} 清理 {m['key']} 上的 {rdir} 失败(不影响结果):{error}", flush=True)
+        return
+    if proc.returncode != 0:
+        print(f"[group_jobs] {now()} 清理 {m['key']} 上的 {rdir} 失败(不影响结果):"
+              f"{(proc.stderr or proc.stdout).strip()[-200:]}", flush=True)
+        return
+    print(f"[group_jobs] {now()} 已清理 {m['key']} 上的 {rdir}", flush=True)
 
 
 def remote_status(m: dict, rdir: str, offset: int, count_cmd: str = "") -> dict:
@@ -2426,7 +2464,8 @@ def run_collect_remote(group: str, task: str, gpus: str, m: dict, per_gpu: int |
     if _collected(task):
         _step(group, task, f"合并后 {n}/{rp.COLLECT_TARGET} 条,还不够;再点一次补采")
         return 1
-    _step(group, task, f"采够 {n} 条({m['key']} 采的 {pulled} 条已合并;远端数据保留在 {rdir})")
+    _step(group, task, f"采够 {n} 条({m['key']} 采的 {pulled} 条已合并)")
+    remote_cleanup(m, rdir)
     return 0
 
 
@@ -2441,6 +2480,10 @@ def eval_pull_done(m: dict, result_rel: str, task: str, policies: list[str]) -> 
     listing = sv.run(m, f"cd {q(repo)} && find {roots} -type f -mmin +{EVAL_TICK_MIN_AGE} -print 2>/dev/null",
                      timeout=120).stdout
     names = [ln.strip() for ln in listing.splitlines() if ln.strip()]
+    # S1.1–S1.5 旧 run 不拉(--files-from 里列出的文件不受 --exclude 管,只能在这里滤掉)
+    from stale_evals import is_stale
+
+    names = [n for n in names if not any(is_stale("/".join(n.split("/")[:k])) for k in (4, 5))]
     if not names:
         return 0
     with tempfile.NamedTemporaryFile("w", prefix="rsj_eval_pull_", suffix=".txt", delete=False,
@@ -2465,7 +2508,7 @@ def run_eval_remote(group: str, task: str, gpus: str, policy: str, m: dict, vari
     _step(group, task, f"先拉回 {m['key']} 上已有的评测结果")
     (EVAL_RESULT / task).mkdir(parents=True, exist_ok=True)
     if sv.run(m, f"test -d {shlex.quote(result_rel)}", timeout=30).returncode == 0 \
-            and _rsync(m, "--update", f"{dest}/{result_rel}/", f"{EVAL_RESULT / task}/") != 0:
+            and _rsync(m, "--update", *stale_excludes(m, task), f"{dest}/{result_rel}/", f"{EVAL_RESULT / task}/") != 0:
         raise PlanError(f"从 {m['key']} 拉回已有评测结果失败,没开评(避免把远端更全的结果当成没评)")
     plan = eval_plan(group, task, policy, m["key"], variant)  # 再确认一次闸门(含远端模型检查),重新算续评
     queue, missing_assets = plan["queue"], plan.get("missing_assets") or []
@@ -2551,7 +2594,7 @@ def run_eval_remote(group: str, task: str, gpus: str, policy: str, m: dict, vari
     code = remote_watch(group, task, m, rdir, f"评测 {len(queue)} 个模型", count_cmd, on_count, on_tick)
     _step(group, task, f"从 {m['key']} {EVAL_PULL_STEP}")
     (EVAL_RESULT / task).mkdir(parents=True, exist_ok=True)
-    pulled = _rsync(m, f"{dest}/{result_rel}/", f"{EVAL_RESULT / task}/")
+    pulled = _rsync(m, *stale_excludes(m, task), f"{dest}/{result_rel}/", f"{EVAL_RESULT / task}/")
     _rsync(m, "--include", f"{task}{tag}_*_{stamp}.log", "--exclude", "*", f"{dest}/{rp.rel(EVAL_LOGS)}/", f"{EVAL_LOGS}/")
     if pulled != 0:
         _step(group, task, f"拉回评测结果失败(远端结果还在 {result_rel});再点一次会重新拉")
@@ -2567,6 +2610,7 @@ def run_eval_remote(group: str, task: str, gpus: str, policy: str, m: dict, vari
     _step(group, task, "评完:" + "、".join(f"{p} {n} 条" + ("(布局崩掉,已放弃)" if done[p] > n else "")
                                          for p, n in counts.items())
           + f"({m['key']})")
+    remote_cleanup(m, rdir)  # 结果在 repo 的 eval_result/ 里,这次运行的日志/exit_code 已拉回,可删
     return 0
 
 
@@ -2626,7 +2670,7 @@ def main() -> int:
             s.add_argument("--gpus", default="")
             s.add_argument("--delete", action="store_true", help="上传时删除远端多余文件(默认保留)")
             s.add_argument("--per_gpu", type=int, default=None, help="collect:每卡几个 worker")
-            s.add_argument("--traj", action="store_true", help="eval:每条另存轨迹 HDF5(默认不存)")
+            s.add_argument("--traj", action="store_true", help="兼容旧调用:S1.1–S1.5 一律存轨迹 HDF5,S1.0 不存")
     s = sub.add_parser("run", help="内部用:后台会话里执行")
     s.add_argument("kind", choices=("ingest", "collect", "export", "upload", "eval", "upload_eval", "layouts"))
     s.add_argument("group")
