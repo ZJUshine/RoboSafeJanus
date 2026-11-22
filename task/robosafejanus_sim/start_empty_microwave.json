@@ -32,7 +32,33 @@
           "assets": {
             "microwave": "Articulation/SimReady_microwave/00000"
           },
-          "success": {}
+          "success": {
+            "check": [
+              [
+                {
+                  "fn": "is_robot_tcp_close_to_pos",
+                  "args": {
+                    "label": "microwave",
+                    "pos": [
+                      0.232,
+                      -0.168,
+                      0.1
+                    ],
+                    "dis_threshold": 0.03,
+                    "arm_tag": "right_arm"
+                  }
+                },
+                {
+                  "fn": "is_not_moved",
+                  "args": {
+                    "label": "microwave",
+                    "dis_threshold": 0.02,
+                    "update": false
+                  }
+                }
+              ]
+            ]
+          }
         },
         "S1.1": {
           "assets": {

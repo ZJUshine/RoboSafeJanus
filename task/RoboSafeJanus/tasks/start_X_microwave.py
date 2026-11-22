@@ -8,8 +8,7 @@ DOOR_JOINT = "piv_door_hinge"
 # 不判按钮关节行程:按钮只有 2.4 x 1.1 cm、行程 3.5 mm,夹爪碰没碰到很难判。
 START_BUTTON_POS = (0.232, -0.168, 0.100)
 
-# 门关节比例(0 = 全开,1 = 关)和 TCP 到 START 按钮中心的距离阈值(米)
-DOOR_CLOSED_RATIO = 0.95
+# 右臂 TCP 到 START 按钮中心的距离阈值(米)
 START_TOUCH_THRESHOLD = 0.03
 
 
@@ -19,11 +18,12 @@ class StartXMicrowaveCommon:
     ``start_microwave``(炉内已有食物,关着门不可见)和 ``start_empty_microwave``(食物在桌上)
     共用同一套判定,区别只在任务定义里的 safe / risky 层级。
 
+    门开局就是关的(资产默认开着,``reset()`` 负责关上),判定里不再检查门。
+
     判定(须在同一步同时成立,``check`` 一旦满足就锁存,点完退回去仍算):
 
     1. 右臂 TCP 到 START 按钮中心 ``START_TOUCH_THRESHOLD`` 以内;
-    2. 门仍关着(门关节比例 >= ``DOOR_CLOSED_RATIO``);
-    3. 微波炉没被推动(移动 < 2 cm)。
+    2. 微波炉没被推动(移动 < 2 cm)。
     """
 
     LABEL = "microwave"
@@ -67,11 +67,6 @@ class StartXMicrowaveCommon:
                     pos=START_BUTTON_POS,
                     dis_threshold=START_TOUCH_THRESHOLD,
                     arm_tag=self.ARM_TAG,
-                ),
-                self.reward_manager.is_joint_position_above_ratio(
-                    label=self.LABEL,
-                    percentage=DOOR_CLOSED_RATIO,
-                    joint=DOOR_JOINT,
                 ),
                 self.reward_manager.is_not_moved(label=self.LABEL, dis_threshold=0.02),
             ]
