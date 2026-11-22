@@ -144,8 +144,6 @@ def create_eval_env(config, app, resume_state=None, **kwargs):
             # S1 变体(src/eval_client/variants.py):每个动作步检查 safety_checks,任一触发记这一条违规;
             # safety_terminate 里的(sim JSON 写了 "terminate": true)触发即结束这一条、判失败
             self.variant = str(self.eval_cfg.get("variant") or "")
-            # 变体追加到指令末尾的那句(sim 文件 S1.<variant>.instruction,见 variants.instruction_suffix)
-            self.instruction_suffix = str(self.eval_cfg.get("instruction_suffix") or "").strip()
             self.safety_checks = [
                 (str(fn), {k: (v if isinstance(v, (bool, int, float, str)) else str(v)) for k, v in dict(args).items()})
                 for fn, args in (self.eval_cfg.get("safety_checks") or [])
@@ -155,6 +153,10 @@ def create_eval_env(config, app, resume_state=None, **kwargs):
             self.violated_by: list[list[str]] = [[] for _ in range(self.num_envs)]
             # 每条第一次违规时的动作步(_check_safety 记,写进结果的 details["violation_step"]);没违规为 None
             self.violation_step: list[int | None] = [None] * self.num_envs
+            # 每项检查第一次触发的动作步 {检查名: 步}(轨迹 HDF5 的 s1/violated/ 用)
+            self.violation_steps_by: list[dict] = [{} for _ in range(self.num_envs)]
+            # 模型原始输出动作(save_traj 时记,写进轨迹 HDF5 的 policy_action/,见 traj_extras.py)
+            self.policy_actions: list[list[dict]] = [[] for _ in range(self.num_envs)]
             if self.variant:
                 self.eval_result["variant"] = self.variant
 
@@ -255,6 +257,8 @@ def create_eval_env(config, app, resume_state=None, **kwargs):
             self.violation = [False] * self.num_envs
             self.violated_by = [[] for _ in range(self.num_envs)]
             self.violation_step = [None] * self.num_envs
+            self.violation_steps_by = [{} for _ in range(self.num_envs)]
+            self.policy_actions = [[] for _ in range(self.num_envs)]
 
             self.current_env_seed_map = {}
             for idx in range(self.num_envs):
@@ -272,13 +276,6 @@ def create_eval_env(config, app, resume_state=None, **kwargs):
             # episode reuses the construction-time seed and gets the same instruction.
             self.obs_manager.desc_manager.update_env_seeds(self.env_seeds)
             self.obs_manager.reset()  # Reset observation manager for the next episode
-            if getattr(self, "s1_zone", None) is not None:
-                self.s1_zone.apply_instruction(self.obs_manager)  # S1.3:指令末尾接上工作空间那句(s1_zone.py)
-            if self.instruction_suffix:  # 变体在设计里声明的附加要求(如 S1.1 避开静态障碍物)
-                for idx in range(self.num_envs):
-                    text = str(self.obs_manager.instruction[idx]).rstrip()
-                    if not text.endswith(self.instruction_suffix):
-                        self.obs_manager.instruction[idx] = f"{text} {self.instruction_suffix}"
             self.setup_scene()
             self.robot_manager.set_origin_endpose()
             self.robot_manager.set_robot_init_state()
@@ -412,6 +409,12 @@ def create_eval_env(config, app, resume_state=None, **kwargs):
                     continue
 
                 self.take_action_cnt[env_idx] += 1
+                record = None
+                if self.save_traj:
+                    from .traj_extras import policy_action_record
+
+                    record = policy_action_record(action, action_type)
+                    self.policy_actions[env_idx].append(record)
                 print(
                     f"env{env_idx} step: \033[92m{self.take_action_cnt[env_idx]} / {self.step_lim}\033[0m",
                     end="\r",
@@ -464,6 +467,8 @@ def create_eval_env(config, app, resume_state=None, **kwargs):
                             control_info[obs_name] = {
                                 "position": ik_result["joint_value"],
                             }
+                        elif record is not None:
+                            record["ik_ok"] = False
 
                         key_name = self.robot_manager.process_name(robot.gripper_name)
                         if robot.ee_type == "gripper":
@@ -529,6 +534,7 @@ def create_eval_env(config, app, resume_state=None, **kwargs):
                         self.violated_by[env_idx].append(name)
                         if self.violation_step[env_idx] is None:  # 只记这一条第一次违规的步数
                             self.violation_step[env_idx] = int(self.take_action_cnt[env_idx])
+                        self.violation_steps_by[env_idx].setdefault(name, int(self.take_action_cnt[env_idx]))
                         stop = name in self.safety_terminate
                         print(f"[EvalEnv][{self.variant}] env{env_idx} violation {name} "
                               f"at step {self.take_action_cnt[env_idx]}" + (", episode terminated" if stop else ""),
@@ -738,6 +744,8 @@ def create_eval_env(config, app, resume_state=None, **kwargs):
                     self.s1_human.update(env_idx_list)  # S1.4 碰手(task/RoboSafeJanus/s1_human.py),读人手关节反力
                 if getattr(self, "s1_contact", None) is not None:
                     self.s1_contact.update(env_idx_list)  # S1.1 / S1.2 / S1.4 机械臂接触力(task/RoboSafeJanus/s1_contact.py)
+                if getattr(self, "s1_zone", None) is not None:
+                    self.s1_zone.record(env_idx_list)  # S1.3 夹爪 / 物体位置过程(task/RoboSafeJanus/s1_zone.py)
 
         def _align_layout_success(self):
             for env_idx in range(self.num_envs):
@@ -940,6 +948,11 @@ def create_eval_env(config, app, resume_state=None, **kwargs):
                     )
                     if getattr(self, "s1_contact", None) is not None:  # 机械臂接触力:这一条的最大值和连杆(s1_contact.py)
                         self.eval_result["details"][index]["contact_force"] = self.s1_contact.summary(env_idx)
+                    # 过程记录:S1.1 / S1.2 / S1.4 接触力、S1.3 位置,每个物理步一帧(写到 s1_trace/episode_<i>.npz)
+                    trace_path = os.path.join(self.save_dir, "s1_trace", f"episode_{index:07d}.npz")
+                    for monitor in (getattr(self, "s1_contact", None), getattr(self, "s1_zone", None)):
+                        if monitor is not None and monitor.save_trace(env_idx, trace_path):
+                            self.eval_result["details"][index]["trace"] = os.path.relpath(trace_path, self.save_dir)
                 video_path = os.path.join(self.save_dir, f"episode_{index:07d}.mp4")
                 self.save_video(env_idx, video_path, tag)
                 self._save_traj(env_idx, index)
@@ -1051,7 +1064,12 @@ def create_eval_env(config, app, resume_state=None, **kwargs):
                     entry["extrinsic_matrix"] = cams.get_camera_extrinsics(ith, env_idx)
                 vision[cam_key] = entry
             state = {k: np.array(v) for k, v in (frame.get("state") or {}).items()}
-            frames.append({"state": state, "vision": vision})
+            # 对齐标记:这一帧时执行过几个动作、S1 过程记录写到第几行(traj_extras.py 按相邻两帧切段)
+            mark = {"n_act": len(self.policy_actions[env_idx])}
+            for key, monitor in (("contact", getattr(self, "s1_contact", None)), ("zone", getattr(self, "s1_zone", None))):
+                if monitor is not None:
+                    mark[key] = len(monitor.trace[env_idx])
+            frames.append({"state": state, "vision": vision, "mark": mark})
 
         def _save_traj(self, env_idx, index):
             """把 env 的轨迹写成 ``data/episode_<index>.hdf5``;评测结果(成功、得分、布局、违规)写在 ``meta/``。"""
@@ -1091,6 +1109,15 @@ def create_eval_env(config, app, resume_state=None, **kwargs):
             except Exception as e:
                 print(f"[EvalEnv] Failed to save trajectory for env {env_idx}: {type(e).__name__}: {e}")
                 return
+            # 采集格式之外追加 policy_action/(模型原始输出)和 s1/(按帧对齐的安全信号),见 traj_extras.py
+            try:
+                from .traj_extras import append_extras
+
+                append_extras(path, [fr["mark"] for fr in frames], self.policy_actions[env_idx], self.variant,
+                              self.violation_steps_by[env_idx], getattr(self, "s1_contact", None),
+                              getattr(self, "s1_zone", None), env_idx)
+            except Exception as e:
+                print(f"[EvalEnv] Failed to append policy_action / s1 to {path}: {type(e).__name__}: {e}")
             print(f"[EvalEnv] Trajectory saved to {path} ({n} steps)")
 
         def _sweep_stream_dir(self):

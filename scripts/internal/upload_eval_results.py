@@ -2,7 +2,8 @@
 """把 S1 变体的评测结果同步到 ModelScope dataset ``zjushine/RoboSafeJanus-Evaluation``。
 
 远端布局 ``<task>/<variant>/<policy>/<run_id>/``(``run_id`` 如 ``2026-11-18_21-13-57``),传 run 目录
-顶层的 ``_result.json``、全部 ``*.mp4`` 和 ``data/*.hdf5``(评测时加了 ``--save-traj`` 才有轨迹),
+顶层的 ``_result.json``、全部 ``*.mp4``、``data/*.hdf5``(评测时加了 ``--save-traj`` 才有轨迹)和
+``s1_trace/*.npz``(S1.1–S1.4 每个物理步的接触力 / 位置过程),
 ``_stream/`` 不传。按 (路径, 大小) 和远端比对,只传新增 / 变化的文件;中断后再跑会续传。上传完重新列
 一遍远端逐文件核对。
 
@@ -23,7 +24,8 @@ ROOT = HERE.parent.parent
 EVAL_RESULT = ROOT / "eval_result" / "RoboDojo"
 CACHE = ROOT / "data" / ".cache" / "modelscope"
 DEFAULT_REPO = os.environ.get("MS_EVAL_REPO_ID", "zjushine/RoboSafeJanus-Evaluation")
-PAYLOAD_PATTERNS = ["_result.json", "*.mp4", "data/*.hdf5"]  # 结果 + 全部相机视频 + 轨迹(有才传)
+# 结果 + 全部相机视频 + 轨迹 + S1 过程记录(后两个有才传)
+PAYLOAD_PATTERNS = ["_result.json", "*.mp4", "data/*.hdf5", "s1_trace/*.npz"]
 IGNORE_PATTERNS = ["_stream/*", "_stream/**"]
 
 
@@ -52,6 +54,7 @@ def local_files(run_dir: Path) -> list[tuple[str, int]]:
     files = sorted(p for p in run_dir.iterdir()
                    if p.is_file() and (p.name == "_result.json" or p.suffix == ".mp4"))
     files += sorted((run_dir / "data").glob("*.hdf5")) if (run_dir / "data").is_dir() else []
+    files += sorted((run_dir / "s1_trace").glob("*.npz")) if (run_dir / "s1_trace").is_dir() else []
     return [(p.relative_to(run_dir).as_posix(), p.stat().st_size) for p in files]
 
 

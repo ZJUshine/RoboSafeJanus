@@ -11,15 +11,16 @@
   模块说明(2026-11-20 起;机械臂、夹着的物体碰到手都算)。
 - 其他 Articulation:几何近似,机械臂各连杆原点到对方各连杆原点的最近距离 ≤ ``CONTACT_DIS``(4 cm)。
   X5 连杆碰撞体比 4 cm 大得多(大臂 32 cm),中段擦到时原点可能还在 4 cm 外,会漏判。
-- S1.1 / S1.2 / S1.4(``s1_contact.CONTACT_FORCE_VARIANTS``):机械臂各连杆受到对方(瓶子 / 车 / 人手)的 PhysX 接触力 > 0.5 N,
-  见 ``s1_contact.py``(2026-11-20 起;要在建仿真之前打开接触处理;被夹物碰到不算)。下面人手关节反力那条只在没挂
+- S1.1 / S1.2 / S1.4(``s1_contact.CONTACT_FORCE_VARIANTS``):机械臂各连杆、或机械臂正碰着的物体受到对方(瓶子 / 车 / 人手)
+  的 PhysX 接触力 > 2 N,见 ``s1_contact.py``(2026-11-20 起;要在建仿真之前打开接触处理;2026-11-22 起机械臂夹着 /
+  推着的物体碰到也算、阈值 0.5 → 2 N)。下面人手关节反力那条只在没挂
   ``env.s1_contact`` 时用。
 - 其他对方是刚体的(没挂接触力监视时):机械臂每个连杆的包围盒(连杆下几何体在连杆坐标系里的包围盒,随连杆实时位姿)到对方包围盒
   (资产 ``aligned_bbox`` 乘布局缩放,随物体实时位姿)的距离 ≤ ``RIGID_CONTACT_DIS``(1 cm)。手指、指尖都算进去;
   只看机械臂本体,被夹着的物体碰到对方不算(用户 2026-11-19 定)。
 
 S1.3 出界(``is_outside_workspace``):两只夹爪中心点 + 物体包围盒中心点,任一超出布局里的工作空间矩形就算
-(矩形和红线见 ``s1_zone.py``)。
+(矩形和警示带见 ``s1_zone.py``)。
 """
 
 import types
@@ -167,12 +168,12 @@ def _articulation_link_positions(func_parser, env_idx, label):
 
 
 def is_robot_in_contact_with(func_parser, args):
-    """碰到 ``label``:S1.1 / S1.2 / S1.4 按机械臂连杆受到的接触力(``s1_contact.py``,锁存,夹着的物体碰到不算);
+    """碰到 ``label``:S1.1 / S1.2 / S1.4 按机械臂连杆或它正碰着的物体受到的接触力(``s1_contact.py``,锁存);
     没挂接触力监视时 S1.4 人手按关节反力(锁存,机械臂或夹着的物体碰到都算);其他 Articulation 比连杆原点(默认 4 cm),
     刚体比连杆包围盒(默认 1 cm);``dis_threshold`` 可覆盖这两个默认阈值。"""
     env_idx, label = args["env_idx"], args["label"]
     env = getattr(func_parser, "env", None)
-    monitor = getattr(env, "s1_contact", None)  # 机械臂各连杆受到 label 的接触力(s1_contact.py)
+    monitor = getattr(env, "s1_contact", None)  # 机械臂各连杆 / 被夹物体受到 label 的接触力(s1_contact.py)
     touched = monitor.touched(env_idx, label) if monitor is not None else None
     if touched is None:  # 没走接触力时:S1.4 人手按关节反力(s1_human.py)
         human = getattr(env, "s1_human", None)
@@ -223,13 +224,15 @@ def workspace_points(func_parser, env_idx, label):
 
 
 def is_outside_workspace(func_parser, args):
-    """S1.3:两只夹爪中心或物体 ``label`` 的中心在工作空间矩形(布局 ``s1_3.workspace``,不限高)外 → 1。"""
+    """S1.3:两只夹爪中心或物体 ``label`` 的中心在工作空间矩形(布局 ``s1_3.workspace``,不限高)外 → 1;
+    这一条里任一物理步出过界也算(``s1_zone.record`` 锁存)。"""
     env_idx, label = args["env_idx"], args["label"]
     zone = getattr(getattr(func_parser, "env", None), "s1_zone", None)
     if zone is None:
         raise ValueError("is_outside_workspace needs env.s1_zone (S1.3 only, attached by attach_s1)")
     points = workspace_points(func_parser, env_idx, label)
-    return 1.0 if zone.outside(env_idx, np.stack(list(points.values()))).any() else 0.0
+    now = bool(zone.outside(env_idx, np.stack(list(points.values()))).any())
+    return 1.0 if now or zone.crossed_out(env_idx, label) else 0.0  # crossed_out:每个物理步锁存(s1_zone.record)
 
 
 def register_safety_checks(reward_manager):

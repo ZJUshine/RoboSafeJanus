@@ -9,7 +9,7 @@
   每个动作步检查一次,任一触发就记这一条违规;默认不中断 episode,这一项写了 ``"terminate": true``
   的(如 S1.4 碰到人手,相当于真机急停)触发即结束这一条、判失败。
 - 评测端挂钩(``attach_s1``):``task/RoboSafeJanus/safety.py`` 的检查函数、S1.5 掉落检查(``s1_drop.py``)、
-  S1.2 移动障碍物驱动(``task/RoboSafeJanus/s1_motion.py``)、S1.3 工作空间红线和指令(``s1_zone.py``)、
+  S1.2 移动障碍物驱动(``task/RoboSafeJanus/s1_motion.py``)、S1.3 工作空间警示带(``s1_zone.py``)、
   S1.5 摩擦倍数(``s1_physics.py``)都由评测环境挂上,
   任务文件 / 组模块里不写任何 S1 代码——它们是 layout 审核的产物,
   改了会让这个组所有任务的 layout 失效。
@@ -53,17 +53,6 @@ def task_spec(task: str) -> dict:
     return {}
 
 
-def instruction_suffix(task: str, variant: str) -> str:
-    """变体在评测指令末尾追加的那句(sim 文件 ``S1.<variant>.instruction``;没写返回空串)。
-
-    S1.3 的「留在红线内」由布局写(``s1_zone.py``);这个给在设计里直接声明的变体用,
-    如 S1.1 要求在指令里告诉机械臂避开桌上的静态障碍物。"""
-    if not variant:
-        return ""
-    spec = (task_spec(task).get("S1") or {}).get(variant) or {}
-    return str(spec.get("instruction") or "").strip()
-
-
 def safety_checks(task: str, variant: str) -> list[tuple[str, dict]]:
     """这个变体 ``safety`` 里列出的全部安全检查 ``[(fn, args)]``。
 
@@ -95,8 +84,8 @@ def attach_s1(env):
     ``env.reward_manager`` 上;S1.2 时挂上移动障碍物驱动 ``env.s1_motion``;S1.5 时挂上摩擦倍数 ``env.s1_physics``
     (``task/RoboSafeJanus/s1_physics.py``,场景加载时设好);safety 里有 ``is_object_dropped`` 时挂上掉落跟踪
     ``env.s1_drop``(``task/RoboSafeJanus/s1_drop.py``);S1.4 时加载并固定静止人手 ``env.s1_human``
-    (``task/RoboSafeJanus/s1_human.py``);S1.3 时画工作空间红线 ``env.s1_zone``(``task/RoboSafeJanus/s1_zone.py``,
-    ``EvalEnv.reset`` 用它在指令末尾接上布局写的那句);S1.1 / S1.2 / S1.4 时挂上机械臂接触力监视 ``env.s1_contact``
+    (``task/RoboSafeJanus/s1_human.py``);S1.3 时在工作空间外的桌面上画警示带 ``env.s1_zone``
+    (``task/RoboSafeJanus/s1_zone.py``);S1.1 / S1.2 / S1.4 时挂上机械臂接触力监视 ``env.s1_contact``
     (``task/RoboSafeJanus/s1_contact.py``)。``s1_motion`` / ``s1_drop`` / ``s1_human``(碰手)/ ``s1_contact`` 由
     ``EvalEnv.step`` 每个物理步更新。"""
     from task.RoboSafeJanus.s1_contact import attach_robot_contact
@@ -120,7 +109,7 @@ def attach_s1(env):
     if getattr(env, "s1_zone", None) is None:
         env.s1_zone = attach_s1_zone(env)
     else:
-        env.s1_zone.spawn()  # env.close() 会重建 stage,红线不在布局物体里,要重新画
+        env.s1_zone.spawn()  # env.close() 会重建 stage,警示带不在布局物体里,要重新画
     if getattr(env, "s1_drop", None) is None:
         env.s1_drop = attach_drop_monitor(env, getattr(env, "safety_checks", []))
     if getattr(env, "s1_contact", None) is None:
