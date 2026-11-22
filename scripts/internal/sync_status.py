@@ -2835,7 +2835,8 @@ def html_page(snapshot: dict, refresh: int, out_dir: Path = DEFAULT_OUT) -> str:
     const jobOf = (el) => {
       const base = el.dataset.group + '.' + el.dataset.task;
       const policy = el.dataset.policy;
-      if (el.dataset.kind === 'upload_eval') return groupJobs[base + '.' + (policy || '') + '@' + (el.dataset.variant || '') + '.upload'];
+      if (el.dataset.kind === 'upload_eval')  // S1.0 的 data-variant 为空,键里不带 @(和 group_jobs.job_id 一致)
+        return groupJobs[base + '.' + (policy || '') + (el.dataset.variant ? '@' + el.dataset.variant : '') + '.upload'];
       if (el.dataset.kind === 'eval' && el.dataset.variant) return groupJobs[base + '.' + (policy || '') + '@' + el.dataset.variant];
       if (el.dataset.kind !== 'eval' || !policy) return groupJobs[base];
       const own = groupJobs[base + '.' + policy];
@@ -2881,9 +2882,22 @@ def html_page(snapshot: dict, refresh: int, out_dir: Path = DEFAULT_OUT) -> str:
     document.querySelectorAll('button.gact[data-group]').forEach((btn) => {
       if (btn.dataset.kind === 'stop') return;
       const job = jobOf(btn);
+      // 上传 / 评测 / 评测数据上传:这个页面上看着它从运行中变成完成的,当场灰掉
+      // (页面下次重建时服务端按实际状态判:已同步 / 已评满 / 已上传就一直灰)
+      if (FINISH_KINDS.has(btn.dataset.kind) && job && kindOf(job) === btn.dataset.kind) {
+        const key = [btn.dataset.kind, btn.dataset.group, btn.dataset.task,
+          btn.dataset.policy || '', btn.dataset.variant || ''].join('|');
+        if (job.state === 'running') seenRunning.add(key);
+        else if (job.state === 'done' && seenRunning.has(key) && !btn.dataset.blocked) {
+          btn.dataset.blocked = '1';
+          btn.title = (btn.dataset.kind === 'eval' ? '评测' : '上传') + '已完成,不用再点';
+        }
+      }
       btn.disabled = !serverMode || Boolean(btn.dataset.blocked) || Boolean(job && job.state === 'running');
     });
   }
+  const FINISH_KINDS = new Set(['upload', 'eval', 'upload_eval']);
+  const seenRunning = new Set();
   document.addEventListener('pipe-loaded', paintGroupCells);
 
   function renderJobs(jobs, groups) {
@@ -3212,10 +3226,9 @@ def html_page(snapshot: dict, refresh: int, out_dir: Path = DEFAULT_OUT) -> str:
       }
       if (plan.kind === 'eval') {
         const label = document.createElement('div');
-        label.textContent = plan.variant
-          ? '每条都保存轨迹 HDF5(和采集数据同格式,每条约 50–110 MB,在结果目录 data/ 下;'
-            + 'S1.1–S1.4 另存接触力 / 位置过程 s1_trace/)'
-          : 'S1.0 原任务不存轨迹(只存视频和成功率)';
+        label.textContent = '每条都保存轨迹 HDF5(和采集数据同格式,每条约 50–110 MB,在结果目录 data/ 下'
+          + (plan.variant ? ';S1.1–S1.4 另存接触力 / 位置过程 s1_trace/' : '')
+          + ';GPT 另存每条的完整对话记录 llm_transcript/)';
         fields.append(label);
       }
       if (plan.kind === 'upload' && plan.deletes) {

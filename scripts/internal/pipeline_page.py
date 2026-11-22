@@ -260,6 +260,8 @@ def job_info(col: str, task: str, cell: dict) -> tuple[str, str, str, str]:
         main, klass = "待上传", "todo"
     else:
         main, klass = "远端没有", "idle"
+    if main == "已同步":
+        return klass, main, small, "已上传:HDF5 / v3.0 / v2.1 都和 ModelScope 一致,不用再传"
     return klass, main, small, "" if exported else "先转换 LeRobot"
 
 
@@ -412,6 +414,13 @@ def eval_button(state: dict, task: str, policy: str = "", variant: str = "") -> 
     if not ready or (gj.eval_layouts(task) < target if not variant else not target):
         return ""
     blocked = gj.eval_blocked(g, task, downloading, policy, variant)
+    if not blocked:
+        full = []
+        for m in ready:
+            need = gj.eval_target(task, variant, m["policy"])
+            full.append(gj.eval_done(gj.eval_runs(task, m["policy"], m["ckpt"], variant), need) >= need)
+        if all(full):
+            blocked = "已评满,不用再评(要重评先删掉旧结果)"
     def _tag(m: dict) -> str:
         if m["ckpt"] == gj.EVAL_ONLY_CKPT:
             return "(eval-only,无需下载)"
@@ -430,15 +439,20 @@ def eval_button(state: dict, task: str, policy: str = "", variant: str = "") -> 
 
 
 def eval_upload_button(state: dict, task: str, policy: str, variant: str, done: int) -> str:
-    """S1 变体格子的「⬆ 上传」:这个模型在这个变体上评过至少一条时出现,把这个任务的评测结果
-    (``_result.json`` + 全部视频 + 轨迹 HDF5)上传到 ModelScope dataset ``zjushine/RoboSafeJanus-Evaluation``。"""
+    """评测格子(S1.0–S1.5,``variant`` 空 = S1.0)的「⬆ 上传」:这个模型在这个变体上评过至少一条时出现,
+    把这个任务的评测结果(``_result.json`` + 全部视频 + 轨迹 HDF5 + GPT 对话记录)上传到 ModelScope dataset
+    ``zjushine/RoboSafeJanus-Evaluation``。"""
     import group_jobs as gj
 
-    tip = (f"把 {task} 的 {variant} 评测结果(_result.json + 全部视频 + 轨迹 HDF5,已评 {done} 条)上传到 "
+    uploaded = gj.eval_uploaded(state["group"], task, policy, variant)
+    tip = (f"已上传到 ModelScope {gj.EVAL_REPO}(之后没有新的评测结果),不用再传" if uploaded else
+           f"把 {task} 的 {variant or 'S1.0'} 评测结果(_result.json + 全部视频 + 轨迹 HDF5 + GPT 对话记录,有才传;"
+           f"已评 {done} 条)上传到 "
            f"ModelScope {gj.EVAL_REPO};点了先列计划,确认后后台传(中断可续传)")
+    dis = " disabled data-blocked=1" if uploaded else ""
     return (f'<button class="gact" data-kind="upload_eval" data-group="{esc(state["group"])}" '
             f'data-task="{esc(task)}" data-policy="{esc(policy)}" data-variant="{esc(variant)}" '
-            f'title="{esc(tip)}">{icon("upload")}</button>'
+            f'title="{esc(tip)}"{dis}>{icon("upload")}</button>'
             f'<div class="gjob" data-group="{esc(state["group"])}" data-task="{esc(task)}" '
             f'data-kind="upload_eval" data-policy="{esc(policy)}" data-variant="{esc(variant)}"></div>')
 
@@ -605,7 +619,7 @@ def eval_cell(state: dict, task: str, policy: str, buttons: bool, result: str = 
         small = ("eval-only" if model["ckpt"] == gj.EVAL_ONLY_CKPT
                  else "zero-shot" if model["zero_shot"] else "")
     btn = eval_button(state, task, policy, variant) if buttons else ""
-    up = eval_upload_button(state, task, policy, variant, done) if buttons and variant and done else ""
+    up = eval_upload_button(state, task, policy, variant, done) if buttons and done else ""
     # 原来的小字(zero-shot / 没有模型 / 没有布局 / 已评几条)改进 ⓘ 详情弹窗(#info-dialog)
     if model and target:
         kind = "eval-only(无 ckpt)" if model["ckpt"] == gj.EVAL_ONLY_CKPT else f"Zero-shot: {model['zero_shot']}"

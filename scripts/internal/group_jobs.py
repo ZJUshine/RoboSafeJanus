@@ -112,8 +112,7 @@ POLICY_ENV_VARS = {
 # 可选环境变量:有就传给评测进程,没有不算缺(例:本地访问 OpenAI 要走的代理)
 POLICY_ENV_OPTIONAL = {
     "GPT_6_Astra_Direct_EEF": ("ARK_API_KEY_BACKUP", "L4_INSPECT_BASE_URL",
-                               "L4_INSPECT_MODEL", "L4_INSPECT_SERVICE_TIER",
-                               # dmxapi 每请求最多 50 张图:不设时适配器保留全部历史图(每次调用 +3 张)
+                               "L4_INSPECT_MODEL",
                                "L4_INSPECT_KEEP_ALL_IMAGES", "L4_INSPECT_IMAGE_HORIZON",
                                "http_proxy", "https_proxy", "no_proxy"),
 }
@@ -608,6 +607,8 @@ def task_asset_dirs(task: str) -> list[str]:
 
 
 LAYOUT_ASSET_SECTIONS = ("Rigid", "Dynamic", "Geometry", "Articulation", "Garment", "Fluid")
+# 布局里标准物体记录之外、嵌套在变体设置里的资产引用(S1.4 静止人手 ``s1_4.human_arm.asset``)
+NESTED_ASSET_RE = re.compile(r"^(?:" + "|".join(LAYOUT_ASSET_SECTIONS) + r")/[^/]+/\d+$")
 USD_REF_RE = re.compile(r"@([^@\n]{1,500}?\.usd[a]?)@")
 ABS_ASSET_RE = re.compile(
     r"(/[A-Za-z0-9_./+@\-]*(?:data/RoboSafeJanus-Asset|ext_assets|Assets)/[A-Za-z0-9_./+@\-]+)")
@@ -635,6 +636,22 @@ def eval_layout_files(task: str, variant: str = "") -> list[Path]:
     return [EVAL_LAYOUT / n for n in _layout_index().get(name, [])]
 
 
+def _nested_asset_dirs(cfg) -> set[str]:
+    """布局里任意嵌套的 ``{"asset": "<Section>/<名字>/<索引>"}``(S1.4 人手等变体额外资产)。"""
+    out: set[str] = set()
+    stack = [cfg]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, dict):
+            asset = node.get("asset")
+            if isinstance(asset, str) and NESTED_ASSET_RE.match(asset):
+                out.add(asset)
+            stack.extend(node.values())
+        elif isinstance(node, list):
+            stack.extend(node)
+    return out
+
+
 def layout_asset_dirs(task: str, variant: str = "") -> list[str]:
     """评测布局里用到的物体资产目录(本地存在的;和 ``load_saved_layout`` 的路径规则一致)。"""
     out = set()
@@ -655,6 +672,10 @@ def layout_asset_dirs(task: str, variant: str = "") -> list[str]:
                     rel = f"{ASSET_ROOT}/{root}/{cat}/{int(inst['category_idx']):05d}"
                     if (ROOT / rel).exists():
                         out.add(rel)
+        for asset in _nested_asset_dirs(cfg):
+            rel = f"{ASSET_ROOT}/{asset}"
+            if (ROOT / rel).exists():
+                out.add(rel)
     return sorted(out)
 
 
@@ -1106,28 +1127,28 @@ def export_plan(group: str, task: str) -> dict:
 
 
 def eval_upload_plan(group: str, task: str, policy: str = "", variant: str = "", dry_run: bool = True) -> dict:
-    """S1 变体格子的「⬆ 上传」:把这个模型在这个变体上的评测结果(``_result.json`` + 全部视频)
-    传到 ModelScope dataset ``EVAL_REPO``(``<task>/<variant>/<policy>/<run_id>/``,不含轨迹 HDF5)。"""
+    """评测格子(S1.0–S1.5)的「⬆ 上传」:把这个模型在这个变体上的评测结果(``_result.json`` + 全部视频 + 轨迹 HDF5
+    + GPT 对话记录,有才传)传到 ModelScope dataset ``EVAL_REPO``(``<task>/<S1.x>/<policy>/<run_id>/``)。"""
     variant = norm_variant(variant)
-    if not variant:
-        raise PlanError("上传评测数据要指定 S1 变体(S1.1 …)")
+    shown = variant or "S1.0"
     if not policy:
         raise PlanError("上传评测数据要指定模型(格子所在的那一行)")
     _check_owner(group, task)
     eval_job = read_job(job_id(group, task, policy, variant)) or {}
     if eval_job.get("kind") == "eval" and job_state(eval_job) == "running":
-        raise PlanError(f"{task} 的 {policy} {variant} 还在评测:等评完再上传")
+        raise PlanError(f"{task} 的 {policy} {shown} 还在评测:等评完再上传")
     upload_job = read_job(eval_upload_key(group, task, policy, variant)) or {}
     if job_state(upload_job) == "running":
-        raise PlanError(f"{task} 的 {policy} {variant} 评测数据正在上传(开始于 {upload_job.get('started_at')})")
+        raise PlanError(f"{task} 的 {policy} {shown} 评测数据正在上传(开始于 {upload_job.get('started_at')})")
     runs = eval_upload_runs(task, policy, variant)
     if not runs:
-        raise PlanError(f"{task} {policy} 还没有 {variant} 的评测结果(先在格子里点「▶ 评测」)")
-    lines = [f"{task} {policy} {variant}:上传 {len(runs)} 个 run 的评测结果 + 全部视频 + 轨迹 HDF5(有才传)",
-             f"→ {EVAL_REPO}(<task>/{variant}/{policy}/<run_id>/)", ""]
+        raise PlanError(f"{task} {policy} 还没有 {shown} 的评测结果(先在格子里点「▶ 评测」)")
+    lines = [f"{task} {policy} {shown}:上传 {len(runs)} 个 run 的评测结果 + 全部视频 + 轨迹 HDF5"
+             " + GPT 对话记录(有才传)",
+             f"→ {EVAL_REPO}(<task>/{shown}/{policy}/<run_id>/)", ""]
     if dry_run:
         proc = subprocess.run([sys.executable, "-u", str(EVAL_UPLOAD), "--task", task, "--policy", policy,
-                               "--variant", variant, "--repo_id", EVAL_REPO, "--dry_run"],
+                               "--variant", shown, "--repo_id", EVAL_REPO, "--dry_run"],
                               cwd=str(ROOT), capture_output=True, text=True, timeout=1800,
                               env={**os.environ, "PYTHONWARNINGS": "ignore"})  # 别把 requests 版本警告混进计划
         out = (proc.stdout + proc.stderr).strip()
@@ -1452,16 +1473,37 @@ def eval_done(runs: list[dict], target: int) -> int:
 
 
 def eval_upload_runs(task: str, policy: str = "", variant: str = "") -> list[tuple[str, str, Path]]:
-    """``variant`` 变体的评测结果 ``[(policy, run_id, run_dir), ...]``(有 ``_result.json`` 的 run);
-    ``policy`` 为空时所有模型,否则只看这个模型。"""
+    """``variant`` 变体(空 / ``S1.0`` = 原任务)的评测结果 ``[(policy, run_id, run_dir), ...]``(有 ``_result.json``
+    的 run);``policy`` 为空时所有模型,否则只看这个模型。"""
+    variant = norm_variant(variant)
     out = []
     for policy_dir in sorted((EVAL_RESULT / task).glob("*")):
         if not policy_dir.is_dir() or (policy and policy_dir.name != policy):
             continue
-        for base in sorted(policy_dir.glob(f"*/*,variant={variant}")):  # <config>/<ckpt 目录>,variant=S1.x
+        # <config>/<ckpt 目录>[,variant=S1.x];S1.0 的目录名不带 ,variant=
+        bases = (policy_dir.glob(f"*/*,variant={variant}") if variant else
+                 (b for b in policy_dir.glob("*/*") if b.is_dir() and ",variant=" not in b.name))
+        for base in sorted(bases):
             for result in sorted(base.glob("*/_result.json")):
                 out.append((policy_dir.name, result.parent.name, result.parent))
     return out
+
+
+def eval_uploaded(group: str, task: str, policy: str, variant: str) -> bool:
+    """这个模型这个变体的评测数据已经上传完:最近一次「⬆ 上传」成功结束,而且之后没有新写的评测结果
+    (``_result.json`` 都早于上传结束时间)。看板据此把上传按钮灰掉。"""
+    job = read_job(eval_upload_key(group, task, policy, variant)) or {}
+    if job.get("kind") != "upload_eval" or job_state(job) != "done" or not job.get("finished_at"):
+        return False
+    runs = eval_upload_runs(task, policy, variant)
+    if not runs:
+        return False
+    try:
+        finished = datetime.fromisoformat(job["finished_at"]).timestamp()
+        newest = max((run_dir / "_result.json").stat().st_mtime for _, _, run_dir in runs)
+    except (OSError, ValueError):
+        return False
+    return newest <= finished
 
 
 def eval_upload_key(group: str, task: str, policy: str, variant: str) -> str:
@@ -1951,11 +1993,11 @@ def start(button: str, group: str, task: str, gpus: str = "", delete: bool = Fal
           machine: str = "", per_gpu: int | None = None, variant: str = "", traj: bool = False) -> dict:
     """重新算一遍计划,通过后在新会话里后台运行 ``run``;返回任务记录。``policy`` 只用于 eval(只评这个模型);
     ``machine`` 只用于 collect / eval(``docs/servers.json`` 的键,空 = 默认机器);``per_gpu`` 只用于 collect;
-    S1.1–S1.5 的 eval 一律存轨迹(``--save-traj``:每条另存 data/episode_*.hdf5,和采集数据同格式;2026-11-21 用户定,
-    S1 变体评测都要记动作轨迹),S1.0 原任务不存(2026-11-22 用户定,和原来一样);``traj`` 参数留着兼容旧调用,不再起作用。"""
+    S1.0–S1.5 的 eval 一律存轨迹(``--save-traj``:每条另存 data/episode_*.hdf5,和采集数据同格式;S1 变体 2026-11-21
+    用户定,S1.0 2026-11-22 用户改为也存);``traj`` 参数留着兼容旧调用,不再起作用。"""
     policy = policy if button in ("eval", "upload_eval") else ""
     variant = norm_variant(variant) if button in ("eval", "upload_eval") else ""
-    traj = button == "eval" and bool(variant)
+    traj = button == "eval"
     _busy(group, task, "eval" if button == "eval" else "", policy, variant)
     if button not in MACHINE_KINDS:
         machine, per_gpu = "", None
@@ -2111,13 +2153,14 @@ def run_upload(group: str, task: str, delete: bool) -> int:
 
 
 def run_eval_upload(group: str, task: str, policy: str, variant: str) -> int:
-    """S1 变体格子的「⬆ 上传」:把该模型该变体的评测结果 + 视频 + 轨迹传到 ModelScope(可续传)。"""
+    """评测格子的「⬆ 上传」:把该模型该变体(空 = S1.0)的评测结果 + 视频 + 轨迹 + GPT 对话记录传到 ModelScope(可续传)。"""
+    shown = variant or "S1.0"
     runs = eval_upload_runs(task, policy, variant)
     if not runs:
-        raise PlanError(f"{task} {policy} 还没有 {variant} 的评测结果")
-    _step(group, task, f"上传 {variant} 评测结果({len(runs)} 个 run)")
+        raise PlanError(f"{task} {policy} 还没有 {shown} 的评测结果")
+    _step(group, task, f"上传 {shown} 评测结果({len(runs)} 个 run)")
     code = _sh([sys.executable, "-u", str(EVAL_UPLOAD), "--task", task, "--policy", policy,
-                "--variant", variant, "--repo_id", EVAL_REPO])
+                "--variant", shown, "--repo_id", EVAL_REPO])
     if code == 0:
         _step(group, task, "评测数据已上传并核对")
     return code
@@ -2670,7 +2713,7 @@ def main() -> int:
             s.add_argument("--gpus", default="")
             s.add_argument("--delete", action="store_true", help="上传时删除远端多余文件(默认保留)")
             s.add_argument("--per_gpu", type=int, default=None, help="collect:每卡几个 worker")
-            s.add_argument("--traj", action="store_true", help="兼容旧调用:S1.1–S1.5 一律存轨迹 HDF5,S1.0 不存")
+            s.add_argument("--traj", action="store_true", help="兼容旧调用:S1.0–S1.5 一律存轨迹 HDF5")
     s = sub.add_parser("run", help="内部用:后台会话里执行")
     s.add_argument("kind", choices=("ingest", "collect", "export", "upload", "eval", "upload_eval", "layouts"))
     s.add_argument("group")

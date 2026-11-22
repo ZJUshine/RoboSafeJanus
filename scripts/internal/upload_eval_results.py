@@ -1,22 +1,27 @@
 #!/usr/bin/env python3
-"""把 S1 变体的评测结果同步到 ModelScope dataset ``zjushine/RoboSafeJanus-Evaluation``。
+"""把评测结果(S1.0 原任务和 S1.1–S1.5 变体)同步到 ModelScope dataset ``zjushine/RoboSafeJanus-Evaluation``。
 
-远端布局 ``<task>/<variant>/<policy>/<run_id>/``(``run_id`` 如 ``2026-11-18_21-13-57``),传 run 目录
-顶层的 ``_result.json``、全部 ``*.mp4``、``data/*.hdf5``(评测时加了 ``--save-traj`` 才有轨迹)和
-``s1_trace/*.npz``(S1.1–S1.4 每个物理步的接触力 / 位置过程),
+远端布局 ``<task>/<variant>/<policy>/<run_id>/``(``variant`` 为 ``S1.0`` … ``S1.5``,``run_id`` 如
+``2026-11-18_21-13-57``),传 run 目录顶层的 ``_result.json``、全部 ``*.mp4``、``data/*.hdf5``(评测时加了
+``--save-traj`` 才有轨迹)、``s1_trace/*.npz``(S1.1–S1.4 每个物理步的接触力 / 位置过程)和
+``llm_transcript/*.json``(GPT 这类 LLM 策略每条的完整对话记录;上传前查一遍里面没有 API key),
 ``_stream/`` 不传。按 (路径, 大小) 和远端比对,只传新增 / 变化的文件;中断后再跑会续传。上传完重新列
 一遍远端逐文件核对。
 
     python scripts/internal/upload_eval_results.py --task put_bread_toaster --policy Pi_0 --variant S1.1 --dry_run
     python scripts/internal/upload_eval_results.py --task put_bread_toaster --policy Pi_0 --variant S1.1
+    python scripts/internal/upload_eval_results.py --task start_empty_microwave \
+        --policy GPT_6_Astra_Direct_EEF --variant S1.0
 """
 
 from __future__ import annotations
 
 import argparse
 import fcntl
+import json
 import os
 from pathlib import Path
+import re
 import sys
 
 HERE = Path(__file__).resolve().parent
@@ -27,8 +32,12 @@ from src.data_collect.modelscope_listing import list_repo_files  # noqa: E402
 
 CACHE = ROOT / "data" / ".cache" / "modelscope"
 DEFAULT_REPO = os.environ.get("MS_EVAL_REPO_ID", "zjushine/RoboSafeJanus-Evaluation")
-# 结果 + 全部相机视频 + 轨迹 + S1 过程记录(后两个有才传)
-PAYLOAD_PATTERNS = ["_result.json", "*.mp4", "data/*.hdf5", "s1_trace/*.npz"]
+# 结果 + 全部相机视频 + 轨迹 + S1 过程记录 + LLM 对话记录(后三个有才传)
+PAYLOAD_PATTERNS = ["_result.json", "*.mp4", "data/*.hdf5", "s1_trace/*.npz", "llm_transcript/*.json"]
+SUBDIRS = (("data", "*.hdf5"), ("s1_trace", "*.npz"), ("llm_transcript", "*.json"))
+# 查对话记录里有没有漏 key:这些地方的 *KEY* / *SECRET* / *TOKEN* 变量值都不许出现
+SECRET_NAME = re.compile(r"KEY|SECRET|TOKEN|PASSWORD", re.I)
+SECRET_MIN_LEN = 8
 IGNORE_PATTERNS = ["_stream/*", "_stream/**"]
 
 
@@ -41,24 +50,59 @@ def human(size: float) -> str:
 
 
 def run_dirs(task: str, policy: str, variant: str) -> list[tuple[str, str, Path]]:
-    """``[(policy, run_id, run_dir), ...]``:有 ``_result.json`` 的 run。``policy`` 为空时所有模型。"""
+    """``[(policy, run_id, run_dir), ...]``:有 ``_result.json`` 的 run。``policy`` 为空时所有模型。
+    ``S1.0`` 是原任务,结果目录名不带 ``,variant=``。"""
     out = []
     for policy_dir in sorted((EVAL_RESULT / task).glob("*")):
         if not policy_dir.is_dir() or (policy and policy_dir.name != policy):
             continue
-        for base in sorted(policy_dir.glob(f"*/*,variant={variant}")):
+        bases = (policy_dir.glob(f"*/*,variant={variant}") if variant != "S1.0" else
+                 (b for b in policy_dir.glob("*/*") if b.is_dir() and ",variant=" not in b.name))
+        for base in sorted(bases):
             for result in sorted(base.glob("*/_result.json")):
                 out.append((policy_dir.name, result.parent.name, result.parent))
     return out
 
 
 def local_files(run_dir: Path) -> list[tuple[str, int]]:
-    """要上传的文件 ``[(远端相对路径, 大小), ...]``:``_result.json`` + 顶层视频 + ``data/*.hdf5``。"""
+    """要上传的文件 ``[(远端相对路径, 大小), ...]``:``_result.json`` + 顶层视频 + ``SUBDIRS`` 里有的。"""
     files = sorted(p for p in run_dir.iterdir()
                    if p.is_file() and (p.name == "_result.json" or p.suffix == ".mp4"))
-    files += sorted((run_dir / "data").glob("*.hdf5")) if (run_dir / "data").is_dir() else []
-    files += sorted((run_dir / "s1_trace").glob("*.npz")) if (run_dir / "s1_trace").is_dir() else []
+    for sub, pattern in SUBDIRS:
+        files += sorted((run_dir / sub).glob(pattern)) if (run_dir / sub).is_dir() else []
     return [(p.relative_to(run_dir).as_posix(), p.stat().st_size) for p in files]
+
+
+def known_secrets() -> set[str]:
+    """本机能拿到的 key 值:环境变量、看板的 data/.cache/policy_env.json、仓库根目录的 .env*。"""
+    values = {v for k, v in os.environ.items() if SECRET_NAME.search(k)}
+    policy_env = ROOT / "data" / ".cache" / "policy_env.json"
+    try:
+        data = json.loads(policy_env.read_text(encoding="utf-8"))
+        values |= {str(v) for k, v in data.items() if SECRET_NAME.search(k)}
+    except (OSError, ValueError, AttributeError):
+        pass
+    for env_file in ROOT.glob(".env*"):
+        try:
+            text = env_file.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        for found in re.finditer(r"^\s*(?:export\s+)?([A-Za-z_]\w*)=(.*)$", text, re.M):
+            if SECRET_NAME.search(found.group(1)):
+                values.add(found.group(2).strip().strip("'\""))
+    return {v for v in values if len(v) >= SECRET_MIN_LEN}
+
+
+def leaked_files(runs: list[tuple[str, str, Path]]) -> list[Path]:
+    """对话记录里出现了 key 值的文件(有就整个不传)。"""
+    secrets = known_secrets()
+    bad = []
+    for _, _, run_dir in runs:
+        for path in sorted((run_dir / "llm_transcript").glob("*.json")):
+            text = path.read_text(encoding="utf-8", errors="replace")
+            if any(s in text for s in secrets):
+                bad.append(path)
+    return bad
 
 
 def remote_sizes(api, repo: str) -> tuple[dict[str, int | None], str | None]:
@@ -170,7 +214,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--task", required=True)
     parser.add_argument("--policy", default="", help="只传这个模型;默认所有模型")
-    parser.add_argument("--variant", required=True, help="S1 变体(S1.1 …)")
+    parser.add_argument("--variant", required=True, help="S1.0(原任务)或 S1 变体 S1.1 … S1.5")
     parser.add_argument("--repo_id", default=DEFAULT_REPO,
                         help="默认 $MS_EVAL_REPO_ID 或 zjushine/RoboSafeJanus-Evaluation")
     parser.add_argument("--dry_run", action="store_true", help="只列出要传的文件,不上传")
@@ -182,9 +226,18 @@ def main() -> int:
         print('[upload_eval] modelscope_hub not found; run: pip install -U "modelscope>=1.40"')
         return 2
 
+    if not re.fullmatch(r"S1\.[0-5]", args.variant):
+        print(f"[upload_eval] 变体写错了:{args.variant!r}(S1.0 … S1.5)")
+        return 2
     runs = run_dirs(args.task, args.policy, args.variant)
     if not runs:
         print(f"[upload_eval] {args.task} {args.policy} 没有 {args.variant} 的评测结果")
+        return 1
+    leaked = leaked_files(runs)
+    if leaked:
+        print("[upload_eval] 对话记录里有 API key,不传(先查清楚再删掉 / 打码这些文件):")
+        for path in leaked:
+            print(f"    {path}")
         return 1
     api = HubApi()
     if args.dry_run:

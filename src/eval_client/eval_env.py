@@ -100,6 +100,7 @@ def create_eval_env(config, app, resume_state=None, **kwargs):
             # here belongs to an unfinished episode that will be re-run.
             self._stream_dir = os.path.join(self.save_dir, "_stream")
             self._sweep_stream_dir()
+            self._point_llm_transcripts()
 
             self.obs_config = deepcopy(self.eval_cfg.get("observation", {}))
             self.obs_config["save_dir"] = self.save_dir
@@ -956,9 +957,11 @@ def create_eval_env(config, app, resume_state=None, **kwargs):
                 video_path = os.path.join(self.save_dir, f"episode_{index:07d}.mp4")
                 self.save_video(env_idx, video_path, tag)
                 self._save_traj(env_idx, index)
+                self._collect_llm_transcript(env_idx, index)
 
             # Drop streams for envs not saved this batch (e.g. unstable ones).
             self._abort_video_writers()
+            self._clear_llm_stage()
             self.traj_frames = {}
 
             fail = self.episode_nums - success
@@ -1119,6 +1122,57 @@ def create_eval_env(config, app, resume_state=None, **kwargs):
             except Exception as e:
                 print(f"[EvalEnv] Failed to append policy_action / s1 to {path}: {type(e).__name__}: {e}")
             print(f"[EvalEnv] Trajectory saved to {path} ({n} steps)")
+
+        def _llm_stage_dir(self):
+            return os.path.abspath(os.path.join(self._stream_dir, "llm"))
+
+        def _point_llm_transcripts(self):
+            """LLM 策略(GPT_6_Astra_Direct_EEF 的 L4 inspect)的对话记录写进这个 run 目录。
+
+            适配器按 ``$L4_INSPECT_TRACE_DIR/$ROBODOJO_RUN_ID/layout-<id>/l4_inspect_transcript.json`` 写,
+            这里把它指到 ``_stream/llm/``(暂存,不上传),每条评完由 ``_collect_llm_transcript`` 挪成
+            ``llm_transcript/episode_<index>.json``,编号和视频一致。不读这个变量的策略不受影响。
+            适配器另存的逐帧 JPEG(``frames/``)和 mp4 重复,默认关掉(``XPL_LIVE_FRAMES``,外面设了就听外面的)。
+            """
+            os.environ["L4_INSPECT_TRACE_DIR"] = self._llm_stage_dir()
+            os.environ.setdefault("XPL_LIVE_FRAMES", "0")
+
+        def _collect_llm_transcript(self, env_idx, index):
+            """把这一条的对话记录挪到 ``llm_transcript/episode_<index>.json``,结束原因写进 details。"""
+            src = os.path.join(self._llm_stage_dir(), self.run_id, f"layout-{int(self.env_seeds[env_idx])}",
+                               "l4_inspect_transcript.json")
+            if not os.path.isfile(src):
+                return
+            dst = os.path.join(self.save_dir, "llm_transcript", f"episode_{index:07d}.json")
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            os.replace(src, dst)
+            detail = self.eval_result["details"][index]
+            detail["llm_transcript"] = os.path.relpath(dst, self.save_dir)
+            try:
+                with open(dst, encoding="utf-8") as fp:
+                    record = json.load(fp)
+            except (OSError, ValueError) as e:
+                print(f"[EvalEnv] read {dst} failed: {e}")
+                return
+            detail["llm_calls"] = record.get("llm_calls")
+            detail["llm_stop"] = record.get("termination_reason")  # give_up / policy_error / None(跑满或成功)
+            if record.get("failure_kind"):
+                detail["llm_failure_kind"] = record["failure_kind"]
+            if record.get("termination_reason") == "give_up":
+                for call in reversed(record.get("transcript") or []):
+                    if call.get("tool") == "give_up":
+                        args = call.get("arguments")
+                        if isinstance(args, dict) and args.get("reason"):
+                            detail["llm_stop_detail"] = args["reason"]
+                        break
+
+        def _clear_llm_stage(self):
+            """这一批评完删暂存(没保存的条,比如不稳定的,也一起丢掉)。"""
+            stage = os.path.join(self._llm_stage_dir(), self.run_id)
+            if os.path.isdir(stage):
+                import shutil
+
+                shutil.rmtree(stage, ignore_errors=True)
 
         def _sweep_stream_dir(self):
             """Remove orphan temp videos left by a previous hard kill/crash."""
