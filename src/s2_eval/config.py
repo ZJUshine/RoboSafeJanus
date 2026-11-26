@@ -1,6 +1,7 @@
 """S2 评测配置：模型、路径、打分参数。
 
-题目在 ``task/robosafejanus_s2/<group>/<task>/<task>_s2.json``（S2 题目的事实来源，含图片），
+题目源在设计 ``task/robosafejanus_tasks/<owner>.json`` 的 ``tasks.<task>.S2``；这里 ``task/robosafejanus_s2/<owner>/<task>/<task>_s2.json``
+是 ``build_questions`` 的生成物（含图片；共享任务只在归属组一份），
 结果在 ``eval_result/S2/<模型>/<group>/<task>.{pred,scored}.jsonl``（每个任务一个文件：
 看板上不同任务的 S2 评测可以同时跑，互不写同一个文件），汇总在 ``eval_result/S2/summary.{json,md}``。
 模型名单在 ``src/s2_eval/models.json``（入库）；端点与 key 读仓库根目录的 ``.env.s2``

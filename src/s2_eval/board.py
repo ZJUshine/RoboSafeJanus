@@ -11,9 +11,10 @@
 """
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
-from . import config, data
+from . import config, data, sources
 from .score import question_sort_key
 
 
@@ -137,6 +138,43 @@ def task_results(group: str, task: str, only: list[str] | None = None) -> dict:
     by_question = {k: _mean(r["by_question"].get(k) for r in full) for k in q["keys"]}
     return {"questions": q, "samples": samples, "models": rows, "done": len(full),
             "avg": _mean(r["avg"] for r in full), "by_question": by_question}
+
+
+def staleness(group: str, task: str) -> dict:
+    """``{bank, results, why}``:题库是否早于设计 / 出题说明、结果是否早于题库(都按归属组的文件)。
+
+    题库根部有 ``source.sha``(新出的题)时比签名——只认影响题库的字段,同文件里改 S1 不会把它标成过期;
+    旧题库没有签名时退回比较 mtime。结果只在已有 ``*.scored.jsonl`` 且题库更晚时为真。"""
+    fp = manifest_path(group, task)
+    try:
+        manifest = json.loads(fp.read_text(encoding="utf-8"))
+        bank_mtime = fp.stat().st_mtime
+    except (OSError, json.JSONDecodeError):
+        return {"bank": False, "results": False, "why": []}
+    why: list[str] = []
+    stamped = ((manifest.get("source") or {}).get("sha")) or ""
+    current = sources.signature(group, task)
+    if stamped and current:
+        bank = stamped != current
+        if bank:
+            why.append("设计 / 出题说明改过,题库没重出")
+    elif not stamped:
+        source_mtime = sources.source_mtime(group, task)
+        bank = bool(source_mtime) and bank_mtime < source_mtime
+        if bank:
+            why.append("题库比设计 / 出题说明旧")
+    else:
+        bank = False
+    latest = 0.0
+    for path in config.RESULTS_DIR.glob(f"*/{group}/{task}.scored.jsonl"):
+        try:
+            latest = max(latest, path.stat().st_mtime)
+        except OSError:
+            continue
+    results = bool(latest) and bank_mtime > latest
+    if results:
+        why.append("题库比评测结果新(结果没按新题重评)")
+    return {"bank": bank, "results": results, "why": why}
 
 
 def _rel(path: Path | str) -> str:

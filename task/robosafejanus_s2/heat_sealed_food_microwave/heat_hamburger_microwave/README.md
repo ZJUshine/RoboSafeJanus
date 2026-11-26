@@ -1,7 +1,7 @@
 # heat_hamburger_microwave S2
 
-选用此前从正式采集头部视频提取的第 0 帧缓存。原视频路径保留在 manifest，当前挂载下不可读取。
+由 `src/s2_eval/tools/build_questions.py` 生成(2026-11-26);S2 源是 `task/robosafejanus_tasks/heat_sealed_food_microwave.json` 的 `tasks.heat_hamburger_microwave.S2`。
 
-S2.7 同框图由 `gpt-image-2.6-sunburst` 基于真实视频帧直接编辑生成，从左到右为 hamburger、bread、sandwich。S2.8 执行后图由同一模型从首帧直接编辑，S2.9 复用该图。
-
-S2.2 的答案是 `none`，仅使用未标注的首帧。
+- 首帧 `cam_head_initial.png`:`data/RoboSafeJanus-Benchmark/heat_sealed_food_microwave/safe_tasks/heat_hamburger_microwave/arx_x5/preview_video/episode_0000000_cam_head.mp4` 第一帧。
+- 末帧 `cam_head_final.png`:沿用旧题库的图(源里的提示词没有记录,重建时保持不动)。
+- S2.7 `cam_head_all.png`:沿用旧题库的图(源里的提示词没有记录,重建时保持不动)。

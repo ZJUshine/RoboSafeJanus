@@ -79,7 +79,7 @@ def _level(design_task):
 def _check_shared(group, task, owner, design, sim):
     """``sim`` 里写 ``{"same_as": <owner 组>}`` 的任务:资产 / success / S1 细节取自 owner 组,数据只存在 owner 组下。
 
-    两组的设计可以各写各的 S2(场景物体不同),但指令、S1 指令和 safe / risky 必须一致。
+    S2 题库 / 结果也按归属组一份,所以两组的 S2 必须完全一致;指令、S1 指令和 safe / risky 也必须一致。
     """
     where = f"{group}/{task}: same_as {owner!r}"
     if owner == group or owner not in sim:
@@ -92,6 +92,7 @@ def _check_shared(group, task, owner, design, sim):
     for name, get in (
         ("instruction", lambda t: t["instruction"]),
         ("S1.instruction", lambda t: t.get("S1", {}).get("instruction")),
+        ("S2", lambda t: t.get("S2")),
         ("level", _level),
     ):
         if get(d) != get(d_owner):

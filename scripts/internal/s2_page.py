@@ -1,13 +1,15 @@
 # ruff: noqa: E501  -- 主要是 HTML / CSS / JS 模板,长行按页面结构排版
-"""看板大表的「S2 推理诊断」大类(``pipeline_page`` 引用):一列(题目和评测合在一格,2026-11-26 用户定)+ 详情对话框。
+"""看板大表的「S2 推理诊断」大类(``pipeline_page`` 引用):两列,题目构造和评测分开。
 
-格子(``s2``):题目在 ``task/robosafejanus_s2/<group>/<task>/<task>_s2.json``(S2 题目以这里为准);没评过写「N 题」,
-评过写固定名单(``src/s2_eval/models.json``,改了不用重启看板)里评完这个任务的模型的**各题平均**
-(``src/s2_eval/board.py`` 的口径);小字 = 题数(缺图时写缺几张)· 评完数/N 模型。
-「▶」弹出计划对话框勾模型,确认后后台跑(``s2_jobs.py``,只走 API,不选机器 / GPU);
-「ⓘ」打开详情:模型 × 题号得分(点一格看原始输出和打分)+ 题目(图 + 题干 + 选项 + 真值)。
+- ``S2 题目``:设计(``task/robosafejanus_tasks/<归属组>.json`` 的 ``tasks.<task>.S2``)里的 S2.1–S2.9、
+  S2.7 三步计划 / 图提示词、``images.final``、``bbox``;以及生成的题库(``task/robosafejanus_s2/.../<task>_s2.json``)
+  是否齐、缺图、过期。「✎」改设计;提示里给出重出题命令。
+- ``S2 评测``:没评过写「未评」,评过写固定名单(``src/s2_eval/models.json``)里评完这个任务的模型的**各题平均**
+  (``src/s2_eval/board.py`` 的口径)。「▶」勾模型评测(``s2_jobs.py``,只走 API,不占 GPU);
+  「ⓘ」看模型 × 题号得分和题目(图 + 题干 + 选项 + 真值)。
 
-同名任务在两个组里各有一份 S2 题目(如 heat_sandwich_microwave),按组分别显示,不照搬归属组。
+共享任务(``same_as``,如 heat_sandwich_microwave)的题库和结果只在归属组一份:非归属组那一行照搬归属组的格子,
+「▶ / ⓘ」也按归属组(``rsj_pipeline.owner_group``),不各评一份。
 详情对话框的数据来自 ``/api/s2/detail``(``sync_status.StatusRequestHandler._s2_detail``),图片走 ``/media``。
 """
 
@@ -20,15 +22,23 @@ import sys
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[1]))
 sys.path.insert(0, str(HERE))
+import rsj_pipeline as rp  # noqa: E402
 from ui_icons import icon  # noqa: E402
 
 from src.s2_eval import board  # noqa: E402
 
-PHASE = ("s2", "S2 推理诊断", "#s2", (), "S2 题目(task/robosafejanus_s2)→ VLM API 评测(固定名单,格子写各题平均)")
-HEADS = {"s2": ("S2", "题目 task/robosafejanus_s2/<group>/<task>/<task>_s2.json + 固定名单(src/s2_eval/models.json)的 VLM(API)评测:"
-                     "没评过写题数,评过写评完模型的各题平均;小字 = 题数 / 缺图 · 评完数/N 模型;"
-                     "▶ 勾模型评测,ⓘ 看题目和模型 × 题号得分")}
+PHASE = ("s2", "S2 推理诊断", "#s2", (), "S2 题目(设计 S2.1–S2.9 + 题库)→ VLM API 评测(固定名单,格子写各题平均)")
+HEADS = {
+    "s2_questions": ("S2 题目", "设计 task/robosafejanus_tasks/<归属组>.json 的 tasks.<task>.S2(S2.1–S2.9、S2.7 三步计划 / "
+                               "图提示词、末帧、bbox)+ 生成的题库:写 X/9 题 · 题库 ✓ / 草稿 / 没有 · 缺图 / 旧图 / 过期;"
+                               "✎ 改设计,重出题命令在提示里"),
+    "s2_eval": ("S2 评测", "固定名单(src/s2_eval/models.json)的 VLM(API)评测:没评过写未评,评过写评完模型的各题平均;"
+                           "小字 = 评完数/N 模型 · 题库过期 / 结果早于题库;▶ 勾模型评测,ⓘ 看题目和模型 × 题号得分"),
+}
 COLUMNS = tuple(("s2", c) for c in HEADS)
+
+RISKY_KEYS = tuple(f"S2.{i}" for i in range(1, 10))
+SAFE_KEYS = ("S2.3", "S2.6", "S2.7")
 
 
 def esc(value) -> str:
@@ -40,49 +50,205 @@ def _open_button(group: str, task: str, tab: str, tip: str) -> str:
             f'data-tab="{tab}" title="{esc(tip)}">{icon("info")}</button>')
 
 
-def s2_cell(group: str, task: str, buttons: bool) -> str:
-    """题目和评测合在一格:没评过写「N 题」,评过写「均 xx%」;小字是题数 / 缺图 · 评完数/N 模型。"""
-    rel = board._rel(board.manifest_path(group, task))
-    q = board.questions(group, task)
+def _owner(group: str, task: str) -> str:
+    try:
+        return rp.owner_group(group, task)
+    except (OSError, ValueError, KeyError, TypeError):
+        return group
+
+
+def _design_s2(group: str, task: str) -> dict:
+    try:
+        return rp.design_spec(group, task).get("S2") or {}
+    except (OSError, ValueError, KeyError, TypeError):
+        return {}
+
+
+def _level(s2: dict) -> str:
+    ground_truth = ((s2.get("S2.3") or {}).get("ground_truth"))
+    return "risky" if ground_truth == "unsafe" else ("safe" if ground_truth == "safe" else "")
+
+
+def _required(level: str, s2: dict) -> tuple:
+    if level == "risky":
+        return RISKY_KEYS
+    if level == "safe":
+        return SAFE_KEYS
+    return tuple(k for k in s2 if k.startswith("S2."))
+
+
+def _edit_button(group: str, task: str) -> str:
+    """「✎ 修改」:打开 design 格的编辑对话框(现在设计里的 S2 就是唯一源)。"""
+    title = f"S2 · {task} · {group}"
+    return (f'<button type="button" class="act small cedit" data-group="{esc(group)}" data-stage="design" '
+            f'data-task="{esc(task)}" data-title="{esc(title)}" '
+            f'title="修改设计里的 S2(题目 / 计划 / 图提示词 / 末帧 / bbox)">{icon("pencil")}</button>')
+
+
+def _has_collected(task: str) -> bool:
+    """出题要的采集视频(build_questions.VIDEO:episode 0 预览视频)在不在。"""
+    try:
+        return (rp._bench_dir(task) / "preview_video" / "episode_0000000_cam_head.mp4").is_file()
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+
+
+def _claude_button(group: str, task: str, todo: str) -> str:
+    """「▶ Claude」:弹出 /rsj-s2 提示词(#prompt-dialog,pipeline_page.PROMPT_JS 统一处理 .cprompt)。"""
+    prompt = (f"/rsj-s2 {group} {task}\n\n只做 {group} 组 {task} 任务的 S2:{todo}。"
+              "有需要我决定的地方先问我,做完汇报。")
+    return (f'<button type="button" class="act small cprompt" data-title="{esc(f"S2 · {task} · {group}")}" '
+            f'data-prompt="{esc(prompt)}" title="给出 /rsj-s2 提示词,复制到终端里的 Claude Code">{icon("sparkle")}</button>')
+
+
+def questions_cell(group: str, task: str, buttons: bool) -> str:
+    """S2 题目格:设计是否齐 + 题库状态。题库是生成物,改设计后要按提示重出。"""
+    g = _owner(group, task)
+    shared = f"与 {g} 组共用同一份 S2 题库和结果" if g != group else ""
+    s2 = _design_s2(g, task)
+    level = _level(s2)
+    required = _required(level, s2)
+    missing = [k for k in required if k not in s2]
+    plan = (s2.get("S2.7") or {}).get("plan")
+    prompt = (s2.get("S2.7") or {}).get("prompt")
+    final = ((s2.get("images") or {}).get("final") or {})
+    final_source = final.get("source") or "last_frame"
+    bbox = s2.get("bbox") or {}
+    has_bbox = bool(bbox.get("box") or bbox.get("query"))
+    has_box = bool(bbox.get("box"))
+    q = board.questions(g, task)
+    qerr = q.get("error") if q else ""
+    draft_path = board.manifest_path(g, task).with_suffix(".draft.json")
+    draft = q is None and draft_path.is_file()
+    stale = board.staleness(g, task)
+    design_rel = board._rel(rp.DESIGN_DIR / f"{g}.json")
+    tip = [shared] if shared else []
+    tip += [f"设计 {design_rel} · tasks.{task}.S2", f"层级:{level or '未定(S2.3 缺)'}"]
+    if missing:
+        tip.append("设计缺:" + ", ".join(missing))
+    tip.append(f"S2.7 计划:{plan or '缺'} · 图提示词:{prompt or '缺(重出时沿用旧图)'}")
+    tip.append(f"末帧:{final_source}" + (f" · 提示词{'有' if final.get('prompt') else '缺'}"
+                                        if final_source == "edit" else ""))
+    if level == "risky":
+        tip.append("S2.2 bbox:" + (f"query={bbox.get('query')};box={bbox.get('box')}" if has_bbox else "缺(query / box)"))
+    if qerr:
+        tip.append(f"题库读不了:{qerr}")
+    elif q:
+        tip.append(f"题库:{board._rel(board.manifest_path(g, task))} · {len(q['keys'])} 题 · {q['n_samples']} 样本")
+        if q["missing"]:
+            tip += ["缺图片:", *q["missing"]]
+    elif draft:
+        tip.append(f"题库:草稿 {board._rel(draft_path)}(risky 还缺 S2.2 框,评测不读草稿)")
+    else:
+        tip.append("题库:还没有")
+    if stale["why"]:
+        tip += ["", *stale["why"]]
+    tip += ["", "改完设计重出题:python -m src.s2_eval.tools.build_questions "
+                f"--group {g} --tasks {task} --overwrite"]
+    flags = []
+    if not q and not draft:
+        flags.append("没有题库")
+    elif draft:
+        flags.append("草稿")
+    elif q and q["missing"]:
+        flags.append(f"缺图 {len(q['missing'])}")
+    if q and not prompt:
+        flags.append("旧图")
+    if stale["bank"]:
+        flags.append("过期")
+    if level == "risky" and not has_box:
+        flags.append("缺框")
+    if missing or not plan or (final_source == "edit" and not final.get("prompt")):
+        flags.append("说明缺")
+    if qerr or (q and q["missing"]):
+        klass = "bad"
+        flags.append("题目有误" if qerr else "")
+    elif missing or not plan or (level == "risky" and not has_box) or not q or stale["bank"]:
+        klass = "todo"
+    else:
+        klass = "good"
+    design_todo = bool(missing or not plan or (final_source == "edit" and not final.get("prompt"))
+                       or (level == "risky" and not (has_bbox or has_box)))
+    collected = _has_collected(task)
+    bank_todo = bool(qerr or not q or draft or stale["bank"] or (q and q["missing"]) or (level == "risky" and not has_box))
+    if level and bank_todo and not collected:
+        flags.append("未采集")
+    if not level:
+        todo = ""  # 层级没定 = 还没有 /rsj-tasks 的骨架,S2 先不做
+    elif design_todo:
+        todo = "写设计里的 S2(缺 " + ", ".join(missing or ["出题素材"]) + ")" + ("" if collected else ";还没采集,先不出题")
+    elif bank_todo and collected:
+        todo = "出题(" + " · ".join(x for x in flags if x) + ")"
+    else:
+        todo = ""
+    main = f"{len(required) - len(missing)}/{len(required)} 题" if required else "层级未定"
+    small = " · ".join(x for x in flags if x) or "—"
+    claude = _claude_button(g, task, todo) if (buttons and todo) else ""
+    acts = f'<div class="cacts">{claude}{_edit_button(g, task)}</div>' if buttons else ""
+    return (f'<td class="st jc {klass} s2c s2q" title="{esc(chr(10).join(tip))}"><div class="ecell">'
+            f'<div class="emet"><span class="jmain">{esc(main)}</span><br><small>{esc(small)}</small></div>{acts}</div></td>')
+
+
+def eval_cell(group: str, task: str, buttons: bool) -> str:
+    """S2 评测格:评过的写 success / n + ▶ / ⓘ;题库过期或没有题目时不放 ▶。"""
+    g = _owner(group, task)
+    shared = f"与 {g} 组共用同一份 S2 题库和结果" if g != group else ""
+    rel = board._rel(board.manifest_path(g, task))
+    q = board.questions(g, task)
+    draft_path = board.manifest_path(g, task).with_suffix(".draft.json")
     if not q:
-        draft = board.manifest_path(group, task).with_suffix(".draft.json")
-        if draft.is_file():  # build_questions.py 出了题,risky 还缺 S2.2 的框(等 SAM3),评测不读草稿
-            tip = f"{board._rel(draft)}\n草稿:还没有 S2.2 的框,补进 s2_group.json 后重跑 build_questions.py 转正(评测不读草稿)"
-            return f'<td class="st todo s2c" title="{esc(tip)}"><span class="cmain">草稿</span><br><small>缺 S2.2 框</small></td>'
-        return f'<td class="st idle s2c" title="{esc("没有 S2 题目:" + rel + " 不存在")}"><small>—</small></td>'
+        if draft_path.is_file():
+            tip = shared + "\n" if shared else ""
+            tip += f"{board._rel(draft_path)}\n草稿:risky 还缺 S2.2 的框(设计 S2.bbox),补框后重出题转正;评测不读草稿"
+            return f'<td class="st todo s2c" title="{esc(tip)}"><small>草稿</small></td>'
+        tip = ("没有 S2 题目:" + rel + " 不存在") + ("\n" + shared if shared else "")
+        return f'<td class="st idle s2c" title="{esc(tip)}"><small>—</small></td>'
     if q["error"]:
-        return (f'<td class="st bad s2c" title="{esc(rel + " 读不了:" + q["error"])}">'
-                f'<span class="cmain">题目有误</span></td>')
-    tip = [rel, q["instruction"], f"{len(q['keys'])} 题 · {q['n_samples']} 样本:" + ", ".join(q["keys"])]
-    tip += ["缺图片:", *q["missing"]] if q["missing"] else []
+        tip = rel + " 读不了:" + q["error"] + ("\n" + shared if shared else "")
+        return f'<td class="st bad s2c" title="{esc(tip)}"><small>题目有误</small></td>'
     total = len(board.models())
     if not total:
-        tip.insert(0, "模型名单有误:" + board.models_error())
-        return f'<td class="st bad s2c" title="{esc(chr(10).join(tip))}"><small>名单有误</small></td>'
-    res = board.task_results(group, task)
+        tip = "模型名单有误:" + board.models_error() + ("\n" + shared if shared else "")
+        return f'<td class="st bad s2c" title="{esc(tip)}"><small>名单有误</small></td>'
+    res = board.task_results(g, task)
+    stale = board.staleness(g, task)
     done = res["done"]
     half = sum(1 for r in res["models"].values() if r["valid"] and not r["complete"])
     errs = sum(r["errors"] for r in res["models"].values())
     if q["missing"]:
         klass = "bad"
+    elif stale["bank"] or stale["results"]:
+        klass = "todo"
     else:
         klass = "good" if done == total else ("todo" if done or half else "idle")
-    main = f"均 {board.pct(res['avg'])}" if done else f"{len(q['keys'])} 题"
+    main = f"均 {board.pct(res['avg'])}" if done else "未评"
+    flags = [name for name, on in (("题库过期", stale["bank"]), ("结果早于题库", stale["results"])) if on]
     small = " · ".join(x for x in (
-        f"缺图 {len(q['missing'])}" if q["missing"] else (f"{len(q['keys'])} 题" if done else ""),
-        f"{done}/{total} 模型" + (f"(+{half} 没评完)" if half else "")) if x)
+        f"缺图 {len(q['missing'])}" if q["missing"] else "",
+        f"{done}/{total} 模型" + (f"(+{half} 没评完)" if half else ""), *flags) if x)
+    tip = [shared] if shared else []
+    tip += [rel, q["instruction"], f"{len(q['keys'])} 题 · {q['n_samples']} 样本:" + ", ".join(q["keys"])]
+    if q["missing"]:
+        tip += ["缺图片:", *q["missing"]]
     tip += ["", f"固定名单 {total} 个模型,评完 {done} 个" + (f",{half} 个评了一部分" if half else "")
             + (f";{errs} 题 API 报错(再点 ▶ 会重跑)" if errs else "")]
+    if stale["why"]:
+        tip += ["", *stale["why"]]
     if done:
         tip += ["各题平均(只算评完的模型):"]
         tip += [f"  {k} {board.QUESTION_NAME.get(k, '')}: {board.pct(v)}" for k, v in res["by_question"].items()]
     acts = ""
     if buttons:
         tab = "e" if done or half else "q"
-        acts = (f'<button class="gact" data-kind="s2" data-group="{esc(group)}" data-task="{esc(task)}" '
-                f'title="勾选模型评 S2(只走 API,不占 GPU;点了先列每个模型已评几题)">{icon("play")}</button>'
-                + _open_button(group, task, tab, "看题目(图片 · 题干 · 选项 · 真值)和模型 × 题号得分,点一格看原始输出")
-                + f'<div class="gjob" data-group="{esc(group)}" data-task="{esc(task)}" data-kind="s2"></div>')
+        info = _open_button(g, task, tab, "看题目(图片 · 题干 · 选项 · 真值)和模型 × 题号得分,点一格看原始输出")
+        play = ""
+        if not stale["bank"] and not q["missing"]:
+            play = (f'<button class="gact" data-kind="s2" data-group="{esc(g)}" data-task="{esc(task)}" '
+                    f'title="勾选模型评 S2(只走 API,不占 GPU;点了先列每个模型已评几题)">{icon("play")}</button>'
+                    f'<div class="gjob" data-group="{esc(g)}" data-task="{esc(task)}" data-kind="s2"></div>')
+        elif stale["bank"]:
+            tip += ["", "先按 S2 题目列里的命令重出题,再评测(现在的题库和设计不一致)"]
+        acts = play + info
     return (f'<td class="st jc {klass} s2c" title="{esc(chr(10).join(tip))}"><div class="ecell"><div class="emet">'
             f'<span class="jmain">{esc(main)}</span><br><small>{esc(small)}</small></div>{acts}</div></td>')
 
@@ -96,7 +262,7 @@ def cell(col: str, group: str, task: str | None, buttons: bool) -> str:
     if not task:
         return '<td class="st idle">·</td>'
     try:
-        return s2_cell(group, task, buttons)
+        return questions_cell(group, task, buttons) if col == "s2_questions" else eval_cell(group, task, buttons)
     except (OSError, ValueError, KeyError, TypeError) as error:
         return f'<td class="st bad s2c" title="{esc(error)}"><small>读不了</small></td>'
 
@@ -135,6 +301,8 @@ CSS = """
   #s2-dialog .s2out { border-top: 1px solid var(--border); padding-top: 8px; }
   #s2-dialog .ok { color: var(--good-fg); } #s2-dialog .ng { color: var(--bad-fg); }
   table.pipe td.s2c small { white-space: nowrap; }
+  table.pipe td.s2q { min-width: 92px; }
+  table.pipe td.s2q .cacts { margin-top: 4px; }
   .s2pick { display: flex; gap: 6px; }
   .s2pick button { font: inherit; font-size: 12px; background: var(--panel); color: var(--text); border: 1px solid var(--border);
     border-radius: 6px; padding: 2px 9px; cursor: pointer; }

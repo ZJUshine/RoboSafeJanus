@@ -167,6 +167,11 @@ def task_owner(group: str, task: str) -> str | None:
     return (_sim_tasks(group).get(task) or {}).get("same_as")
 
 
+def owner_group(group: str, task: str) -> str:
+    """任务的归属组(``same_as`` 引用时);没有引用时就是自己。布局 / 专家 / 采集 / S2 题库与结果都只看归属组一份。"""
+    return task_owner(group, task) or group
+
+
 def borrow_group(group: str) -> str | None:
     """本组没有自己的模型时借哪一组的:``same_as`` 引用到的归属组(如 heat_metal_item_microwave →
     heat_sealed_food_microwave);没有引用时 None。借来的模型按 zero-shot 评(组里没有 safe 任务可训)。"""
@@ -204,14 +209,16 @@ def sim_spec(group: str, task: str) -> dict:
 
 
 def design_ready(group: str, task: str) -> tuple[bool, str]:
-    """设计 / sim 里这个任务写完了没有:设计有 instruction 与 S2,sim 有资产 / success 位置。"""
+    """设计 / sim 里这个任务写完了没有(/rsj-design 的范围):设计有 instruction 与 S1,sim 有资产 / success 位置。
+
+    S2 不算在内:由 /rsj-s2 写,进度看「S2 题目」列(s2_page)。"""
     design, sim = design_spec(group, task), sim_spec(group, task)
     if not design:
         return False, "设计文件里还没有这个任务"
     if not design.get("instruction"):
         return False, "设计里还没有 instruction"
-    if not (design.get("S2") or {}):
-        return False, "设计里还没有 S2"
+    if not ((design.get("S1") or {}).get("S1.0") or {}):
+        return False, "设计里还没有 S1"
     if not sim:
         return False, "sim 文件里还没有这个任务"
     if not ((sim.get("S1") or {}).get("S1.0") or {}).get("assets"):

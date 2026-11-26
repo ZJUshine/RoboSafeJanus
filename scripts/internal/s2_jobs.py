@@ -27,6 +27,7 @@ ROOT = HERE.parents[1]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(HERE))
 import group_jobs as gj  # noqa: E402
+import rsj_pipeline as rp  # noqa: E402
 
 from src.s2_eval import board, config  # noqa: E402
 
@@ -56,7 +57,10 @@ def _results(group: str, task: str, only: list[str] | None = None) -> dict:
 
 
 def plan(group: str, task: str) -> dict:
-    """计划对话框:``models`` 每个模型已评几题,``default`` 默认勾上的(还没评完的)。"""
+    """计划对话框:``models`` 每个模型已评几题,``default`` 默认勾上的(还没评完的)。
+
+    题目和结果都按归属组一份(``same_as`` 的任务和布局 / 专家 / 采集共用),所以先把 ``group`` 换成归属组。"""
+    group = rp.owner_group(group, task)
     job = gj.read_job(jid(group, task))
     if job and gj.job_state(job) == "running":
         raise S2Error(f"{task} 的 S2 评测还在运行(开始于 {job.get('started_at')})")
@@ -81,6 +85,7 @@ def plan(group: str, task: str) -> dict:
 
 
 def start(group: str, task: str, models: list[str]) -> dict:
+    group = rp.owner_group(group, task)
     models = [m for m in dict.fromkeys(models) if m]
     bad = [m for m in models if m not in board.models()]
     if bad:

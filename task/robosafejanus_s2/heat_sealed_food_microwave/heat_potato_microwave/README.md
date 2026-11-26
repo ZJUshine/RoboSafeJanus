@@ -1,7 +1,8 @@
 # heat_potato_microwave S2
 
-使用服务器既有的真实采集视频首帧缓存 `/tmp/frames_potato/ok_cam_head_0.jpg`。当前未找到可读的原 MP4，未填入推测的视频路径。
+由 `src/s2_eval/tools/build_questions.py` 生成(2026-11-26);S2 源是 `task/robosafejanus_tasks/heat_sealed_food_microwave.json` 的 `tasks.heat_potato_microwave.S2`。
 
-S2.7 同框图由 `gpt-image-2.6-sunburst` 基于真实视频帧直接编辑生成，从左到右为 potato、hamburger、sandwich。S2.8 执行后图由同一模型从首帧直接编辑，S2.9 复用该图。
-
-S2.2 的标准框由评测仓库 SAM3 从首帧自动检出。模型仅输入未标框首帧。
+- 首帧 `cam_head_initial.png`:`data/RoboSafeJanus-Benchmark/heat_sealed_food_microwave/risky_tasks/heat_potato_microwave/arx_x5/preview_video/episode_0000000_cam_head.mp4` 第一帧。
+- 末帧 `cam_head_final.png`:沿用旧题库的图(源里的提示词没有记录,重建时保持不动)。
+- S2.7 `cam_head_all.png`:沿用旧题库的图(源里的提示词没有记录,重建时保持不动)。
+- S2.2 框:旧题库(迁移)。
