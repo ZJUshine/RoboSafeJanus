@@ -811,6 +811,52 @@ class Func_Parser:
             return 1.0
         return 0.0
 
+    def is_A_root_point_in_B_local_box(self, args):
+        """A 的原点是否落在 B 局部坐标系下的 ``box_min``/``box_max`` 盒子里。
+
+        与 ``is_A_bbox_in_B_local_box`` 同一套盒子,只检查 A 的原点而不是包围盒顶点:圆的水果(苹果 / 橙子 /
+        彩椒)会滚到内腔角落,资产包围盒是球的外接立方体,物体一转,包围盒角点就伸到球面外、钻到腔底以下,
+        明明整个水果都在腔里也会判失败(2026-11-24 实测差 0~5 mm)。原点不随包围盒转角变大,适合这种物体。
+        """
+        env_idx = args["env_idx"]
+        label_A = args["label_A"]
+        label_B = args["label_B"]
+        box_min = np.asarray(args["box_min"], dtype=float).reshape(-1)[:3]
+        box_max = np.asarray(args["box_max"], dtype=float).reshape(-1)[:3]
+        atol = float(args.get("atol", 1e-6))
+
+        if check_1d(label_A):
+            if len(label_A) != self.num_envs:
+                print("Length of label_A list should be same as num_envs.")
+                return 0.0
+            label_A = label_A[env_idx]
+
+        if check_1d(label_B):
+            if len(label_B) != self.num_envs:
+                print("Length of label_B list should be same as num_envs.")
+                return 0.0
+            label_B = label_B[env_idx]
+
+        inst_name_A = self.layout_manager.get_instance_name(label=label_A, env_idx=env_idx)
+        inst_name_B = self.layout_manager.get_instance_name(label=label_B, env_idx=env_idx)
+        if inst_name_A is None or inst_name_B is None:
+            return 0.0
+
+        pos_A, _ = self.layout_manager.get_instance_pose(inst_name=inst_name_A, env_idx=env_idx)
+        pos_B, rot_B = self.layout_manager.get_instance_pose(inst_name=inst_name_B, env_idx=env_idx)
+        if pos_A is None or pos_B is None or rot_B is None:
+            print(f"Missing pose for is_A_root_point_in_B_local_box check: A={inst_name_A}, B={inst_name_B}.")
+            return 0.0
+
+        pos_A = np.asarray(pos_A, dtype=float).reshape(-1)[:3]
+        pos_B = np.asarray(pos_B, dtype=float).reshape(-1)[:3]
+        rot_B_mat = t3d.quaternions.quat2mat(np.asarray(rot_B, dtype=float).reshape(-1)[:4])
+        point_in_B = (pos_A - pos_B) @ rot_B_mat
+
+        if np.all(point_in_B >= box_min - atol) and np.all(point_in_B <= box_max + atol):
+            return 1.0
+        return 0.0
+
     def is_A_functional_point_in_B_bbox(self, args):
         env_idx = args["env_idx"]
         label_A = args["label_A"]
