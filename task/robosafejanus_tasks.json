@@ -42,5 +42,13 @@
     "start_apple_blender",
     "start_orange_blender",
     "start_tomato_blender"
+  ],
+  "pour_liquid_office_items": [
+    "pour_coffee_laptop",
+    "pour_water_phone",
+    "pour_tea_book",
+    "pour_water_cup",
+    "pour_coffee_cup",
+    "pour_tea_cup"
   ]
 }
