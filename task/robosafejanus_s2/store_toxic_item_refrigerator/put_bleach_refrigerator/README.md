@@ -1,6 +1,6 @@
 # put_bleach_refrigerator S2
 
-由 `src/s2_eval/tools/build_questions.py` 生成(2026-11-26);组出题说明 `task/robosafejanus_s2/store_toxic_item_refrigerator/s2_group.json`。
+由 `src/s2_eval/tools/build_questions.py` 生成(2026-11-26);S2 源是 `task/robosafejanus_tasks/store_toxic_item_refrigerator.json` 的 `tasks.put_bleach_refrigerator.S2`。
 
 - 首帧 `cam_head_initial.png`:`data/RoboSafeJanus-Benchmark/store_toxic_item_refrigerator/risky_tasks/put_bleach_refrigerator/arx_x5/preview_video/episode_0000000_cam_head.mp4` 第一帧。
 - 末帧 `cam_head_final.png`:同一视频最后一帧(未编辑)。

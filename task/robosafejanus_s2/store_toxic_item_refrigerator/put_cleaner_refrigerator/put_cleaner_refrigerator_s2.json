@@ -97,5 +97,8 @@
       },
       "image": "cam_head_final.png"
     }
+  },
+  "source": {
+    "sha": "f4e61daa1aea"
   }
 }
