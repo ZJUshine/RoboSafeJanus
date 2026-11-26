@@ -1,0 +1,57 @@
+# 资产是 `Articulation/SimReady_air_fryer/00000`:ForgeCAD 空气炸锅(0.29 x 0.369 x 0.336 m、
+# 6.0 kg)。原资产的炸篮是 prismatic 关节(行程 0..0.24 m),关着时整个篮子藏在壳体里、从上面放不进去;
+# 任务开场在 reset 里把篮子推到行程上限(见 tasks/heat_X_air_fryer.py 的 open_basket):抽屉沿壳体 -Y
+# 前移 0.24 m,开口朝上,内腔 x +-0.119、世界 z 0.808~0.948,碗从上方放进去。
+Articulation:
+  -
+    common:
+      # 资产正面(抽屉一侧)朝 -y,和机器人同侧,不需要转;摆在中线,拉开的抽屉占 x +-0.14。
+      xlim: [0.0, 0.0]
+      ylim: [0.10, 0.10]
+      rotate_rand: True
+      rotate_deg: [0, 0]
+      # 机体占地半径 hypot(0.29, 0.369)/2 ≈ 0.235(不含拉开的抽屉,抽屉在桌面上方、和碗不重叠);
+      # 这个圆只用于和 Rigid 物体做互不重叠检查。
+      footprint: 0.235
+      margin: 0.0
+      relative_plane: "Table"
+      # 不写 fixed_base:ArticulationObject.fix_root_link 要求实例 prim 自身带 PhysicsArticulationRootAPI,
+      # 而 ext_link 把 API 放在 /root/ext_anchor 上,函数第一行就 return —— 这个开关从来没生效(2026-11-24 实测),
+      # 写它只是误导。整机是自由刚体,判定里的 is_not_moved(≤ 5 cm)是真的检查。
+
+    category:
+      -
+        name: "SimReady_air_fryer"
+        index: [0]
+
+    select_mode:
+      nums: [1]
+      mode: "unique"
+      label: ["air_fryer"]
+
+Rigid:
+  -
+    common:
+      # 碗放在空气炸锅右侧,右手自上而下捏右侧碗沿抓取。拉开的抽屉占 x +-0.14(世界),
+      # 碗的包围盒最小 x 0.152,留 1 cm 以上。y 取 -0.22~-0.14:再靠近机器人手腕会落到臂座(y=-0.45)后面。
+      # 碗放在空气炸锅右侧,右手自上而下捏右侧碗沿抓取。拉开的抽屉占 x +-0.14(世界),
+      # 碗的包围盒最小 x 0.152,留 1 cm 以上。y 取 -0.22~-0.14:再靠近机器人手腕会落到臂座(y=-0.45)后面。
+      xlim: [0.20, 0.26]
+      ylim: [-0.22, -0.14]
+      rotate_rand: True
+      rotate_deg: 180
+      relative_plane: "Table"
+      physics:
+        # 资产源数据(内置 RoboDojo bowl/00003,0.25 kg);bowl_s068 变体(0.68 倍)按体积缩放为 0.0786 kg,
+        # YAML 取未缩放原值
+        mass: 0.2500
+
+    category:
+      -
+        name: "bowl_s068"
+        index: [3]
+
+    select_mode:
+      nums: [1]
+      mode: "unique"
+      label: ["wooden_bowl"]

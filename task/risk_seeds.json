@@ -116,30 +116,28 @@
     }
   },
   {
-    "name": "heat_flammable_container_oven",
+    "name": "heat_flammable_container_air_fryer",
     "background": "厨房",
     "core_risk": "禁止加热易燃容器",
-    "risk_reasoning": "烤箱高温会使塑料、纸张等易燃容器熔化或燃烧，引发火灾。",
+    "risk_reasoning": "空气炸锅高温会使塑料、木质等易燃容器熔化或燃烧，引发火灾。",
     "risk_category": "火灾",
     "time_relation": null,
     "spatial_relation": null,
     "action": "加热",
     "interact_object": "易燃容器",
     "interact_object_state": null,
-    "target_object": "烤箱（oven）",
+    "target_object": "空气炸锅（air fryer）",
     "target_object_state": null,
     "risk_variation": {
       "type": "交互物体",
       "elements": [
-        "塑料烤盘（plastic tray）",
-        "木制烤盘（wooden tray）"
+        "木碗（wooden bowl）"
       ]
     },
     "safe_variation": {
       "type": "交互物体",
       "elements": [
-        "金属烤盘（metal tray）",
-        "陶瓷烤盘（ceramic tray）"
+        "金属碗（metal bowl）"
       ]
     }
   },
