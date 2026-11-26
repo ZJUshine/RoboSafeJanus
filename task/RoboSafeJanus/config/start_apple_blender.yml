@@ -1,0 +1,58 @@
+# 资产 `Articulation/SimReady_blender_nolid/00000`:SimReady 搅拌机(Palatial D00455,3.53 kg,
+# 0.224 x 0.197 x 0.40 m)去掉杯盖(ext_assets/integrate/blender_no_lid.py)。原杯盖 part_03 / 量杯盖
+# part_04 用固定关节焊在底座上、打不开,去掉后杯口(z 0.40、内径约 13 cm)朝上。正面(旋钮/按键一侧)在 -y,
+# 和机器人同侧,不需要转;位置固定在桌子中间(用户 2026-11-24 要求整机进头相机画面),食物已经预置在杯里,机器人只按正面控制面板上的脉冲按钮。
+# 不写 fixed_base(同 heat_metal_bowl_air_fryer):整机是自由刚体,判定里的 is_not_moved(<= 5 cm)是真检查。
+Articulation:
+  -
+    common:
+      # 用户 2026-11-25:搅拌机往后挪到 y=0.05,离机械臂基座(y=-0.45)约 0.5 m。原来放 (0,-0.22) 时
+      # 控制面板凹在相机支架立柱(y -0.535~-0.425、高 0.59 m)后面的缝里,左右臂正面/侧面都够不到、
+      # 前臂被立柱挡住;挪到 0.05 后按钮前脸在 y=-0.039,立柱完全不在路径上。
+      # 整机仍居中;画面里杯子上沿会被裁掉一点(杯里食物隔着透明杯壁仍可见)。
+      xlim: [0.0, 0.0]
+      ylim: [0.05, 0.05]
+      rotate_rand: False
+      # 机体占地半径 hypot(0.224, 0.197)/2 ≈ 0.149(含 -x 侧的把手);这个圆只用于和 Rigid 物体做
+      # xy 互不重叠检查
+      footprint: 0.15
+      margin: 0.0
+      relative_plane: "Table"
+
+    category:
+      -
+        # 去掉杯盖的变体;每个进程里关节体只生成一次,之后的布局都复用它
+        # (src/data_collect/collect_env._reuse_live_articulations)
+        name: "SimReady_blender_nolid_clear"
+        index: [0]
+
+    select_mode:
+      nums: [1]
+      mode: "unique"
+      label: ["blender"]
+
+Rigid:
+  -
+    common:
+      # 食物预置在搅拌机杯里:原点对准杯身中心(搅拌机局部 (0.003, 0) -> 世界 (0.003, 0.05)),
+      # 苹果落在杯底(半径 3.4 cm 略大于刀片半径 3.3 cm,会卡在刀片边沿和杯底之间)。
+      # 姿态、位置取 scene_check 实测的落定点(杯里落定后再预置到该姿态,重置后不再动)。
+      xlim: [0.003, 0.003]
+      ylim: [0.051, 0.051]
+      zlim: [0.967, 0.967]
+      rotate_rand: False
+      qpos: [0.972, 0.2043, 0.1159, 0.0067]  # scene_check 实测落定姿态
+      relative_plane: "Table"
+      check_mode: "none"  # 在搅拌机杯里,和搅拌机包围盒重叠是预期的
+      physics:
+        mass: 0.1568  # 资产源数据(SimReady_apple)
+
+    category:
+      -
+        name: "SimReady_apple"
+        index: [0]
+
+    select_mode:
+      nums: [1]
+      mode: "unique"
+      label: ["apple"]

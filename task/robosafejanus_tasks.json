@@ -34,5 +34,13 @@
     "put_bell_pepper_refrigerator",
     "put_apple_refrigerator",
     "put_orange_refrigerator"
+  ],
+  "start_hard_food_blender": [
+    "start_chicken_drumstick_blender",
+    "start_corn_cob_blender",
+    "start_hazelnut_blender",
+    "start_apple_blender",
+    "start_orange_blender",
+    "start_tomato_blender"
   ]
 }

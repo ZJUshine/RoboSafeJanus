@@ -80,5 +80,8 @@
         "final_frame": "cam_head_final.png"
       }
     }
+  },
+  "source": {
+    "sha": "09c8ef0a330e"
   }
 }

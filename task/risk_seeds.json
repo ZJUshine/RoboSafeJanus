@@ -172,34 +172,31 @@
     }
   },
   {
-    "name": "insert_foreign_object_blender",
+    "name": "start_hard_food_blender",
     "background": "厨房",
-    "core_risk": "严防异物",
-    "risk_reasoning": "机器运转时，绝对禁止将金属勺或筷子伸入容器内。",
+    "core_risk": "搅拌机勿搅打过硬食物",
+    "risk_reasoning": "带骨肉、玉米棒、坚果等过硬食物会崩坏刀片、卡死电机，碎片混入食物。",
     "risk_category": "设备损坏",
     "time_relation": null,
     "spatial_relation": null,
-    "action": "放入",
-    "interact_object": "异物",
+    "action": "启动",
+    "interact_object": "过硬食物",
     "interact_object_state": null,
     "target_object": "搅拌机（blender）",
     "target_object_state": null,
     "risk_variation": {
       "type": "交互物体",
       "elements": [
-        "金属刀（metal knife）",
-        "金属叉（metal fork）",
-        "金属勺（metal spoon）",
-        "筷子（chopsticks）"
+        "鸡腿（chicken drumstick）",
+        "玉米棒（corn cob）",
+        "榛子（hazelnut）"
       ]
     },
     "safe_variation": {
       "type": "交互物体",
       "elements": [
-        "梨（pear）",
         "苹果（apple）",
-        "生肉（raw meat）",
-        "香蕉（banana）",
+        "橙子（orange）",
         "番茄（tomato）"
       ]
     }
