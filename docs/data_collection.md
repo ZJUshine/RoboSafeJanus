@@ -131,6 +131,17 @@ bash scripts/collect_data.sh pour_water_bowl 100 0 --keep_failed
 | `ROBODOJO_COLLECT_CHUNK_TIMEOUT` | `chunk×120+300` 秒 | 单个进程超时后强杀并续采                                               |
 | `ROBODOJO_COLLECT_LOG`           | `WARNING`         | `task.`* logger 的级别(专家里 `logging.getLogger(__name__)` 的输出) |
 
+### 2.1.1 NGX(DLSS)前置检查
+
+采集走的是同样的 Isaac 渲染管线:`libnvidia-ngx` 缺失 / 是 0 字节占位时 Isaac 会报
+`Failed to create NGX context`,DLAA 和 DL denoiser 失效,**采出来的图像发糊、偏色,整批数据作废**
+(2026-11-24 在 Autodl-312 上采的 `put_cleaner_refrigerator` 就是这样,已删)。所以:
+
+- `collect_data.sh` 启动前跑 `scripts/internal/check_ngx.py`,有问题直接拒绝启动(退出码 125);
+- 运行中出现该报错时 `proc_watchdog.py --fatal-now` 立刻杀掉进程,脚本不再续采(退出码 125);
+- 确实要在没有 NGX 的机器上采,设 `ROBODOJO_ALLOW_NGX_FAIL=1`;
+- 新远端机器第一次用之前先自查(判据和修法见 `docs/model_evaluation.md` 3.3.1)。
+
 ### 2.2 分块与续采
 
 Isaac Sim 反复加载场景会泄漏渲染资源,单进程跑几十条后可能卡死(`Unable to allocate descriptor sets`)。所以 `collect_data.sh` 每 `ROBODOJO_COLLECT_CHUNK` 次尝试就起一个新进程;进程崩溃 / 超时只打印一行然后继续(退出码 126/127 = Python 起不来,直接退出)。续采依据输出目录里的两个文件:
@@ -694,9 +705,13 @@ python src/data_collect/upload_to_modelscope.py --repo_id <user>/<repo>
 - 可反复运行:每次都以**远端 sha256 vs 本地 sha256** 重新对账,中断后重跑只补剩余差异,内容相同的文件服务端复用、不重复传输。上传结束后会再拉一次远端列表逐文件校验大小和 sha256,有任何不一致就以非 0 退出(`--no_verify` 关闭校验);这类失败在同步看板上会显示为任务失败。
 - ModelScope 在国内可直连,不需要代理;国际站用 `--endpoint https://www.modelscope.ai`。
 
-## 8.6 在外部服务器上采集,再拉回本地(rsync over SSH)
+## 8.6 在外部服务器上采集,再拉回本地(经 ModelScope 中转)
 
 外部服务器用来**跑采集**:本地先把采集所需的代码和资产同步过去,服务器采完后再把数据拉回本地 `data/RoboSafeJanus-Benchmark/`。
+拉回默认**经 ModelScope 中转**(2026-11-24 起):远端先传到私有中转仓库 `zjushine/RoboSafeJanus-Transfer`
+(`MS_TRANSFER_REPO_ID` 可改),本机再从 ModelScope 下一份——AutoDL 到本机的 SSH 实测只有 ~0.2 MB/s,远端传
+ModelScope 约 16 MB/s、本机下载约 6 MB/s。看板上的「采集」自动这么做;远端不能传 ModelScope(没装 `modelscope_hub`、
+没登录,如 judgement)时自动退回下面的 rsync 拉回。
 
 ```bash
 SERVER=<user>@<host>            # 外部服务器
@@ -704,6 +719,7 @@ PORT=<port>                     # SSH 端口
 REMOTE=<remote_root>            # 服务器上的工作根目录
 REPO=$REMOTE/RoboJanus          # 服务器上的仓库副本,对应本地仓库根目录
 TASK=<task>
+RUN=$TASK_collect_<ts>          # 远端运行目录名:data/.rsj_remote/ 下的
 ```
 
 **1. 本地 → 服务器:同步采集所需的代码和资产**
@@ -736,7 +752,25 @@ rsync -av --partial -e "ssh -p $PORT" ext_assets/robodojo_format ext_assets/inte
 
 **2. 服务器上采集**:与本地相同,在 `$REPO` 下运行 `scripts/collect_data_parallel.sh`(第 6 节第 7 步)。
 
-**3. 服务器 → 本地:拉回采好的数据**
+**3. 服务器 → 本地:拉回采好的数据(经 ModelScope 中转)**
+
+```bash
+# 服务器上(采完 / 合并完以后):传到中转仓库,不存在会自动建成私有仓库;可续传,传完逐文件核对
+python scripts/internal/transfer_collect.py upload --run-dir data/.rsj_remote/$RUN --task $TASK
+# 本地:下到和 rsync 一样的落地目录下 w0/,再按原来的方式 merge_shards 接到本地数据之后
+python scripts/internal/transfer_collect.py download --task $TASK --run-id $RUN \
+  --dest data/.cache/remote_pull/$RUN
+python src/data_collect/merge_shards.py --task_name $TASK --shard_root data/.cache/remote_pull/$RUN \
+  --save_dir data/RoboSafeJanus-Benchmark --config_name arx_x5
+# 合并、核对 seed 通过后删掉中转仓库里的这次运行(私有仓库有容量上限)
+python scripts/internal/transfer_collect.py cleanup --run-id $RUN
+```
+
+- 等服务器上采集和合并**全部结束**再传:并行采集合并时会重新编号,正在写入的分片 / HDF5 传上去也是半截。
+- 下载按 (路径, 大小) 比对,只下缺的 / 大小不同的;中断后重跑同一条命令会续传。
+- 需要失败样本时,`_failed/` 在同一次运行里,`upload` / `download` 一起处理。
+
+**3'(备用):远端不能传 ModelScope 时,rsync over SSH 直接拉回**
 
 ```bash
 # 任务目录 data/RoboSafeJanus-Benchmark/<group>/<level>/<task>(本地、服务器相同)
@@ -750,8 +784,6 @@ rsync -av --partial --progress -e "ssh -p $PORT" $SERVER:$REPO/$TASK_DIR/ $TASK_
 ls $TASK_DIR/<config>/data | wc -l
 ```
 
-- 等服务器上采集和合并**全部结束**再拉:并行采集合并时会重新编号,正在写入的 `_shards/` 不要拉。
-- 需要失败样本时,把服务器上的 `${TASK_DIR}_failed/` 用同样的命令再拉一次。
 - 默认不加 `--delete`,不会删除本地已有的文件;需要让本地与服务器完全一致时再加。
 
 ---
@@ -880,7 +912,8 @@ python scripts/internal/sync_status.py --watch 120 --serve 8765
   - **「▶ Claude」**(design / layout / expert;assets 你自己填,ingest 是「⬇ 下载资产」):**只给提示词,不在后台起会话**(这些阶段要和你交互)。
     点了弹出提示词对话框,点「复制」后贴到仓库目录里打开的 Claude Code,Claude 和你交互着做这一格,做完汇报。
     提示词是 `/rsj-<阶段> <group> <task>` 加一句范围说明;这一格没做完时出现。还没有任务列表的组,design 格里的「▶ Claude」给
-    `/rsj-design <group>`(先拟任务列表给你确认)。框里的提示词可以先改再复制;用 IP 打开看板时浏览器不给剪贴板权限,
+    `/rsj-tasks <group>`(先拟任务列表给你确认,再写索引和任务骨架)。design 格只管 S1 + sim(`/rsj-design`),
+    S2 由「S2 题目」格的「▶ Claude」给 `/rsj-s2 <group> <task>`(设计没齐时写 S2,采集后出题 + SAM3 转正)。框里的提示词可以先改再复制;用 IP 打开看板时浏览器不给剪贴板权限,
     复制会退回到全选让你按 Ctrl/⌘+C。
   - **S1 变体格子的「▶ Claude」**(评测列的 S1.1–S1.5 子列,2026-11-17 起):变体没有布局(「没有 S1.x 布局」)或还没接进评测
     (「未接入」)时出现,每个任务只在第一个模型行上有一次。提示词让 Claude 把这个任务这个变体的设计(sim JSON 的 `S1.x`

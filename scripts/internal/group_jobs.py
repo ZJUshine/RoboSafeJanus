@@ -35,10 +35,12 @@
 采集和评测先选机器(``docs/servers.json``,``servers.py``):本机直接跑;远端机器走 SSH——同步代码
 (``servers.CODE_DIRS`` + ``data/grasp_pose``,评测再加该任务的评测布局和要续评的结果,都不加 ``--delete``)→ 远端
 ``setsid nohup`` 运行(目录 ``data/.rsj_remote/<task>_<kind>_<时间>``,日志 ``<目录>.log``,退出码 ``<目录>/exit_code``)→
-本地后台进程每分钟看一次远端进度、把远端日志接到本地日志 → 跑完把结果拉回。采集边采边拉:远端以 ``--keep_shards``
-启动,本地每轮把新完成的分片增量 rsync 到 ``data/.cache/remote_pull/<run>/shards/``,传输和采集重叠;采完补齐分片、
-按远端合并的 ``seed.txt`` 核对,再用 ``merge_shards.py`` 接到本地数据之后(编号接续、seed 去重),分片对不上时退回
-整包拉 ``<rdir>/<task>``。评测拉回 ``eval_result/RoboDojo/<task>/`` 和 ``eval_logs/``。
+本地后台进程每分钟看一次远端进度、把远端日志接到本地日志 → 跑完把结果拉回。采集(2026-11-24 起)经 ModelScope
+中转:远端先 ``--keep_shards`` 采,采完在远端把 ``<rdir>/<task>`` 传私有中转仓库(``transfer_collect.py``),本机再从
+ModelScope 下到 ``data/.cache/remote_pull/<run>/w0/``,按远端 ``seed.txt`` 核对后用 ``merge_shards.py`` 接到本地数据
+之后(编号接续、seed 去重),合并完删掉中转仓库里这次运行。远端不能传 ModelScope 时退回老办法:边采边增量 rsync
+分片到 ``data/.cache/remote_pull/<run>/shards/``,采完补齐分片 / 整包拉 ``<rdir>/<task>``。评测拉回
+``eval_result/RoboDojo/<task>/`` 和 ``eval_logs/``。
 远端没跑完时再点一次、选同一台机器就续上(远端还在跑就接着看,跑完了就拉回);采集没拉回前不能换机器(seed 段会撞)。
 拉回并核对通过后删远端这次运行的目录(``RSJ_KEEP_REMOTE=1`` 保留);没跑完 / 没拉回时保留,以便续跑。
 模型不自动同步(缺的在计划里列出来)。评测前会把布局 / 任务 YAML 用到、远端缺的资产(含它们
@@ -63,7 +65,7 @@ from __future__ import annotations
 
 import argparse
 import fcntl
-from datetime import datetime
+from datetime import UTC, datetime
 import json
 import os
 from pathlib import Path
@@ -93,7 +95,8 @@ SEED_STRIDE = int(os.environ.get("ROBODOJO_SEED_STRIDE", "1000"))
 FREE_GPU_MIB = 2000  # 显存占用低于这个值算空闲卡
 TEMPLATE_RE = re.compile(r"--layout_template\s+([^\s,;()。，；（）]+)")
 KIND_LABEL = {"ingest": "下载资产", "collect": "采集", "export": "转换 LeRobot", "upload": "上传 ModelScope",
-              "eval": "评测", "upload_eval": "上传评测数据", "layouts": "生成布局", "claude": "Claude"}
+              "eval": "评测", "upload_eval": "上传评测数据", "layouts": "生成布局", "claude": "Claude",
+              "s2": "S2 评测"}  # s2:S2 评测格的「▶ 评测」,计划 / 启动 / 运行在 s2_jobs.py
 DATA_BUTTONS = ("collect", "exchange", "upload")  # 专家脚本写好后直接做
 BUTTONS = ("ingest", *DATA_BUTTONS, "eval", "upload_eval", "layouts")
 # 评测(docs/model_evaluation.md 的固定协议)
@@ -132,8 +135,26 @@ EVAL_LAYOUT = ROOT / "Assets" / "Eval_Layout" / "RoboDojo" / EVAL_CFG / str(EVAL
 EVAL_LOGS = ROOT / "eval_logs"
 # 远端评完、把结果拉回本地的 step(``job_progress`` 据此改显示本地已拉回几条,别整段都写「50/50」)
 EVAL_PULL_STEP = "拉回评测结果和日志"
+# 远端评完、在远端直接把评测数据传 ModelScope 的 step(``job_progress`` 据此显示上传进度)
+EVAL_UPLOAD_STEP = "上传评测数据到 ModelScope"
+# 远端传完后本机从 ModelScope 把轨迹等文件下回来的 step(``job_progress`` 据此显示本机已有几条轨迹)
+EVAL_DOWNLOAD_STEP = "从 ModelScope 下载评测数据"
+EVAL_DOWNLOAD = HERE / "download_eval_results.py"
+# 远端评测的轨迹 HDF5 不 rsync 回本地(2026-11-23 用户定):远端评完直接传 ModelScope(远端出口比本机链路快得多),
+# 本机 rsync 只拉 _result.json / 视频 / 过程记录 / 日志,传完再从 ModelScope 把轨迹下回本机
+# (download_eval_results.py)。远端不能传(没装 modelscope_hub、
+# 没登录)时退回老办法整包拉回。续评推回远端时也不推轨迹(续评只看 _result.json / 清单)。
+TRAJ_EXCLUDE = "--exclude=*.hdf5"
 # 评测中增量拉回只拉写完超过这么多分钟的文件:正在写的轨迹 HDF5 / 视频拉回来也是半截,下一轮还得重传
 EVAL_TICK_MIN_AGE = 2
+# 采集数据也经 ModelScope 中转(2026-11-24 用户定):远端采完先传中转仓库,本机再从 ModelScope 下一份。
+# AutoDL 到本机的 SSH 实测只有 ~0.2 MB/s(远端的出口限速),远端→ModelScope 约 16 MB/s、本机下载约 6 MB/s。
+# 远端传不了(没装 modelscope_hub / 没登录,如 judgement)时退回原来的 rsync 拉回。
+COLLECT_REPO = os.environ.get("MS_TRANSFER_REPO_ID", "zjushine/RoboSafeJanus-Transfer")
+COLLECT_TRANSFER = HERE / "transfer_collect.py"
+# 采完后在远端传 ModelScope、本机下载的 step(``job_progress`` 据此显示上传 / 下载进度)
+COLLECT_UPLOAD_STEP = "上传采集数据到 ModelScope"
+COLLECT_DOWNLOAD_STEP = "从 ModelScope 下载采集数据"
 LAYOUT_CACHE = ROOT / "data" / ".cache" / "eval_layouts"  # check 写的稳定 seed 列表(每批一个文件)
 LAYOUT_CHUNK = 10  # 每个 Isaac 进程检查多少个 seed:启动约 1 分钟,一个 seed 约 20 秒;块小、分到多张卡上更快
 LAYOUT_MAX_SEED = 200  # 最多检查到这个 seed,还凑不够 50 个就失败
@@ -162,14 +183,16 @@ def job_id(group: str, task: str, policy: str = "", variant: str = "") -> str:
     return f"{group}.{task}.{sub}" if sub else f"{group}.{task}"
 
 
+# 键后缀:upload_eval 要能和同一模型同一变体的评测同时存在;S2 评测(s2_jobs.py)和同一任务的采集 / 上传 / S1 评测分开记
+KEY_SUFFIX = {"upload_eval": ".upload", "s2": ".s2"}
+
+
 def job_key(job: dict) -> str:
-    """记录自己的键:eval 带 policy / variant;upload_eval 在同样的键后面加 ``.upload``
-    (要能和同一模型同一变体的评测同时存在)。"""
-    if job.get("kind") == "upload_eval":
-        return job_id(job["group"], job["task"], job.get("policy") or "", job.get("variant") or "") + ".upload"
-    if job.get("kind") != "eval":
-        return job_id(job["group"], job["task"])
-    return job_id(job["group"], job["task"], job.get("policy") or "", job.get("variant") or "")
+    """记录自己的键:eval / upload_eval 带 policy / variant,再加 ``KEY_SUFFIX``。"""
+    kind = job.get("kind")
+    per_model = kind in ("eval", "upload_eval")
+    sub = (job.get("policy") or "", job.get("variant") or "") if per_model else ()
+    return job_id(job["group"], job["task"], *sub) + KEY_SUFFIX.get(kind, "")
 
 
 def norm_variant(variant: str) -> str:
@@ -188,9 +211,8 @@ _RUN_KIND = ""  # run 进程里:任务类型(update_job 用它区分 eval 和 up
 
 
 def run_job_id(group: str, task: str) -> str:
-    """run 进程自己的记录键(和 job_key 一致:upload_eval 加 ``.upload``)。"""
-    jid = job_id(group, task, _RUN_POLICY, _RUN_VARIANT)
-    return jid + ".upload" if _RUN_KIND == "upload_eval" else jid
+    """run 进程自己的记录键(和 job_key 一致)。"""
+    return job_id(group, task, _RUN_POLICY, _RUN_VARIANT) + KEY_SUFFIX.get(_RUN_KIND, "")
 
 
 # ---------------------------------------------------------------------------
@@ -307,6 +329,7 @@ def all_jobs(tail: bool = True) -> dict[str, dict]:
                 key = (path.stem, mtime)
                 if job["state"] == "running":
                     job["progress"] = job_progress(job)
+                    job["health"] = job_health(job)
                 elif key in _DONE_PROGRESS:
                     job["progress"] = _DONE_PROGRESS[key]
                 else:
@@ -391,13 +414,16 @@ _RE_UPLOAD_EVAL_BATCH = re.compile(r"^\[upload_eval\] upload (\d+)/(\d+) · (\d+
 
 
 def eval_upload_progress(log: str | None) -> dict | None:
-    """评测数据上传的进度:当前第几个 run、这个 run 提交了多少个文件(日志里 ``[upload_eval] ...``)。"""
+    """评测数据上传的进度:当前第几个 run、这个 run 提交了多少个文件(日志里 ``[upload_eval] ...``)。
+
+    远端上传时这些行由 ``remote_watch`` 接到本地日志,前面多了 ``  [<机器>] ``,先去掉。"""
     if not log:
         return None
     try:
         text = Path(log).read_text(encoding="utf-8", errors="replace")[-20000:]
     except OSError:
         return None
+    text = re.sub(r"^\s*\[[^\]\s]+\] (?=\[upload_eval\])", "", text, flags=re.M)
     runs = _RE_UPLOAD_EVAL_DONE.findall(text)
     done, total = (int(x) for x in runs[-1]) if runs else (0, 0)
     if done >= total and total:
@@ -411,6 +437,37 @@ def eval_upload_progress(log: str | None) -> dict | None:
         return {"text": f"{done}/{total} 个 run", "done": done, "total": total}
     lines = [ln for ln in text.splitlines() if ln.startswith("[upload_eval]")]
     return {"text": lines[-1][len("[upload_eval] "):][:120], "done": 0, "total": 0} if lines else None
+
+
+_RE_TRANSFER_UP = re.compile(r"^\[transfer\] upload (\d+)/(\d+) · (\d+)/(\d+) files ([\d.]+) (GB|MB|KB|B)", re.M)
+_RE_TRANSFER_VERIFIED = re.compile(r"^\[transfer\] verified ", re.M)
+
+
+def collect_transfer_progress(log: str | None) -> dict | None:
+    """采集数据上传 ModelScope 的进度(日志里 ``[transfer] upload ...``,远端上传时前面多了 ``  [<机器>] ``)。"""
+    if not log:
+        return None
+    try:
+        text = Path(log).read_text(encoding="utf-8", errors="replace")[-20000:]
+    except OSError:
+        return None
+    text = re.sub(r"^\s*\[[^\]\s]+\] (?=\[transfer\])", "", text, flags=re.M)
+    if _RE_TRANSFER_VERIFIED.search(text):
+        return {"text": "上传完成,核对中", "done": 1, "total": 1}
+    found = _RE_TRANSFER_UP.findall(text)
+    if not found:
+        return None
+    index, count, done, files, size, unit = found[-1]
+    return {"text": f"{index}/{count} · {done}/{files} 个文件 {size} {unit}",
+            "done": int(done), "total": int(files)}
+
+
+def collect_download_progress(rdir: str, task: str) -> int:
+    """本机已经从 ModelScope 下回来几条(``<PULL_DIR>/<run>/w0|shards/w*`` 下的 ``<task>/<config>/data``)。"""
+    try:
+        return len(list((PULL_DIR / Path(rdir).name).glob(f"**/{task}/{rp.CONFIG_NAME}/data/*.hdf5")))
+    except OSError:
+        return 0
 
 
 _EXPORT_CACHE: dict[str, dict] = {}
@@ -499,6 +556,15 @@ def job_progress(job: dict) -> dict | None:
         kind, task = job.get("kind"), job.get("task", "")
         r = job.get("remote")
         if kind == "collect" and r and not r.get("merged"):
+            step = job.get("step") or ""
+            if COLLECT_DOWNLOAD_STEP in step:  # 从 ModelScope 下:数本机已下回来几条
+                n = collect_download_progress(r["dir"], task)
+                return {"text": f"从 ModelScope 下载采集数据 · 本机 {n}/{r['episode_num']} 条",
+                        "done": n, "total": int(r.get("episode_num") or 0)}
+            if COLLECT_UPLOAD_STEP in step:
+                up = collect_transfer_progress(job.get("log"))
+                if up:
+                    return {**up, "text": f"{r['machine']} 上传 · {up['text']}"}
             have = min(rp._hdf5_count(task) + int(r.get("count") or 0), rp.COLLECT_TARGET)
             return {"text": f"{r['machine']} 已采 {r.get('count') or 0}/{r['episode_num']} · 合计 {have}/{rp.COLLECT_TARGET} 条",
                     "done": have, "total": rp.COLLECT_TARGET}
@@ -506,10 +572,16 @@ def job_progress(job: dict) -> dict | None:
             variant = job.get("variant") or ""
             counts = r["counts"]
             targets = {p: eval_target(task, variant, p) for p in counts}
-            if job.get("traj") and EVAL_PULL_STEP in (job.get("step") or ""):
+            if EVAL_UPLOAD_STEP in (job.get("step") or ""):
+                up = eval_upload_progress(job.get("log"))
+                if up:
+                    return {**up, "text": f"{r['machine']} 上传 · {up['text']}"}
+            step = job.get("step") or ""
+            if job.get("traj") and (EVAL_DOWNLOAD_STEP in step or (not r.get("direct") and EVAL_PULL_STEP in step)):
                 pulled = {p: eval_pull_progress(task, p, variant, targets[p]) for p in counts}
+                verb = "下载" if EVAL_DOWNLOAD_STEP in step else "拉回"
                 return {"text": f"{r['machine']} · " + " · ".join(
-                            f"{p} 拉回 {pulled[p]}/{targets[p]}" for p in counts),
+                            f"{p} {verb} {pulled[p]}/{targets[p]}" for p in counts),
                         "done": sum(pulled.values()), "total": sum(targets.values())}
             return {"text": f"{r['machine']} · " + " · ".join(f"{p} {n}/{targets[p]}" for p, n in counts.items()),
                     "done": sum(counts.values()), "total": sum(targets.values())}
@@ -520,14 +592,166 @@ def job_progress(job: dict) -> dict | None:
         if kind == "upload":
             return upload_progress(job.get("log"))
         if kind == "upload_eval":
+            if EVAL_DOWNLOAD_STEP in (job.get("step") or ""):  # 传完往本机下轨迹:数本机已有几条
+                p, variant = job.get("policy") or "", job.get("variant") or ""
+                target = eval_target(task, variant, p)
+                n = eval_pull_progress(task, p, variant, target)
+                return {"text": f"本机轨迹 {n}/{target}", "done": n, "total": target}
             return eval_upload_progress(job.get("log"))
         if kind == "export":
             return export_progress(job.get("log"))
         if kind == "layouts":
             return layouts_progress(job["group"], job)
+        if kind == "s2":
+            import s2_jobs
+
+            return s2_jobs.progress(job)
     except (OSError, ValueError, KeyError, TypeError):
         return None
     return None
+
+
+# ---------------------------------------------------------------------------
+# 评测卡住检测(看板标「⚠ 疑似卡住」;2026-11-23 用户要:分不清卡住还是评得慢)
+# ---------------------------------------------------------------------------
+# 判据:评测日志里 ``step: `` 的个数多久没涨。最后一步之后出现 Isaac 卡住弹窗(Kit 的 hang 检测每 2 分钟起一次
+# zenity,无显示器时日志里留下 ``zenity:``)或显存不足的报错时,阈值缩短。日志末尾 ``[MAIN] eval finished`` /
+# ``kill server tree`` 表示这条评测已结束,不再判。
+STALL_MIN = 10  # 已经出过仿真步:这么久没有新的步
+STARTUP_STALL_MIN = 20  # 还没出第一步(加载策略 / 场景)
+MARK_STALL_MIN = 3  # 最后一步之后报了卡住 / 显存不足
+_HEALTH_RE = re.compile(r"(step: )|(zenity:|Kit appears to be hanging)"
+                        r"|(OUT_OF_DEVICE_MEMORY|GPU is out of memory|CUDA out of memory)"
+                        r"|(Failed to create NGX context)"
+                        r"|(\[MAIN\] (?:eval finished|kill server tree))")
+_HEALTH_KEEP = 40  # 增量读时留在下一轮的尾巴(> 最长的匹配):写了一半的标记下一轮接上
+MARK_TEXT = {"hang": "Isaac 报卡住", "oom": "显存不足",
+             "ngx": "NGX 失效,渲染发糊,这次评测/采集的数据不能用(修法见 scripts/internal/check_ngx.py)"}
+# 远端用 awk 算同样的东西:「step 行数 标记」(标记 - / hang / oom / ngx / end)
+HEALTH_AWK = ("awk '/step: /{s++;m=\"-\"} /zenity:|Kit appears to be hanging/{m=\"hang\"}"
+              " /OUT_OF_DEVICE_MEMORY|GPU is out of memory|CUDA out of memory/{m=\"oom\"}"
+              " /Failed to create NGX context/{g=1}"
+              " /\\[MAIN\\] (eval finished|kill server tree)/{m=\"end\"}"
+              " END{print s+0, (m==\"\"?\"-\":m), (g+0)}'")
+_LOG_SCAN: dict[str, dict] = {}  # 本机评测日志 → {pos, rest, steps, mark, mark_at}(看板每 5 秒轮询,只读新增的部分)
+_RE_UTC = re.compile(r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)Z")  # Isaac 日志行:2026-11-23T06:52:42Z
+_RE_GTK = re.compile(r"\*\*: (\d\d):(\d\d):(\d\d)\.")  # zenity 的 Gtk-WARNING **: 12:29:39.990(本地时间)
+
+
+def _mark_time(line: str, mtime: float) -> float | None:
+    """报错行自带的时间(卡住从什么时候开始);读不出来时 None。
+    Gtk 行只有时分秒:取日志 mtime 那天,晚于 mtime 就算前一天。"""
+    if m := _RE_UTC.search(line):
+        return datetime.strptime(m[1], "%Y-%m-%dT%H:%M:%S").replace(tzinfo=UTC).timestamp()
+    if m := _RE_GTK.search(line):
+        day = datetime.fromtimestamp(mtime)
+        t = day.replace(hour=int(m[1]), minute=int(m[2]), second=int(m[3]), microsecond=0).timestamp()
+        return t - 86400 if t > mtime + 60 else t
+    return None
+_STALL: dict[str, dict] = {}  # 日志 → {steps, since}:step 个数上次变化的时间
+
+
+def scan_eval_log(path: str) -> tuple[int, str, float, float | None, bool] | None:
+    """``(step 个数, 最后一步之后的标记, 日志 mtime, 最后一步之后第一条卡住 / 显存不足报错的时间, NGX 失效)``;
+    标记 ``""`` / ``hang`` / ``oom`` / ``end``。``NGX 失效`` 是锁存的:NGX 在启动阶段就报,后面还会有进度行。"""
+    c = _LOG_SCAN.setdefault(path, {"pos": 0, "rest": "", "steps": 0, "mark": "", "mark_at": None, "ngx": False})
+    try:
+        st = os.stat(path)
+        if st.st_size < c["pos"]:  # 文件被重写了
+            c.update(pos=0, rest="", steps=0, mark="", mark_at=None, ngx=False)
+        with open(path, "rb") as fp:
+            fp.seek(c["pos"])
+            chunk = fp.read()
+            c["pos"] = fp.tell()
+    except OSError:
+        return None
+    text = c["rest"] + chunk.decode("utf-8", "replace")
+    last = 0
+    for m in _HEALTH_RE.finditer(text):  # 完整的匹配当场数;最后一个匹配之后的尾巴(可能是写了一半的标记)留到下一轮
+        if m.group(4):  # NGX 是启动阶段就打出来的,后面还会出进度行,所以这个标记要锁存、不能像 hang/oom 那样被步数清掉
+            c["ngx"] = True
+        if m.group(1):
+            c["steps"] += 1
+            c["mark"], c["mark_at"] = "", None
+        else:
+            c["mark"] = "hang" if m.group(2) else "oom" if m.group(3) else "end"
+            if c["mark_at"] is None and c["mark"] != "end":
+                lo = max(text.rfind("\n", 0, m.start()), text.rfind("\r", 0, m.start())) + 1
+                hi = min((i for i in (text.find("\n", m.end()), text.find("\r", m.end())) if i >= 0), default=len(text))
+                c["mark_at"] = _mark_time(text[lo:hi], st.st_mtime)
+        last = m.end()
+    c["rest"] = text[max(last, len(text) - _HEALTH_KEEP):]
+    return c["steps"], c["mark"], st.st_mtime, c["mark_at"], c["ngx"]
+
+
+def stall_health(key: str, steps: int, mark: str, now_ts: float, mtime: float | None = None,
+                 mark_at: float | None = None, ngx: bool = False) -> dict:
+    """``{stuck, idle_min[, text]}``:step 个数 ``steps`` 多久没变。第一次见到这份日志时(看板刚重启)不知道上次
+    变化是什么时候:取日志 mtime(没再写过日志,就不可能有新的步)和最后一步之后第一条报错的时间(卡住弹窗每 2 分钟
+    刷一次日志,mtime 不准)里早的那个。"""
+    if ngx:
+        # NGX 建不起来:不用等,当场报——继续跑的每一步都会产出糊的图
+        return {"stuck": True, "text": MARK_TEXT["ngx"]}
+    s = _STALL.get(key)
+    if s is None or s["steps"] != steps:
+        since = now_ts if s is not None or mtime is None else min(now_ts, mtime, mark_at or now_ts)
+        s = _STALL[key] = {"steps": steps, "since": since}
+    idle = max(0.0, now_ts - s["since"]) / 60
+    limit = MARK_STALL_MIN if mark in MARK_TEXT else STALL_MIN if steps else STARTUP_STALL_MIN
+    out = {"stuck": idle >= limit, "idle_min": int(idle)}
+    if out["stuck"]:
+        out["text"] = f"{int(idle)} 分钟没有新的仿真步" if steps else f"启动 {int(idle)} 分钟还没开始跑"
+        if mark in MARK_TEXT:
+            out["text"] += f"({MARK_TEXT[mark]})"
+    return out
+
+
+def active_eval_logs(job_log: str | None) -> dict[str, str]:
+    """本机评测任务日志里还在跑的 ``{模型: 评测日志}``(``run_eval`` 打的「$ … --policy-dir …/<模型>」「  日志 <路径>」,
+    结束时「<模型> 结束 exit」)。"""
+    try:
+        text = Path(job_log).read_text(encoding="utf-8", errors="replace") if job_log else ""
+    except OSError:
+        return {}
+    active: dict[str, str] = {}
+    policy = ""
+    for line in text.splitlines():
+        if line.startswith("$ ") and (m := re.search(r"--policy-dir XPolicyLab/policy/(\S+)", line)):
+            policy = m[1]
+        elif line.startswith("  日志 ") and policy:
+            active[policy] = line[5:].strip()
+        elif m := re.match(r"\[group_jobs\] \S+ (\S+) 结束 exit", line):
+            active.pop(m[1], None)
+    return active
+
+
+def job_health(job: dict) -> dict | None:
+    """运行中评测的卡住提示 ``{stuck: True, text}``;没卡住 / 算不出来时 None。
+
+    本机:看板直接读评测日志。远端:run 进程每分钟随远端进度一起取(``run_eval_remote`` 写进 ``remote.health``);
+    超过 10 分钟没更新(run 进程自己停了 / 连不上)不显示。"""
+    if job.get("kind") != "eval":
+        return None
+    stuck: list[str] = []
+    r = job.get("remote")
+    if r:
+        h = r.get("health") or {}
+        if time.time() - float(h.get("at") or 0) > 600:
+            return None
+        stuck = [f"{p} {x['text']}" for p, x in (h.get("items") or {}).items() if x.get("stuck")]
+    else:
+        for policy, path in active_eval_logs(job.get("log")).items():
+            scan = scan_eval_log(path)
+            if not scan or scan[1] == "end":
+                continue
+            h = stall_health(path, scan[0], scan[1], time.time(), scan[2], scan[3], scan[4])
+            if h["stuck"]:
+                stuck.append(f"{policy} {h['text']}")
+    if not stuck:
+        return None
+    text = ";".join(stuck)
+    # 「疑似卡住」和「NGX 失效」是两种问题,标题分开,免得看成同一件事
+    return {"stuck": True, "text": ("⚠ NGX 失效:" if "NGX" in text else "疑似卡住:") + text}
 
 
 # ---------------------------------------------------------------------------
@@ -1027,7 +1251,8 @@ def remote_collect_plan(group: str, task: str, m: dict, pending: dict | None) ->
     lines += ["", "步骤(后台自动做,关掉页面也继续):",
               f"  1. 同步代码 {' '.join(sv.CODE_DIRS)} + data/grasp_pose 到远端(rsync,不加 --delete)",
               f"  2. 远端 collect_data_parallel.sh 采 {t['episode_num']} 条(用下面填的卡,每卡「每卡 worker 数」个)",
-              "  3. 边采边把新完成的分片拉回本地,采完核对 seed 后 merge_shards.py 接到本地数据之后(编号接续,seed 去重)",
+              "  3. 采完在远端把数据传到 ModelScope 中转仓库、本机再从 ModelScope 下一份(远端传不了时退回 rsync),"
+              "核对 seed 后 merge_shards.py 接到本地数据之后(编号接续,seed 去重)",
               "  4. 核对通过后清理远端这次运行的目录(RSJ_KEEP_REMOTE=1 保留)",
               "中断后再点一次、选同一台机器就续上;采完不用审核,接着点 exchange 格的「转换」。"]
     return {"group": group, "task": task, "kind": "collect", "plan": t, "free_gpus": free,
@@ -1126,6 +1351,186 @@ def export_plan(group: str, task: str) -> dict:
             "text": "\n".join(lines).rstrip()}
 
 
+def _traj_short(run_dir: Path) -> bool:
+    """这个 run 本机的轨迹 HDF5 比评了的条数少(远端评测的轨迹不拉回本地,直接在远端传 ModelScope)。"""
+    try:
+        n = int(json.loads((run_dir / "_result.json").read_text(encoding="utf-8")).get("eval_time") or 0)
+    except (OSError, ValueError, AttributeError, TypeError):
+        return False
+    return len(list((run_dir / "data").glob("*.hdf5"))) < n
+
+
+def eval_traj_machine(group: str, task: str, policy: str, variant: str) -> dict | None:
+    """本机缺轨迹 HDF5 时,轨迹所在的远端机器(这个模型这个变体最近一次评测跑在哪台);
+    本机轨迹齐全、最近一次评测在本机、或记录里的机器已不在 servers.json 时 None(只传本机有的)。"""
+    if not any(_traj_short(d) for _, _, d in eval_upload_runs(task, policy, variant)):
+        return None
+    job = read_job(job_id(group, task, policy, variant)) or {}
+    key = (job.get("remote") or {}).get("machine") or job.get("machine") or ""
+    if not key:
+        return None
+    try:
+        m = machine_cfg(key)
+    except PlanError:
+        return None
+    return None if sv.is_local(m) else m
+
+
+def _upload_eval_argv(task: str, policy: str, shown: str, *extra: str) -> list[str]:
+    """``upload_eval_results.py`` 的参数(本机 / 远端一样,不含解释器)。"""
+    return ["scripts/internal/upload_eval_results.py", "--task", task, "--policy", policy,
+            "--variant", shown, "--repo_id", EVAL_REPO, *extra]
+
+
+def _parse_pending(out: str) -> int:
+    found = re.findall(r"pending=(\d+)", out)
+    return int(found[-1]) if found else 0
+
+
+def remote_eval_dry_run(m: dict, task: str, policy: str, shown: str) -> tuple[list[str], int]:
+    """在 ``m`` 上 dry-run 评测数据上传:``(输出行, 要传几个文件)``;连不上 / 失败时 ServerError。"""
+    q = shlex.quote
+    cmd = " ".join(q(c) for c in _upload_eval_argv(task, policy, shown, "--dry_run"))
+    proc = sv.run(m, f"{sv.conda_activate(m)} && PYTHONWARNINGS=ignore python -u {cmd} 2>&1", timeout=900)
+    out = proc.stdout.strip()
+    if proc.returncode != 0:
+        tail = "; ".join(out.splitlines()[-3:])
+        raise sv.ServerError(f"{m['key']} 上 dry-run 失败(exit {proc.returncode}):{tail}")
+    keep = [ln for ln in out.splitlines() if " | INFO " not in ln]  # 去掉 modelscope_hub 列目录的日志
+    return [f"[{m['key']}] {ln}" for ln in keep], _parse_pending(out)
+
+
+def sync_upload_code(m: dict) -> None:
+    """只同步上传评测数据要用的脚本到远端(比 sync_code 整个代码目录快)。"""
+    files = ["scripts/internal/upload_eval_results.py", "scripts/internal/stale_evals.py",
+             "src/data_collect/modelscope_listing.py"]
+    if _rsync(m, "-R", *files, f"{sv.target(m)}:{m['repo_path']}/") != 0:
+        raise PlanError(f"同步上传脚本到 {m['key']} 失败")
+
+
+def remote_upload_ready(m: dict) -> str:
+    """``m`` 能不能直接传 ModelScope:能返回空串,不能返回原因(没装 modelscope_hub、没登录、连不上)。"""
+    probe = ("PYTHONWARNINGS=ignore python -c 'from modelscope_hub import HubApi; "
+             "u = HubApi().whoami(); print(\"@@MS\", getattr(u, \"username\", None) or \"\")' 2>&1 | tail -3")
+    try:
+        proc = sv.run(m, f"{sv.conda_activate(m)} && {probe}", timeout=120)
+    except sv.ServerError as error:
+        return str(error)
+    found = re.search(r"@@MS (\S+)", proc.stdout)
+    if found:
+        return ""
+    tail = (proc.stdout + proc.stderr).strip().splitlines()[-1:] or ["没有输出"]
+    return f"{m['key']} 上 ModelScope 不可用({tail[0][:160]})"
+
+
+def sync_transfer_code(m: dict) -> None:
+    """只同步采集中转要用的脚本到远端(比 sync_code 整个代码目录快)。"""
+    files = ["scripts/internal/transfer_collect.py", "src/data_collect/modelscope_listing.py"]
+    if _rsync(m, "-R", *files, f"{sv.target(m)}:{m['repo_path']}/") != 0:
+        raise PlanError(f"同步中转脚本到 {m['key']} 失败")
+
+
+def _transfer_argv(mode: str, task: str, *extra: str) -> list[str]:
+    """``transfer_collect.py`` 的参数(本机 / 远端一样,不含解释器)。"""
+    return ["scripts/internal/transfer_collect.py", mode, "--task", task, "--repo_id", COLLECT_REPO, *extra]
+
+
+def remote_collect_upload(group: str, task: str, m: dict, rdir: str) -> int:
+    """采完后在 ``m`` 上把 ``<rdir>/<task>`` 传到 ModelScope 中转仓库;返回远端退出码。"""
+    updir = f"{rdir}_ms_upload"
+    _step(group, task, f"{m['key']} 上{COLLECT_UPLOAD_STEP}")
+    sync_transfer_code(m)
+    cmd = " ".join(shlex.quote(c) for c in _transfer_argv("upload", task, "--run-dir", rdir))
+    pid = remote_launch(m, updir, f"PYTHONWARNINGS=ignore python -u {cmd}")
+    # 记进采集那条记录:「停止」据此连远端上传一起停
+    job = read_job(run_job_id(group, task)) or {}
+    update_job(group, task, remote={**(job.get("remote") or {}), "machine": m["key"],
+                                    "upload_pid": pid, "upload_dir": updir})
+    code = remote_watch(group, task, m, updir, COLLECT_UPLOAD_STEP)
+    if code != 0:
+        return code
+    _step(group, task, f"采集数据已在 {m['key']} 上传并核对")
+    remote_cleanup(m, updir)
+    return 0
+
+
+def local_collect_download(group: str, task: str, run_id: str, dest: Path) -> int:
+    """本机从 ModelScope 把这次运行的采集数据下到 ``dest``(merged → ``dest/w0/``,shards → ``dest/shards/``)。
+    返回退出码(没下全非 0,再跑会续下)。"""
+    _step(group, task, f"{COLLECT_DOWNLOAD_STEP}({run_id})")
+    return _sh([sys.executable, "-u", *_transfer_argv("download", task, "--run-id", run_id, "--dest", str(dest))])
+
+
+def cleanup_collect_repo(run_id: str) -> None:
+    """合并进本地数据、核对通过后删掉中转仓库里这次运行;失败只提示,不影响任务结论。"""
+    if _sh([sys.executable, "-u", str(COLLECT_TRANSFER), "cleanup", "--run-id", run_id,
+            "--repo_id", COLLECT_REPO]) != 0:
+        print(f"[group_jobs] {now()} 中转仓库里的 {run_id} 没删掉(不影响结果,下次运行还会覆盖 / 续传)",
+              flush=True)
+
+
+def local_eval_download(group: str, task: str, policies: list[str], variant: str) -> int:
+    """远端传完 ModelScope 后,本机把这些模型这个变体的评测数据(主要是轨迹 HDF5)从 ModelScope 下回来;
+    返回退出码(有一个模型没下全就非 0,再跑会续下)。"""
+    shown = variant or "S1.0"
+    code = 0
+    for p in dict.fromkeys(policies):
+        _step(group, task, f"{EVAL_DOWNLOAD_STEP}({p} {shown})")
+        code = _sh([sys.executable, "-u", str(EVAL_DOWNLOAD), "--task", task, "--policy", p,
+                    "--variant", shown, "--repo_id", EVAL_REPO]) or code
+    return code
+
+
+def download_eval_dry_run(task: str, policy: str, shown: str) -> tuple[list[str], int]:
+    """本机还缺多少 ModelScope 上有的评测文件:``(输出行, 个数)``;列不出来时 ``(说明, 0)``。"""
+    proc = subprocess.run([sys.executable, "-u", str(EVAL_DOWNLOAD), "--task", task, "--policy", policy,
+                           "--variant", shown, "--repo_id", EVAL_REPO, "--dry_run"],
+                          cwd=str(ROOT), capture_output=True, text=True, timeout=1800,
+                          env={**os.environ, "PYTHONWARNINGS": "ignore"})
+    out = [ln for ln in (proc.stdout + proc.stderr).splitlines() if " | INFO " not in ln and ln.strip()]
+    if proc.returncode != 0:
+        return [f"⚠ 查 ModelScope 上可下载的文件失败(exit {proc.returncode}):{'; '.join(out[-2:])}"], 0
+    return [f"[下载] {ln}" for ln in out], _parse_pending("\n".join(out))
+
+
+def mark_eval_uploaded(group: str, task: str, policies: list[str], variant: str, machine: str) -> None:
+    """评测任务里远端上传 + 本机下载都成功后,给每个模型写一条已完成的 ``upload_eval`` 记录(看板据此灰掉「⬆ 上传」;
+    「⬆ 上传」任务自己的记录由 ``run`` 收尾,不用这个)。"""
+    finished = now()
+    for p in dict.fromkeys(policies):
+        write_job({"group": group, "task": task, "kind": "upload_eval", "policy": p, "variant": variant,
+                   "machine": machine, "started_at": finished, "finished_at": finished, "returncode": 0,
+                   "step": f"评测数据已在 {machine} 上直接上传 ModelScope 并下载回本机"},
+                  eval_upload_key(group, task, p, variant))
+
+
+def remote_eval_upload(group: str, task: str, m: dict, policies: list[str], variant: str) -> int:
+    """在 ``m`` 上把这些模型这个变体的评测数据(``_result.json`` + 视频 + 轨迹 HDF5 + 过程 / 对话记录)直接传
+    ModelScope;返回远端退出码。"""
+    shown = variant or "S1.0"
+    q = shlex.quote
+    parts = []
+    for p in dict.fromkeys(policies):
+        # 策略的 key 也传过去:上传脚本据此查 GPT 对话记录里有没有漏 key
+        env = "".join(f"{k}={q(v)} " for k, v in policy_env_vars(p, m)[0].items())
+        cmd = " ".join(q(c) for c in _upload_eval_argv(task, p, shown))
+        parts.append(f"PYTHONWARNINGS=ignore {env}python -u {cmd} || fail=1")
+    rdir = f"{REMOTE_DIR}/{task}_upload_eval_{datetime.now():%Y%m%d_%H%M%S}"
+    _step(group, task, f"{m['key']} 上{EVAL_UPLOAD_STEP}({'、'.join(dict.fromkeys(policies))} {shown})")
+    sync_upload_code(m)
+    pid = remote_launch(m, rdir, "fail=0; " + "; ".join(parts) + "; (exit $fail)")
+    # 记进本任务的记录:「停止」据此连远端上传一起停。评测任务里调用时 remote 已是评测那条,只换 pid
+    # (评测的远端进程这时已经结束);「⬆ 上传」任务原来没有 remote
+    job = read_job(run_job_id(group, task)) or {}
+    update_job(group, task, remote={**(job.get("remote") or {}), "machine": m["key"], "pid": pid, "upload_dir": rdir})
+    code = remote_watch(group, task, m, rdir, EVAL_UPLOAD_STEP)
+    if code != 0:
+        return code
+    _step(group, task, f"评测数据已在 {m['key']} 上直接上传并核对")
+    remote_cleanup(m, rdir)
+    return 0
+
+
 def eval_upload_plan(group: str, task: str, policy: str = "", variant: str = "", dry_run: bool = True) -> dict:
     """评测格子(S1.0–S1.5)的「⬆ 上传」:把这个模型在这个变体上的评测结果(``_result.json`` + 全部视频 + 轨迹 HDF5
     + GPT 对话记录,有才传)传到 ModelScope dataset ``EVAL_REPO``(``<task>/<S1.x>/<policy>/<run_id>/``)。"""
@@ -1146,18 +1551,33 @@ def eval_upload_plan(group: str, task: str, policy: str = "", variant: str = "",
     lines = [f"{task} {policy} {shown}:上传 {len(runs)} 个 run 的评测结果 + 全部视频 + 轨迹 HDF5"
              " + GPT 对话记录(有才传)",
              f"→ {EVAL_REPO}(<task>/{shown}/{policy}/<run_id>/)", ""]
+    tm = eval_traj_machine(group, task, policy, variant)
+    if tm:
+        lines += [f"本机缺轨迹 HDF5(远端评测不 rsync 轨迹):先在 {tm['key']} 上直接传,再传本机多出来的文件,"
+                  "最后从 ModelScope 下载回本机。", ""]
     if dry_run:
-        proc = subprocess.run([sys.executable, "-u", str(EVAL_UPLOAD), "--task", task, "--policy", policy,
-                               "--variant", shown, "--repo_id", EVAL_REPO, "--dry_run"],
+        pending = 0
+        if tm:
+            try:
+                remote_lines, pending = remote_eval_dry_run(tm, task, policy, shown)
+                lines += [*remote_lines, ""]
+            except sv.ServerError as error:
+                pending = 1
+                lines += [f"⚠ {error}", f"  → 只能传本机有的文件;{tm['key']} 上的轨迹等它恢复后再点一次「⬆ 上传」", ""]
+        proc = subprocess.run([sys.executable, "-u", str(EVAL_UPLOAD), *_upload_eval_argv(task, policy, shown,
+                                                                                          "--dry_run")[1:]],
                               cwd=str(ROOT), capture_output=True, text=True, timeout=1800,
                               env={**os.environ, "PYTHONWARNINGS": "ignore"})  # 别把 requests 版本警告混进计划
         out = (proc.stdout + proc.stderr).strip()
         if proc.returncode != 0:
             tail = "\n".join(out.splitlines()[-30:])
             raise PlanError(f"dry-run 失败(exit {proc.returncode}):\n{tail}")
-        lines += out.splitlines() or ["(没有输出)"]
-        found = re.search(r"pending=(\d+)", out)
-        pending = int(found.group(1)) if found else 0
+        lines += [f"[本机] {ln}" if tm else ln for ln in out.splitlines()] or ["(没有输出)"]
+        pending += _parse_pending(out)
+        if any(_traj_short(d) for _, _, d in runs):  # 本机缺的(远端评测的轨迹)传完后从 ModelScope 下回来
+            down_lines, down = download_eval_dry_run(task, policy, shown)
+            lines += ["", *down_lines]
+            pending += down
         if not pending:
             lines += ["", "远端已经和本地一致,不用再传。"]
     else:
@@ -1373,6 +1793,13 @@ def policy_env_vars(policy: str, m: dict | None = None) -> tuple[dict, list[str]
     return got, [f"缺 {k}({desc},写进 {where})" for k, desc in need.items() if k not in got]
 
 
+def policy_unavailable(m: dict, policy: str) -> str:
+    """这台机器上跑不了这个模型的固定原因(``docs/servers.json`` 的 ``policy_unavailable``):GPU 架构和编译好
+    的扩展对不上、缺基础权重这类下模型 / 装普通依赖补不上的;空串表示没声明(按能跑处理)。"""
+    why = (m.get("policy_unavailable") or {}).get(policy)
+    return str(why).strip() if why else ""
+
+
 def eval_models(group: str, task: str, downloading: set | None = None) -> list[dict]:
     """这个任务要评的模型:每个 policy 一个 ``{policy, key, ckpt, step, zero_shot, ready, why}``。
 
@@ -1584,22 +2011,46 @@ def policy_env_path(m: dict, policy: str) -> str:
     return f"{m['conda_root']}/envs/{env}/bin/python"
 
 
-def machine_status(machine: str, kind: str = "eval") -> dict:
+def _weight_probes(m: dict, group: str, task: str, policies) -> dict[str, tuple[list[str], str]]:
+    """每个模型在这台机器上评 ``task`` 要的权重路径(``_remote_needs`` 的 link / model,按本地的 ckpt / step):
+    ``{policy: (路径, 查不了的原因)}``。eval-only 模型没有权重(路径空、原因空);本地没有这个任务的模型 / 没下载完
+    时路径空、原因写明(这台机器上也就算没有权重)。"""
+    items = {it["policy"]: it for it in eval_models(group, task)}
+    out = {}
+    for policy in policies:
+        item = items.get(policy)
+        if policy in EVAL_ONLY_POLICIES:
+            out[policy] = ([], "")
+        elif not item:
+            out[policy] = ([], f"本地没有 {task} 能用的模型")
+        elif not item["step"]:
+            out[policy] = ([], "本地还没下载完,不知道要哪个 step")
+        else:
+            need = _remote_needs(m, item)
+            out[policy] = ([need["link"], need["model"]], "")
+    return out
+
+
+def machine_status(machine: str, kind: str = "eval", group: str = "", task: str = "") -> dict:
     """采集 / 评测对话框里每台机器的状态:``{key, online, why, gpus_free, gpus_total, envs}``。
 
-    远端一次 SSH 同时查在线、空闲 GPU 和每个要评的模型的评测环境(``policy_env_path``);本机直接查。
-    ``envs`` 只在 ``kind == "eval"`` 时给:``[{policy, ok, env, why}]``,``ok`` = 环境在且策略要的环境变量都有。"""
+    远端一次 SSH 同时查在线、空闲 GPU 和每个要评的模型的评测环境(``policy_env_path``)+ 权重;本机直接查。
+    ``envs`` 只在 ``kind == "eval"`` 时给:``[{policy, ok, env, why, weights, weights_why, state}]``,
+    ``ok`` = 环境在且策略要的环境变量都有;``weights`` = 给了 ``group`` / ``task`` 时这个任务要的 checkpoint 链接
+    和模型文件都在(None = 没给任务,不查);``state``:``ok`` 环境 + 权重都有、``env`` 只有环境、``no`` 没环境。"""
     m = machine_cfg(machine)
     policies = eval_policies() if kind == "eval" else ()
     paths = {p: policy_env_path(m, p) for p in policies}
+    weights = _weight_probes(m, group, task, policies) if policies and group and task else {}
+    probe = [*paths.values(), *(x for need, _ in weights.values() for x in need)]
     out = {"key": m["key"], "online": True, "why": "", "gpus_free": None, "gpus_total": None, "envs": []}
     if sv.is_local(m):
         gpus = gpu_usage()
-        absent = {path for path in paths.values() if not (ROOT / path).exists()}
+        absent = {path for path in probe if not (ROOT / path).exists()}
     else:
         script = ("nvidia-smi --query-gpu=index,memory.used,memory.total,utilization.gpu "
                   "--format=csv,noheader,nounits 2>/dev/null | sed 's/^/GPU /'\n"
-                  "for p in " + " ".join(shlex.quote(p) for p in paths.values()) +
+                  "for p in " + " ".join(shlex.quote(p) for p in probe) +
                   '; do [ -e "$p" ] || echo "MISS $p"; done')
         try:
             proc = sv.run(m, script, timeout=25, check=False)
@@ -1610,7 +2061,9 @@ def machine_status(machine: str, kind: str = "eval") -> dict:
             return {**out, "online": False, "why": tail[0][-160:]}
         if proc.returncode == 97:
             return {**out, "why": f"远端没有仓库目录 {m['repo_path']}",
-                    "envs": [{"policy": p, "ok": False, "env": policy_env(p), "why": "没有仓库"} for p in policies]}
+                    "envs": [{"policy": p, "ok": False, "env": policy_env(p), "why": "没有仓库",
+                              "weights": False if weights else None, "weights_why": "没有仓库", "state": "no"}
+                             for p in policies]}
         gpus, absent = [], set()
         for line in proc.stdout.splitlines():
             if line.startswith("MISS "):
@@ -1628,7 +2081,21 @@ def machine_status(machine: str, kind: str = "eval") -> dict:
         if path in absent:
             why.append(f"缺{' uv' if env == 'uv' else ' conda'} 环境({path})")
         why += policy_env_vars(policy, m)[1]
-        out["envs"].append({"policy": policy, "ok": not why, "env": env, "why": ";".join(why)})
+        unavailable = policy_unavailable(m, policy)
+        if unavailable:
+            why.append(f"跑不了:{unavailable}")
+        has_w, w_why = None, ""
+        if policy in weights:
+            need, w_why = weights[policy]
+            lost = [x for x in need if x in absent]
+            if lost:
+                w_why = "缺权重(" + "、".join(lost) + ")"
+            has_w = not w_why
+            if not need and not w_why:
+                w_why = "eval-only,不用权重"
+        state = "no" if why else ("env" if has_w is False else "ok")
+        out["envs"].append({"policy": policy, "ok": not why, "env": env, "why": ";".join(why),
+                            "weights": has_w, "weights_why": w_why, "state": state})
     return out
 
 
@@ -1715,8 +2182,14 @@ def eval_plan(group: str, task: str, policy: str = "", machine: str = "", varian
         names = "、".join(asset_label(p) for p in missing_assets[:6]) + (" 等" if len(missing_assets) > 6 else "")
         lines.append(f"  📦 {m['key']} 上缺 {len(missing_assets)} 个资产目录,评测前会自动同步:{names}")
     missing_items: list[tuple[dict, list[str]]] = []
+    unavailable_items: list[tuple[str, str]] = []
     for item in models:
         name = f"{item['policy']} · {item['ckpt']}(step {item['step'] or '?'}{',zero-shot' if item['zero_shot'] else ''})"
+        unavailable = policy_unavailable(m, item["policy"])
+        if unavailable:  # GPU 架构对不上这类,下模型 / 装依赖都补不上,别排进队列
+            lines.append(f"  ⏭ {name}:{m['key']} 上跑不了:{unavailable}")
+            unavailable_items.append((item["policy"], unavailable))
+            continue
         if not item["ready"]:
             lines.append(f"  ⏭ {name}:{item['why']},这次不评")
             continue
@@ -1747,8 +2220,12 @@ def eval_plan(group: str, task: str, policy: str = "", machine: str = "", varian
         queue.append({**item, "run_id": resume, "target": item_target})
     fix = remote_fix_lines(m, missing_items) if missing_items else []
     if not queue:
+        unavail = ([f"{m['key']} 上跑不了:" + ";".join(f"{p}: {why}" for p, why in unavailable_items)]
+                   if unavailable_items else [])
         if fix:
-            tail = [f"{m['key']} 上没有能评的模型,先按下面补,再点一次:", "", *fix]
+            tail = [*unavail, f"{m['key']} 上没有能评的模型,先按下面补,再点一次:", "", *fix]
+        elif unavailable_items:
+            tail = [*unavail, "要评就换一台能跑的机器(或先修好这台的环境),再点一次。"]
         elif remote and any(ln.startswith("  ⏭") for ln in lines):
             tail = [f"{m['key']} 上没有能评的模型:先在远端装好 uv 环境、下好模型(和本地同一个 ckpt / step),再点一次。"]
         else:
@@ -1767,7 +2244,9 @@ def eval_plan(group: str, task: str, policy: str = "", machine: str = "", varian
               f"每条约 1–2 小时。中断后再点一次就续评;日志在 {rp.rel(EVAL_LOGS)}/。"]
     if remote:
         lines += [f"远端:先同步代码 + 这个任务的评测布局 + 缺的资产(自动) + 要续评的结果,"
-                  f"评完把 eval_result/RoboDojo/{task}/ 和日志拉回本地。"]
+                  f"评完把 eval_result/RoboDojo/{task}/ 和日志拉回本地(轨迹 HDF5 除外);"
+                  f"评满后在 {m['key']} 上直接把评测数据(含轨迹)传 ModelScope {EVAL_REPO}。"
+                  f"{m['key']} 传不了时退回老办法:轨迹也拉回本地,之后在本机点「⬆ 上传」。"]
     lines += ["评完不用提交。"]
     return {"group": group, "task": task, "kind": "eval", "policy": policy, "variant": variant, "queue": queue,
             "free_gpus": free[: 2 * len(queue)], "missing_assets": missing_assets, **_machine_fields(m),
@@ -2030,8 +2509,8 @@ def start(button: str, group: str, task: str, gpus: str = "", delete: bool = Fal
         if not 1 <= int(per_gpu) <= 8:
             raise PlanError(f"每卡 worker 数要在 1–8 之间(填了 {per_gpu})")
         args += ["--per_gpu", str(int(per_gpu))]
-    LOG_DIR.mkdir(parents=True, exist_ok=True)
-    log = LOG_DIR / f"task_{task}_{kind}_{datetime.now():%Y%m%d_%H%M%S}.log"
+    # 按模型 / 变体的任务名字里带上它们:同一秒启动的两条(例:同一任务两个变体的上传)别写进同一个日志
+    log = new_log(task, kind, policy, variant)
     job = {"group": group, "task": task, "kind": kind, "pid": None, "log": str(log), "started_at": now(),
            "tasks": p.get("tasks") or [task],
            "finished_at": None, "returncode": None, "step": "启动中", "gpus": gpu_list, "delete": bool(delete),
@@ -2041,11 +2520,23 @@ def start(button: str, group: str, task: str, gpus: str = "", delete: bool = Fal
     old = read_job(job_id(group, task)) or {}
     if kind == "collect" and old.get("remote") and not old["remote"].get("merged"):
         job["remote"] = old["remote"]  # 上次远端没拉回的:同一台机器接着做(collect_plan 已经查过是同一台)
+    return launch(job, f"[group_jobs] {now()} {job_label(job)} {group}/{task}\n{p['text']}\n\n")
+
+
+def new_log(task: str, kind: str, *who: str) -> Path:
+    """这次任务的主日志路径 ``task_<task>_<kind>[_<who>...]_<时间>.log``。"""
+    LOG_DIR.mkdir(parents=True, exist_ok=True)
+    tag = "".join(f"_{x}" for x in who if x)
+    return LOG_DIR / f"task_{task}_{kind}{tag}_{datetime.now():%Y%m%d_%H%M%S}.log"
+
+
+def launch(job: dict, header: str) -> dict:
+    """写记录、在新会话里后台起 ``group_jobs.py run <job["args"]>``(输出进 ``job["log"]``),记下 pid。"""
     write_job(job)
-    with open(log, "w", encoding="utf-8") as fp:
-        fp.write(f"[group_jobs] {now()} {job_label(job)} {group}/{task}\n{p['text']}\n\n")
-        proc = subprocess.Popen([sys.executable, "-u", str(Path(__file__).resolve()), "run", *args], cwd=str(ROOT),
-                                stdout=fp, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+    with open(job["log"], "w", encoding="utf-8") as fp:
+        fp.write(header)
+        proc = subprocess.Popen([sys.executable, "-u", str(Path(__file__).resolve()), "run", *job["args"]],
+                                cwd=str(ROOT), stdout=fp, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
                                 start_new_session=True, env={**os.environ, "OMNI_KIT_ACCEPT_EULA": "YES"})
     job = read_job(job_key(job)) or job  # run 进程可能已经改过(排队 / 步骤)
     job["pid"] = proc.pid
@@ -2057,17 +2548,25 @@ def stop(group: str, task: str, policy: str = "", variant: str = "", kind: str =
     """停掉 ``<group>.<task>``(``policy`` / ``variant`` 给出时是这个模型 / 变体的评测)那条记录的任务;
     ``kind="upload_eval"`` 时停这个模型这个变体的评测数据上传。"""
     variant = norm_variant(variant)
-    jid = job_id(group, task, policy, variant) + (".upload" if kind == "upload_eval" else "")
+    jid = job_id(group, task, policy, variant) + KEY_SUFFIX.get(kind, "")
     job = read_job(jid)
     if not job or job_state(job) != "running":
         raise PlanError(f"{task} {policy + ' ' if policy else ''}{variant + ' ' if variant else ''}没有在运行的任务")
     note = ""
     r = job.get("remote")
-    if r and r.get("pid"):  # 远端的也停掉(setsid 起的:pgid == pid)
+    # 远端的也停掉(setsid 起的:pgid == pid);pid 是采集 / 评测进程,upload_pid 是采完往 ModelScope 传的进程
+    remote_pids = [int(r[k]) for k in ("pid", "upload_pid") if r and r.get(k)]
+    if remote_pids:
         try:
             m = machine_cfg(r["machine"])
-            sv.run(m, f"kill -TERM -- -{int(r['pid'])} 2>/dev/null; sleep 2; kill -KILL -- -{int(r['pid'])} 2>/dev/null; true",
-                   timeout=40)
+            # 分级停:INT(让 simulation_app.close() 跑完)→ TERM → 最后才 KILL。Isaac 被 SIGKILL 时
+            # 驱动可能来不及回收 GPU 上下文(5090 + 570 驱动上出现过整卡 CUDA unknown error、只能重启)
+            for pid in remote_pids:
+                pg = f"-{pid}"
+                wait = f"for _ in $(seq {{n}}); do kill -0 -- {pg} 2>/dev/null || exit 0; sleep 1; done"
+                sv.run(m, f"kill -INT -- {pg} 2>/dev/null; {wait.format(n=20)}; kill -TERM -- {pg} 2>/dev/null; "
+                          f"{wait.format(n=15)}; kill -KILL -- {pg} 2>/dev/null; true",
+                       timeout=60)
             note = f",{r['machine']} 上的进程也停了(远端数据保留)"
         except (PlanError, sv.ServerError) as error:
             note = f";⚠ 远端没停掉:{error}"
@@ -2153,17 +2652,48 @@ def run_upload(group: str, task: str, delete: bool) -> int:
 
 
 def run_eval_upload(group: str, task: str, policy: str, variant: str) -> int:
-    """评测格子的「⬆ 上传」:把该模型该变体(空 = S1.0)的评测结果 + 视频 + 轨迹 + GPT 对话记录传到 ModelScope(可续传)。"""
+    """评测格子的「⬆ 上传」:把该模型该变体(空 = S1.0)的评测结果 + 视频 + 轨迹 + GPT 对话记录传到 ModelScope(可续传)。
+
+    远端评测的轨迹只在远端:先在那台机器上直接传,再传本机多出来的文件,最后把本机缺的从 ModelScope 下回来。"""
     shown = variant or "S1.0"
     runs = eval_upload_runs(task, policy, variant)
     if not runs:
         raise PlanError(f"{task} {policy} 还没有 {shown} 的评测结果")
-    _step(group, task, f"上传 {shown} 评测结果({len(runs)} 个 run)")
-    code = _sh([sys.executable, "-u", str(EVAL_UPLOAD), "--task", task, "--policy", policy,
-                "--variant", shown, "--repo_id", EVAL_REPO])
-    if code == 0:
-        _step(group, task, "评测数据已上传并核对")
-    return code
+    tm = eval_traj_machine(group, task, policy, variant)
+    remote_failed = ""
+    if tm:
+        try:
+            # 远端已经全传过(只是本机还没下)就不再起远端上传
+            if remote_eval_dry_run(tm, task, policy, shown)[1] and \
+                    remote_eval_upload(group, task, tm, [policy], variant) != 0:
+                _step(group, task, f"{tm['key']} 上上传失败(看日志);远端数据还在,再点一次会续传")
+                return 1
+        except (PlanError, sv.ServerError) as error:
+            remote_failed = f"{tm['key']} 上没传成({error})"
+            print(f"[group_jobs] {remote_failed};先传本机有的文件", flush=True)
+    local_argv = [sys.executable, "-u", str(EVAL_UPLOAD), *_upload_eval_argv(task, policy, shown)[1:]]
+    need_local = True
+    if tm and not remote_failed:  # 远端传完后本机一般没有多出来的文件,dry-run 一下,没有就不再起上传
+        out = subprocess.run([*local_argv, "--dry_run"], cwd=str(ROOT), capture_output=True, text=True,
+                             timeout=1800, env={**os.environ, "PYTHONWARNINGS": "ignore"})
+        need_local = out.returncode != 0 or bool(_parse_pending(out.stdout + out.stderr))
+    if need_local:
+        _step(group, task, f"上传 {shown} 评测结果({len(runs)} 个 run)" + ("(本机多出来的文件)" if tm else ""))
+        code = _sh(local_argv)
+        if code != 0:
+            return code
+    downloaded = False
+    if any(_traj_short(d) for _, _, d in eval_upload_runs(task, policy, variant)):
+        if local_eval_download(group, task, [policy], variant) != 0:
+            _step(group, task, "已上传;本机从 ModelScope 下载没下全,再点一次续下")
+            return 1
+        downloaded = True
+    if remote_failed and any(_traj_short(d) for _, _, d in eval_upload_runs(task, policy, variant)):
+        _step(group, task, f"本机的文件已上传;{remote_failed},轨迹没传全,恢复后再点一次")
+        return 1
+    where = f"已在 {tm['key']} 上直接上传" if tm else "已上传"
+    _step(group, task, f"评测数据{where}并核对" + (",并已从 ModelScope 下载回本机" if downloaded else ""))
+    return 0
 
 
 def _eval_cmd(item: dict, task: str, pair: tuple[int, int], target: int, variant: str,
@@ -2250,7 +2780,8 @@ def stale_excludes(m: dict, task: str) -> list[str]:
 
 
 def _rsync_data(m: dict, *args: str) -> int:
-    """增量拉分片:不带 ``--partial``——远端还在写的文件传一半也不留副本,下一轮整份重传,不会拿半个文件当续传基础。"""
+    """拉数据(采集分片、评测结果):不带 ``--partial``——传一半被打断(远端还在写、停任务)不留副本,下一轮整份重传。
+    带 ``--partial`` 时被 kill 的 rsync 会把半截文件改成正式文件名,之后被当成完整轨迹上传(2026-11-23 出过)。"""
     return _sh(["rsync", "-a", "-e", sv.rsync_rsh(m), *args])
 
 
@@ -2278,10 +2809,18 @@ def shard_seeds(root: Path, task: str) -> set[int]:
 
 
 def sync_code(m: dict) -> None:
-    """代码 + 抓取缓存同步到远端仓库(不加 --delete;task/RoboDojo 的相对软链接原样保留)。"""
+    """代码 + 抓取缓存同步到远端仓库(不加 --delete;task/RoboDojo 的相对软链接原样保留)。
+
+    ``task/robosafejanus_tasks`` / ``task/robosafejanus_sim`` 例外:这两个目录是设计文件的镜像,单独带
+    ``--delete`` 同步。本地删掉 / 改名的组在远端也要删掉,否则 ``load_tasks()`` 的组文件校验会报
+    「not in index ...」,所有 S1.x 变体在 Isaac 启动完就 ValueError 退出(2026-11-25 Autodl-863 上
+    S1.4 / S1.5 就是这样,一条都没评)。"""
     dest = f"{sv.target(m)}:{m['repo_path']}/"
     if _rsync(m, "--checksum", "--exclude", "__pycache__", *sv.CODE_DIRS, dest) != 0:
         raise PlanError(f"同步代码到 {m['key']} 失败")
+    if _rsync(m, "--checksum", "--delete", "task/robosafejanus_tasks", "task/robosafejanus_sim",
+              f"{dest}task/") != 0:
+        raise PlanError(f"镜像 task/robosafejanus_tasks、task/robosafejanus_sim 到 {m['key']} 失败")
     if (ROOT / "data" / "grasp_pose").is_dir():
         sv.run(m, "mkdir -p data", timeout=30)
         if _rsync(m, "data/grasp_pose", f"{dest}data/") != 0:
@@ -2328,8 +2867,9 @@ def remote_cleanup(m: dict, rdir: str) -> None:
     print(f"[group_jobs] {now()} 已清理 {m['key']} 上的 {rdir}", flush=True)
 
 
-def remote_status(m: dict, rdir: str, offset: int, count_cmd: str = "") -> dict:
-    """``{alive, exit, size, new, count}``:进程还在不在、退出码、日志新增的最后几十行、``count_cmd`` 的输出。"""
+def remote_status(m: dict, rdir: str, offset: int, count_cmd: str = "", health_cmd: str = "") -> dict:
+    """``{alive, exit, size, new, count, health}``:进程还在不在、退出码、日志新增的最后几十行、``count_cmd`` 的输出、
+    ``health_cmd`` 打的 ``@@HEALTH …`` 行(去掉前缀)。"""
     q = shlex.quote
     log = q(f"{rdir}.log")
     script = f"""pid=$(cat {q(rdir)}.pid 2>/dev/null || echo 0)
@@ -2338,10 +2878,11 @@ echo "@@EXIT $(cat {q(rdir)}/exit_code 2>/dev/null)"
 n=$(stat -c %s {log} 2>/dev/null || echo 0)
 echo "@@SIZE $n"
 {('echo "@@COUNT $(' + count_cmd + ')"') if count_cmd else ''}
+{health_cmd}
 if [ "$n" -gt {offset} ]; then tail -c +{offset + 1} {log} | head -c $((n - {offset})) | tr '\\r' '\\n' | tail -n 40; fi
 """
     out = sv.run(m, script, timeout=90).stdout
-    info = {"alive": False, "exit": None, "size": offset, "count": None, "new": []}
+    info = {"alive": False, "exit": None, "size": offset, "count": None, "new": [], "health": []}
     for line in out.splitlines():
         if line.startswith("@@ALIVE "):
             info["alive"] = line.endswith("1")
@@ -2352,20 +2893,22 @@ if [ "$n" -gt {offset} ]; then tail -c +{offset + 1} {log} | head -c $((n - {off
             info["size"] = int(line[7:].strip() or offset)
         elif line.startswith("@@COUNT "):
             info["count"] = line[8:].strip()
+        elif line.startswith("@@HEALTH "):
+            info["health"].append(line[9:].strip())
         else:
             info["new"].append(line)
     return info
 
 
 def remote_watch(group: str, task: str, m: dict, rdir: str, what: str, count_cmd: str = "", on_count=None,
-                 on_tick=None) -> int:
+                 on_tick=None, health_cmd: str = "", on_health=None) -> int:
     """每分钟看一次远端,把远端日志新增的部分接到本地日志;返回远端退出码(进程没了又没写退出码时 -1)。
-    ``on_tick(count)`` 每轮调一次(采集用它增量拉分片,失败不影响继续看)。
+    ``on_tick(count)`` 每轮调一次(采集用它增量拉分片,失败不影响继续看);``on_health(lines)`` 收 ``health_cmd`` 的结果。
     SSH 偶尔断开不算失败,连着 10 次连不上才放弃(远端照样在跑,再点一次按钮会接上)。"""
     offset, failures = 0, 0
     while True:
         try:
-            info = remote_status(m, rdir, offset, count_cmd)
+            info = remote_status(m, rdir, offset, count_cmd, health_cmd)
             failures = 0
         except sv.ServerError as error:
             failures += 1
@@ -2379,6 +2922,8 @@ def remote_watch(group: str, task: str, m: dict, rdir: str, what: str, count_cmd
         offset = info["size"]
         if on_count and info["count"] is not None:
             on_count(info["count"])
+        if on_health and info["alive"]:
+            on_health(info["health"])
         if on_tick:
             try:
                 on_tick(info["count"])
@@ -2390,11 +2935,68 @@ def remote_watch(group: str, task: str, m: dict, rdir: str, what: str, count_cmd
         time.sleep(REMOTE_POLL)
 
 
+def _collect_via_modelscope(group: str, task: str, m: dict, r: dict, rdir: str, staging: Path) -> Path | None:
+    """采完后经 ModelScope 中转:远端上传 → 本机下载。返回 ``merge_shards`` 的根;失败返回 None(远端数据保留,
+    再点一次会续传 / 续下)。"""
+    run_id = Path(rdir).name
+    if not r.get("ms_uploaded") and not (staging / "w0").exists():
+        # 还没按新流程传过、也没有下过整树:staging 里可能是老流程 rsync 到一半的分片,清掉免得混进进度 / 合并
+        shutil.rmtree(staging, ignore_errors=True)
+    if not r.get("ms_uploaded"):
+        code = remote_collect_upload(group, task, m, rdir)
+        if code != 0:
+            _step(group, task, f"{m['key']} 上传 ModelScope 失败(exit {code});远端数据在 {rdir},再点一次会续传")
+            return None
+        r["ms_uploaded"] = run_id
+        update_job(group, task, remote=r)
+    if local_collect_download(group, task, run_id, staging) != 0:
+        _step(group, task, "从 ModelScope 下载没下全(远端已上传);再点一次会续下")
+        return None
+    # 先看整树(<staging>/w0):老流程 rsync 到一半留下的 <staging>/shards 可能还在,别把它当成这次下载的结果
+    if (staging / "w0").is_dir():
+        return staging
+    if (staging / "shards").is_dir():
+        return staging / "shards"
+    _step(group, task, f"下载下来没有 w0/ 或 shards/(看 {rp.rel(staging)}),让 Claude 看一下")
+    return None
+
+
+def _collect_via_rsync(group: str, task: str, m: dict, rdir: str, staging: Path, shard_dst: Path,
+                       pull_shards) -> Path | None:
+    """老办法(远端不能传 ModelScope 时):优先补齐分片(<staging>/shards/w*/<task>/<config>,和整包是同一种
+    merge_shards 输入);分片不在(老记录、分片被删)或没拉全时,退回整包拉 <rdir>/<task>[_failed]/ 到 <staging>/w0/。"""
+    merge_root = staging
+    try:
+        if remote_shards(m, rdir, task):
+            pull_shards(force=True)
+            want = remote_seeds(m, rdir, task)
+            missing = sorted(want - shard_seeds(shard_dst, task)) if want else []
+            if want and not missing:
+                merge_root = shard_dst
+            else:
+                why = "远端没有合并好的 seed.txt" if not want else f"分片缺 {len(missing)} 条(如 {missing[:3]})"
+                _step(group, task, f"{why},整包拉回")
+    except sv.ServerError as error:
+        _step(group, task, f"分片核对失败({error}),整包拉回")
+    if merge_root is not staging:
+        return merge_root
+    (staging / "w0").mkdir(parents=True, exist_ok=True)
+    _step(group, task, f"从 {m['key']} 拉回数据")
+    src = f"{sv.target(m)}:{m['repo_path']}/{rdir}/"
+    if _rsync(m, "--include", f"/{task}/***", "--include", f"/{task}_failed/***", "--exclude", "*",
+              src, f"{staging / 'w0'}/") != 0:
+        _step(group, task, "拉回失败(远端数据还在);再点一次重新拉")
+        return None
+    return staging
+
+
 def run_collect_remote(group: str, task: str, gpus: str, m: dict, per_gpu: int | None) -> int:
     p = collect_plan(group, task, m["key"])  # 再确认一次闸门;有没拉回的就续那一批
     t = p["plan"]
     if not t["episode_num"]:
         return 0
+    why_not = remote_upload_ready(m)  # 能直接传 ModelScope 时采集数据走中转,不再 rsync 拉回
+    direct = not why_not
     old = pending_remote_collect(group, task)
     r = dict(old) if old else {"machine": m["key"], "dir": f"{REMOTE_DIR}/{task}_collect_{datetime.now():%Y%m%d_%H%M%S}",
                                "episode_num": t["episode_num"], "start_seed": t["start_seed"] or START_SEED,
@@ -2410,7 +3012,7 @@ def run_collect_remote(group: str, task: str, gpus: str, m: dict, per_gpu: int |
     if info["alive"]:
         _step(group, task, f"{m['key']} 上还在采,接着看({rdir})")
     elif info["exit"] == 0:
-        _step(group, task, f"{m['key']} 上已采完,直接拉回")
+        _step(group, task, f"{m['key']} 上已采完,直接{'上传 ModelScope' if direct else '拉回'}")
     else:
         _step(group, task, f"同步代码到 {m['key']}")
         sync_code(m)
@@ -2426,7 +3028,12 @@ def run_collect_remote(group: str, task: str, gpus: str, m: dict, per_gpu: int |
         r["pid"] = remote_launch(m, rdir, inner)
         update_job(group, task, remote=r)
 
-    # 采集期间就把新完成的分片增量拉回,和采集重叠,别等跑完才整包传(远端出口限速时这一步能省十几分钟)
+    if direct:
+        _step(group, task, f"{m['key']} 采完经 ModelScope 中转(上传 → 本机下载)")
+    else:
+        _step(group, task, f"{m['key']} 不能直接传 ModelScope({why_not}):采集数据照旧 rsync 拉回")
+    # 走 rsync 时采集期间就把新完成的分片增量拉回,和采集重叠(远端出口限速时这一步能省十几分钟);
+    # 走 ModelScope 时不在采集期间传(正在写的 hdf5 传上去还是半截),采完一次性传
     staging = PULL_DIR / Path(rdir).name
     shard_dst = staging / "shards"
     shard_src = f"{sv.target(m)}:{m['repo_path']}/{rdir}/_shards/{task}/"
@@ -2452,39 +3059,25 @@ def run_collect_remote(group: str, task: str, gpus: str, m: dict, per_gpu: int |
         if value and value.isdigit() and int(value) > 0 and int(value) > pulled_upto["count"] and pull_shards() == 0:
             print(f"[group_jobs] {now()} 已增量拉回 {value} 条分片", flush=True)
 
-    code = remote_watch(group, task, m, rdir, f"采集 {r['episode_num']} 条", count_cmd, on_count, on_tick)
+    code = remote_watch(group, task, m, rdir, f"采集 {r['episode_num']} 条", count_cmd, on_count,
+                        None if direct else on_tick)
     if code != 0:
         _step(group, task, f"{m['key']} 上没采完(exit {code}):远端分片保留在 {rdir},再点一次、选 {m['key']} 续采")
         return 1
-    # 拉回:优先补齐分片(<staging>/shards/w*/<task>/<config>,和整包是同一种 merge_shards 输入);
-    # 分片不在(老记录、分片被删)或没拉全时,退回整包拉 <rdir>/<task>[_failed]/ 到 <staging>/w0/
-    _step(group, task, f"补齐从 {m['key']} 拉回的分片")
-    merge_root = staging
-    try:
-        if remote_shards(m, rdir, task):
-            pull_shards(force=True)
-            want = remote_seeds(m, rdir, task)
-            missing = sorted(want - shard_seeds(shard_dst, task)) if want else []
-            if want and not missing:
-                merge_root = shard_dst
-            else:
-                why = "远端没有合并好的 seed.txt" if not want else f"分片缺 {len(missing)} 条(如 {missing[:3]})"
-                _step(group, task, f"{why},整包拉回")
-    except sv.ServerError as error:
-        _step(group, task, f"分片核对失败({error}),整包拉回")
-    if merge_root is staging:
-        (staging / "w0").mkdir(parents=True, exist_ok=True)
-        _step(group, task, f"从 {m['key']} 拉回数据")
-        src = f"{sv.target(m)}:{m['repo_path']}/{rdir}/"
-        if _rsync(m, "--include", f"/{task}/***", "--include", f"/{task}_failed/***", "--exclude", "*",
-                  src, f"{staging / 'w0'}/") != 0:
-            _step(group, task, "拉回失败(远端数据还在);再点一次重新拉")
-            return 1
-        pulled = len(list((staging / "w0" / task / rp.CONFIG_NAME / "data").glob("*.hdf5")))
-        expected = set(_seeds(staging / "w0" / task / rp.CONFIG_NAME / "seed.txt"))
+    if direct:
+        merge_root = _collect_via_modelscope(group, task, m, r, rdir, staging)
     else:
-        pulled = len(list(shard_dst.glob(f"w*/{task}/{rp.CONFIG_NAME}/data/*.hdf5")))
-        expected = shard_seeds(shard_dst, task)
+        _step(group, task, f"补齐从 {m['key']} 拉回的分片")
+        merge_root = _collect_via_rsync(group, task, m, rdir, staging, shard_dst, pull_shards)
+    if merge_root is None:
+        return 1
+    if merge_root == staging:  # 整树(<staging>/w0/<task>/<config>)
+        data_dir = staging / "w0" / task / rp.CONFIG_NAME / "data"
+        pulled = len(list(data_dir.glob("*.hdf5")))
+        expected = set(_seeds(data_dir.parent / "seed.txt"))
+    else:  # 分片(<staging>/shards/w*/<task>/<config>)
+        pulled = len(list(merge_root.glob(f"w*/{task}/{rp.CONFIG_NAME}/data/*.hdf5")))
+        expected = shard_seeds(merge_root, task)
     remote_n = int(r.get("count") or 0)
     if remote_n and pulled < remote_n:
         _step(group, task, f"拉回的条数不对:本地 {pulled},远端 {remote_n};再点一次重新拉")
@@ -2503,6 +3096,8 @@ def run_collect_remote(group: str, task: str, gpus: str, m: dict, per_gpu: int |
     shutil.rmtree(staging, ignore_errors=True)
     r["merged"] = True
     update_job(group, task, remote=r)
+    if direct:  # 数据已合并、seed 核对过,中转仓库里这次运行可以删了
+        cleanup_collect_repo(Path(rdir).name)
     n = rp._hdf5_count(task)
     if _collected(task):
         _step(group, task, f"合并后 {n}/{rp.COLLECT_TARGET} 条,还不够;再点一次补采")
@@ -2512,7 +3107,7 @@ def run_collect_remote(group: str, task: str, gpus: str, m: dict, per_gpu: int |
     return 0
 
 
-def eval_pull_done(m: dict, result_rel: str, task: str, policies: list[str]) -> int:
+def eval_pull_done(m: dict, result_rel: str, task: str, policies: list[str], skip_traj: bool = False) -> int:
     """评测中把远端已经写完的结果增量拉回本地(和采集边采边拉一样),返回 rsync 退出码。
 
     只拉 ``EVAL_TICK_MIN_AGE`` 分钟前就不再变化的文件:正在写的轨迹 HDF5 / 视频拉回来也是半截,
@@ -2527,6 +3122,8 @@ def eval_pull_done(m: dict, result_rel: str, task: str, policies: list[str]) -> 
     from stale_evals import is_stale
 
     names = [n for n in names if not any(is_stale("/".join(n.split("/")[:k])) for k in (4, 5))]
+    if skip_traj:  # 轨迹在远端直接传 ModelScope,不拉
+        names = [n for n in names if not n.endswith(".hdf5")]
     if not names:
         return 0
     with tempfile.NamedTemporaryFile("w", prefix="rsj_eval_pull_", suffix=".txt", delete=False,
@@ -2535,7 +3132,7 @@ def eval_pull_done(m: dict, result_rel: str, task: str, policies: list[str]) -> 
         list_path = fp.name
     try:
         (EVAL_RESULT / task).mkdir(parents=True, exist_ok=True)
-        return _rsync(m, "--files-from", list_path, f"{sv.target(m)}:{repo}/", f"{EVAL_RESULT / task}/")
+        return _rsync_data(m, "--files-from", list_path, f"{sv.target(m)}:{repo}/", f"{EVAL_RESULT / task}/")
     finally:
         try:
             os.unlink(list_path)
@@ -2543,24 +3140,86 @@ def eval_pull_done(m: dict, result_rel: str, task: str, policies: list[str]) -> 
             pass
 
 
+def _pull_filters(m: dict, task: str, variant: str, policy: str = "", skip_traj: bool = False) -> list[str]:
+    """``run_eval_remote`` 拉回评测结果时只放行本次要评的模型 + 变体子树的 rsync 过滤器。
+
+    续评只读 ``eval_result_base(task, policy, ckpt, variant)``(见 ``eval_runs``),别的模型、别的变体的 run
+    跟着拉会在慢链路上把 job 堵在「先拉回」这一步(2026-11-23: S1.4 的 job 被 S1.3 的 4 GB 结果卡了半小时,
+    三条 rsync 重复传同一批文件)。旧 S1.x run 的排除放最前:rsync 取第一条匹配的规则。``variant`` 空 = S1.0,
+    排除所有带 variant 的结果目录。
+
+    ``policy`` 非空时调用方会把源和目标都限定到 ``<policy>/``,这里的 stale 排除路径(相对 ``<task>/``)
+    也去掉这一层前缀;不属于该模型的路径直接丢掉,不会误排除同名的子目录。
+
+    ``skip_traj``:轨迹 HDF5 不拉(远端直接传 ModelScope,见 ``TRAJ_EXCLUDE``),排除规则要在变体的 include 之前。"""
+    out = stale_excludes(m, task)
+    if policy:
+        pairs: list[str] = []
+        for flag, pat in zip(out[::2], out[1::2]):
+            prefix = f"/{policy}/"
+            if pat.startswith(prefix):
+                pairs += [flag, "/" + pat[len(prefix):]]
+        out = pairs
+    if skip_traj:
+        out = out + [TRAJ_EXCLUDE]
+    if variant:
+        return out + ["--include=*/", f"--include=*variant={variant}/***", "--exclude=*"]
+    # S1.0 的结果目录名里不带 variant=S1.x:排除所有变体子树,其余照常(不能再加 --exclude=*,
+    # 那会把 S1.0 自己的文件也排掉)
+    return out + ["--exclude=*variant=*/***"]
+
+
+def _direct_upload_download(group: str, task: str, m: dict, policies: list[str], variant: str, summary: str) -> int:
+    """远端评满后:在 ``m`` 上把评测数据直接传 ModelScope,再从 ModelScope 下回本机。传不成 / 下不全不算评测失败
+    (总是返回 0),步骤里写明,格子里的「⬆ 上传」会接着做。"""
+    try:
+        up = remote_eval_upload(group, task, m, policies, variant)
+    except (PlanError, sv.ServerError) as error:
+        print(f"[group_jobs] {error}", flush=True)
+        up = 1
+    down = local_eval_download(group, task, policies, variant) if up == 0 else 1
+    if up != 0:
+        note = f";⚠ {m['key']} 上上传 ModelScope 失败,点「⬆ 上传」重试(轨迹在远端)"
+    elif down != 0:
+        note = f";评测数据已在 {m['key']} 上传 ModelScope,⚠ 本机下载没下全,点「⬆ 上传」续下"
+    else:
+        note = f";评测数据已在 {m['key']} 上传 ModelScope 并下载回本机"
+        mark_eval_uploaded(group, task, policies, variant, m["key"])
+    _step(group, task, summary + note)
+    return 0
+
+
 def run_eval_remote(group: str, task: str, gpus: str, policy: str, m: dict, variant: str = "",
                     traj: bool = False) -> int:
     dest = f"{sv.target(m)}:{m['repo_path']}"
     result_rel = rp.rel(EVAL_RESULT / task)
-    # 先把远端已有的结果拉回来(上次评完但拉回失败的、远端评得更多的);--update:本地更新的不盖
+    # 远端能直接传 ModelScope 时轨迹 HDF5 不拉回本地,评满后在远端上传(TRAJ_EXCLUDE);不能传就照旧整包拉
+    why_not = remote_upload_ready(m) if traj else "没存轨迹"
+    direct = not why_not
+    if traj and not direct:
+        _step(group, task, f"{m['key']} 不能直接传 ModelScope({why_not}):轨迹照旧拉回本地")
+    # 先把远端已有的本模型本变体结果拉回来(上次评完但拉回失败的、远端评得更多的);--update:本地更新的不盖。
+    # -m:过滤掉别的模型 / 变体后不留空目录壳
     _step(group, task, f"先拉回 {m['key']} 上已有的评测结果")
     (EVAL_RESULT / task).mkdir(parents=True, exist_ok=True)
-    if sv.run(m, f"test -d {shlex.quote(result_rel)}", timeout=30).returncode == 0 \
-            and _rsync(m, "--update", *stale_excludes(m, task), f"{dest}/{result_rel}/", f"{EVAL_RESULT / task}/") != 0:
+    sub = f"/{policy}" if policy else ""  # 只评一个模型时,拉回范围也限定到 <policy>/
+    if sv.run(m, f"test -d {shlex.quote(result_rel + sub)}", timeout=30).returncode == 0 \
+            and _rsync_data(m, "--update", "-m", *_pull_filters(m, task, variant, policy, skip_traj=direct),
+                       f"{dest}/{result_rel}{sub}/", f"{EVAL_RESULT / task}{sub}/") != 0:
         raise PlanError(f"从 {m['key']} 拉回已有评测结果失败,没开评(避免把远端更全的结果当成没评)")
     plan = eval_plan(group, task, policy, m["key"], variant)  # 再确认一次闸门(含远端模型检查),重新算续评
     queue, missing_assets = plan["queue"], plan.get("missing_assets") or []
     tag = f"_{variant}" if variant else ""
     if not queue:
         _step(group, task, f"{m['key']} 上的结果拉回后已评满,不用再跑")
+        # 远端评满了但轨迹还没到本机(老流程 rsync 拉到一半被停的):照新流程远端传 ModelScope → 本机下载
+        short = [p for p in ([policy] if policy else eval_policies())
+                 if any(_traj_short(d) for _, _, d in eval_upload_runs(task, p, variant))]
+        if direct and short:
+            return _direct_upload_download(group, task, m, short, variant, f"{m['key']} 上已评满")
         return 0
     rdir = f"{REMOTE_DIR}/{task}_eval_{datetime.now():%Y%m%d_%H%M%S}"
-    r = {"machine": m["key"], "dir": rdir, "started_at": now(),
+    r = {"machine": m["key"], "dir": rdir, "started_at": now(), "direct": direct,
          "counts": {item["policy"]: 0 for item in queue}}
     update_job(group, task, remote=r)
     _step(group, task, f"同步代码 + 评测布局到 {m['key']}")
@@ -2580,7 +3239,8 @@ def run_eval_remote(group: str, task: str, gpus: str, policy: str, m: dict, vari
             manifest = eval_manifest(task, item["policy"], item["ckpt"], item["run_id"], variant)
             sv.run(m, f"mkdir -p {shlex.quote(rel)}", timeout=30)
             # --update:远端比本地新的文件不盖(远端可能评得更多)
-            pushed = _rsync(m, "--update", f"{base / item['run_id']}/", f"{dest}/{rel}/")
+            # 轨迹不推:续评只看 _result.json / 清单,轨迹远端有自己的(或已在 ModelScope 上)
+            pushed = _rsync(m, "--update", TRAJ_EXCLUDE, f"{base / item['run_id']}/", f"{dest}/{rel}/")
             # 清单正常结束时会被 main.py 删掉;不在时远端 main.py 从 _result.json 重建进度
             if manifest.is_file():
                 pushed = pushed or _rsync(m, "--update", str(manifest), f"{dest}/{rp.rel(manifest)}")
@@ -2590,10 +3250,12 @@ def run_eval_remote(group: str, task: str, gpus: str, policy: str, m: dict, vari
     pairs = [(ids[i], ids[i + 1] if i + 1 < len(ids) else ids[i]) for i in range(0, len(ids), 2)] or [(0, 0)]
     lanes: list[list[str]] = [[] for _ in pairs]  # 每对卡一条流水线,模型轮流分到各条上,同一条上依次评
     stamp = f"{datetime.now():%Y%m%d_%H%M%S}"
+    item_logs: dict[str, str] = {}  # 模型 → 远端评测日志(卡住检测用)
     for i, item in enumerate(queue):
         pair = pairs[i % len(pairs)]
         cmd = _eval_cmd(item, task, pair, item["target"], variant, traj)
         log = f"{rp.rel(EVAL_LOGS)}/{task}{tag}_{item['policy']}_p{pair[0]}_{stamp}.log"
+        item_logs[item["policy"]] = log
         run_id = f"ROBODOJO_RUN_ID={shlex.quote(item['run_id'])} " if item["run_id"] else ""
         # 远端仓库路径和本机不同名,必须显式告诉适配器 / setup 脚本
         run_id += f"ROBODOJO_ROOT={shlex.quote(m['repo_path'])} "
@@ -2627,17 +3289,45 @@ def run_eval_remote(group: str, task: str, gpus: str, policy: str, m: dict, vari
         n = sum(int(x.rpartition("=")[2]) for x in (value or "").split() if x.rpartition("=")[2].isdigit())
         if n <= pulled_upto["n"]:
             return
-        rc = eval_pull_done(m, result_rel, task, [item["policy"] for item in queue])
+        rc = eval_pull_done(m, result_rel, task, [item["policy"] for item in queue], skip_traj=direct)
         if rc != 0:
             print(f"[group_jobs] {now()} 增量拉回跳过(rsync {rc}),评完再整包拉", flush=True)
             return
         pulled_upto["n"] = n
         print(f"[group_jobs] {now()} 已增量拉回评测结果(远端已评 {n} 条)", flush=True)
 
-    code = remote_watch(group, task, m, rdir, f"评测 {len(queue)} 个模型", count_cmd, on_count, on_tick)
+    # 卡住检测:每个已经开始的评测日志的「mtime 远端现在 step 行数 标记」(判据见 stall_health)
+    health_cmd = "\n".join(
+        f"f={shlex.quote(log)}; [ -f \"$f\" ] && echo \"@@HEALTH {p} $(stat -c %Y \"$f\") $(date +%s)"
+        f" $(tr '\\r' '\\n' < \"$f\" | {HEALTH_AWK})\""
+        for p, log in item_logs.items())
+
+    def on_health(lines: list[str]) -> None:
+        items = {}
+        for line in lines:
+            parts = line.split()
+            if len(parts) != 6 or not all(x.isdigit() for x in parts[1:4] + parts[5:6]):
+                continue
+            p, mtime, now_ts, steps, mark, ngx = (parts[0], float(parts[1]), float(parts[2]),
+                                                  int(parts[3]), parts[4], parts[5] == "1")
+            if mark == "end":
+                continue
+            items[p] = stall_health(f"{m['key']}:{item_logs.get(p)}", steps, mark, now_ts, mtime,
+                                    ngx=ngx)
+        r["health"] = {"at": time.time(), "items": items}
+        update_job(group, task, remote=r)
+
+    code = remote_watch(group, task, m, rdir, f"评测 {len(queue)} 个模型", count_cmd, on_count, on_tick,
+                        health_cmd, on_health)
     _step(group, task, f"从 {m['key']} {EVAL_PULL_STEP}")
     (EVAL_RESULT / task).mkdir(parents=True, exist_ok=True)
-    pulled = _rsync(m, *stale_excludes(m, task), f"{dest}/{result_rel}/", f"{EVAL_RESULT / task}/")
+    pulled = 0  # 只拉本次评的模型、本变体(和「先拉回」同样的范围;整目录拉会把别的变体几个 G 一起拖过来)
+    for p in dict.fromkeys(item["policy"] for item in queue):
+        sub = f"/{p}"
+        if sv.run(m, f"test -d {shlex.quote(result_rel + sub)}", timeout=30).returncode != 0:
+            continue
+        pulled = pulled or _rsync_data(m, "-m", *_pull_filters(m, task, variant, p, skip_traj=direct),
+                                  f"{dest}/{result_rel}{sub}/", f"{EVAL_RESULT / task}{sub}/")
     _rsync(m, "--include", f"{task}{tag}_*_{stamp}.log", "--exclude", "*", f"{dest}/{rp.rel(EVAL_LOGS)}/", f"{EVAL_LOGS}/")
     if pulled != 0:
         _step(group, task, f"拉回评测结果失败(远端结果还在 {result_rel});再点一次会重新拉")
@@ -2650,15 +3340,18 @@ def run_eval_remote(group: str, task: str, gpus: str, policy: str, m: dict, vari
     if short or code != 0:
         _step(group, task, f"没评满:{'、'.join(short) or '(远端 exit ' + str(code) + ')'};再点一次续评")
         return 1
-    _step(group, task, "评完:" + "、".join(f"{p} {n} 条" + ("(布局崩掉,已放弃)" if done[p] > n else "")
-                                         for p, n in counts.items())
-          + f"({m['key']})")
+    summary = ("评完:" + "、".join(f"{p} {n} 条" + ("(布局崩掉,已放弃)" if done[p] > n else "")
+                                  for p, n in counts.items()) + f"({m['key']})")
+    _step(group, task, summary)
+    if direct:  # 轨迹只在远端:评满后在远端直接传 ModelScope,再下回本机
+        _direct_upload_download(group, task, m, list(counts), variant, summary)
     remote_cleanup(m, rdir)  # 结果在 repo 的 eval_result/ 里,这次运行的日志/exit_code 已拉回,可删
     return 0
 
 
 def run(kind: str, group: str, task: str, gpus: str = "", delete: bool = False, policy: str = "",
-        machine: str = "", per_gpu: int | None = None, variant: str = "", traj: bool = False) -> int:
+        machine: str = "", per_gpu: int | None = None, variant: str = "", traj: bool = False,
+        models: str = "") -> int:
     global _RUN_POLICY, _RUN_VARIANT, _RUN_KIND
     _RUN_KIND = kind
     _RUN_POLICY = policy if kind in ("eval", "upload_eval") else ""
@@ -2680,6 +3373,10 @@ def run(kind: str, group: str, task: str, gpus: str = "", delete: bool = False, 
             code = run_eval_upload(group, task, policy, _RUN_VARIANT)
         elif kind == "layouts":
             code = run_layouts(group, task, gpus)
+        elif kind == "s2":
+            import s2_jobs
+
+            code = s2_jobs.run(group, task, models, update_job)
         else:
             code = run_upload(group, task, delete)
     except (PlanError, sv.ServerError) as error:
@@ -2687,7 +3384,7 @@ def run(kind: str, group: str, task: str, gpus: str = "", delete: bool = False, 
         update_job(group, task, step=str(error).splitlines()[0][:200])
     finally:
         job = read_job(run_job_id(group, task)) or {}
-        keep_step = kind in ("ingest", "eval", "upload_eval", "layouts")
+        keep_step = kind in ("ingest", "eval", "upload_eval", "layouts", "s2")
         if not job.get("stopped"):
             update_job(group, task, returncode=code, finished_at=now(),
                        step=((job.get("step") if keep_step else "完成") if code == 0
@@ -2715,7 +3412,7 @@ def main() -> int:
             s.add_argument("--per_gpu", type=int, default=None, help="collect:每卡几个 worker")
             s.add_argument("--traj", action="store_true", help="兼容旧调用:S1.0–S1.5 一律存轨迹 HDF5")
     s = sub.add_parser("run", help="内部用:后台会话里执行")
-    s.add_argument("kind", choices=("ingest", "collect", "export", "upload", "eval", "upload_eval", "layouts"))
+    s.add_argument("kind", choices=("ingest", "collect", "export", "upload", "eval", "upload_eval", "layouts", "s2"))
     s.add_argument("group")
     s.add_argument("task")
     s.add_argument("--gpus", default="")
@@ -2725,12 +3422,14 @@ def main() -> int:
     s.add_argument("--machine", default="")
     s.add_argument("--per_gpu", type=int, default=None)
     s.add_argument("--traj", action="store_true")
+    s.add_argument("--models", default="", help="s2:逗号分隔的 API 模型(s2_jobs.py)")
     sub.add_parser("status")
     s = sub.add_parser("stop")
     s.add_argument("group")
     s.add_argument("task")
     s.add_argument("--policy", default="", help="停这个模型的评测(按模型的评测记录)")
     s.add_argument("--variant", default="", help="停这个 S1 变体的评测")
+    s.add_argument("--s2", action="store_true", help="停这个任务的 S2 评测")
     a = ap.parse_args()
     try:
         if a.cmd == "plan":
@@ -2740,13 +3439,17 @@ def main() -> int:
                         a.traj)
             print(f"已启动 {job_label(job)} {a.group}/{a.task}:pid {job['pid']},日志 {job['log']}")
         elif a.cmd == "run":
-            return run(a.kind, a.group, a.task, a.gpus, a.delete, a.policy, a.machine, a.per_gpu, a.variant, a.traj)
+            return run(a.kind, a.group, a.task, a.gpus, a.delete, a.policy, a.machine, a.per_gpu, a.variant, a.traj,
+                       a.models)
         elif a.cmd == "status":
             for jid, j in all_jobs(tail=False).items():
                 where = f" @{j['machine']}" if j.get("machine") else ""
-                print(f"{jid}: {j['label']}{where} {j['state']} · {j.get('step')} · {j.get('started_at')} · {j.get('log')}")
+                health = job_health(j) if j["state"] == "running" else None
+                warn = f" · ⚠ {health['text']}" if health else ""
+                print(f"{jid}: {j['label']}{where} {j['state']}{warn} · {j.get('step')} · {j.get('started_at')}"
+                      f" · {j.get('log')}")
         else:
-            print(stop(a.group, a.task, a.policy, a.variant))
+            print(stop(a.group, a.task, a.policy, a.variant, "s2" if a.s2 else ""))
     except PlanError as error:
         print(error, file=sys.stderr)
         return 2

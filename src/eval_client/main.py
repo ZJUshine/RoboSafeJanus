@@ -3,6 +3,8 @@ from datetime import datetime
 import importlib
 import json
 import os
+from pathlib import Path
+import subprocess
 import sys
 
 from isaaclab.app import AppLauncher
@@ -114,6 +116,19 @@ def _physx_monitor_needed(task_name) -> bool:
 # environment so subsequent execv calls see the same value.
 if not os.environ.get("ROBODOJO_RUN_ID"):
     os.environ["ROBODOJO_RUN_ID"] = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
+
+# Last line of defence: eval_policy.sh already checks this before starting, but main.py can also be
+# launched directly. NGX (DLSS) unavailable → Isaac prints "Failed to create NGX context", DLAA and the
+# DL denoiser die, and every rendered frame is blurry/off-colour: the eval data is worthless.
+# Set ROBODOJO_ALLOW_NGX_FAIL=1 to run anyway.
+if os.environ.get("ROBODOJO_ALLOW_NGX_FAIL", "0") != "1":
+    _check_ngx = Path(__file__).resolve().parents[2] / "scripts" / "internal" / "check_ngx.py"
+    _ngx_rc = subprocess.run([sys.executable, str(_check_ngx), "--quiet"]).returncode
+    if _ngx_rc == 1:
+        print("[main] NGX(DLSS) unavailable — refusing to evaluate; rendered data would be blurry.", file=sys.stderr)
+        print("[main] fix the libnvidia-ngx install (see scripts/internal/check_ngx.py) or set "
+              "ROBODOJO_ALLOW_NGX_FAIL=1 to override.", file=sys.stderr)
+        sys.exit(125)
 
 enable_monitor = _physx_monitor_needed(args_cli.task_name)
 print(f"[main] PhysX monitor enabled={enable_monitor} (task={args_cli.task_name})")

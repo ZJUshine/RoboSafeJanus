@@ -23,8 +23,12 @@ def _normalize(item):
     })
 
 
-def list_repo_files(api, repo_id, repo_type, revision=None, depth=2, workers=8):
-    """``repo_id`` 的全部文件(``FileInfo``,含目录项)。``depth`` 层以内逐层非递归列,其下按目录递归列。"""
+def list_repo_files(api, repo_id, repo_type, revision=None, depth=2, workers=16, max_split=4):
+    """``repo_id`` 的全部文件(``FileInfo``,含目录项)。``depth`` 层以内逐层非递归列,其下按目录递归列。
+
+    2026-11-23 起服务端递归列也慢(约 20 文件/秒),大目录(LeRobot v21 的单任务 800+ 文件)读超时。
+    所以某个目录递归列失败时,改成非递归列它、再对它的子目录递归列,最多往下拆 ``max_split`` 层。
+    """
     legacy = api.legacy
     kind = str(api._normalize_repo_type(repo_type))
     revision = revision or "master"
@@ -32,20 +36,67 @@ def list_repo_files(api, repo_id, repo_type, revision=None, depth=2, workers=8):
     def ls(root, recursive):
         return legacy.list_repo_files(repo_id, kind, revision=revision, recursive=recursive, root=root)
 
+    def ls_recursive(root):
+        try:
+            return root, ls(root, True), None
+        except Exception as error:  # noqa: BLE001 - split the directory and retry below
+            return root, None, error
+
+    def subdirs(listing):
+        return [item["Path"] for item in listing if item.get("Type") == "tree"]
+
     items, level = [], [None]
     with ThreadPoolExecutor(max_workers=workers) as pool:
         for _ in range(depth):
             dirs = []
             for listing in pool.map(lambda root: ls(root, False), level):
                 items.extend(listing)
-                dirs.extend(item["Path"] for item in listing if item.get("Type") == "tree")
+                dirs.extend(subdirs(listing))
             level = dirs
             if not level:
                 break
-        for listing in pool.map(lambda root: ls(root, True), level):
-            items.extend(listing)
+        for split in range(max_split + 1):
+            failed = []
+            for root, listing, error in pool.map(ls_recursive, level):
+                if listing is None:
+                    failed.append((root, error))
+                else:
+                    items.extend(listing)
+            if not failed:
+                break
+            if split == max_split:
+                raise failed[0][1]
+            level = []
+            for listing in pool.map(lambda root: ls(root, False), [root for root, _ in failed]):
+                items.extend(listing)
+                level.extend(subdirs(listing))
     unique = {}
     for item in items:
         info = _normalize(item)
         unique[info.path] = info
     return list(unique.values())
+
+
+def list_repo_tree(api, repo_id, repo_type, depth, revision=None, workers=16):
+    """``repo_id`` 前 ``depth`` 层的条目(``FileInfo``,目录和文件都有),全部用非递归列。
+
+    只想知道"哪些任务文件夹在远端"时用它:不碰下面成千上万个文件,每层一轮并行请求、每个不到 1 s。
+    """
+    legacy = api.legacy
+    kind = str(api._normalize_repo_type(repo_type))
+    revision = revision or "master"
+
+    def ls(root):
+        return legacy.list_repo_files(repo_id, kind, revision=revision, recursive=False, root=root)
+
+    items, level = [], [None]
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        for _ in range(depth):
+            dirs = []
+            for listing in pool.map(ls, level):
+                items.extend(listing)
+                dirs.extend(item["Path"] for item in listing if item.get("Type") == "tree")
+            level = dirs
+            if not level:
+                break
+    return [_normalize(item) for item in items]

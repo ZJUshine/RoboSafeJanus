@@ -358,33 +358,49 @@ def list_repo_files(repo_id: str, repo_type: str) -> tuple[list, str | None]:
         return [], f"{type(error).__name__}: {error}"
 
 
+def list_repo_tree(repo_id: str, repo_type: str, depth: int) -> tuple[list, str | None]:
+    """ModelScope 仓库前 ``depth`` 层的目录和文件 ``(items, 出错说明)``。
+
+    看板只需要知道哪些任务文件夹在远端,不列下面的 HDF5 / parquet / 视频:2026-11-23 起服务端递归列
+    很慢(约 20 文件/秒),整库列要 1.5 分钟还会读超时;只列到任务这层,每层一轮非递归请求、几秒就完。
+    """
+    try:
+        from modelscope_hub import HubApi
+
+        from src.data_collect.modelscope_listing import list_repo_tree as list_repo_tree_by_level
+    except ImportError:
+        return [], "未安装 modelscope_hub"
+    try:
+        return list_repo_tree_by_level(HubApi(), repo_id, repo_type, depth), None
+    except Exception as error:  # noqa: BLE001 - a dashboard must survive API failures
+        return [], f"{type(error).__name__}: {error}"
+
+
 def collect_remote(repo_id: str | None, repo_type: str, prefix: str,
                    listing: tuple[list, str | None] | None = None) -> tuple[dict[str, dict], str | None]:
-    """``listing`` 是已经列好的 ``list_repo_files`` 结果(build_snapshot 并行列三个仓库),没有时自己列。"""
+    """远端 HDF5 任务:``<prefix>/<task>/`` 文件夹在就算已上传。
+
+    ``listing`` 是 ``list_repo_tree(..., remote_depth(prefix))`` 的结果(build_snapshot 并行列),没有时自己列。
+    只列到任务文件夹,所以 ``files`` / ``size`` / ``episodes`` 都是 None(不知道)。
+    """
     if not repo_id:
         return {}, "未配置 repo_id"
-    files, error = listing or list_repo_files(repo_id, repo_type)
+    prefix_parts = prefix.strip("/").split("/") if prefix else []
+    items, error = listing or list_repo_tree(repo_id, repo_type, len(prefix_parts) + 1)
     if error:
         return {}, error
-    prefix_parts = prefix.strip("/").split("/") if prefix else []
     result: dict[str, dict] = {}
-    for item in files:
-        if getattr(item, "type", "blob") == "tree":
-            continue
+    for item in items:
         parts = item.path.split("/")
-        if len(parts) <= len(prefix_parts) or parts[: len(prefix_parts)] != prefix_parts:
+        if getattr(item, "type", "blob") != "tree" or len(parts) != len(prefix_parts) + 1:
             continue
-        task = parts[len(prefix_parts)]
-        entry = result.setdefault(
-            task,
-            {"name": task, "files": 0, "size": 0, "episodes": 0, "failed": task.endswith("_failed")},
-        )
-        entry["files"] += 1
-        entry["size"] += getattr(item, "size", 0) or 0
-        if item.path.endswith(".hdf5"):
-            entry["episodes"] += 1
-    for entry in result.values():
-        entry["base"] = entry["name"].removesuffix("_failed")
+        if parts[: len(prefix_parts)] != prefix_parts:
+            continue
+        task = parts[-1]
+        result[task] = {
+            "name": task, "base": task.removesuffix("_failed"), "failed": task.endswith("_failed"),
+            "files": None, "size": None, "episodes": None,
+        }
     return result, None
 
 
@@ -446,128 +462,55 @@ def resolve_task_name(raw: str, known: set[str]) -> str:
     return raw
 
 
-def lerobot_remote_meta(api, repo_id: str, repo_type: str, directory: str, info_size: int | None,
-                        cache: dict, cache_dir: Path) -> dict:
-    """读取远端 ``<dataset>/meta/info.json``,按 info.json 大小缓存,避免每轮刷新都下载。"""
-    key = f"{repo_id}/{directory}"
-    entry = cache.get(key)
-    if info_size is None:
-        return entry or {}
-    if entry and entry.get("info_size") == info_size:
-        return entry
-    version = None
-    episodes = None
-    try:
-        path = api.download_file(
-            repo_id, repo_type, f"{directory}/meta/info.json",
-            cache_dir=str(cache_dir), force=True,
-        )
-        data = json.loads(Path(path).read_text(encoding="utf-8"))
-        codebase = str(data.get("codebase_version", ""))
-        if codebase.startswith("v3"):
-            version = "v30"
-        elif codebase.startswith("v2"):
-            version = "v21"
-        if isinstance(data.get("total_episodes"), int):
-            episodes = data["total_episodes"]
-    except Exception:  # noqa: BLE001 - 看板要能在远端异常时继续
-        pass
-    entry = {"info_size": info_size, "version": version, "episodes": episodes}
-    cache[key] = entry
-    return entry
+LEROBOT_REMOTE_DEPTH = 4  # <v30|v21>/<group>/<level>/<task>
 
 
 def collect_lerobot_remote(
     repo_id: str | None,
     repo_type: str,
-    prefix: str,
     known_tasks: set[str],
     json_tasks: dict[str, tuple[str, str]],
-    cache_path: Path,
     listing: tuple[list, str | None] | None = None,
 ) -> tuple[dict[str, dict[str, dict]], str | None]:
-    """扫描 ModelScope 上的 LeRobot 数据集,支持两种布局。
+    """远端 LeRobot 数据集:任务文件夹在就算已上传,``episodes`` / ``files`` / ``size`` 都是 None。
 
-    - 镜像布局:``<v30|v21>/<group>/<level>/<task>/...``(也接受 ``<v30|v21>/<task>/...``)
-    - 旧版平铺布局:``<prefix>-<task>-<robot>-<action>/...``,版本看 ``meta/info.json``
+    认 ``<v30|v21>/<group>/<level>/<task>/`` 和 ``<v30|v21>/<task>/``(第二层下面没有 safe/risky 级别目录)。
+    ``listing`` 是 ``list_repo_tree(..., LEROBOT_REMOTE_DEPTH)`` 的结果,没有时自己列。
     """
     empty = {version: {} for version in LEROBOT_VERSIONS}
     if not repo_id:
         return empty, "未配置 LeRobot repo_id"
-    files, error = listing or list_repo_files(repo_id, repo_type)
+    items, error = listing or list_repo_tree(repo_id, repo_type, LEROBOT_REMOTE_DEPTH)
     if error:
         return empty, error
-    from modelscope_hub import HubApi  # 列得出文件就一定装了
+    dirs = {item.path for item in items if getattr(item, "type", "blob") == "tree"}
+    children: dict[str, list[str]] = {}
+    for path in dirs:
+        parent, _, name = path.rpartition("/")
+        children.setdefault(parent, []).append(name)
 
-    datasets: dict[str, dict] = {}
-    info_sizes: dict[str, int] = {}
-    for item in files:
-        if getattr(item, "type", "blob") == "tree":
-            continue
-        parts = item.path.split("/")
-        if len(parts) < 2:
-            continue
-        version = group = level = task = None
-        layout = "legacy"
-        if parts[0] in LEROBOT_VERSIONS:
-            version = parts[0]
-            layout = "mirror"
-            if len(parts) >= 5 and parts[2] in LEVELS:
-                group, level, task = parts[1], parts[2], parts[3]
-                directory = "/".join(parts[:4])
-            else:
-                task = parts[1]
-                directory = "/".join(parts[:2])
-        else:
-            match = re.match(rf"^{re.escape(prefix)}-(.+)-[^-]+-[^-]+$", parts[0])
-            if not match:
-                continue
-            task = match.group(1)
-            directory = parts[0]
-        entry = datasets.setdefault(
-            directory,
-            {"version": version, "task": task, "group": group, "level": level,
-             "layout": layout, "files": 0, "size": 0},
-        )
-        entry["files"] += 1
-        entry["size"] += getattr(item, "size", 0) or 0
-        if item.path == f"{directory}/meta/info.json":
-            info_sizes[directory] = getattr(item, "size", 0) or 0
-
-    cache = load_json_cache(cache_path)
-    cache_dir = cache_path.parent / "lerobot_remote"
     result: dict[str, dict[str, dict]] = {version: {} for version in LEROBOT_VERSIONS}
-    api = HubApi()
-    for directory, entry in datasets.items():
-        version = entry["version"]
-        episodes = None
-        info = lerobot_remote_meta(
-            api, repo_id, repo_type, directory, info_sizes.get(directory), cache, cache_dir
-        )
-        version = version or info.get("version")
-        episodes = info.get("episodes")
-        if version not in LEROBOT_VERSIONS:
-            continue
-        task = resolve_task_name(entry["task"], known_tasks)
-        spec = json_tasks.get(task)
-        group = entry["group"] or (spec[0] if spec else "—")
-        level = entry["level"] or (spec[1] if spec else "—")
-        candidate = {
-            "task": task,
-            "path": directory,
-            "group": group,
-            "level": level,
-            "layout": entry["layout"],
-            "episodes": episodes,
-            "files": entry["files"],
-            "size": entry["size"],
-        }
-        existing = result[version].get(task)
-        # 镜像布局优先;旧平铺布局只在没有镜像数据时使用
-        if existing and existing.get("layout") == "mirror" and candidate["layout"] == "legacy":
-            continue
-        result[version][task] = candidate
-    write_json_cache(cache_path, cache)
+    for version in LEROBOT_VERSIONS:
+        for first in children.get(version, []):
+            levels = [name for name in children.get(f"{version}/{first}", []) if name in LEVELS]
+            if levels:
+                found = [(first, level, task, f"{version}/{first}/{level}/{task}")
+                         for level in levels for task in children.get(f"{version}/{first}/{level}", [])]
+            else:
+                found = [(None, None, first, f"{version}/{first}")]
+            for group, level, raw_task, directory in found:
+                task = resolve_task_name(raw_task, known_tasks)
+                spec = json_tasks.get(task)
+                result[version][task] = {
+                    "task": task,
+                    "path": directory,
+                    "group": group or (spec[0] if spec else "—"),
+                    "level": level or (spec[1] if spec else "—"),
+                    "layout": "mirror",
+                    "episodes": None,
+                    "files": None,
+                    "size": None,
+                }
     return result, None
 
 
@@ -1146,6 +1089,8 @@ def remote_status(local: dict | None, remote: dict | None) -> str:
         return "remote_only"
     if local and not remote:
         return "missing"
+    if remote["episodes"] is None:  # 远端只列到任务文件夹:在就算已上传
+        return "synced"
     if local["episodes"] == remote["episodes"] and local["size"] == remote["size"]:
         return "synced"
     return "diff"
@@ -1173,6 +1118,8 @@ def lerobot_remote_status(local: dict | None, remote: dict | None) -> str:
         return "local_only"
     if not local and remote:
         return "remote_only"
+    if remote["episodes"] is None and remote["files"] is None:  # 远端只列到任务文件夹:在就算已上传
+        return "synced"
     if local["episodes"] is None or remote["episodes"] is None:
         return "unknown"
     if local["episodes"] == remote["episodes"]:
@@ -1422,18 +1369,29 @@ def model_item_html(model: dict, task: str, group: bool, wandb: list[dict] | Non
     return f'<div class="mdl" title="{html.escape(tip)}">{button}{wb.removeprefix("<br>")}</div>'
 
 
-def wandb_run_text(r: dict) -> str:
-    """一个 W&B run 的状态(悬停提示用)。"""
+def wandb_run_text(r: dict, interrupted: bool = False) -> str:
+    """一个 W&B run 的状态(悬停提示用)。``interrupted``=这个 run 被后面用新 run id 的重训取代了。"""
     downloaded = (r.get("local") or {}).get("downloaded")
     if r.get("remote_changed"):
         return "远端 wandb 有更新,要重新同步"
     if r.get("upload_partial"):
         step = r.get("last_step")
-        return (f"部分上传{f'(到 step {step})' if step is not None else ''} {r['uploaded']}:"
+        at = f"(到 step {step})" if step is not None else ""
+        if interrupted:
+            return f"中断的训练{at}:训练中途被杀,只传了写到的部分;之后用新 run 从头重训,这个 run 不会再有后续"
+        return (f"部分上传{at} {r['uploaded']}:"
                 "远端 .wandb 不完整(训练还没结束就传了),训练机重新上传完整的 wandb/ 后这里会出「⟳ 同步」")
     if r.get("uploaded"):
         return "已上传 " + str(r["uploaded"])
     return "本地已下载,未上传" if downloaded else "未下载,未上传"
+
+
+def run_dir_stamp(run_dir: str) -> str:
+    """run 目录名里的时间戳(``offline-run-20261122_155215-xxx`` -> ``20261122_155215``),比先后用。
+
+    直接比目录名的话 ``offline-run-`` 和 ``run-`` 前缀会让离线 run 永远排在在线 run 前面。"""
+    match = re.search(r"(\d{8}_\d{6})", run_dir or "")
+    return match.group(1) if match else (run_dir or "")
 
 
 def wandb_run_groups(runs: list[dict]) -> list[list[dict]]:
@@ -1450,7 +1408,9 @@ def wandb_item_html(model: dict, wandb: list[dict]) -> str:
     有没传的段(新段 / 远端有更新)就带「⟳ 同步 W&B」按钮。
 
     前面的段被中断时结尾不完整(``incomplete record``,记成部分上传),只要最后一段完整传上去就算这个 run 完整。
-    所有段都传了、最后一段仍不完整时显示"部分",不出按钮(再传也一样,要训练机重新上传)。"""
+    所有段都传了、最后一段仍不完整时显示"部分",不出按钮(再传也一样,要训练机重新上传)。
+    例外:这个 run 被同一模型下更晚的完整 run 取代(训练被杀后用新 run id 从头重训,没续跑旧 id)时,
+    旧 run 永远不会变完整,算"中断"、计入已上传,不打警告。"""
     policy, key = model["policy"], model["key"]
     items = [r for r in wandb if r.get("policy") == policy and r.get("key") == key]
     runs = [r for r in items if r.get("has_wandb")]
@@ -1460,17 +1420,28 @@ def wandb_item_html(model: dict, wandb: list[dict]) -> str:
         return missing if items else ""
     groups = wandb_run_groups(runs)
     todo = [g for g in groups if any(not r.get("uploaded") for r in g)]
-    part = [g for g in groups if g not in todo and g[-1].get("upload_partial")]
-    full = [g for g in groups if g not in todo and g not in part]
+    ready = [g for g in groups if g not in todo]
+    # 训练中途被杀、最后一段 .wandb 没写完,之后又用新的 run id 从头重训:旧 run 被更晚的完整 run 取代
+    interrupted = [g for g in ready if g[-1].get("upload_partial") and any(
+        h is not g and not h[-1].get("upload_partial")
+        and run_dir_stamp(h[-1]["run_dir"]) > run_dir_stamp(g[-1]["run_dir"])
+        for h in ready)]
+    part = [g for g in ready if g[-1].get("upload_partial") and g not in interrupted]
+    full = [g for g in ready if g not in part and g not in interrupted]
     down = [g for g in groups if all((r.get("local") or {}).get("downloaded") for r in g)]
     lines = []
     for g in groups:
         rid = g[0]["run_dir"].rsplit("-", 1)[-1]
-        lines.append(f"{rid}" + (f"(分 {len(g)} 段,训练中断后续训)" if len(g) > 1 else "") + ":")
-        lines += [f'  {r["run_dir"]}: {wandb_run_text(r)}' for r in g]
+        note = " · 中断的训练,被后面用新 run id 的重训取代" if g in interrupted else ""
+        lines.append(f"{rid}" + (f"(分 {len(g)} 段,训练中断后续训)" if len(g) > 1 else "") + note + ":")
+        lines += [f'  {r["run_dir"]}: {wandb_run_text(r, interrupted=g in interrupted)}' for r in g]
     tip = "\n".join(lines)
     n = len(groups)
-    bits = [f"W&amp;B 已上传 {len(full)}/{n}"]
+    bits = [f"W&amp;B 已上传 {len(full) + len(interrupted)}/{n}"]
+    if interrupted:
+        rids = "、".join(g[-1]["run_dir"].rsplit("-", 1)[-1] for g in interrupted)
+        steps = sorted({str(g[-1]["last_step"]) for g in interrupted if g[-1].get("last_step") is not None})
+        bits.append(f"{len(interrupted)} 个中断(run {rids}" + (f",到 step {'、'.join(steps)})" if steps else ")"))
     if part:
         steps = sorted({str(g[-1]["last_step"]) for g in part if g[-1].get("last_step") is not None})
         bits.append(f"部分 {len(part)}" + (f"(到 step {'、'.join(steps)})" if steps else ""))
@@ -1482,7 +1453,7 @@ def wandb_item_html(model: dict, wandb: list[dict]) -> str:
     if any(r.get("remote_changed") for r in runs):
         bits.append("远端有更新")
     text = " · ".join(bits)
-    url = next((r.get("url") for g in full + part for r in reversed(g) if r.get("url")), "")
+    url = next((r.get("url") for g in full + interrupted + part for r in reversed(g) if r.get("url")), "")
     if not todo:
         body = (icon("check") + " " if not part else icon("warn") + " ") + text
         body = f'<a target="_blank" rel="noopener" href="{html.escape(url)}">{body} ↗</a>' if url else body
@@ -1636,8 +1607,11 @@ def build_snapshot(
 ) -> dict:
     # 三个 ModelScope 仓库各要列几秒,先在后台一起列,同时扫本地
     pool = ThreadPoolExecutor(max_workers=3)
-    listings = {key: pool.submit(list_repo_files, repo, kind) for key, repo, kind in (
-        ("hdf5", repo_id, repo_type), ("lerobot", lerobot_repo_id, repo_type), ("model", model_repo_id, "model"),
+    hdf5_depth = len(prefix.strip("/").split("/")) + 1 if prefix else 1
+    listings = {key: pool.submit(*job) for key, repo, job in (
+        ("hdf5", repo_id, (list_repo_tree, repo_id, repo_type, hdf5_depth)),
+        ("lerobot", lerobot_repo_id, (list_repo_tree, lerobot_repo_id, repo_type, LEROBOT_REMOTE_DEPTH)),
+        ("model", model_repo_id, (list_repo_files, model_repo_id, "model")),
     ) if repo}
     pool.shutdown(wait=False)
 
@@ -1686,8 +1660,7 @@ def build_snapshot(
     )
     lerobot_remote, lerobot_remote_error = (
         collect_lerobot_remote(
-            lerobot_repo_id, repo_type, prefix, known_tasks, json_tasks,
-            local_dir.parent / ".cache" / "lerobot_remote.json", listing("lerobot"),
+            lerobot_repo_id, repo_type, known_tasks, json_tasks, listing("lerobot"),
         )
         if lerobot_repo_id
         else ({version: {} for version in LEROBOT_VERSIONS}, None)
@@ -1799,8 +1772,8 @@ def build_snapshot(
         "local_episodes": sum((r["local"] or {}).get("episodes", 0) for r in rows),
         "local_bytes": sum((r["local"] or {}).get("size", 0) for r in rows),
         "remote_tasks": len({r["remote"]["name"] for r in rows if r["remote"]}),
-        "remote_files": sum((r["remote"] or {}).get("files", 0) for r in rows),
-        "remote_bytes": sum((r["remote"] or {}).get("size", 0) for r in rows),
+        "remote_files": sum((r["remote"] or {}).get("files") or 0 for r in rows),
+        "remote_bytes": sum((r["remote"] or {}).get("size") or 0 for r in rows),
         "lerobot": {
             version: {
                 "tasks": sum(1 for r in rows if r["lerobot"][version]),
@@ -1813,7 +1786,7 @@ def build_snapshot(
             version: {
                 "tasks": sum(1 for r in rows if r["lerobot_remote"][version]),
                 "episodes": sum((r["lerobot_remote"][version] or {}).get("episodes") or 0 for r in rows),
-                "bytes": sum((r["lerobot_remote"][version] or {}).get("size", 0) for r in rows),
+                "bytes": sum((r["lerobot_remote"][version] or {}).get("size") or 0 for r in rows),
             }
             for version in LEROBOT_VERSIONS
         },
@@ -1949,7 +1922,7 @@ def markdown(snapshot: dict, refresh: int) -> str:
         "| 数据源 | 任务数 | Episode | 文件大小 |",
         "| --- | ---: | ---: | ---: |",
         f"| HDF5 本地 | {summary['local_tasks']} | {summary['local_episodes']} | {human_bytes(summary['local_bytes'])} |",
-        f"| ModelScope HDF5 | {summary['remote_tasks']} | — | {human_bytes(summary['remote_bytes'])} |",
+        f"| ModelScope HDF5 | {summary['remote_tasks']} | — | — |",  # 远端只列到任务文件夹
     ]
     for version in LEROBOT_VERSIONS:
         item = summary["lerobot"][version]
@@ -1958,7 +1931,7 @@ def markdown(snapshot: dict, refresh: int) -> str:
             f"| LeRobot {version} 本地 | {item['tasks']} | {item['episodes']} | {human_bytes(item['bytes'])} |"
         )
         lines.append(
-            f"| LeRobot {version} 远端 | {remote['tasks']} | {remote['episodes']} | {human_bytes(remote['bytes'])} |"
+            f"| LeRobot {version} 远端 | {remote['tasks']} | — | — |"
         )
     model_stats = summary["models"]
     lines.append(
@@ -2052,7 +2025,7 @@ def markdown(snapshot: dict, refresh: int) -> str:
             "local_only": "⬆️ 待上传",
         }.get(remote_status, "❌ 无")
         remote_text = f"远端 {remote_label}"
-        if remote:
+        if remote and remote["size"] is not None:
             delta = remote["size"] - (local["size"] if local else 0)
             remote_text += f" / {remote['episodes']} 条 / {human_bytes(remote['size'])}"
             if remote_status == "diff":
@@ -2082,7 +2055,7 @@ def markdown(snapshot: dict, refresh: int) -> str:
                 "unknown": "❔ 未知",
             }.get(remote_status, "❌ 无")
             remote_part = f"远端 {remote_label}"
-            if remote_export:
+            if remote_export and remote_export["size"] is not None:
                 episodes = f"{remote_export['episodes']} 条" if remote_export["episodes"] is not None else "未知"
                 remote_part += f" / {episodes} / {human_bytes(remote_export['size'])}"
             lerobot_text[version] = f"{local_part}；{remote_part}"
@@ -2137,8 +2110,8 @@ def markdown(snapshot: dict, refresh: int) -> str:
         )
     lines += [
         "",
-        "> `HDF5` 列前半是本地 episode 数 / 总大小，后半是 ModelScope：`✅ 同步` 表示条数和大小都一致，`⚠️ 不一致` 表示远端存在但条数或大小不同。",
-        "> LeRobot 列前半是本地导出，后半是 ModelScope 上的 LeRobot 数据集：`本地 ❌ 无` 未导出、`远端 ⬆️ 待上传` 未上传、`远端 ✅ 同步` 条数一致。",
+        "> `HDF5` 列前半是本地 episode 数 / 总大小，后半是 ModelScope：`✅ 同步` 表示远端有这个任务文件夹（只列到任务层，不比条数和大小）。",
+        "> LeRobot 列前半是本地导出，后半是 ModelScope 上的 LeRobot 数据集：`本地 ❌ 无` 未导出、`远端 ⬆️ 待上传` 未上传、`远端 ✅ 同步` 远端有这个任务文件夹。",
         "> `JSON 外`：本地有数据但不在任务合集（`task/robosafejanus_tasks.json`）中，上传脚本会跳过。",
         "> `✅ 就绪`：`task/RoboSafeJanus/{tasks,config,experts}/<task>` 三件齐全；`put_*` / `place_*` 别名视为同一任务。",
         "> LeRobot 路径：`data/RoboSafeJanus-Benchmark-Lerobot/<v30|v21>/<group>/<level>/<task>`。",
@@ -2305,7 +2278,26 @@ DASHBOARD_CSS = BASE_CSS + """
   button:disabled { opacity: .5; cursor: not-allowed; }
   #refresh-btn, #plan-ok { background: var(--accent); border-color: var(--accent); color: #fff; }
   #refresh-btn:hover, #plan-ok:hover { background: var(--accent); filter: brightness(1.08); }
-  .jobs { margin-bottom: 16px; }
+  .overview { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; margin-bottom: 16px; align-items: start; }
+  @media (max-width: 900px) { .overview { grid-template-columns: minmax(0, 1fr); } }
+  .ov-panel { background: var(--panel-2); border: 1px solid var(--border); border-radius: var(--radius); padding: 12px 14px; min-width: 0; }
+  .ov-panel > h2 { margin: 0 0 10px; }
+  .ov-panel .jobs { max-height: 72vh; overflow-y: auto; }
+  .ov-panel .job:last-child { margin-bottom: 0; }
+  .servers { display: flex; flex-direction: column; gap: 8px; max-height: 72vh; overflow-y: auto; }
+  .srv { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 8px 12px; font-size: 12px; }
+  .srv .shead { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+  .srv .shead strong { font-size: 13px; }
+  .srv .shead .sstat { color: var(--muted); }
+  .srv.off .shead strong { color: var(--muted); }
+  .srv .swhy { color: var(--bad-fg); margin-top: 2px; overflow-wrap: anywhere; }
+  .srv .gpus { display: grid; grid-template-columns: repeat(auto-fill, minmax(108px, 1fr)); gap: 4px 10px; margin-top: 6px; }
+  .srv .gpu { font-family: var(--mono); font-size: 11px; color: var(--muted); }
+  .srv .gbar { height: 6px; background: var(--border); border-radius: 3px; overflow: hidden; margin-top: 2px; }
+  .srv .gbar > span { display: block; height: 100%; background: var(--good); }
+  .srv .gbar.mid > span { background: var(--warn); }
+  .srv .gbar.full > span { background: var(--bad-fg); }
+  .srv .gpu.free { color: var(--good-fg); }
   section.tab > .toolbar { margin-top: 16px; }
   button.gact { font: inherit; font-size: 12px; background: var(--panel); color: var(--text);
     border: 1px solid var(--border); border-radius: 7px; padding: 3px 10px; cursor: pointer; white-space: nowrap; }
@@ -2314,6 +2306,7 @@ DASHBOARD_CSS = BASE_CSS + """
   .gjob { font-size: 11px; color: var(--muted); margin-top: 4px; white-space: normal; max-width: 220px; }
   .gjob.running { color: var(--warn-fg); } .gjob.done { color: var(--good-fg); }
   .gjob.failed, .gjob.interrupted { color: var(--bad-fg); }
+  .gjob.running.stuck { color: var(--bad-fg); font-weight: 600; }
   .plan-fields { display: flex; flex-direction: column; gap: 8px; margin: 8px 0; font-size: 13px; }
   .plan-machine:empty { display: none; }
   .plan-machine { margin: 4px 0 10px; font-size: 13px; }
@@ -2327,13 +2320,21 @@ DASHBOARD_CSS = BASE_CSS + """
   .plan-machine .mstat { font-size: 12px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 4px 6px; }
   .plan-machine .mstat .on { color: var(--good-fg); } .plan-machine .mstat .down { color: var(--bad-fg); }
   .plan-machine .menv { padding: 0 6px; border-radius: 9px; border: 1px solid var(--border); }
-  .plan-machine .menv.ok { color: var(--good-fg); } .plan-machine .menv.no { color: var(--bad-fg); opacity: .8; }
+  .plan-machine .menv.ok { color: var(--good-fg); background: var(--good-bg); border-color: var(--good); }
+  .plan-machine .menv.env { color: var(--warn-fg); background: var(--warn-bg); border-color: var(--warn); }
+  .plan-machine .menv.no { color: var(--faint); opacity: .8; }
+  .plan-machine .menv.cur { font-weight: 600; }
+  .plan-machine label.mopt.st-ok { border-left: 4px solid var(--good); }
+  .plan-machine label.mopt.st-env { border-left: 4px solid var(--warn); }
+  .plan-machine label.mopt.st-no { border-left: 4px solid var(--faint); }
   .plan-fields input[type=text] { margin-left: 6px; font: inherit; background: var(--panel); color: var(--text);
     border: 1px solid var(--border); border-radius: 6px; padding: 4px 8px; width: 160px; }
   .job { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 10px 14px; margin-bottom: 8px; font-size: 13px; }
   .job .head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
   .job .state { font-weight: 600; }
   .job .state.running { color: var(--warn-fg); }
+  .job .state.stuck { color: var(--bad-fg); }
+  .job .jstuck { margin-top: 4px; color: var(--bad-fg); font-weight: 600; }
   .job .state.done { color: var(--good-fg); }
   .job .state.failed { color: var(--bad-fg); }
   .job .state.partial { color: var(--warn-fg); }
@@ -2756,7 +2757,6 @@ def html_page(snapshot: dict, refresh: int, out_dir: Path = DEFAULT_OUT) -> str:
 
   const groupStates = {running: '运行中', done: '完成', failed: '失败', stopped: '已停止', interrupted: '中断'};
   let groupJobs = {};
-  let groupSeen = {};
 
   // 任务面板只显示正在进行的进度(不显示日志):进度条 + 一行字;没有进度时写当前步骤
   function progressEl(job) {
@@ -2785,10 +2785,7 @@ def html_page(snapshot: dict, refresh: int, out_dir: Path = DEFAULT_OUT) -> str:
   function renderGroupJobs(groups) {
     groupJobs = groups || {};
     for (const [jid, job] of Object.entries(groupJobs)) {
-      const prev = groupSeen[jid];
-      groupSeen[jid] = job.state;
-      // 组任务刚结束:页面上的状态由服务端重建,稍后自动重载
-      if (prev === 'running' && job.state !== 'running') setTimeout(() => location.reload(), 4000);
+      // 组任务刚结束时服务端会重建大表片段,pipeline_page 的 ROUTE_JS 轮询到新片段后只替换变了的格子(不整页重载)
       if (job.state !== 'running') continue;  // 面板只显示正在进行的进度(完成 / 失败的不列)
       const card = document.createElement('div');
       card.className = 'job';
@@ -2797,8 +2794,9 @@ def html_page(snapshot: dict, refresh: int, out_dir: Path = DEFAULT_OUT) -> str:
       const name = document.createElement('strong');
       name.textContent = (job.task === '__group__' ? job.group : (job.task || jid)) + ' · ' + (job.label || job.kind);
       const state = document.createElement('span');
-      state.className = 'state running';
-      state.textContent = job.waiting ? '排队中' : '运行中';
+      const stuck = job.health && job.health.stuck;  // group_jobs.job_health:评测日志多久没有新的仿真步
+      state.className = 'state running' + (stuck ? ' stuck' : '');
+      state.textContent = job.waiting ? '排队中' : stuck ? '⚠ 疑似卡住' : '运行中';
       const time = document.createElement('span');
       time.textContent = job.started_at || '';
       head.append(name, state, time);
@@ -2818,10 +2816,17 @@ def html_page(snapshot: dict, refresh: int, out_dir: Path = DEFAULT_OUT) -> str:
       if (jid.split('.').length > 2) stopBtn.dataset.policy = job.policy || '';  // 按模型的评测记录
       if (job.variant) stopBtn.dataset.variant = job.variant;  // S1 变体的评测记录
       if (job.kind === 'upload_eval') stopBtn.dataset.upload = '1';  // 评测数据上传(键多 .upload)
+      if (job.kind === 's2') { stopBtn.dataset.s2 = '1'; delete stopBtn.dataset.policy; }  // S2 评测(键多 .s2)
       stopBtn.textContent = '⏹ 停止';
       head.append(stopBtn);
       card.append(head);
       card.append(progressEl(job));
+      if (stuck) {
+        const why = document.createElement('div');
+        why.className = 'jstuck';
+        why.textContent = '⚠ ' + job.health.text + '(确认卡死就点 ⏹ 停止,再点评测按钮会续评)';
+        card.append(why);
+      }
       jobsBox.append(card);
     }
     paintGroupCells();
@@ -2829,12 +2834,13 @@ def html_page(snapshot: dict, refresh: int, out_dir: Path = DEFAULT_OUT) -> str:
 
   function paintGroupCells() {
     const cellKind = {ingest: 'ingest', collect: 'collect', export: 'exchange', upload: 'upload', eval: 'eval',
-      upload_eval: 'upload_eval', layouts: 'layouts'};
+      upload_eval: 'upload_eval', layouts: 'layouts', s2: 's2'};
     // 按模型的评测记录键是 <group>.<task>.<policy>;"评所有模型"(命令行)和 2026-11-16 前的评测记在 <group>.<task>;
     // S1 变体的评测再加 @<variant>(<group>.<task>.<policy>@S1.1),只认自己的记录
     const jobOf = (el) => {
       const base = el.dataset.group + '.' + el.dataset.task;
       const policy = el.dataset.policy;
+      if (el.dataset.kind === 's2') return groupJobs[base + '.s2'];  // S2 评测(s2_jobs.py)
       if (el.dataset.kind === 'upload_eval')  // S1.0 的 data-variant 为空,键里不带 @(和 group_jobs.job_id 一致)
         return groupJobs[base + '.' + (policy || '') + (el.dataset.variant ? '@' + el.dataset.variant : '') + '.upload'];
       if (el.dataset.kind === 'eval' && el.dataset.variant) return groupJobs[base + '.' + (policy || '') + '@' + el.dataset.variant];
@@ -2853,12 +2859,14 @@ def html_page(snapshot: dict, refresh: int, out_dir: Path = DEFAULT_OUT) -> str:
       if (job && (job.variant || '') !== (cell.dataset.variant || '')
         && (cell.dataset.kind === 'eval' || cell.dataset.kind === 'upload_eval')) job = null;
       const prog = job && job.progress && job.progress.text;
+      const stuck = job && job.state === 'running' && job.health && job.health.stuck;
       cell.textContent = !job ? '' : job.state === 'running'
-        ? (job.waiting ? job.label + ' · ' + (job.step || '排队中') : job.label + '中 · ' + (prog || job.step || ''))
+        ? (job.waiting ? job.label + ' · ' + (job.step || '排队中')
+          : (stuck ? '⚠ ' + job.health.text + ' · ' : '') + job.label + '中 · ' + (prog || job.step || ''))
         : job.label + (groupStates[job.state] || job.state) + (prog ? ' · ' + prog : '')
           + ' · ' + String(job.finished_at || '').replace('T', ' ').slice(5, 16);
       cell.title = '';
-      cell.className = 'gjob' + (job ? ' ' + job.state : '');
+      cell.className = 'gjob' + (job ? ' ' + job.state : '') + (stuck ? ' stuck' : '');
       const td = cell.closest('td');
       cell.dataset.info = cell.textContent;
       // 采集 / 转换 / 上传格:结束了的任务记录(「上传 ModelScope完成 · … · 11-16 10:45」)不在格子里写,
@@ -2899,6 +2907,8 @@ def html_page(snapshot: dict, refresh: int, out_dir: Path = DEFAULT_OUT) -> str:
   const FINISH_KINDS = new Set(['upload', 'eval', 'upload_eval']);
   const seenRunning = new Set();
   document.addEventListener('pipe-loaded', paintGroupCells);
+  // 片段增量更新后新换上的按钮还是服务端默认状态:马上按任务状态重设一次(下载中 / W&B 同步中灰掉等)
+  document.addEventListener('pipe-loaded', () => { if (serverMode) pollJobs(); });
 
   function renderJobs(jobs, groups) {
     // 面板只显示正在进行的进度:已经结束(完成 / 失败)的不再列,结果看大表里对应的格子
@@ -2936,6 +2946,7 @@ def html_page(snapshot: dict, refresh: int, out_dir: Path = DEFAULT_OUT) -> str:
       jobsBox.append(card);
     }
     renderGroupJobs(groups);
+    if (!jobsBox.children.length) jobsBox.innerHTML = '<p class="empty">没有正在进行的任务</p>';
     // 模型下载排队:别的模型在下载时也能点(排到后面);只有这个模型正在下 / 已经在队列里才灰掉
     const dm = jobs.download_model || {};
     const modelBusy = new Set([...(dm.state === 'running' ? dm.items || [] : []),
@@ -2966,6 +2977,77 @@ def html_page(snapshot: dict, refresh: int, out_dir: Path = DEFAULT_OUT) -> str:
         .forEach((btn) => { btn.disabled = true; });
       document.querySelectorAll('button.gact').forEach((btn) => { btn.disabled = true; });
       if (was !== false) hint.textContent = '静态页面：仅能重新加载；用 --serve 打开才能转换 / 上传';
+      jobsBox.innerHTML = '<p class="empty">静态页面看不到进度(用 --serve 打开)</p>';
+    }
+  }
+
+  // 顶部「服务器」:docs/servers.json 每台机器的 GPU 显存 / 利用率、CPU 负载、内存(服务端每 30 秒查一次)
+  const serversBox = $('servers');
+  const FREE_GPU_MIB = 2000;  // 和 group_jobs.FREE_GPU_MIB 一致:显存占用低于这个算空闲卡
+  const gib = (mib) => (mib / 1024).toFixed(mib >= 10240 ? 0 : 1);
+  function renderServers(data) {
+    const rows = data.machines || [];
+    $('servers-time').textContent = data.updated_at ? '更新于 ' + data.updated_at.slice(11) : '';
+    if (!rows.length) {
+      serversBox.innerHTML = '<p class="empty">' + (data.error ? '查不了:' + data.error : '正在查各台机器…') + '</p>';
+      return;
+    }
+    serversBox.innerHTML = '';
+    for (const r of rows) {
+      const card = document.createElement('div');
+      card.className = 'srv' + (r.online ? '' : ' off');
+      card.title = r.description || '';
+      const head = document.createElement('div');
+      head.className = 'shead';
+      const name = document.createElement('strong');
+      name.textContent = r.key + (r.local ? '(本机)' : '');
+      const stat = document.createElement('span');
+      stat.className = 'sstat';
+      const parts = [r.online ? '🟢 在线' : '🔴 离线'];
+      if (r.online && r.gpus && r.gpus.length) {
+        const free = r.gpus.filter((g) => g.used < FREE_GPU_MIB).length;
+        parts.push('空闲 GPU ' + free + '/' + r.gpus.length);
+      }
+      if (r.load != null && r.cpus) parts.push('负载 ' + r.load.toFixed(1) + '/' + r.cpus + ' 核');
+      if (r.mem_total) parts.push('内存 ' + gib(r.mem_used) + '/' + gib(r.mem_total) + ' GB');
+      stat.textContent = parts.join(' · ');
+      head.append(name, stat);
+      card.append(head);
+      if (r.why) {
+        const why = document.createElement('div');
+        why.className = 'swhy';
+        why.textContent = r.why;
+        card.append(why);
+      }
+      if (r.online && r.gpus && r.gpus.length) {
+        const grid = document.createElement('div');
+        grid.className = 'gpus';
+        for (const g of r.gpus) {
+          const frac = g.total ? g.used / g.total : 0;
+          const cell = document.createElement('div');
+          cell.className = 'gpu' + (g.used < FREE_GPU_MIB ? ' free' : '');
+          cell.title = 'GPU ' + g.index + ':显存 ' + gib(g.used) + '/' + gib(g.total) + ' GB'
+            + (g.util != null ? ' · 利用率 ' + g.util + '%' : '');
+          cell.textContent = g.index + ' ' + gib(g.used) + '/' + gib(g.total) + 'G'
+            + (g.util != null ? ' ' + g.util + '%' : '');
+          const bar = document.createElement('div');
+          bar.className = 'gbar' + (frac >= 0.9 ? ' full' : frac >= 0.5 ? ' mid' : '');
+          const fill = document.createElement('span');
+          fill.style.width = Math.round(100 * frac) + '%';
+          bar.append(fill);
+          cell.append(bar);
+          grid.append(cell);
+        }
+        card.append(grid);
+      }
+      serversBox.append(card);
+    }
+  }
+  async function pollServers() {
+    try {
+      renderServers(await api('api/servers'));
+    } catch (error) {
+      serversBox.innerHTML = '<p class="empty">静态页面看不到服务器状态(用 --serve 打开)</p>';
     }
   }
 
@@ -3055,13 +3137,14 @@ def html_page(snapshot: dict, refresh: int, out_dir: Path = DEFAULT_OUT) -> str:
 
   // 任务按钮(采集 / 转换 / 上传):点了弹出计划对话框,确认后在服务端后台运行 group_jobs.py
   const actionTitle = {ingest: '下载资产', collect: '采集', exchange: '转换 LeRobot', upload: '上传 ModelScope',
-    eval: '评测', upload_eval: '上传评测数据', layouts: '生成评测布局'};
+    eval: '评测', upload_eval: '上传评测数据', layouts: '生成评测布局', s2: 'S2 评测'};
   // 机器选择框里每台机器的状态:在不在线、空闲 GPU、(评测)哪些模型的评测环境装好了;逐台异步查,不挡选择
-  async function machineStatus(key, kind, stat, radio, label) {
+  async function machineStatus(key, kind, stat, radio, label, group, task, policy) {
     stat.textContent = '⏳ 检查在线和评测环境…';
     let res;
     try {
-      const query = 'machine=' + encodeURIComponent(key) + '&kind=' + encodeURIComponent(kind);
+      const query = 'machine=' + encodeURIComponent(key) + '&kind=' + encodeURIComponent(kind)
+        + '&group=' + encodeURIComponent(group || '') + '&task=' + encodeURIComponent(task || '');
       res = await api('api/group/machine_status?' + query, {method: 'POST'});
     } catch (error) {
       stat.textContent = '⚠ 查不了:' + error.message;
@@ -3087,11 +3170,31 @@ def html_page(snapshot: dict, refresh: int, out_dir: Path = DEFAULT_OUT) -> str:
     if (kind !== 'eval') return;
     const envs = res.envs || [];
     if (!envs.length) { span('', '没有要评的模型'); return; }
-    const ok = envs.filter((e) => e.ok).length;
-    span('', '评测环境 ' + ok + '/' + envs.length + ':');
-    for (const e of envs) {
-      span('menv ' + (e.ok ? 'ok' : 'no'), (e.ok ? '✓ ' : '✗ ') + e.policy,
-        e.ok ? (e.env === 'uv' ? 'uv 环境' : 'conda 环境 ' + e.env) : e.why);
+    // 绿 = 环境 + 这个任务的权重都在;黄 = 只有环境;灰 = 没环境。这一行评的模型排在最前、加粗
+    const state = (e) => e.state || (e.ok ? 'ok' : 'no');
+    const ready = envs.filter((e) => state(e) === 'ok').length;
+    const checked = envs.some((e) => e.weights !== null && e.weights !== undefined);
+    span('', (checked ? '环境 + 权重 ' : '评测环境 ') + ready + '/' + envs.length + ':');
+    const order = policy ? [...envs.filter((e) => e.policy === policy), ...envs.filter((e) => e.policy !== policy)] : envs;
+    const mark = {ok: '✓ ', env: '◐ ', no: '✗ '};
+    for (const e of order) {
+      const st = state(e);
+      const envTip = e.ok ? (e.env === 'uv' ? 'uv 环境 ✓' : 'conda 环境 ' + e.env + ' ✓') : e.why;
+      const wTip = e.weights === true ? (e.weights_why || '权重 ✓') : (e.weights === false ? e.weights_why : '');
+      span('menv ' + st + (e.policy === policy ? ' cur' : ''), mark[st] + e.policy,
+        [envTip, wTip].filter(Boolean).join(';'));
+    }
+    if (policy) {  // 这台机器对这一行的模型:整行描边同色;跑不了(✗)时这台机器灰掉、不能选
+      const cur = envs.find((e) => e.policy === policy);
+      label.classList.remove('st-ok', 'st-env', 'st-no');
+      if (cur) {
+        const st = state(cur);
+        label.classList.add('st-' + st);
+        if (st === 'no') {
+          if (!radio.checked) radio.disabled = true;
+          label.classList.add('off');
+        }
+      }
     }
   }
 
@@ -3169,7 +3272,7 @@ def html_page(snapshot: dict, refresh: int, out_dir: Path = DEFAULT_OUT) -> str:
           label.append(radio, body);
           box.append(label);
           radios.push(radio);
-          if (m.usable) machineStatus(m.key, kind, stat, radio, label);
+          if (m.usable) machineStatus(m.key, kind, stat, radio, label, group, task, policy);
         }
         machineCtl = radios;
         text.textContent = '先选一台机器,选了再生成计划(远端要通过 SSH 查 GPU 和缺的东西,可能要几十秒)。';
@@ -3238,8 +3341,43 @@ def html_page(snapshot: dict, refresh: int, out_dir: Path = DEFAULT_OUT) -> str:
         label.append(deleteBox, ' 同时删除远端 ' + plan.deletes + ' 个本地已没有的文件(默认保留)');
         fields.append(label);
       }
+      // S2 评测(s2_jobs.plan):固定名单里的模型一行一个勾选框,默认勾上没评完的
+      const modelBoxes = [];
+      if (plan.kind === 's2') {
+        const head = document.createElement('div');
+        head.className = 's2pick';  // 样式在 s2_page.CSS
+        const all = document.createElement('button');
+        all.type = 'button'; all.textContent = '全选';
+        const none = document.createElement('button');
+        none.type = 'button'; none.textContent = '全不选';
+        const todo = document.createElement('button');
+        todo.type = 'button'; todo.textContent = '只选没评完的';
+        head.append(all, none, todo);
+        fields.append(head);
+        const grid = document.createElement('div');
+        grid.className = 's2models';
+        for (const m of plan.models || []) {
+          const label = document.createElement('label');
+          const box = document.createElement('input');
+          box.type = 'checkbox';
+          box.value = m.name;
+          box.checked = (plan.default || []).includes(m.name);
+          box.dataset.complete = m.complete ? '1' : '';
+          const info = m.complete ? '✓ ' + m.avg_text : m.valid + '/' + m.total + (m.errors ? ' · 报错 ' + m.errors : '');
+          label.append(box, ' ' + m.name + ' ');
+          const small = document.createElement('small');
+          small.textContent = '(' + info + ')';
+          label.append(small);
+          grid.append(label);
+          modelBoxes.push(box);
+        }
+        fields.append(grid);
+        all.onclick = () => modelBoxes.forEach((b) => { b.checked = true; });
+        none.onclick = () => modelBoxes.forEach((b) => { b.checked = false; });
+        todo.onclick = () => modelBoxes.forEach((b) => { b.checked = !b.dataset.complete; });
+      }
       ok.textContent = {ingest: '开始下载', collect: '开始采集', export: '开始转换', upload: '确认上传',
-        upload_eval: '确认上传', eval: '开始评测', layouts: '开始生成'}[plan.kind]
+        upload_eval: '确认上传', eval: '开始评测', layouts: '开始生成', s2: '开始评测'}[plan.kind]
         || '确认开始';
       ok.style.display = '';
       ok.disabled = false;
@@ -3249,6 +3387,7 @@ def html_page(snapshot: dict, refresh: int, out_dir: Path = DEFAULT_OUT) -> str:
         if (gpuInput) params.set('gpus', gpuInput.value.trim());
         if (perGpuInput && perGpuInput.value.trim()) params.set('per_gpu', perGpuInput.value.trim());
         if (deleteBox && deleteBox.checked) params.set('delete', '1');
+        if (plan.kind === 's2') params.set('models', modelBoxes.filter((b) => b.checked).map((b) => b.value).join(','));
         try {
           const started = await api(base + '&' + params.toString(), {method: 'POST'});
           if (machine) { try { localStorage.setItem('rsj-machine-' + kind, machine); } catch (e) { /* 无痕模式 */ } }
@@ -3282,14 +3421,17 @@ def html_page(snapshot: dict, refresh: int, out_dir: Path = DEFAULT_OUT) -> str:
       const policy = button.dataset.policy || '';
       const variant = button.dataset.variant || '';
       const upload = button.dataset.upload === '1';
+      const s2 = button.dataset.s2 === '1';
       const sub = policy + (variant ? '@' + variant : '');
-      const job = groupJobs[group + '.' + task + (sub ? '.' + sub : '') + (upload ? '.upload' : '')] || {};
+      const job = groupJobs[group + '.' + task + (sub ? '.' + sub : '') + (upload ? '.upload' : '')
+        + (s2 ? '.s2' : '')] || {};
       const ok = await confirmSimple('停止 ' + task, '停止 ' + task + ' 的' + (job.label || '任务') + '?\\n'
         + '采集的分片会保留,之后再点「采集」会续采;上传中断后再点会续传。');
       if (!ok) return;
       try {
         const params = new URLSearchParams({group: group, task: task, policy: policy, variant: variant});
         if (upload) params.set('upload', '1');
+        if (s2) params.set('s2', '1');
         const data = await api('api/group/stop?' + params.toString(), {method: 'POST'});
         hint.textContent = data.message || '已停止';
       } catch (error) {
@@ -3338,6 +3480,8 @@ def html_page(snapshot: dict, refresh: int, out_dir: Path = DEFAULT_OUT) -> str:
   scheduleAutoRefresh();
   pollJobs();
   setInterval(pollJobs, 5000);
+  pollServers();
+  setInterval(pollServers, 10000);
 })();
 </script>
 """
@@ -3374,10 +3518,19 @@ def html_page(snapshot: dict, refresh: int, out_dir: Path = DEFAULT_OUT) -> str:
     <div class="meta">{page_meta}</div>
   </div>
 </header>
+<div class="overview">
+  <section class="ov-panel">
+    <h2>进度 <small>正在进行的任务</small></h2>
+    <div id="jobs" class="jobs"><p class="empty">加载中…</p></div>
+  </section>
+  <section class="ov-panel">
+    <h2>服务器 <small id="servers-time"></small></h2>
+    <div id="servers" class="servers"><p class="empty">加载中…</p></div>
+  </section>
+</div>
 <div class="toolbar">
 {page_toolbar}
 </div>
-<div id="jobs" class="jobs"></div>
 {table_html}
 </div>
 {pipe_assets}
@@ -3411,6 +3564,50 @@ def html_page(snapshot: dict, refresh: int, out_dir: Path = DEFAULT_OUT) -> str:
 """
 
 
+SERVER_USAGE_SECONDS = 30  # 看板顶部「服务器」多久查一次(每台一次 SSH,各台并行)
+_server_usage: dict = {"updated_at": None, "machines": []}
+_server_usage_lock = threading.Lock()
+_server_usage_thread: threading.Thread | None = None
+
+
+def _poll_server_usage() -> None:
+    """后台线程:每 ``SERVER_USAGE_SECONDS`` 秒查一遍 docs/servers.json 里每台机器的 GPU / CPU / 内存。"""
+    from concurrent.futures import ThreadPoolExecutor
+
+    import servers
+
+    def one(key: str) -> dict:
+        try:
+            m = servers.get(key)
+            row = servers.usage(m)
+        except Exception as error:  # noqa: BLE001 - 一台查不了不影响别的
+            m, row = {"key": key}, {"online": False, "why": str(error), "gpus": []}
+        return {"key": key, "local": servers.is_local(m), "description": m.get("description") or "",
+                "checked_at": time.strftime("%H:%M:%S"), **row}
+
+    while True:
+        try:
+            keys = list((servers.load().get("machines") or {}).keys())
+            with ThreadPoolExecutor(max_workers=max(1, len(keys))) as pool:
+                rows = list(pool.map(one, keys))
+            with _server_usage_lock:
+                _server_usage.update(updated_at=time.strftime("%Y-%m-%d %H:%M:%S"), machines=rows, error="")
+        except Exception as error:  # noqa: BLE001 - servers.json 读不了时页面显示原因,下一轮再试
+            with _server_usage_lock:
+                _server_usage["error"] = str(error)
+        time.sleep(SERVER_USAGE_SECONDS)
+
+
+def server_usage() -> dict:
+    """``/api/servers``:最近一次查到的各机器使用情况;第一次请求时才启动后台轮询线程。"""
+    global _server_usage_thread
+    with _server_usage_lock:
+        if _server_usage_thread is None:
+            _server_usage_thread = threading.Thread(target=_poll_server_usage, daemon=True)
+            _server_usage_thread.start()
+        return json.loads(json.dumps(_server_usage))
+
+
 class StatusRequestHandler(SimpleHTTPRequestHandler):
     """静态文件 + 立即刷新 / 启动 LeRobot 转换、ModelScope 上传和视频播放。"""
 
@@ -3427,10 +3624,14 @@ class StatusRequestHandler(SimpleHTTPRequestHandler):
             return self._refresh()
         if path == "/api/jobs":
             return self._json({"jobs": jobs_snapshot(), "groups": self._group_jobs()})
+        if path == "/api/servers":
+            return self._json(server_usage())
         if path == "/api/videos":
             return self._videos()
         if path == "/media":
             return self._media()
+        if path == "/api/s2/detail":  # S2 评测格的「详情」:题目、模型 × 题号得分、每个样本的输出(s2_page.py)
+            return self._s2_detail()
         if path in ("", "/", "/TASKS.html"):
             self.send_response(302)
             self.send_header("Location", "/PIPELINE.html#build" if path == "/TASKS.html" else "/PIPELINE.html")
@@ -3497,8 +3698,13 @@ class StatusRequestHandler(SimpleHTTPRequestHandler):
             if not re.fullmatch(r"[A-Za-z0-9_.-]+", machine):
                 return self._json({"error": "机器名不合法"}, status=400)
             kind = (query.get("kind") or ["eval"])[0]
+            if group and task and not (re.fullmatch(r"[A-Za-z0-9_]+", group)
+                                       and re.fullmatch(r"[A-Za-z0-9_]+", task)):
+                return self._json({"error": "组名 / 任务名不合法"}, status=400)
+            if task == "__group__":  # 整组的按钮没有单个任务,不查权重
+                group = task = ""
             try:
-                return self._json(group_jobs.machine_status(machine, kind))
+                return self._json(group_jobs.machine_status(machine, kind, group, task))
             except group_jobs.PlanError as error:
                 return self._json({"error": str(error)}, status=400)
         if machine and not re.fullmatch(r"[A-Za-z0-9_.-]+", machine):
@@ -3515,7 +3721,11 @@ class StatusRequestHandler(SimpleHTTPRequestHandler):
         try:
             if action == "stop":
                 kind = "upload_eval" if (query.get("upload") or [""])[0] == "1" else ""
+                if (query.get("s2") or [""])[0] == "1":
+                    kind = "s2"
                 return self._json({"message": group_jobs.stop(group, task, policy, variant, kind)})
+            if action == "s2":
+                return self._s2(group, task, query)
             if action not in group_jobs.BUTTONS:
                 return self._json({"error": f"未知操作 {action}"}, status=404)
             if (query.get("confirm") or [""])[0] != "1":
@@ -3530,6 +3740,41 @@ class StatusRequestHandler(SimpleHTTPRequestHandler):
             return self._json({"error": "dry-run 超时"}, status=504)
         return self._json({"started": True,
                            "message": f"已启动 {task} 的{group_jobs.job_label(job)},日志 {job['log']}"})
+
+    def _s2(self, group: str, task: str, query: dict):
+        """S2 评测格的「▶ 评测」(s2_jobs.py):不带 confirm 返回计划(每个模型已评几题),
+        带 ``confirm=1&models=a,b`` 后台启动。模型只能是固定名单里的。"""
+        import s2_jobs
+
+        try:
+            if (query.get("confirm") or [""])[0] != "1":
+                return self._json(s2_jobs.plan(group, task))
+            models = [m for m in (query.get("models") or [""])[0].split(",") if m]
+            job = s2_jobs.start(group, task, models)
+        except s2_jobs.S2Error as error:
+            return self._json({"error": str(error)}, status=409)
+        return self._json({"started": True,
+                           "message": f"已启动 {task} 的 S2 评测({len(job['models'])} 个模型),日志 {job['log']}"})
+
+    def _s2_detail(self):
+        query = parse_qs(urlparse(self.path).query)
+        group = (query.get("group") or [""])[0]
+        task = (query.get("task") or [""])[0]
+        if not re.fullmatch(r"[A-Za-z0-9_]+", group) or not re.fullmatch(r"[A-Za-z0-9_]+", task):
+            return self._json({"error": "组名 / 任务名不合法"}, status=400)
+        import rsj_pipeline as rp
+
+        from src.s2_eval import board
+
+        # S2 题库 / 结果按归属组一份(same_as 的任务和布局 / 专家 / 采集共用)
+        try:
+            group = rp.owner_group(group, task)
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+        try:
+            return self._json(board.task_detail(group, task))
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            return self._json({"error": str(error)}, status=500)
 
     def _edit(self, action: str):
         """任务构造格的「✎ 修改」:``load`` 返回这一格能改的槽,``save`` 写回对应的 JSON / YAML / Python
@@ -3627,6 +3872,7 @@ class StatusRequestHandler(SimpleHTTPRequestHandler):
         allowed = [
             Path(config.get("local_dir") or DEFAULT_LOCAL),
             Path(config.get("eval_dir") or DEFAULT_EVAL),
+            ROOT_DIR / "task" / "robosafejanus_s2",  # S2 题目的图片(S2 评测格的「详情」)
         ]
         if target is None or not target.is_file() or target.suffix.lower() not in MEDIA_SUFFIXES:
             return self.send_error(404)

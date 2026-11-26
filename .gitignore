@@ -25,10 +25,16 @@ ignore/
 
 # Editor / agent scratch (never committed)
 .cursor/
-.claude/
+.claude/*
+!.claude/skills/
 Untitled
 
 # Wandb
 wandb/
 # 本地评测环境文件(可能含 API key)
 .env.*
+
+# 嵌套仓库(自带 .git,不作为子模块)与 uv 自动生成的锁文件
+third_party/GraspGenX/
+third_party/RoboTwin/
+uv.lock

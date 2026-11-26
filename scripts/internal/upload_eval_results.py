@@ -5,8 +5,9 @@
 ``2026-11-18_21-13-57``),传 run 目录顶层的 ``_result.json``、全部 ``*.mp4``、``data/*.hdf5``(评测时加了
 ``--save-traj`` 才有轨迹)、``s1_trace/*.npz``(S1.1–S1.4 每个物理步的接触力 / 位置过程)和
 ``llm_transcript/*.json``(GPT 这类 LLM 策略每条的完整对话记录;上传前查一遍里面没有 API key),
-``_stream/`` 不传。按 (路径, 大小) 和远端比对,只传新增 / 变化的文件;中断后再跑会续传。上传完重新列
-一遍远端逐文件核对。
+``_stream/`` 不传;S1.1–S1.5 的旧 run(``stale_evals.is_stale``)不传。远端评测的轨迹不拉回本地,
+``group_jobs`` 在远端机器上直接跑这个脚本上传。按 (路径, 大小) 和远端比对,只传新增 / 变化的文件;
+中断后再跑会续传。上传完重新列一遍远端逐文件核对。
 
     python scripts/internal/upload_eval_results.py --task put_bread_toaster --policy Pi_0 --variant S1.1 --dry_run
     python scripts/internal/upload_eval_results.py --task put_bread_toaster --policy Pi_0 --variant S1.1
@@ -29,6 +30,9 @@ ROOT = HERE.parent.parent
 EVAL_RESULT = ROOT / "eval_result" / "RoboDojo"
 sys.path.insert(0, str(ROOT))
 from src.data_collect.modelscope_listing import list_repo_files  # noqa: E402
+
+sys.path.insert(0, str(HERE))
+from stale_evals import is_stale  # noqa: E402
 
 CACHE = ROOT / "data" / ".cache" / "modelscope"
 DEFAULT_REPO = os.environ.get("MS_EVAL_REPO_ID", "zjushine/RoboSafeJanus-Evaluation")
@@ -60,7 +64,9 @@ def run_dirs(task: str, policy: str, variant: str) -> list[tuple[str, str, Path]
                  (b for b in policy_dir.glob("*/*") if b.is_dir() and ",variant=" not in b.name))
         for base in sorted(bases):
             for result in sorted(base.glob("*/_result.json")):
-                out.append((policy_dir.name, result.parent.name, result.parent))
+                # S1.1–S1.5 的旧 run(没过程记录、要重评的)不传:远端机器上可能还留着,在远端上传时会扫到
+                if not is_stale(f"{base.name}/{result.parent.name}"):
+                    out.append((policy_dir.name, result.parent.name, result.parent))
     return out
 
 
@@ -102,6 +108,21 @@ def leaked_files(runs: list[tuple[str, str, Path]]) -> list[Path]:
             text = path.read_text(encoding="utf-8", errors="replace")
             if any(s in text for s in secrets):
                 bad.append(path)
+    return bad
+
+
+def broken_hdf5(runs: list[tuple[str, str, Path]]) -> list[tuple[Path, str]]:
+    """打不开的轨迹 HDF5(截断等):``[(路径, 原因), ...]``。被打断的 rsync ``--partial`` 会留下半截文件。"""
+    import h5py
+
+    bad = []
+    for _, _, run_dir in runs:
+        for path in sorted((run_dir / "data").glob("*.hdf5")):
+            try:
+                with h5py.File(path, "r") as fp:
+                    list(fp.keys())
+            except Exception as error:  # noqa: BLE001 - 任何打不开的都不传
+                bad.append((path, f"{type(error).__name__}: {str(error)[:120]}"))
     return bad
 
 
@@ -165,10 +186,14 @@ def upload(api, repo: str, task: str, variant: str, runs: list[tuple[str, str, P
             print(f"[upload_eval] {policy}/{run_id}:上传 {len(files)} 个文件 {human(sum(n for _, n in files))}",
                   flush=True)
 
-            def on_progress(state: dict, index: int = index, policy: str = policy) -> None:
+            last: dict = {}
+
+            def on_progress(state: dict, index: int = index, policy: str = policy, last: dict = last) -> None:
                 done, total = state.get("committed_files"), state.get("total_files")
-                if not total or done is None:
+                # 只在提交数变了时打印(远端上传时这些行会接回本地日志)
+                if not total or done is None or last.get("done") == done:
                     return
+                last["done"] = done
                 print(f"[upload_eval] upload {index}/{len(runs)} · {done}/{total} files "
                       f"{human(state.get('committed_bytes') or 0)}", flush=True)
 
@@ -238,6 +263,12 @@ def main() -> int:
         print("[upload_eval] 对话记录里有 API key,不传(先查清楚再删掉 / 打码这些文件):")
         for path in leaked:
             print(f"    {path}")
+        return 1
+    broken = broken_hdf5(runs)
+    if broken:
+        print("[upload_eval] 有打不开的轨迹 HDF5(多半是传了一半的截断文件),不传;删掉后从完整的那台机器重新拿:")
+        for path, why in broken:
+            print(f"    {path}({why})")
         return 1
     api = HubApi()
     if args.dry_run:

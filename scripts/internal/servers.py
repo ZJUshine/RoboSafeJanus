@@ -146,6 +146,54 @@ def gpu_usage(m: dict) -> list[dict]:
     return gpus
 
 
+USAGE_SCRIPT = (
+    "nvidia-smi --query-gpu=index,memory.used,memory.total,utilization.gpu "
+    "--format=csv,noheader,nounits 2>/dev/null | sed 's/^/GPU /'\n"
+    "echo \"LOAD $(cut -d' ' -f1 /proc/loadavg 2>/dev/null) $(nproc 2>/dev/null)\"\n"
+    "free -m 2>/dev/null | awk '/^Mem:/{print \"MEM\", $3, $2}'\n"
+)
+
+
+def usage(m: dict, timeout: int = 25) -> dict:
+    """看板顶部「服务器」用:``{online, why, gpus: [{index, used, total, util}], load, cpus, mem_used, mem_total}``
+    (显存 / 内存单位 MiB)。一次 SSH(不进仓库目录,仓库没同步过的机器也能查);本机直接跑。"""
+    out = {"online": True, "why": "", "gpus": [], "load": None, "cpus": None, "mem_used": None, "mem_total": None}
+    argv = ["bash", "-s"] if is_local(m) else [*ssh_argv(m), "bash", "-s"]
+    if not is_local(m) and problems(m):
+        return {**out, "online": False, "why": problems(m)[0]}
+    try:
+        proc = subprocess.run(argv, input=USAGE_SCRIPT, capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return {**out, "online": False, "why": f"SSH 超时({timeout} 秒)"}
+    except OSError as error:
+        return {**out, "online": False, "why": str(error)}
+    if not is_local(m) and proc.returncode == 255:
+        tail = (proc.stderr or "").strip().splitlines()[-1:] or ["ssh 失败"]
+        return {**out, "online": False, "why": tail[0][-160:]}
+    for line in proc.stdout.splitlines():
+        tag, _, rest = line.partition(" ")
+        if tag == "GPU":
+            parts = [x.strip() for x in rest.split(",")]
+            if len(parts) == 4 and parts[0].isdigit() and parts[1].isdigit() and parts[2].isdigit():
+                util = int(parts[3]) if parts[3].isdigit() else None
+                out["gpus"].append({"index": int(parts[0]), "used": int(parts[1]), "total": int(parts[2]),
+                                    "util": util})
+        elif tag == "LOAD":
+            fields = rest.split()
+            try:
+                out["load"] = float(fields[0])
+                out["cpus"] = int(fields[1])
+            except (IndexError, ValueError):
+                pass
+        elif tag == "MEM":
+            fields = rest.split()
+            if len(fields) == 2 and all(f.isdigit() for f in fields):
+                out["mem_used"], out["mem_total"] = int(fields[0]), int(fields[1])
+    if not out["gpus"]:
+        out["why"] = "nvidia-smi 没有输出"
+    return out
+
+
 def missing_paths(m: dict, paths: list[str]) -> list[str]:
     """远端 ``repo_path`` 下不存在的路径(相对仓库根)。"""
     if not paths:

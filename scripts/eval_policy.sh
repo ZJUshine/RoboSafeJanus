@@ -14,6 +14,18 @@ if [[ $# -lt 5 ]]; then
   exit 1
 fi
 
+# NGX(DLSS)预检:库缺失 / 0 字节占位 / 版本对不上时,Isaac 会报 "Failed to create NGX context",
+# DLAA 和 DL denoiser 全部失效 → 渲染图像发糊、偏色,这条评测产出的视频和轨迹都不能用。
+# 这里在起 Isaac 之前就拦掉;确认要无视时设 ROBODOJO_ALLOW_NGX_FAIL=1。
+if [[ "${ROBODOJO_ALLOW_NGX_FAIL:-0}" != "1" ]]; then
+  ngx_rc=0
+  python "${PROJECT_ROOT}/scripts/internal/check_ngx.py" --quiet || ngx_rc=$?
+  if [[ "$ngx_rc" == "1" ]]; then
+    echo "[eval_policy] NGX 不可用,已阻止本次评测(数据会糊)。修好后重跑;确认要无视设 ROBODOJO_ALLOW_NGX_FAIL=1" >&2
+    exit 125
+  fi
+fi
+
 root_dir=""
 task_name=""
 env_cfg_type=""
@@ -140,10 +152,24 @@ fi
 echo "[eval_policy] ROBODOJO_RUN_ID=${ROBODOJO_RUN_ID}"
 
 MAX_BASH_RETRIES="${ROBODOJO_MAX_BASH_RETRIES:-10}"
+# Isaac can hang without exiting (RTX descriptor-set exhaustion, render OOM, device lost).
+# scripts/internal/proc_watchdog.py kills the client's process group when no `step: ` progress
+# appears for ROBODOJO_EVAL_IDLE_TIMEOUT s (ROBODOJO_EVAL_FIRST_IDLE s before the first step), or
+# ROBODOJO_EVAL_FATAL_GRACE s after such an error; it exits 124 and the loop below resumes the run
+# from the per-batch resume manifest.
+EVAL_IDLE_TIMEOUT="${ROBODOJO_EVAL_IDLE_TIMEOUT:-600}"
+EVAL_FIRST_IDLE="${ROBODOJO_EVAL_FIRST_IDLE:-1200}"
+EVAL_FATAL_GRACE="${ROBODOJO_EVAL_FATAL_GRACE:-180}"
+# 运行期再兜一层:预检过了但 Isaac 仍然建不起 NGX(同机并发跑多个 Isaac 时会这样),出现这行就立刻杀,
+# 不要让它继续产出坏数据(proc_watchdog 退出码 125)。设为空字符串可以关掉。
+EVAL_FATAL_NOW="${ROBODOJO_EVAL_FATAL_NOW-Failed to create NGX context}"
 attempt=0
 while : ; do
   set +e
-  python -u src/eval_client/main.py \
+  python -u scripts/internal/proc_watchdog.py --label eval_watchdog \
+    --progress 'step: ' --idle "$EVAL_IDLE_TIMEOUT" --first-idle "$EVAL_FIRST_IDLE" \
+    --fatal-grace "$EVAL_FATAL_GRACE" --fatal-now "$EVAL_FATAL_NOW" -- \
+    python -u src/eval_client/main.py \
     --task_name "$task_name" \
     --env_cfg_type "$env_cfg_type" \
     --num_envs "$num_envs" \
@@ -166,8 +192,15 @@ while : ; do
     0)
       exit 0
       ;;
-    99|134|139)
+    125)
+      # 125 - proc_watchdog 的 --fatal-now 命中:Isaac 建不起 NGX,继续跑只会产出糊的图,直接停,不重试
+      echo "[eval_policy] NGX(DLSS)失效:Isaac 报 'Failed to create NGX context',渲染会糊,已停止本次评测" >&2
+      echo "[eval_policy] 数据不可用,修好 NGX 库后重评(见 scripts/internal/check_ngx.py)" >&2
+      exit 125
+      ;;
+    99|124|134|139)
       # 99  - clean fatal-restart from main.py (in-process cap reached)
+      # 124 - proc_watchdog killed a hung client
       # 134 - SIGABRT (PhysX C++ aborted before main.py could re-exec)
       # 139 - SIGSEGV (CUDA driver segfault)
       attempt=$((attempt + 1))

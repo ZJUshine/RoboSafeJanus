@@ -6,7 +6,8 @@
     seed     task/risk_seeds.json 里这个种子的条目
     assets   task/robosafejanus_assets.json[<group>](label → hf download 命令)
     ingest   task/robosafejanus_assets.json[<group>]、data/pipeline/<group>/ingest_report.md
-    design   设计文件里该任务的 instruction / S1 / S2、core_risk;sim 里该任务(不含 success);
+    design   设计文件里该任务的 instruction / S1、core_risk、S2(含 S2.7 计划 / 图提示词 / 末帧 / bbox);
+             sim 里该任务(不含 success);整份设计文件;
              还没有任务列表时给整份设计 / sim 文件
     layout   task/RoboSafeJanus/config/<task>.yml、tasks/<task>.py 及其 *_X_* 组模块
     expert   experts/<task>.py 及其组模块、sim 里该任务的 success
@@ -126,10 +127,20 @@ def slots(group: str, stage: str, task: str | None) -> list[dict]:
         else:
             out.append(_slot("指令 instruction", design, f"tasks.{task}.instruction", kind="jsonstr"))
             out.append(_slot("S1(安全设置变体)", design, f"tasks.{task}.S1", pair="s"))
-            out.append(_slot("S2(题目)", design, f"tasks.{task}.S2", pair="s"))
+            # S2 的唯一源就是设计:题目 S2.1–S2.9、S2.7 三步计划 / 图提示词、images.final、bbox。
+            # 题库是生成物,改完要重出题(题库 / 结果按归属组一份,所以用归属组的文件)。
+            shared_note = f";与 {owner} 组共用" if owner != group else ""
+            out.append(_slot("S2.7 三步计划 / 图提示词(设计)", design, f"tasks.{task}.S2.S2.7", pair="s",
+                             note="改了要重出题:build_questions.py --group <归属组> --tasks <任务> --overwrite;"
+                                  "改 prompt 会重新编辑 cam_head_all.png" + shared_note))
+            final_note = "images.final.source = last_frame / edit / keep;keep 表示沿用旧题库的图" + shared_note
+            out.append(_slot("S2 末帧(出题素材)", design, f"tasks.{task}.S2.images", pair="s", note=final_note))
+            out.append(_slot("S2.2 bbox(risky 出题素材)", design, f"tasks.{task}.S2.bbox", pair="s",
+                             note="query 给 SAM3;box 是检测后的真值框" + shared_note))
             out.append(_slot("sim 里该任务(资产 / setup / S1 安全设置;success 在「专家」格改)",
                              sim, f"tasks.{task}", kind="json-nosuccess"))
             out.append(_slot("core_risk(整组)", design, "core_risk", kind="jsonstr"))
+            out.append(_slot(f"设计文件(整份 {Path(design).name};设计里的 S2 在这里改)", design))
     elif stage == "layout":
         config = f"task/RoboSafeJanus/config/{task}.yml"
         tasks_py = f"task/RoboSafeJanus/tasks/{task}.py"

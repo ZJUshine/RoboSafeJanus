@@ -6,7 +6,8 @@
 
 支持的 ``Rigid`` 写法:``relative_plane: Table``、``xlim`` / ``ylim`` / ``zlim``、
 ``qpos``、``rotate_rand`` / ``rotate_deg``、``margin``、``footprint``(显式给占地尺寸 ``[x, y]`` 或半径,
-用在 bbox 比实物大的资产上,例如微波炉的 bbox 把打开的门也算进去)、``center_footprint``(范围和占地圆以 bbox 中心为准),
+用在 bbox 比实物大的资产上,例如微波炉的 bbox 把打开的门也算进去)、``center_footprint``(范围和占地圆以 bbox 中心为准)、
+``check_mode: "none"``(故意和别的物体重叠、不参与互不重叠检查,例如食物预置在搅拌机杯里),
 以及 ``select_mode.mode`` 为 ``same`` / ``unique`` / ``category_unique`` / ``allow_duplicate``;``select_mode.nums``
 可以是整数、``[n]`` 或闭区间 ``[min, max]``(每个布局随机取一个数)。Rigid 组也可以放在
 已采样固定件的支撑面上(``relative_plane: <固定件 label>/<support tag>``,例如面包放在
@@ -175,9 +176,14 @@ class LayoutGenerator:
     def _physics(obj_type, meta, group=None):
         """物体的物理参数;组内 ``common.physics``(如 ``mass``)覆盖资产 metadata 里的值。
         摩擦不写进布局(``friction`` / ``static_friction`` / ``dynamic_friction``):PhysX 用资产自带材质,没有就是场景默认
-        0.5 / 0.5,``rigid.py`` 按布局建的材质不生效。"""
+        0.5 / 0.5,``rigid.py`` 按布局建的材质不生效。
+
+        关节物体不取资产 metadata 的质量(由资产自己决定),但组内 ``common.physics`` 里显式写的键要透传:
+        目前用到的只有 ``fixed_base``(``ArticulationObject.fix_root_link`` 把根 link 焊到世界上,机械臂推不动
+        整机,例如空气炸锅)。"""
         if obj_type == "Articulation":
-            return {"type": "articulation"}
+            override = (group or {}).get("common", {}).get("physics", {}) or {}
+            return {"type": "articulation", **{k: v for k, v in override.items() if k not in FRICTION_KEYS}}
         override = (group or {}).get("common", {}).get("physics", {}) or {}
         physics = {**meta.get("physics", {}), **override, "type": obj_type.lower()}
         return {k: v for k, v in physics.items() if k not in FRICTION_KEYS}
@@ -227,14 +233,19 @@ class LayoutGenerator:
         xlim = common["xlim"]
         # xlim 可以是多段可选区间,例如 [[-0.3, -0.05], [0.05, 0.3]]
         xranges = xlim if isinstance(xlim[0], (list, tuple)) else [xlim]
-        for _ in range(max_tries):
+        if common.get("check_mode") == "none":
+            # 故意和别的物体重叠(例如食物预置在搅拌机杯里):不查互不重叠,也不占位挡住后面的物体
             x = rng.uniform(*rng.choice(xranges))
             y = rng.uniform(*common["ylim"])
-            if all((x - px) ** 2 + (y - py) ** 2 > (radius + pr) ** 2 for px, py, pr in placed):
-                break
         else:
-            raise UnsupportedLayoutError(f"{self.task_name}: could not place {label} without overlap")
-        placed.append((x, y, radius))
+            for _ in range(max_tries):
+                x = rng.uniform(*rng.choice(xranges))
+                y = rng.uniform(*common["ylim"])
+                if all((x - px) ** 2 + (y - py) ** 2 > (radius + pr) ** 2 for px, py, pr in placed):
+                    break
+            else:
+                raise UnsupportedLayoutError(f"{self.task_name}: could not place {label} without overlap")
+            placed.append((x, y, radius))
         deg = 0.0
         if common.get("rotate_rand", False):
             rd = common.get("rotate_deg", 180)

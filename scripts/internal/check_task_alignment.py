@@ -345,10 +345,12 @@ def asset_source_errors(group: str, label: str, path: str, cmd: str | None) -> l
             return [f"资产 {label}: sim 路径 {path} 与 RoboDojo 官方来源 {include} 不一致"]
     elif repo in SIMREADY_REPOS:
         # _sNNN:缩放变体(scaled_variant.py);_thinz:换轴变体(reoriented_variant.py);
-        # _thinz_wNNN:换轴后宽度再缩放 NNN/100(reoriented_variant.py --stretch 1,0.NN,1 --suffix thinz_wNNN)
-        variant = r"(_s\d{3}|_thinz(_w\d{3})?)*"
+        # _thinz_wNNN:换轴后宽度再缩放 NNN/100(reoriented_variant.py --stretch 1,0.NN,1 --suffix thinz_wNNN);
+        # _nodoor / _noshelf / _nolid / _clear:去掉挡路的门 / 隔板 / 杯盖、杯壁玻璃调清
+        # (oven_no_lower_door.py、refrigerator_no_shelf.py、blender_no_lid.py、blender_clear_jar.py)
+        variant = r"(_s\d{3}|_thinz(_w\d{3})?|_nodoor|_noshelf|_nolid|_clear)*"
         if not re.fullmatch(rf"(Rigid|Articulation)/SimReady_{re.escape(label)}{variant}/\d{{5}}", path):
-            want = f"<Rigid|Articulation>/SimReady_{label}[_sNNN][_thinz[_wNNN]]/<编号>"
+            want = f"<Rigid|Articulation>/SimReady_{label}[_sNNN][_thinz[_wNNN]][_nodoor|_noshelf|_nolid|_clear]/<编号>"
             return [f"资产 {label}: SimReady 来源应挂在 {want},sim 写的是 {path}"]
     else:
         return [f"资产 {label}: 来源 {repo} 既不是 RoboDojo 官方({ROBODOJO_REPO})也不是 SimReady"]

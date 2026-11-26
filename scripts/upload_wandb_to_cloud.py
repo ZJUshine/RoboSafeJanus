@@ -197,6 +197,20 @@ def wandb_bytes(path: str) -> int:
     return sum(f.stat().st_size for f in Path(path).glob("*.wandb"))
 
 
+def summary_step(path: str) -> int | None:
+    """上传后没从 W&B 查到 ``_step`` 时的退路:读远端 run 目录的 ``files/wandb-summary.json``,
+    取 ``train/global_step``(真实训练步数),没有再取 ``_step``。"""
+    try:
+        data = json.loads((Path(path) / "files" / "wandb-summary.json").read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    for name in ("train/global_step", "_step"):
+        value = data.get(name)
+        if isinstance(value, (int, float)):
+            return int(value)
+    return None
+
+
 def wandb_query(text: str, key: str) -> dict:
     """W&B GraphQL 只读查询(走 --proxy)。"""
     handlers = [urllib.request.ProxyHandler({"http": args.proxy, "https": args.proxy})] if args.proxy else []
@@ -382,6 +396,8 @@ for index, item in enumerate(selected, 1):
         continue
     match_url, source_url = run_url(output, args.base_url, item["run_dir"])
     official, step = uploaded_run(output, key)
+    if step is None:  # GraphQL 没查到(代理抖动 / 刚建好的 run):用本地 summary 里的训练步数
+        step = summary_step(item["path"])
     if official and urlparse(match_url).netloc != urlparse(official).netloc:
         match_url, source_url = official, source_url or match_url
     state[item["run_dir"]] = {

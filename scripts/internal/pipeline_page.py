@@ -1,8 +1,8 @@
 # ruff: noqa: E501  -- 主要是 HTML / CSS / JS 模板,长行按页面结构排版
 """看板的流水线部分,由 ``sync_status.py`` 和 ``rsj_pipeline.py`` 生成。看板只有一个页面 ``data/PIPELINE.html``
 (sync_status 生成),内容只有一张大表(``table_html``):每行一个任务,从左到右是任务构造 seed / 资产 / 入库 / 设计 /
-布局 / 专家、数据收集与上传 collect / exchange / upload(``JOB_HEADS``)、模型评测 布局 / 模型 / eval / 结果
-(``WIDE_COLUMNS``;模型 / 结果 / 布局与视频、远端状态由 sync_status 写进 ``CELLS_FILE``)。
+布局 / 专家、数据收集与上传 collect / exchange / upload(``JOB_HEADS``)、S2 题目 / S2 评测(``s2_page``)、
+模型评测 布局 / 模型 / eval / 结果(``WIDE_COLUMNS``;模型 / 结果 / 布局与视频、远端状态由 sync_status 写进 ``CELLS_FILE``)。
 
 2026-11-19 起没有提交 / 审核阶段:任务构造各格只看文件在不在(``rsj_pipeline.build_state``:种子在
 ``risk_seeds.json``、设计在任务的 design + sim JSON、布局在 config / tasks、专家在 experts 并回填了 success),
@@ -43,6 +43,7 @@ import sys
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import rsj_pipeline as rp  # noqa: E402
+import s2_page  # noqa: E402  -- 「S2 推理诊断」两列 + 详情对话框
 from ui_icons import icon  # noqa: E402
 
 PAGE = "PIPELINE.html"
@@ -57,6 +58,7 @@ PHASES = (
      "风险种子 → 资产链接 → 入库 → 设计 / sim JSON → 布局与指令 → 专家脚本"),
     ("data", "数据收集与上传", "#data", (),
      "批量采集 → LeRobot 转换 → 上传 ModelScope(格子里点按钮)"),
+    s2_page.PHASE,  # S2 推理诊断(s2_page.py);要在模型评测前面:按模型分行的列必须排在最后
     ("eval", "模型评测", "#eval", (),
      "评测布局 → 下载模型 → 评测(格子里点按钮)"),
 )
@@ -104,12 +106,9 @@ def _group_json(directory: Path, group: str) -> dict:
         return {}
 
 
-LEVEL_ORDER = {"safe": 0, "risky": 1}
-
-
 def task_info(state: dict) -> list[dict]:
-    """组里每个任务一行(安全在上、风险在下,同层级内顺序同 ``task/robosafejanus_tasks.json``):
-    ``name / level / instruction / owner``。
+    """组里每个任务一行,**顺序就是 ``task/robosafejanus_tasks.json`` 里的数组顺序**(不在看板上重排;
+    safe / risky 只做标签和底色):``name / level / instruction / owner``。
 
     层级取设计文件 S2.3 的 ground_truth,指令取设计文件的 ``instruction``,``owner`` 为 sim 里 ``same_as`` 的归属组;
     还没写设计时为空。组里没有任务时返回一行占位(``name`` 为空)。
@@ -122,7 +121,6 @@ def task_info(state: dict) -> list[dict]:
         rows.append({"name": name, "level": ("risky" if gt == "unsafe" else "safe") if gt else "",
                      "instruction": spec.get("instruction") or "",
                      "owner": (sim.get(name) or {}).get("same_as")})
-    rows.sort(key=lambda r: LEVEL_ORDER.get(r["level"], len(LEVEL_ORDER)))  # 安全在上、风险在下、未定最后(各自保持原顺序)
     return rows or [{"name": "", "level": "", "instruction": "", "owner": None}]
 
 
@@ -137,7 +135,7 @@ LEGEND = ('<p class="legend"><span class="badge good">完成</span><span class="
           '<span class="legend-item lvl-safe">安全 safe 任务</span><span class="legend-item lvl-risky">风险 risky 任务</span>'
           '<small>任务构造格子只看文件在不在(种子 / 资产链接 / 入库 / 设计 / 布局 / 专家),没有提交和审核;'
           '绿 = 齐了,蓝 = 做了一部分;collect / exchange / upload / eval 格是实际数据(绿 = 做完,蓝 = 做了一部分);'
-          '多个组都有的任务从布局起共用归属组那一份</small></p>')
+          '多个组都有的任务从布局起共用归属组那一份(S2 题库 / 结果也是)</small></p>')
 
 # 一次 render 内复用的文件读取(sync_status 常驻,每次 render 开头清空)
 _CACHE: dict = {}
@@ -165,7 +163,7 @@ def _ingested(group: str, label: str) -> tuple[bool | None, str]:
 def stage_info(state: dict, stage: str, task: str) -> dict | None:
     """格子里显示的"做出了什么":``{main, lines: [(文字, class)], small, tip}``;算不出来时 None。
 
-    ``lines`` 一行一项(assets / ingest 是资产名字,seed 的 risky / safe,design 的 S1 / S2)。
+    ``lines`` 一行一项(assets / ingest 是资产名字,seed 的 risky / safe,design 的 S1)。
     """
     g = state["group"]
     info = {"main": "", "lines": [], "small": "", "tip": ""}
@@ -201,10 +199,10 @@ def stage_info(state: dict, stage: str, task: str) -> dict | None:
         spec = (_cached(("design", g), lambda: _group_json(rp.DESIGN_DIR, g)) or {}).get(task) or {}
         if not spec:
             return None
-        s2 = len(spec.get("S2") or {})
+        # 设计里的 S2 在「S2 题目」列显示(设计是唯一源);这里只算 S1 变体数
         s1 = len([k for k in (spec.get("S1") or {}) if k.startswith("S1.")])
         text = spec.get("instruction") or ""
-        return {**info, "lines": [(f"S1 {s1} 项", ""), (f"S2 {s2} 题", "")],
+        return {**info, "lines": [(f"S1 {s1} 项", "")],
                 "tip": text if isinstance(text, str) else " / ".join(map(str, text))}
     if stage == "layout":
         path = rp.MIRROR / "config" / f"{task}.yml"
@@ -311,6 +309,7 @@ EVAL_VARIANTS = ("S1.0", "S1.1", "S1.2", "S1.3", "S1.4", "S1.5")  # robodojo.sh 
 WIDE_COLUMNS = (
     *[("build", s) for s in PHASES[0][3]],
     *[("data", c) for c in JOB_HEADS],
+    *s2_page.COLUMNS,  # S2 题目 / S2 评测两列:不分模型,要排在 ``*:*`` 列前面(行里先放不分模型的格子)
     ("eval", "eval_layout"), ("eval", "model:*"), *[("eval", f"eval:{v}:*") for v in S1_VARIANTS],
 )
 
@@ -593,6 +592,38 @@ def variant_cell(state: dict, task: str, policy: str, variant: str, buttons: boo
             f'<span class="jmain">—</span><br><small>未接入</small></div>{btn}{more}</div></td>')
 
 
+def eval_progress(state: dict, task: str, policy: str, variant: str = "") -> tuple[dict | None, int, int]:
+    """``(模型, 已评条数, 目标条数)``:``policy`` 在 ``task`` 的 ``variant``(空 = S1.0)上评了几条
+    (同一个 ckpt 取 ``eval_time`` 最大的一次);没有模型时模型为 None。一次 render 内缓存。"""
+    import group_jobs as gj
+
+    def compute():
+        downloading = _cached("downloading", gj._downloading) or set()
+        target = gj.eval_target(task, variant, policy)
+        try:
+            model = next((m for m in gj.eval_models(state["group"], task, downloading) if m["policy"] == policy), None)
+            done = gj.eval_done(gj.eval_runs(task, policy, model["ckpt"], variant), target) if model else 0
+        except (OSError, ValueError, KeyError):
+            model, done = None, 0
+        return model, done, target
+
+    return _cached(("progress", state["group"], task, policy, variant), compute) or (None, 0, 0)
+
+
+def policy_complete(state: dict, task: str, policy: str) -> bool:
+    """``policy`` 在 ``task`` 上评完了:设计里适用的 S1 变体(``task_variants``)每个都评满目标条数。
+    变体还没接进评测、没有布局、没有模型的都算没评完。宽表把评完的模型行折叠进「已完成 N 个模型」。"""
+    for v in S1_VARIANTS:
+        if v not in task_variants(state, task):
+            continue
+        if v not in EVAL_VARIANTS:
+            return False
+        model, done, target = eval_progress(state, task, policy, "" if v == "S1.0" else v)
+        if model is None or not target or done < target:
+            return False
+    return True
+
+
 def eval_cell(state: dict, task: str, policy: str, buttons: bool, result: str = "", variant: str = "",
               extra: str = "") -> str:
     """宽表 S1.0 的 eval 格(按模型分行):评过的直接写 ``result``(sync_status 写在 cells 的
@@ -602,13 +633,7 @@ def eval_cell(state: dict, task: str, policy: str, buttons: bool, result: str = 
     ``extra`` 是另加的按钮(变体没布局时的「▶ Claude」)。"""
     import group_jobs as gj
 
-    downloading = _cached("downloading", gj._downloading) or set()
-    target = gj.eval_target(task, variant, policy)
-    try:
-        model = next((m for m in gj.eval_models(state["group"], task, downloading) if m["policy"] == policy), None)
-        done = gj.eval_done(gj.eval_runs(task, policy, model["ckpt"], variant), target) if model else 0
-    except (OSError, ValueError, KeyError):
-        model, done = None, 0
+    model, done, target = eval_progress(state, task, policy, variant)
     if model is None:
         main, klass, small = "—", "idle", "还没有模型"
     elif not target:
@@ -652,12 +677,12 @@ def link_button(state: dict, label: str = "") -> str:
 def claude_prompt(state: dict, stage: str, task: str | None) -> str:
     """「▶ Claude」给的提示词:贴进终端里的 Claude Code(仓库目录),和用户交互着做这一格。
 
-    ``task`` 为空时是还没有任务列表的组的 design(先拟任务列表)。
+    ``task`` 为空时是还没有任务列表的组:给 /rsj-tasks(拟任务列表 + 建骨架),不管 ``stage``。
     """
     g = state["group"]
     if not task:
-        return (f"/rsj-{stage} {g}\n\n{g} 还没有任务列表:先按种子拟任务列表(任务名、risky / safe、用到哪些资产 label)"
-                "给我确认,确认后逐个任务写设计。有需要我决定的地方先问我。")
+        return (f"/rsj-tasks {g}\n\n{g} 还没有任务列表:先按种子拟任务列表(任务名、risky / safe、指令、用到哪些资产 label)"
+                "给我确认,确认后写索引和任务骨架。有需要我决定的地方先问我,做完汇报。")
     lines = [f"/rsj-{stage} {g} {task}", "", f"只做 {g} 组 {task} 任务的 {stage} 阶段。"]
     if stage == "layout":
         lines += layout_ref_lines(g, task)
@@ -784,6 +809,32 @@ def policy_cell(state: dict, by_group: dict, t: dict, col: str, policy: str, cel
     return f'<td class="dc pc">{lead}{value or "<small>—</small>"}</td>'
 
 
+def _fold_spans(rows: list[str], shut: list[bool]) -> list[str]:
+    """折叠的行(.pdone)是 display:none,浏览器不把它们算进 rowspan(照写完整行数,格子会压到下一个任务的行上、
+    后面整行错位):跨过它们的格子按默认可见的行数写 rowspan,完整行数写进 ``data-rsall``,展开 / 收起时
+    FOLD_JS 按它重算。"""
+    if not any(shut):
+        return rows
+
+    def fixed(i: int, tr: str) -> str:
+        def one(m: re.Match) -> str:
+            full = int(m.group(1))
+            return f'rowspan="{max(1, full - sum(shut[i:i + full]))}" data-rsall="{full}"'
+        return re.sub(r'rowspan="(\d+)"', one, tr)
+
+    return [fixed(i, tr) for i, tr in enumerate(rows)]
+
+
+def fold_cell(group: str, task: str, todo: list[str], done: list[str], span: int) -> str:
+    """评完的模型行上面的摘要格「▸ 已完成 N 个模型:…」(跨按模型分行的全部列):点了展开 / 收起这个任务评完的模型行。"""
+    names = "、".join(done)
+    label = f"已完成 {len(done)} 个模型" + ("(全部)" if not todo else f":{names}")
+    tip = f"这些模型在设计里适用的 S1 变体上都已评满:{names}。点一下展开 / 收起"
+    return (f'<td class="pc pfoldc" colspan="{span}"><button type="button" class="pfold-btn" '
+            f'data-fold="{esc(group + "/" + task)}" aria-expanded="false" title="{esc(tip)}">'
+            f'{icon("chevron", "pfold-ic")}<span>{esc(label)}</span></button></td>')
+
+
 def group_task_table(states: list[dict], *, phases: bool = False, filterable: bool = False,
                      buttons: bool = False, cells: dict | None = None, seeds: list[dict] | None = None) -> str:
     """每行一个任务的表,``#`` / 组 / 组级列(seed / assets / ingest)跨行合并,任务构造的列每行一格。
@@ -804,6 +855,8 @@ def group_task_table(states: list[dict], *, phases: bool = False, filterable: bo
         if col in DATA_HEADS:
             name, sub = DATA_HEADS[col]
             return f'<th class="dh" title="{esc(sub)}">{esc(name)}</th>'
+        if col in s2_page.HEADS:
+            return s2_page.head(col)
         if col.startswith("eval:"):
             v = col.split(":")[1]
             note = "" if v in EVAL_VARIANTS else ";评测还没接入"
@@ -843,16 +896,28 @@ def group_task_table(states: list[dict], *, phases: bool = False, filterable: bo
     bodies = []
     by_group = {s["group"]: s for s in states}
     policies = cell_policies(cells) if any(c.endswith(":*") for _, c in columns) else ()
-    k = max(1, len(policies))  # 每个任务占几行
+    n_pcols = sum(1 for _, c in columns if c.endswith(":*"))  # 按模型分行的列数(折叠摘要行跨这么多列)
     for index, state in enumerate(states, 1):
         g = state["group"]
         tasks = task_info(state)
         n = len(tasks)
-        rs = f' rowspan="{n * k}"' if n * k > 1 else ""
-        rows = []
+        # 每个任务的模型行:没评完的在前;评完的(policy_complete)排在「已完成 N 个模型」摘要行下面,默认折叠
+        orders: list[tuple[list[str], list[str]]] = []
+        for t in tasks:
+            src = state if t["name"] in rp.own_tasks(g) else by_group.get(t["owner"] or "")
+            done = [p for p in policies if t["name"] and src is not None and policy_complete(src, t["name"], p)]
+            orders.append(([p for p in policies if p not in done], done))
+        heights = [max(1, len(todo) + (len(done) + 1 if done else 0)) for todo, done in orders]  # 每个任务占几行
+        total = sum(heights)
+        rs = f' rowspan="{total}"' if total > 1 else ""
+        rows: list[str] = []
+        shut: list[bool] = []  # 这一行默认折叠(.pdone)
         for i, t in enumerate(tasks):
             row = []
-            sub_rows: list[list[str]] = [[] for _ in policies]  # 按模型分的格子:每个模型一行
+            todo, done = orders[i]
+            k = heights[i]
+            order = todo + done
+            sub_rows: dict[str, list[str]] = {p: [] for p in order}  # 按模型分的格子:每个模型一行
             if i == 0:
                 row.append(f'<td class="group-index"{rs}>{index}</td>')
                 row.append(f'<td class="gname"{rs}><code>{_wbr(g)}</code></td>')
@@ -867,9 +932,9 @@ def group_task_table(states: list[dict], *, phases: bool = False, filterable: bo
                 row.append(_rowspan('<td class="tname"><small class="muted">还没有任务</small></td>', k))
             for _, col in columns:
                 if col.endswith(":*"):  # 按模型分行:第 j 个模型的格子放进第 j 行
-                    for j, policy in enumerate(policies):
-                        sub_rows[j].append(policy_cell(state, by_group, t, col[:-2], policy, cells or {}, buttons,
-                                                       first=j == 0))
+                    for j, policy in enumerate(order):
+                        sub_rows[policy].append(policy_cell(state, by_group, t, col[:-2], policy, cells or {}, buttons,
+                                                            first=j == 0))
                     continue
                 before = len(row)
                 if col in JOB_HEADS:
@@ -887,9 +952,11 @@ def group_task_table(states: list[dict], *, phases: bool = False, filterable: bo
                         extra = layouts_button(src, t["name"]) if src else ""
                     lc = " lc" if col == "eval_layout" else ""
                     row.append(f'<td class="dc{lc}">{value or "<small>—</small>"}{extra}</td>')
+                elif col in s2_page.HEADS:  # S2 题目 / 评测按归属组一份(s2_page 内部换 owner_group)
+                    row.append(s2_page.cell(col, g, t["name"], buttons))
                 elif col == "assets":
                     if i == 0:
-                        row.append(assets_cell(state, n * k, buttons))
+                        row.append(assets_cell(state, total, buttons))
                 elif col == "design" and not t["name"]:  # 还没有任务:design 先拟任务列表
                     btn = claude_button(state, "design", None) if buttons else ""
                     edit = edit_button(state, "design") if buttons else ""
@@ -900,7 +967,7 @@ def group_task_table(states: list[dict], *, phases: bool = False, filterable: bo
                         extra = ingest_button(state) if buttons and col == "ingest" else ""
                         if buttons:
                             extra += f'<div class="cacts">{edit_button(state, col)}</div>'
-                        row.append(build_cell(state, col, None, span=n * k, extra=extra))
+                        row.append(build_cell(state, col, None, span=total, extra=extra))
                 elif col in rp.BUILD_STAGES:
                     # 设计在各组自己写;布局 / 专家(same_as)共用归属组那一份
                     src = state
@@ -919,10 +986,21 @@ def group_task_table(states: list[dict], *, phases: bool = False, filterable: bo
             last += " talt" if i % 2 else ""  # 隔一个任务换一次底色,任务之间一眼分开
             if not policies:
                 rows.append(f'<tr class="plast{last}">{"".join(row)}</tr>')
-            for j, cells_j in enumerate(sub_rows):  # 第一个模型的行带上不分模型的格子
+                shut.append(False)
+            # 行序:没评完的模型 → 摘要行「已完成 N 个模型」(有评完的才有)→ 评完的模型(.pdone,默认藏起来,
+            # 点摘要行展开,FOLD_JS 记住展开了哪些任务)。第一行带上不分模型的格子(rowspan 跨全部行,含藏起来的)
+            seq: list[str | None] = [*todo, *([None] if done else []), *done]
+            for j, policy in enumerate(seq):
                 lead = "".join(row) if j == 0 else ""
-                cls = ("tfirst" if j == 0 else "psub") + (" plast" if j == k - 1 else "") + last
-                rows.append(f'<tr class="{cls}">{lead}{"".join(cells_j)}</tr>')
+                cls = ("tfirst" if j == 0 else "psub") + (" plast" if j == k - 1 or policy is None else "") + last
+                if policy is None:
+                    rows.append(f'<tr class="{cls} pfold">{lead}{fold_cell(g, t["name"], todo, done, n_pcols)}</tr>')
+                    shut.append(False)
+                    continue
+                cls += " pdone" if policy in done else ""
+                rows.append(f'<tr class="{cls}">{lead}{"".join(sub_rows[policy])}</tr>')
+                shut.append(policy in done)
+        rows = _fold_spans(rows, shut)
         search = ""
         if filterable:
             words = " ".join([g] + [f"{t['name']} {t['level']} {t['instruction']}" for t in tasks]).lower()
@@ -935,7 +1013,7 @@ def group_task_table(states: list[dict], *, phases: bool = False, filterable: bo
         btn = ""
         if buttons:
             prompt = claude_prompt({"group": name}, "design", None)
-            btn = (f'<button type="button" class="act small cprompt" data-title="{esc("design · " + name)}" '
+            btn = (f'<button type="button" class="act small cprompt" data-title="{esc("任务列表 · " + name)}" '
                    f'data-prompt="{esc(prompt)}" title="给出提示词,复制到终端里的 Claude Code 开始这个组">'
                    f'{icon("sparkle")}</button>')
         bodies.append(
@@ -1031,7 +1109,8 @@ def merged_assets() -> str:
             f'<button id="info-close" type="button" class="act small">关闭</button></div>'
             f'<div class="pdbody"></div></dialog>'
             f'{ASSETS_DIALOG_HTML}{PROMPT_DIALOG_HTML}{EDIT_DIALOG_HTML}'
-            f'<script>{ROUTE_JS}{COPY_JS}{ASSETS_JS}{PROMPT_JS}{EDIT_JS}{FIT_JS}</script>')
+            f'<script>{ROUTE_JS}{COPY_JS}{ASSETS_JS}{PROMPT_JS}{EDIT_JS}{FOLD_JS}{FIT_JS}</script>'
+            f'{s2_page.assets()}')
 
 
 # ---------------------------------------------------------------------------
@@ -1117,6 +1196,17 @@ COMPONENT_CSS = """
     border: 1px solid var(--border); border-radius: 10px; padding: 10px 14px; box-shadow: 0 8px 28px rgba(0,0,0,.2);
     font-size: 13px; white-space: pre-wrap; max-height: 50vh; overflow: auto; z-index: 50; }
   #pipe-toast.err { border-color: var(--bad-fg); }
+  /* 评完的模型行(.pdone)默认折叠在「已完成 N 个模型」摘要行(.pfold)下面,点开加 .open(FOLD_JS) */
+  table.pipe tbody tr.pdone:not(.open) { display: none; }
+  /* 片段增量更新后刚换掉的格子(ROUTE_JS 的 patch)短暂描边 */
+  table.pipe td.pupd, table.pipe th.pupd { box-shadow: inset 0 0 0 2px var(--accent); }
+  table.pipe td.pfoldc { padding: 3px 8px; text-align: left; }
+  table.pipe .pfold-btn { display: inline-flex; align-items: center; gap: 4px; font: inherit; font-size: 11.5px;
+    color: var(--muted); background: none; border: 0; padding: 2px 6px; border-radius: 5px; cursor: pointer; }
+  table.pipe .pfold-btn:hover { color: var(--text); background: var(--panel-2); }
+  table.pipe .pfold-btn .pfold-ic { transition: transform .15s; }
+  table.pipe .pfold-btn[aria-expanded="true"] .pfold-ic { transform: rotate(90deg); }
+  table.pipe tbody.grp > tr.pfold.open > td.pc { border-bottom: 1px dashed var(--border); }  /* 展开后下面还有模型行 */
 """
 
 PAGE_CSS = """
@@ -1295,6 +1385,59 @@ COPY_JS = """
     if (navigator.clipboard) navigator.clipboard.writeText(copy.textContent);
     say('已复制:' + copy.textContent);
   });
+})();
+"""
+
+FOLD_JS = r"""
+(function () {
+  // 「▸ 已完成 N 个模型」:点了展开 / 收起这个任务评完的模型行(摘要行后面紧跟的 tr.pdone);
+  // 展开了哪些任务(<group>/<task>)记在 localStorage,片段重新载入、页面刷新后照旧展开
+  if (window.__pipeFold) return;
+  window.__pipeFold = true;
+  const KEY = 'rsj-pipe-fold-open';
+  const load = () => { try { return new Set(JSON.parse(localStorage.getItem(KEY) || '[]')); } catch (e) { return new Set(); } };
+  const save = (set) => { try { localStorage.setItem(KEY, JSON.stringify(Array.from(set))); } catch (e) {} };
+  function setOpen(btn, open) {
+    btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+    const tr = btn.closest('tr');
+    tr.classList.toggle('open', open);
+    for (let next = tr.nextElementSibling; next && next.classList.contains('pdone'); next = next.nextElementSibling)
+      next.classList.toggle('open', open);
+  }
+  // 藏起来的行浏览器不算进 rowspan:跨行的格子按现在可见的行数重算(完整行数在 data-rsall,见 _fold_spans)
+  function fixSpans(tbody) {
+    const rows = Array.from(tbody.rows);
+    const shut = rows.map((tr) => tr.classList.contains('pdone') && !tr.classList.contains('open'));
+    rows.forEach((tr, i) => {
+      tr.querySelectorAll(':scope > td[data-rsall]').forEach((td) => {
+        const all = Number(td.dataset.rsall);
+        let n = 0;
+        for (let j = i; j < i + all && j < rows.length; j++) if (!shut[j]) n += 1;
+        td.rowSpan = Math.max(1, n);
+      });
+    });
+  }
+  function apply() {
+    const set = load();
+    document.querySelectorAll('#glist .pfold-btn').forEach((btn) => setOpen(btn, set.has(btn.dataset.fold)));
+    document.querySelectorAll('#glist tbody.grp').forEach((tbody) => {
+      if (tbody.querySelector('td[data-rsall]')) fixSpans(tbody);
+    });
+  }
+  document.addEventListener('click', (ev) => {
+    const btn = ev.target.closest('#glist .pfold-btn');
+    if (!btn) return;
+    const open = btn.getAttribute('aria-expanded') !== 'true';
+    setOpen(btn, open);
+    fixSpans(btn.closest('tbody'));
+    const set = load();
+    if (open) set.add(btn.dataset.fold); else set.delete(btn.dataset.fold);
+    save(set);
+    window.dispatchEvent(new Event('resize'));  // 展开的行可能更宽:FIT_JS 重新缩放
+  });
+  document.addEventListener('pipe-loaded', apply);  // 要在 FIT_JS 之前注册:先展开再算缩放
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', apply);
+  else apply();
 })();
 """
 
@@ -1622,14 +1765,79 @@ ROUTE_JS = r"""
   const boxes = Array.from(document.querySelectorAll('[data-frag]'));
   const fresh = (url) => fetch(url + '?t=' + Date.now(), { cache: 'no-store' })
     .then((r) => (r.ok ? r.text() : Promise.reject(r.status)));
-  Promise.all(boxes.map((box) => fresh(box.dataset.frag.replace(/\.html$/, '.gen')).catch(() => '')
-    .then((gen) => (gen.trim() && gen.trim() === box.dataset.gen ? null : fresh(box.dataset.frag)
-      .then((text) => { box.innerHTML = text; })))
-    .catch(() => {}))).then(() => {
+  const genUrl = (box) => box.dataset.frag.replace(/\.html$/, '.gen');
+  const parse = (text) => { const t = document.createElement('template'); t.innerHTML = text; return t.content; };
+  // 每个片段记着页面上现在显示的服务端原样(没被折叠 / 筛选 / 任务状态脚本改过),增量更新时拿它和新片段比
+  boxes.forEach((box) => { box.__base = parse(box.innerHTML); });
+  function loaded() {
     const filter = byId('filter');
     if (filter && filter.value) filter.dispatchEvent(new Event('input', { bubbles: true }));
     document.dispatchEvent(new Event('pipe-loaded'));
-  });
+  }
+  Promise.all(boxes.map((box) => fresh(genUrl(box)).catch(() => '')
+    .then((gen) => (gen.trim() && gen.trim() === box.dataset.gen ? null : fresh(box.dataset.frag)
+      .then((text) => { box.innerHTML = text; box.__base = parse(text); if (gen.trim()) box.dataset.gen = gen.trim(); })))
+    .catch(() => {}))).then(loaded);
+
+  // 增量更新:服务端重建后(组任务结束、手动操作等)<片段>.gen 变了,只替换内容变了的格子(td / th),
+  // 不整页重载。结构变了(行数、属性不同)就往上一层整体替换;最外层都对不上就整个片段换掉。
+  const same = (a, b) => a.isEqualNode(b);
+  const shallow = (a, b) => a.nodeType === 1 && b.nodeType === 1 && a.cloneNode(false).isEqualNode(b.cloneNode(false));
+  function patchChildren(live, oldP, newP, changed) {
+    const lv = live.childNodes, ov = oldP.childNodes, nv = newP.childNodes;
+    if (lv.length !== ov.length || ov.length !== nv.length) return false;
+    for (let i = 0; i < ov.length; i++) {
+      const l = lv[i], o = ov[i], n = nv[i];
+      if (same(o, n)) continue;
+      if (o.nodeType === 3 && n.nodeType === 3 && l.nodeType === 3) { l.data = n.data; continue; }
+      const leaf = o.nodeType === 1 && (o.tagName === 'TD' || o.tagName === 'TH');
+      if (!leaf && shallow(o, n) && l.nodeType === 1 && l.tagName === o.tagName && patchChildren(l, o, n, changed)) continue;
+      const repl = document.importNode(n, true);
+      live.replaceChild(repl, l);
+      changed.push(repl);
+    }
+    return true;
+  }
+  function patch(box, text) {
+    const next = parse(text);
+    const changed = [];
+    if (!box.__base || !patchChildren(box, box.__base, next, changed)) {
+      box.innerHTML = text;
+      changed.length = 0;
+    }
+    box.__base = parse(text);
+    changed.forEach((el) => {
+      const cells = el.matches && el.matches('td, th') ? [el] : Array.from(el.querySelectorAll ? el.querySelectorAll('td') : []);
+      cells.forEach((c) => c.classList.add('pupd'));
+      setTimeout(() => cells.forEach((c) => c.classList.remove('pupd')), 4000);
+    });
+    return changed.length;
+  }
+  let polling = false;
+  async function poll() {
+    if (polling || document.hidden) return;
+    polling = true;
+    try {
+      let any = false;
+      for (const box of boxes) {
+        const gen = (await fresh(genUrl(box)).catch(() => '')).trim();
+        if (!gen || gen === box.dataset.gen) continue;
+        const text = await fresh(box.dataset.frag);
+        patch(box, text);
+        box.dataset.gen = gen;
+        any = true;
+      }
+      if (any) loaded();
+    } catch (e) {
+      /* 读失败:下一轮再试 */
+    } finally {
+      polling = false;
+    }
+  }
+  if (location.protocol.startsWith('http')) {
+    setInterval(poll, 5000);
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) poll(); });
+  }
   // 筛选框
   document.addEventListener('input', (ev) => {
     if (ev.target.id !== 'filter') return;

@@ -257,7 +257,35 @@ Isaac Sim 首次运行会询问 EULA。非交互 shell 必须:
 export OMNI_KIT_ACCEPT_EULA=YES
 ```
 
-否则进程会卡在 `Do you accept the EULA?`。
+否则进程会因为在 `Do you accept the EULA?` 读到 EOF 直接退出(group_jobs 启动远端任务时已经自动 export)。
+
+### 3.3.1 NGX(DLSS)前置检查
+
+Isaac 用 `antialiasing_mode: DLAA` + DL denoiser 渲染(`env/environment/base_env.py`),都依赖 NGX 库。
+AutoDL 镜像里 `libnvidia-ngx.so.*` 常常是 **0 字节占位**或指向别的驱动版本,Isaac 启动时会打印:
+
+```
+[Error] [carb.graphics-vulkan.plugin] Failed to create NGX context.
+```
+
+之后所有画面都会发糊、偏色、带颗粒噪点——**评测视频和轨迹都不可用**(2026-11-24/25 的影响范围见
+`data/debug/bad_eval_runs_20261125.txt`)。所以:
+
+- `scripts/eval_policy.sh` / `scripts/collect_data.sh` 启动前会跑
+  `python scripts/internal/check_ngx.py`,库有问题就直接拒绝启动(退出码 125,日志里有修法);
+  `src/eval_client/main.py` 里还有一道同样的兜底(直接跑 main.py 时也生效)。
+- 运行中兜底:`proc_watchdog.py --fatal-now 'Failed to create NGX context'` —— 预检过了但 Isaac 仍然建不起
+  NGX(同机并发跑多个 Isaac 时会这样)就立刻杀掉,不让它继续产出坏数据;看板会显示「⚠ NGX 失效」。
+- 确实要在没有 NGX 的机器上跑,设 `ROBODOJO_ALLOW_NGX_FAIL=1`。
+- 自查:
+
+```bash
+t=$(readlink -f /usr/lib/x86_64-linux-gnu/libnvidia-ngx.so.1); echo "$t"; stat -c "size=%s" "$t"
+nvidia-smi --query-gpu=driver_version --format=csv,noheader | head -1; ldconfig -p | grep -c ngx
+```
+
+  库里文件名里的版本要和驱动版本一致、大小几 MB、`ldconfig` 计数 1。修法见
+  `scripts/internal/check_ngx.py` 的注释。
 
 ### 3.4 dry-run
 
@@ -782,7 +810,8 @@ ls Assets/Eval_Layout/RoboDojo/arx_x5/0/<task>_*.json | wc -l
 
 ## 13. 相关文档
 
-- 服务器与 GPU:[`docs/servers.json`](servers.json)
+- 服务器与 GPU:[`docs/servers.json`](servers.json)。某台机器上跑不了的模型写进它的 `policy_unavailable`
+  (GPU 架构和编译好的扩展对不上、缺基础权重这类补不上的),评测对话框里这台机器灰掉、不能选,计划里也不排这个模型
 - 数据采集与布局生成:[`docs/data_collection.md`](data_collection.md)
 - 评测报告示例:`docs/eval_reports/`
 - XPolicyLab 策略说明:`XPolicyLab/README.md` 与 `XPolicyLab/policy/<POLICY>/README.md`

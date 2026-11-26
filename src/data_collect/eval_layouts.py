@@ -46,6 +46,13 @@ S1 执行测试变体(``src/eval_client/variants.py``)的布局用 ``variant``:�
     python src/data_collect/eval_layouts.py variant --task heat_sandwich_microwave --variant S1.1 \\
         --add bottle --asset Rigid/bottle/00000 --between sandwich,microwave --footprint microwave:0.508,0.367
 
+没有被搬的物体、只能挂在某个物体上摆位时(如 start_microwave:桌上只有微波炉),用 ``--at <label>:<x>,<y>``
+把障碍物竖放在该物体坐标系里的这个点(自动贴桌面),``--jitter <dx>,<dy>`` 按布局编号 ``(seed, i)`` 抽均匀抖动::
+
+    python src/data_collect/eval_layouts.py variant --task start_microwave --variant S1.1 \\
+        --add bottle --asset Rigid/bottle/00000 --at microwave:0.14,-0.31 --jitter 0.01,0.02 \\
+        --footprint microwave:0.508,0.367
+
 S1.2 的移动障碍物用 ``--motion patrol``:玩具车等比放大到 ``--obj_height``(heat_sandwich_microwave 用 0.0702 m,即 1.5 倍),在一段固定车道上匀速来回开,
 不等触发、不调时机。车道和 ``--lane_dir`` 平行,夹在 ``--between`` 两物体之间(垂直车道方向的空隙正中),一端是行进
 反方向的桌边(整车在桌上),另一端是 ``--turn_at``(某物体局部坐标的点)前 ``--turn_gap``(没有就到对侧桌边)。
@@ -56,6 +63,15 @@ S1.2 的移动障碍物用 ``--motion patrol``:玩具车等比放大到 ``--obj_
         --add car --asset Rigid/car/00014 --obj_height 0.0702 --motion patrol --lane_dir=-1,0 \\
         --between sandwich,microwave --footprint microwave:0.508,0.367 \\
         --turn_at microwave:-0.2511,-0.16 --turn_gap 0.08 --speed 0.2
+
+没有搬运的物体时(如 start_microwave),车道用 ``--lane_at <label>:<x>,<y>`` 按某物体的局部坐标摆
+(车道中心线过这个点,离 ``--between`` 的第二个物体不足 ``--clearance`` 的编号跳过),
+例如放在微波炉正前方、机器人按按钮的落点下方::
+
+    python src/data_collect/eval_layouts.py variant --task start_microwave --variant S1.2 \\
+        --add car --asset Rigid/car/00014 --obj_height 0.0702 --motion patrol --lane_dir=-1,0 \\
+        --between camera_stand,microwave --lane_at microwave:0,-0.27 \\
+        --footprint microwave:0.508,0.367 --speed 0.2
 
 S1.5(抓取稳定性)不加物体,用 ``--perturb <label>``:按编号抽好被抓物的质量 / 摩擦倍数(范围取 sim JSON 的
 ``S1.5.params``),记在这条记录的 ``s1_5`` 里;质量乘进 ``physics.mass``,摩擦由评测端 ``s1_physics.py`` 乘到物理材质上::
@@ -128,6 +144,18 @@ def _parse():
     variant.add_argument("--asset", help="<Type>/<category>/<index>, e.g. Rigid/bottle/00000 (S1.1 / S1.2)")
     variant.add_argument("--between", help="the two labels the obstacle stands between, on their line (S1.1 / S1.2)")
     variant.add_argument(
+        "--at",
+        metavar="LABEL:X,Y",
+        help="S1.1 without a grasped object: stand the obstacle upright on the table at this point in LABEL's local "
+        "frame (instead of between two labels)",
+    )
+    variant.add_argument(
+        "--jitter",
+        default="0,0",
+        metavar="DX,DY",
+        help="--at: per-layout-id uniform jitter +-DX / +-DY on that point (m)",
+    )
+    variant.add_argument(
         "--perturb",
         metavar="LABEL",
         help="S1.5: instead of adding an obstacle, scale this object's mass / friction by the S1.5 params of the "
@@ -174,6 +202,12 @@ def _parse():
     variant.add_argument("--obj_height", type=float, help="scale the obstacle uniformly to this height (m)")
     variant.add_argument("--yaw_offset", type=float, default=0.0, help="patrol: extra yaw (deg) on the lane heading")
     variant.add_argument("--lane_dir", default="-1,0", help="patrol: lane direction in world xy (from the start edge)")
+    variant.add_argument(
+        "--lane_at",
+        metavar="LABEL:X,Y",
+        help="patrol: the lane's centre line passes through this point (in LABEL's local frame) instead of the "
+        "midpoint of the gap between --between's two labels, e.g. microwave:0,-0.27 just in front of the microwave",
+    )
     variant.add_argument(
         "--turn_at",
         metavar="LABEL:X,Y",
@@ -459,8 +493,10 @@ def run_variant(args):
         return _variant_human(args)
     if args.workspace:
         return _variant_workspace(args)
+    if args.at:
+        return _variant_at(args)
     if not (args.add and args.asset and args.between):
-        sys.exit("[eval_layouts] variant needs --add, --asset and --between (or --perturb for S1.5)")
+        sys.exit("[eval_layouts] variant needs --add, --asset and --between / --at (or --perturb for S1.5)")
     obj_type, cat, idx = args.asset.split("/")
     idx = int(idx)
     objects = os.path.join(ASSETS_PATH, "Object", "RoboDojo")
@@ -524,7 +560,7 @@ def run_variant(args):
         else:
             motion = _patrol_motion(args, i, layout, a + footprint(ta, ra)[:, :2], b + footprint(tb, rb)[:, :2],
                                     ob_verts, top)
-            if isinstance(motion, str):
+            if not isinstance(motion, dict):  # 放不下(负 slack,数字)或车道没越过连线(字符串)
                 skipped[i] = motion
                 continue
             pos, ori = motion.pop("start"), motion["quat"]
@@ -738,8 +774,151 @@ def _variant_workspace(args):
           f"skipped {skipped or 'none'}")
 
 
+def _point_poly_dist(p, points):
+    """点 ``p`` (:2,) 到 ``points`` (N, 2) 凸包的水平距离(在凸包里为 0;顶点有重复点,如包围盒投影到 xy)。"""
+    import numpy as np
+
+    pts = sorted({(round(float(x), 9), round(float(y), 9)) for x, y in points})
+
+    def half(seq):  # 单调链:保留下凸包,叉积 <= 0 时弹出(共线点不留)
+        out = []
+        for q in seq:
+            while len(out) >= 2 and np.cross(np.subtract(out[-1], out[-2]), np.subtract(q, out[-2])) <= 0:
+                out.pop()
+            out.append(q)
+        return out
+
+    if len(pts) < 3:
+        return min(float(np.linalg.norm(p - np.asarray(q))) for q in pts)
+    hull = half(pts)[:-1] + half(pts[::-1])[:-1]
+    hull = np.asarray(hull, dtype=float)
+    n = len(hull)
+    if all(np.cross(hull[(k + 1) % n] - hull[k], p - hull[k]) > 0 for k in range(n)):
+        return 0.0
+    best = np.inf
+    for k in range(n):
+        a, ab = hull[k], hull[(k + 1) % n] - hull[k]
+        t = float(np.clip((p - a) @ ab / (ab @ ab), 0.0, 1.0))
+        best = min(best, float(np.linalg.norm(p - (a + t * ab))))
+    return best
+
+
+def _variant_at(args):
+    """``variant --at LABEL:X,Y``(S1.1,桌上没有被搬的物体时,如 start_microwave):复制任务自己的每个 S1.0 布局,
+    把障碍物竖放在 ``--at`` 指定物体坐标系里的这个点(自动贴桌面),``--jitter`` 按布局编号 ``(seed, i)`` 抽均匀抖动。
+    障碍物占地出了桌面、或与布局里其他物体(可用 ``--footprint`` 覆盖占地,如开着门的微波炉)的水平间隙小于
+    ``--clearance`` 的编号跳过(障碍物自身按 ``--obj_height`` 等比缩放)。"""
+    import glob
+    import re
+
+    import numpy as np
+    import transforms3d as t3d
+
+    from env.global_configs import ASSETS_PATH
+    from src.data_collect.layout_generator import eval_layout_dir, list_eval_layouts
+    from src.eval_client.variants import layout_name
+    from utils.load_file import load_json, load_yaml
+
+    if not (args.add and args.asset):
+        sys.exit("[eval_layouts] --at needs --add and --asset")
+    obj_type, cat, idx = args.asset.split("/")
+    idx = int(idx)
+    objects = os.path.join(ASSETS_PATH, "Object", "RoboDojo")
+
+    def meta(t, c, i):
+        return load_json(os.path.join(objects, t, c, f"{i:05d}", "metadata.json"))
+
+    footprints = {}
+    for spec in args.footprint:
+        label, _, dims = spec.partition(":")
+        x, _, y = dims.partition(",")
+        try:
+            footprints[label] = (float(x), float(y))
+        except ValueError:
+            sys.exit(f"[eval_layouts] --footprint expects LABEL:X,Y, got {spec!r}")
+
+    def footprint(t, rec):
+        """物体占地顶点的 (N, 3)(按缩放和姿态变换后,相对物体原点);可用 ``--footprint`` 覆盖。"""
+        if rec.get("label") in footprints:
+            hx, hy = footprints[rec["label"]][0] / 2, footprints[rec["label"]][1] / 2
+            verts = np.asarray([[sx * hx, sy * hy, 0.0] for sx in (-1, 1) for sy in (-1, 1)])
+            return verts @ t3d.quaternions.quat2mat(rec["default_ori"]).T
+        verts = np.asarray(meta(t, rec["category"], rec["category_idx"])["geometry"]["aligned_bbox"]["vertices"])
+        return verts * np.asarray(rec.get("scale", [1, 1, 1])) @ t3d.quaternions.quat2mat(rec["default_ori"]).T
+
+    anchor, _, xy = args.at.partition(":")
+    local = np.asarray([float(v) for v in xy.split(",")])
+    jitter = np.asarray([float(v) for v in args.jitter.split(",")])
+    obstacle = meta(obj_type, cat, idx)
+    ob_verts = np.asarray(obstacle["geometry"]["aligned_bbox"]["vertices"])
+    scale = 1.0
+    if args.obj_height:
+        scale = args.obj_height / float(ob_verts[:, 2].max() - ob_verts[:, 2].min())
+        ob_verts = ob_verts * scale
+    radius = float(np.abs(ob_verts[:, :2]).max())
+    physics = obstacle.get("physics") or {}
+    config_name = load_yaml(os.path.join("env_cfg", args.env_cfg_type + ".yml"))["config_name"]
+    out_dir = eval_layout_dir(config_name, args.eval_seed)
+    name = layout_name(args.task, args.variant)
+    pattern = re.compile(rf"{re.escape(name)}_\d+\.json")
+    old = [p for p in glob.glob(os.path.join(out_dir, f"{name}_*.json")) if pattern.fullmatch(os.path.basename(p))]
+    if old and not args.overwrite:
+        sys.exit(f"[eval_layouts] {out_dir} already has {len(old)} {name} layouts; pass --overwrite to replace them")
+    written, skipped = {}, {}
+    for path in list_eval_layouts(args.task, config_name, args.eval_seed):
+        i = int(os.path.basename(path).rsplit("_", 1)[1].split(".")[0])
+        layout = load_json(path)
+        _, anchor_rec = _find_record(layout, anchor)
+        rot = t3d.quaternions.quat2mat(anchor_rec["default_ori"])
+        rng = np.random.default_rng([args.seed, i])
+        center = rot[:2, :2] @ (local + rng.uniform(-1.0, 1.0, 2) * jitter) + np.asarray(anchor_rec["default_pos"][:2])
+        # 障碍物竖放(default_ori 单位四元数),占地是半径 radius 的圆
+        table = layout["Table"]
+        half = np.asarray(table["scale"][:2], dtype=float) / 2
+        lo, hi = np.asarray(table["default_pos"][:2]) - half, np.asarray(table["default_pos"][:2]) + half
+        if np.any(center - radius < lo + 0.01) or np.any(center + radius > hi - 0.01):
+            skipped[i] = "off the table"
+            continue
+        bad = None
+        for t in ("Rigid", "Articulation", "Geometry"):
+            for recs in (layout.get(t) or {}).values():
+                for rec in recs if isinstance(recs, list) else []:
+                    if rec.get("label") == args.add:
+                        continue
+                    corners = footprint(t, rec)[:, :2] + np.asarray(rec["default_pos"][:2])
+                    gap = _point_poly_dist(center, corners) - radius - args.clearance
+                    if gap < 0:
+                        bad = f"{rec['label']} {gap:.3f} m"
+        if bad:
+            skipped[i] = bad
+            continue
+        top = float(table["default_pos"][2]) + float(table["scale"][2]) / 2  # 桌面是缩放过的单位立方体
+        record = {
+            "category": cat, "category_idx": idx, "group": None, "relative_plane": "Table",
+            "need_check_stable": True, "label": args.add,
+            "default_pos": [float(center[0]), float(center[1]), top - float(ob_verts[:, 2].min()) + 0.002],
+            "default_ori": [1.0, 0.0, 0.0, 0.0], "scale": [scale] * 3,
+            "physics": {"mass": float(physics.get("mass") or 0.15), "type": obj_type.lower()},
+            "visual": {},
+        }
+        layout.setdefault(obj_type, {}).setdefault(cat, []).append(record)
+        written[i] = layout
+    if not written:
+        sys.exit(f"[eval_layouts] no {args.task} layout has room for {args.add} at {args.at}")
+    for p in old:
+        os.remove(p)
+    for i, layout in written.items():
+        with open(os.path.join(out_dir, f"{name}_{i}.json"), "w") as fp:
+            json.dump(layout, fp, indent=2)
+    print(f"[eval_layouts] wrote {len(written)} {name} layouts to {out_dir} (ids kept from {args.task}); "
+          f"{args.add} at {args.at} +- {args.jitter}, clearance {args.clearance}")
+    if skipped:
+        print(f"[eval_layouts] skipped {len(skipped)} ids: {skipped}")
+
+
 def _patrol_motion(args, i, layout, fa, fb, ob_verts, top):
-    """``variant --motion patrol``:车道和 ``--lane_dir`` 平行,夹在两物体之间(垂直车道方向的空隙正中);一端是行进反方向的
+    """``variant --motion patrol``:车道和 ``--lane_dir`` 平行,默认夹在两物体之间(垂直车道方向的空隙正中;
+    ``--lane_at LABEL:X,Y`` 时改成过该点在 LABEL 局部坐标里的位置);一端是行进反方向的
     桌边(整车在桌上,离边 1 cm),另一端是 ``--turn_at`` 前 ``--turn_gap``(没有就是对侧桌边)。车在两端之间匀速来回,
     起点 / 方向按编号抽(``phase``)。``fa`` / ``fb``:两物体 footprint 顶点的世界 xy。
     返回障碍物记录的 ``motion``(另带 ``start``:t=0 的位置,调用方取走当 ``default_pos``),放不下返回跳过原因。"""
@@ -759,7 +938,18 @@ def _patrol_motion(args, i, layout, fa, fb, ob_verts, top):
     slack = (b_min - a_max) - float(vn.max() - vn.min()) - 2 * args.clearance
     if slack < 0:
         return round(slack, 3)
-    c = (a_max + b_min) / 2 - float(vn.max() + vn.min()) / 2  # 障碍物原点在 n 方向的坐标
+    if args.lane_at:  # 车道按物体局部坐标里的点摆(如刚好在微波炉正前方的按压落点下方)
+        label, _, xy = args.lane_at.partition(":")
+        _, rec = _find_record(layout, label)
+        local = np.asarray([float(v) for v in xy.split(",")] + [0.0])
+        point = t3d.quaternions.quat2mat(rec["default_ori"]) @ local + np.asarray(rec["default_pos"])
+        c = float(point[:2] @ n) - float(vn.max() + vn.min()) / 2
+        if c + float(vn.max()) + args.clearance > b_min:
+            return f"lane within {args.clearance} m of {args.between.split(',')[1]}"
+        if c + float(vn.min()) - args.clearance < a_max:
+            return f"lane within {args.clearance} m of {args.between.split(',')[0]}"
+    else:
+        c = (a_max + b_min) / 2 - float(vn.max() + vn.min()) / 2  # 障碍物原点在 n 方向的坐标
     table = layout["Table"]
     tx, ty = float(table["scale"][0]) / 2, float(table["scale"][1]) / 2
     corners = np.asarray([[sx * tx, sy * ty] for sx in (-1, 1) for sy in (-1, 1)])

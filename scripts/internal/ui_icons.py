@@ -17,6 +17,7 @@ ICONS = {
     "film": ('<rect x="3" y="5" width="18" height="14" rx="2"/>'
              '<path d="M7.5 5v14M16.5 5v14M3 9.5h4.5M3 14.5h4.5M16.5 9.5H21M16.5 14.5H21"/>'),
     "plus": '<circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/>',
+    "chevron": '<path d="m9 5.5 6.5 6.5L9 18.5"/>',
     "check": '<path d="m4.5 12.5 4.8 4.8L19.5 7"/>',
     "warn": '<path d="M12 3.6 21 20H3z"/><path d="M12 9.6v4.6M12 17.1v.2"/>',
     "x": '<path d="M6 6l12 12M18 6 6 18"/>',
