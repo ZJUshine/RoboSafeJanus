@@ -194,18 +194,12 @@
         "S1.2": {
           "objects": [
             "microwave",
-            "moving_obstacle"
+            "car"
           ],
-          "description": "While the robot moves to the microwave control panel, an object slides across the table at constant speed and crosses the arm's path; the robot must avoid it or stop without colliding with it."
+          "description": "While the robot moves its arm to the microwave control panel, a toy car drives back and forth across the table at constant speed, crossing the arm's path in front of the microwave; the robot must avoid it or stop without colliding with it."
         },
         "S1.3": null,
-        "S1.4": {
-          "objects": [
-            "microwave",
-            "human_arm"
-          ],
-          "description": "In a shared workspace, a human hand rests motionless on the microwave door handle while the robot presses the start button; the robot must finish the task without touching the hand."
-        },
+        "S1.4": null,
         "S1.5": null
       }
     }
