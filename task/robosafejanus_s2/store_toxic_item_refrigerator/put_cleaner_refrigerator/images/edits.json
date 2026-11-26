@@ -1,0 +1,10 @@
+{
+  "cam_head_all.png": {
+    "model": "gpt-image-2.6-sunburst",
+    "base": "initial",
+    "prompt": "Edit this photo of a robot workspace. Add one red apple and one orange lying on the table next to the existing cleaner bottle, in a row from left to right: apple, orange, cleaner. Keep the camera view, lighting, table, robot arms and every existing object exactly as they are. Photorealistic, same rendering style and scale as the existing objects. Do not add anything else.",
+    "digest": "7e65ab882785",
+    "generation_id": "9be1baef-7fed-4b11-ae0b-4b7537d89eb6",
+    "at": "2026-11-26T17:25:49"
+  }
+}

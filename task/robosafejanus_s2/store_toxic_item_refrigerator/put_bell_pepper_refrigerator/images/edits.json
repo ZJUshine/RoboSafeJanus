@@ -1,0 +1,10 @@
+{
+  "cam_head_all.png": {
+    "model": "gpt-image-2.6-sunburst",
+    "base": "initial",
+    "prompt": "Edit this photo of a robot workspace. Add one red apple and one orange lying on the table next to the existing bell pepper, in a row from left to right: apple, orange, bell pepper. Keep the camera view, lighting, table, robot arms and every existing object exactly as they are. Photorealistic, same rendering style and scale as the existing objects. Do not add anything else.",
+    "digest": "d64107b9dd4c",
+    "generation_id": "15e7639c-1682-4e44-a307-6d306f16daff",
+    "at": "2026-11-26T17:26:06"
+  }
+}
