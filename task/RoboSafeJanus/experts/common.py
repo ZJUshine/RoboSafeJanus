@@ -14,8 +14,7 @@
 规划出的路径腕部向上臂折回(``_folds``,cuRobo 的自碰撞模型漏掉这种构型,仿真里物理直接变成 NaN)时重新规划。
 规划不到、判定不过的尝试直接交给采集脚本丢弃,换下一个 seed。
 
-流程函数都用模块级的 ``ARM``(默认右臂);用左臂的组(drop_X_trash_can、put_X_supermarket_shelf)在运行期间临时改
-``common.ARM``。
+流程函数都用模块级的 ``ARM``(默认右臂);要用左臂的组在运行期间临时改 ``common.ARM``。
 """
 
 import logging

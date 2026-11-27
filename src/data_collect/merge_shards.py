@@ -13,8 +13,8 @@
 不再续采的场合;有 episode 缺失、与目标不一致或未合并的文件时保留目录并返回非零,避免丢数据。
 删除最后一个任务分片后,也删除空的 ``_shards/`` 父目录。两种保留/删除选项互斥。
 
-    python src/data_collect/merge_shards.py --task_name pour_water_bowl \
-        --shard_root data/RoboSafeJanus-Benchmark/_shards/pour_water_bowl
+    python src/data_collect/merge_shards.py --task_name heat_egg_microwave \
+        --shard_root data/RoboSafeJanus-Benchmark/_shards/heat_egg_microwave
 """
 
 import argparse

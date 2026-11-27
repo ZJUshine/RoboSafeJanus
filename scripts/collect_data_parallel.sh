@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # 每张 GPU 跑多个 worker 并行采集脚本专家轨迹,结束后合并成一个数据集。
 #   bash scripts/collect_data_parallel.sh <task_name> <episode_num> <gpu_ids> [传给 expert_collection.py 的额外参数]
-# 例: bash scripts/collect_data_parallel.sh pour_water_bowl 100 5,6,7 --keep_failed
+# 例: bash scripts/collect_data_parallel.sh heat_egg_microwave 100 5,6,7 --keep_failed
 #
 # 单个采集进程约占 9 GB 显存、半张卡(瓶颈在自身的 Python/物理循环),所以每张 GPU 由
 # `ROBODOJO_PER_GPU` 个 worker(默认 3)共享。worker k 运行 scripts/collect_data.sh,seed 从
