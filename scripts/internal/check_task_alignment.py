@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""检查任务代码、采集数据、上传仓库等是否与任务定义(``task/robosafejanus_tasks`` + ``task/robosafejanus_sim``)对齐。
+"""检查任务代码、采集数据、上传仓库等是否与任务定义(``task/robosafejanus_tasks``)对齐。
 
 任务定义决定 ``<group>/<safe_tasks|risky_tasks>/<task>`` 的数据布局
 (``src/data_collect/benchmark_layout.py``),也记录每个任务的指令、资产和成功判定。本脚本只读,
@@ -47,6 +47,8 @@ ROOT_DIR = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT_DIR))
 from src.data_collect.benchmark_layout import (  # noqa: E402
     BENCHMARK_NAME,
+    DESIGN_DIR,
+    LEGACY_SIM_DIR,
     LEVELS,
     REMOTE_PREFIX,
     TASKS_JSON,
@@ -191,6 +193,9 @@ def first_diff(actual, expected, path="success"):
 # ---------------------------------------------------------------------------
 
 
+ALWAYS_SHOWN = "*"  # 全局条目的 task 写这个时,--group / --task 过滤也照样显示
+
+
 def load_json_tasks(path=None) -> dict[str, dict[str, Any]]:
     """``{task: {"group", "level", "instruction", "candidates", "assets": {label: set}, "success"}}``(``load_tasks``
     合成的任务定义;``candidates`` 为设计文件里的 ``S1.instruction`` 列表)。"""
@@ -207,7 +212,9 @@ def load_json_tasks(path=None) -> dict[str, dict[str, Any]]:
                     "candidates": list(candidates.get(name, ())),
                     "raw_assets": spec.get("assets", {}),
                     "S1": spec.get("S1", {}),
-                    "assets": {label: parse_asset(a["asset"]) for label, a in spec.get("assets", {}).items()},
+                    # 路径为 "" 的 label = 骨架阶段还没填资产(/rsj-design 填),不参与资产检查
+                    "assets": {label: parse_asset(a["asset"]) for label, a in spec.get("assets", {}).items()
+                               if a["asset"]},
                     "success": spec.get("success", {}),
                 }
     return tasks
@@ -341,8 +348,11 @@ def asset_source_errors(group: str, label: str, path: str, cmd: str | None) -> l
     repo, include = args[2], args[args.index("--include") + 1]
     if repo == ROBODOJO_REPO:
         expected = include.removeprefix(f"Assets/Object/{BENCHMARK}/").removesuffix("/*")
-        if path != expected:
-            return [f"资产 {label}: sim 路径 {path} 与 RoboDojo 官方来源 {include} 不一致"]
+        # 允许缩放变体 <Section>/<name>_sNNN/<编号>(scaled_variant.py,如 Rigid/bowl_s068/00003 = bowl/00003 x0.68)
+        section, name, index = (expected.split("/") + ["", "", ""])[:3]
+        scaled = rf"{re.escape(section)}/{re.escape(name)}(_s\d{{3}})?/{re.escape(index)}"
+        if not re.fullmatch(scaled, path):
+            return [f"资产 {label}: sim 路径 {path} 与 RoboDojo 官方来源 {include} 不一致(可带缩放后缀 _sNNN)"]
     elif repo in SIMREADY_REPOS:
         # _sNNN:缩放变体(scaled_variant.py);_thinz:换轴变体(reoriented_variant.py);
         # _thinz_wNNN:换轴后宽度再缩放 NNN/100(reoriented_variant.py --stretch 1,0.NN,1 --suffix thinz_wNNN);
@@ -359,16 +369,32 @@ def asset_source_errors(group: str, label: str, path: str, cmd: str | None) -> l
 
 def check_json(report: Report, tasks: dict) -> None:
     sec = "json"
+    if Path(LEGACY_SIM_DIR).exists():
+        legacy = Path(LEGACY_SIM_DIR).relative_to(ROOT_DIR)
+        report.error(sec, f"{legacy} 已于 2026-11-27 合并进 task/robosafejanus_tasks(任务的 setup / S1),"
+                          "这个目录不会再被读取;里面的改动要搬进任务条目后删掉目录", ALWAYS_SHOWN)
     try:
         task_groups()
     except ValueError as e:
         report.error(sec, str(e))
     with open(ASSETS_JSON, encoding="utf-8") as fp:
         sources = json.load(fp)
+    # 设计写了的 S1.x 变体(非 null)要有 safety,否则评测这个变体时会报错;只有说明的变体在这里提醒补仿真设置
+    for path in sorted(Path(DESIGN_DIR).glob("*.json")):
+        for name, entry in (json.loads(path.read_text(encoding="utf-8")).get("tasks") or {}).items():
+            for key, variant in ((entry or {}).get("S1") or {}).items():
+                if key.startswith("S1.") and key != "S1.0" and isinstance(variant, dict) and not variant.get("safety"):
+                    empty = [k for k, v in (variant.get("assets") or {}).items() if not v]
+                    models = f",{', '.join(empty)} 还没选模型" if empty else ""
+                    report.warn(sec, f"{key} 还没有 safety(只有说明{models}),评测这个变体会报错;"
+                                     "做 /rsj-s1 时补上", name)
     for name, spec in tasks.items():
         group_sources = sources.get(spec["group"], {})
         # 主资产 + S1.x 新增的资产(空字符串 = 还没选模型,跳过)
-        used = [(label, asset["asset"]) for label, asset in spec["raw_assets"].items()]
+        used = [(label, asset["asset"]) for label, asset in spec["raw_assets"].items() if asset["asset"]]
+        todo = [label for label, asset in spec["raw_assets"].items() if not asset["asset"]]
+        if todo:
+            report.warn(sec, f"S1.0 资产 {', '.join(todo)} 还没填路径(/rsj-design 填)", name)
         for variant in (spec.get("S1") or {}).values():
             used += [(label, path) for label, path in ((variant or {}).get("assets") or {}).items() if path]
         for label, path in dict.fromkeys(used):
@@ -865,14 +891,14 @@ def main() -> int:
     min_rank = LEVEL_ORDER[args.min_level]
     report.items = [i for i in report.items if LEVEL_ORDER[i["level"]] <= min_rank]
     if args.group or args.task:
-        # 检查照常对全部任务做,只按组 / 任务过滤输出;不属于任何任务的全局条目不显示
+        # 检查照常对全部任务做,只按组 / 任务过滤输出;不属于任何任务的全局条目不显示(ALWAYS_SHOWN 的除外)
         groups = {g.strip() for g in (args.group or "").split(",") if g.strip()}
         unknown = groups - {spec["group"] for spec in tasks.values()}
         if unknown:
             raise SystemExit(f"unknown group(s): {', '.join(sorted(unknown))}")
         selected = groups | {name for name, spec in tasks.items() if spec["group"] in groups}
         selected |= {t.strip() for t in (args.task or "").split(",") if t.strip()}
-        report.items = [i for i in report.items if i["task"] in selected]
+        report.items = [i for i in report.items if i["task"] in selected or i["task"] == ALWAYS_SHOWN]
     if args.format == "json":
         print(json.dumps({"items": report.items, "skipped": report.skipped,
                           "counts": {lv: report.count(lv) for lv in LEVEL_ORDER}}, ensure_ascii=False, indent=2))

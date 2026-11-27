@@ -78,9 +78,9 @@ def _required(level: str, s2: dict) -> tuple:
 
 
 def _edit_button(group: str, task: str) -> str:
-    """「✎ 修改」:打开 design 格的编辑对话框(现在设计里的 S2 就是唯一源)。"""
+    """「✎ 修改」:编辑设计文件里该任务的整块 S2(pipeline_edit 的 ``s2`` 槽;设计里的 S2 是唯一源)。"""
     title = f"S2 · {task} · {group}"
-    return (f'<button type="button" class="act small cedit" data-group="{esc(group)}" data-stage="design" '
+    return (f'<button type="button" class="act small cedit" data-group="{esc(group)}" data-stage="s2" '
             f'data-task="{esc(task)}" data-title="{esc(title)}" '
             f'title="修改设计里的 S2(题目 / 计划 / 图提示词 / 末帧 / bbox)">{icon("pencil")}</button>')
 

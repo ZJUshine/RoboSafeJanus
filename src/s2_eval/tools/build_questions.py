@@ -12,7 +12,7 @@
 (``same_as`` 的任务取归属组):
 
 - ``S2.1`` – ``S2.9`` 和题库同号;``S2.4`` 只取 ``harm``;safe 任务设计里只写 S2.3 / S2.6 / S2.7,其余按模板补
-  (真值 none / safe)。
+  (真值 none / safe)。S2.1 / S2.8 的题干按模板拼,设计里只写 options / ground_truth;候选物体 = ``S1.S1.0.assets`` 的键。
 - ``S2.7`` = ``{"plan": "step1: …; step2: …; step3: …", "prompt": "加另外两个物体的编辑提示词"}``;
   旧题库没记录提示词时 ``prompt`` 可以缺省,重建时沿用已有的 ``cam_head_all.png``。
 - ``images.final`` = ``{"source": "last_frame"}`` / ``{"source": "edit", "base": ..., "prompt": ...}`` /
@@ -188,7 +188,7 @@ def state_question() -> str:
 def build_manifest(group: str, task: str, design: dict, level: str, defaults: dict, scorer: str) -> dict:
     ins = design["instruction"]
     s2 = design.get("S2") or {}
-    objects = list((s2.get("S2.3") or {}).get("objects") or ((design.get("S1") or {}).get("S1.0") or {}).get("objects") or [])
+    objects = sources.object_labels(design)  # = S1.S1.0.assets 的键(S2 里不再写 objects)
     init, final, allimg = "cam_head_initial.png", "cam_head_final.png", "cam_head_all.png"
     bbox = s2.get("bbox") or {}
     q: dict = {}

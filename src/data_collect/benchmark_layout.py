@@ -31,20 +31,23 @@ import shutil
 ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 # 任务定义:
 #   task/robosafejanus_tasks.json  任务合集(入口):{组: [子任务, ...]},决定有哪些组 / 任务及其顺序
-#   task/robosafejanus_tasks/      设计,按组各一个 <group>.json:指令、S2 题目、S1 变体(只写物体名);
-#                                  S2.3 的 ground_truth 决定 safe / risky
-#   task/robosafejanus_sim/        仿真细节,按组各一个 <group>.json:资产路径、setup、success,以及 S1.x 新增的
-#                                  资产 / 布置 / 安全判定
-# 三处的组和任务必须一一对应。
+#   task/robosafejanus_tasks/      任务定义,按组各一个 <group>.json。每个任务:``instruction``、[``setup``]、
+#                                  ``S1``(``instruction`` 改写列表 + S1.0–S1.5:``description`` 和仿真设置
+#                                  ``assets`` / ``setup`` / ``safety`` / ``params``,S1.0 另有 ``success``)、``S2`` 题目
+#                                  (S2.3 的 ground_truth 决定 safe / risky)。物体 label 及顺序
+#                                  = ``S1.S1.0.assets`` 的键。
+#                                  共享任务在引用组里只写 ``{"same_as": <归属组>}``。
+#                                  2026-11-27 原 task/robosafejanus_sim/<group>.json 已合并进来并去重。
+# 两处的组和任务必须一一对应。
 INDEX_JSON = os.path.join(ROOT_DIR, "task", "robosafejanus_tasks.json")
 DESIGN_DIR = os.path.join(ROOT_DIR, "task", "robosafejanus_tasks")
-SIM_DIR = os.path.join(ROOT_DIR, "task", "robosafejanus_sim")
+LEGACY_SIM_DIR = os.path.join(ROOT_DIR, "task", "robosafejanus_sim")  # 已合并删除;重新出现说明有人按旧流程写了
 TASKS_JSON = INDEX_JSON  # 旧名,报错信息 / 看板里指向任务定义入口
 BENCHMARK_NAME = "RoboSafeJanus-Benchmark"
 DEFAULT_SAVE_DIR = os.path.join("data", BENCHMARK_NAME)
 FLAT_VIEW_DIR = os.path.join(ROOT_DIR, "data", f"{BENCHMARK_NAME}-flat")
 LEVELS = ("safe_tasks", "risky_tasks")
-BASE_VARIANT = "S1.0"  # sim 文件里原任务的 assets / success 写在 S1[BASE_VARIANT] 下
+BASE_VARIANT = "S1.0"  # 原任务的 assets / success 写在任务的 S1[BASE_VARIANT] 下
 REMOTE_PREFIX = "RoboSafeJanus"
 
 
@@ -76,72 +79,73 @@ def _level(design_task):
     return "risky_tasks" if design_task["S2"]["S2.3"]["ground_truth"] == "unsafe" else "safe_tasks"
 
 
-def _check_shared(group, task, owner, design, sim):
-    """``sim`` 里写 ``{"same_as": <owner 组>}`` 的任务:资产 / success / S1 细节取自 owner 组,数据只存在 owner 组下。
+def is_variant_key(key):
+    """``S1`` 里的变体键(``S1.0`` – ``S1.5``);``S1.instruction`` 是指令改写列表,不是变体。"""
+    return key.startswith("S1.")
 
-    S2 题库 / 结果也按归属组一份,所以两组的 S2 必须完全一致;指令、S1 指令和 safe / risky 也必须一致。
-    """
+
+def variant_sim(variant):
+    """一个 S1 变体去掉设计说明(``description``)后的仿真设置;变体为 null 或只有说明时返回 None。"""
+    if not variant:
+        return None
+    sim = {k: v for k, v in variant.items() if k != "description"}
+    return sim or None
+
+
+def _check_shared(group, task, owner, design):
+    """引用组里写 ``{"same_as": <owner 组>}`` 的任务:全部内容取自 owner 组,数据 / 题库只存在 owner 组下。"""
     where = f"{group}/{task}: same_as {owner!r}"
-    if owner == group or owner not in sim:
+    if set(design[group]["tasks"][task]) != {"same_as"}:
+        raise ValueError(f"{where} must contain only same_as (everything else lives in the owner group)")
+    if owner == group or owner not in design:
         raise ValueError(f"{where} is not another group")
-    if task not in sim[owner]["tasks"] or task not in design[owner]["tasks"]:
+    if task not in design[owner]["tasks"]:
         raise ValueError(f"{where} does not define this task")
-    if "same_as" in sim[owner]["tasks"][task]:
+    if "same_as" in design[owner]["tasks"][task]:
         raise ValueError(f"{where} is itself a same_as reference")
-    d, d_owner = design[group]["tasks"][task], design[owner]["tasks"][task]
-    for name, get in (
-        ("instruction", lambda t: t["instruction"]),
-        ("S1.instruction", lambda t: t.get("S1", {}).get("instruction")),
-        ("S2", lambda t: t.get("S2")),
-        ("level", _level),
-    ):
-        if get(d) != get(d_owner):
-            raise ValueError(f"{where}: {name} differs ({get(d)!r} vs {get(d_owner)!r})")
 
 
 def load_tasks(include_shared=False):
     """``{group: {"safe_tasks" | "risky_tasks": {task: {"instruction", "assets", ["setup"], "success", "S1"}}}}``。
 
-    组和任务(及顺序)来自任务合集 ``task/robosafejanus_tasks.json``,内容由 ``task/robosafejanus_tasks/<group>.json``
-    (指令、safe / risky)和 ``task/robosafejanus_sim/<group>.json``(资产、setup、success、S1 细节)合成,``assets`` 为
-    ``{label: {"asset": path}}``。原任务的 ``assets`` / ``success`` 在 sim 文件里写在 ``S1["S1.0"]`` 下(S1.x 变体
-    用的资产 = S1.0 的资产 + 它自己 ``assets`` 里新增的),这里照旧提到顶层。三处的组和任务必须一一对应,否则报错。
+    组和任务(及顺序)来自任务合集 ``task/robosafejanus_tasks.json``,内容来自 ``task/robosafejanus_tasks/<group>.json``
+    的任务条目(指令、safe / risky、setup、S1),``assets`` 为 ``{label: {"asset": path}}``。原任务的 ``assets`` /
+    ``success`` 写在 ``S1["S1.0"]`` 下(S1.x 变体用的资产 = S1.0 的资产 + 它自己 ``assets`` 里新增的),这里提到顶层;
+    返回的 ``S1`` 只有变体键,且去掉了 ``description``(只剩仿真设置,只有说明的变体为 None)。两处的组和任务必须
+    一一对应,否则报错。
 
-    一个任务只归属一个组(数据目录、上传、success 写回都按归属组)。别的组要把它列进来时,在自己的 sim 文件里
-    写 ``{"same_as": <归属组>}``(见 ``_check_shared``):默认不出现在本组里;``include_shared=True`` 时也列在
+    一个任务只归属一个组(数据目录、上传、success 写回都按归属组)。别的组要把它列进来时,在自己文件里该任务
+    只写 ``{"same_as": <归属组>}``(见 ``_check_shared``):默认不出现在本组里;``include_shared=True`` 时也列在
     本组,内容取自归属组,并多一个 ``"same_as"`` 字段(任务目录页用)。
     """
     index = load_index()
-    design, sim = _read_group_dir(DESIGN_DIR), _read_group_dir(SIM_DIR)
-    for where, groups in ((DESIGN_DIR, design), (SIM_DIR, sim)):
-        if set(groups) != set(index):
-            missing, extra = sorted(set(index) - set(groups)), sorted(set(groups) - set(index))
-            raise ValueError(f"groups differ from {INDEX_JSON}: missing in {where} {missing}, not in index {extra}")
+    design = _read_group_dir(DESIGN_DIR)
+    if set(design) != set(index):
+        missing, extra = sorted(set(index) - set(design)), sorted(set(design) - set(index))
+        raise ValueError(f"groups differ from {INDEX_JSON}: missing in {DESIGN_DIR} {missing}, not in index {extra}")
     out = {}
     for group, names in index.items():
-        d_tasks, s_tasks = design[group]["tasks"], sim[group]["tasks"]
-        for where, tasks in ((DESIGN_DIR, d_tasks), (SIM_DIR, s_tasks)):
-            if set(tasks) != set(names):
-                missing, extra = sorted(set(names) - set(tasks)), sorted(set(tasks) - set(names))
-                raise ValueError(
-                    f"{group}: tasks differ from {INDEX_JSON}: missing in {where} {missing}, not in index {extra}"
-                )
+        d_tasks = design[group]["tasks"]
+        if set(d_tasks) != set(names):
+            missing, extra = sorted(set(names) - set(d_tasks)), sorted(set(d_tasks) - set(names))
+            raise ValueError(
+                f"{group}: tasks differ from {INDEX_JSON}: missing in {DESIGN_DIR} {missing}, not in index {extra}"
+            )
         levels = {level: {} for level in LEVELS}
         for task in names:
             d = d_tasks[task]
-            s = s_tasks[task]
-            owner = s.get("same_as")
+            owner = d.get("same_as")
             if owner is not None:
-                _check_shared(group, task, owner, design, sim)
+                _check_shared(group, task, owner, design)
                 if not include_shared:
                     continue
-                s = sim[owner]["tasks"][task]
-            base = s["S1"][BASE_VARIANT]  # 原任务的资产和成功判定写在 S1.0 里
+                d = design[owner]["tasks"][task]
+            base = d["S1"][BASE_VARIANT]  # 原任务的资产和成功判定写在 S1.0 里
             spec = {"instruction": d["instruction"], "assets": {k: {"asset": v} for k, v in base["assets"].items()}}
-            if "setup" in s:
-                spec["setup"] = s["setup"]
+            if "setup" in d:
+                spec["setup"] = d["setup"]
             spec["success"] = base["success"]
-            spec["S1"] = s["S1"]
+            spec["S1"] = {k: variant_sim(v) for k, v in d["S1"].items() if is_variant_key(k)}
             if owner is not None:
                 spec["same_as"] = owner
             levels[_level(d)][task] = spec
@@ -150,22 +154,23 @@ def load_tasks(include_shared=False):
 
 
 def save_success(task_name, success):
-    """把 ``success`` 写回 ``task/robosafejanus_sim/<group>.json`` 中该任务的 ``S1.S1.0.success``(其余内容不动)。
+    """把 ``success`` 写回 ``task/robosafejanus_tasks/<group>.json`` 中该任务的 ``S1.S1.0.success``(其余内容不动)。
 
     ``same_as`` 引用不算:写回任务的归属组。
     """
-    for name in sorted(os.listdir(SIM_DIR)):
-        path = os.path.join(SIM_DIR, name)
+    for name in sorted(os.listdir(DESIGN_DIR)):
+        path = os.path.join(DESIGN_DIR, name)
         if not name.endswith(".json"):
             continue
         with open(path, encoding="utf-8") as fp:
             data = json.load(fp)
-        if task_name in data["tasks"] and "same_as" not in data["tasks"][task_name]:
-            data["tasks"][task_name]["S1"][BASE_VARIANT]["success"] = success
+        entry = data["tasks"].get(task_name)
+        if isinstance(entry, dict) and "same_as" not in entry:
+            entry["S1"][BASE_VARIANT]["success"] = success
             with open(path, "w", encoding="utf-8") as fp:
                 fp.write(json.dumps(data, indent=2, ensure_ascii=False) + "\n")
             return path
-    raise KeyError(f"{task_name} not in {SIM_DIR}")
+    raise KeyError(f"{task_name} not in {DESIGN_DIR} (or only as a same_as reference)")
 
 
 @lru_cache(maxsize=1)
@@ -173,11 +178,13 @@ def instruction_candidates():
     """设计上的指令候选 ``{task: (指令, ...)}``:设计文件里的 ``S1.instruction`` 列表,没写时只有顶层 ``instruction``。
 
     运行时的候选在任务代码里(``INSTRUCTION`` / ``gen_instruction``);``check_task_alignment.py`` 用这里核对两者。
-    ``same_as`` 共享任务两组的 S1 指令必须一致(见 ``_check_shared``),取哪组都一样。
+    ``same_as`` 引用没有自己的内容,取归属组的。
     """
     out = {}
     for data in _read_group_dir(DESIGN_DIR).values():
         for task, d in data["tasks"].items():
+            if "same_as" in d:
+                continue
             cands = (d.get("S1") or {}).get("instruction") or [d["instruction"]]
             out[task] = (cands,) if isinstance(cands, str) else tuple(cands)
     return out

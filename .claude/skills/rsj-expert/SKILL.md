@@ -1,6 +1,6 @@
 ---
 name: rsj-expert
-description: RoboSafeJanus 任务构造第 5 步(expert 阶段,按任务):为一个任务生成抓取缓存、写脚本专家 task/RoboSafeJanus/experts/<task>.py,冒烟 + 小批量(10 条)调到成功率可接受,回填 sim JSON 的 success,附视频汇报并停下。用于"开始 <group> 的专家调试阶段 (<task>)"、"调 <task> 的专家"、expert 要重做。
+description: RoboSafeJanus 任务构造第 5 步(expert 阶段,按任务):为一个任务生成抓取缓存、写脚本专家 task/RoboSafeJanus/experts/<task>.py,冒烟 + 小批量(10 条)调到成功率可接受,回填任务 S1.0 的 success,附视频汇报并停下。用于"开始 <group> 的专家调试阶段 (<task>)"、"调 <task> 的专家"、expert 要重做。
 ---
 
 # rsj-expert:脚本专家 + 成功判定(任务构造第 5 步)
@@ -66,7 +66,7 @@ bash scripts/collect_data.sh <task> 10 <gpu> --save_fail_video --save_dir $D [--
 
 ```bash
 python scripts/internal/task_success_spec.py --task <task>            # 对照
-python scripts/internal/task_success_spec.py --task <task> --write    # 写进 task/robosafejanus_sim/<group>.json 该任务的 S1.S1.0.success
+python scripts/internal/task_success_spec.py --task <task> --write    # 写进 task/robosafejanus_tasks/<group>.json 该任务的 S1.S1.0.success
 python scripts/internal/check_task_alignment.py --only code,config --task <task>
 ```
 

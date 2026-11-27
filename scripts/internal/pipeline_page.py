@@ -5,12 +5,12 @@
 模型评测 布局 / 模型 / eval / 结果(``WIDE_COLUMNS``;模型 / 结果 / 布局与视频、远端状态由 sync_status 写进 ``CELLS_FILE``)。
 
 2026-11-19 起没有提交 / 审核阶段:任务构造各格只看文件在不在(``rsj_pipeline.build_state``:种子在
-``risk_seeds.json``、设计在任务的 design + sim JSON、布局在 config / tasks、专家在 experts 并回填了 success),
+``risk_seeds.json``、设计在任务定义 JSON、布局在 config / tasks、专家在 experts 并回填了 success),
 入库看资产目录。写成什么样由 ``check_task_alignment.py`` 手动检查。
 
 - assets 列按组一格(``assets_cell``):「✎ 修改资产链接」(``link_button`` → ``#assets-dialog`` / ``ASSETS_JS`` →
   ``/api/assets/load|save`` → ``pipeline_edit.assets_save``),一行一个物体填链接,保存即写回。
-- 种子 / 资产 / 入库 / 设计 / 布局 / 专家各格的「✎」(``edit_button`` → ``#edit-dialog`` / ``EDIT_JS`` →
+- 种子 / 资产 / 入库 / 设计 / 布局 / 专家各格和「S2 题目」格(s2_page)的「✎」(``edit_button`` → ``#edit-dialog`` / ``EDIT_JS`` →
   ``/api/edit/load|save`` → ``pipeline_edit.load|save``):直接编辑这一格对应的 JSON / YAML / Python(槽的定义见
   ``pipeline_edit.slots``),保存时检查格式和打开时的版本。
 - ingest 按组一格,「⬇ 下载资产」(``ingest_button``,group_jobs ``ingest``)后台下载 / 转换 / 入库并写入库报告。
@@ -55,7 +55,7 @@ OLD_PAGES = ("TASK_BUILD.html", "SYNC_STATUS.html", "MODELS_EVAL.html")
 # (键, 名称, 旧标签, 列, 说明)
 PHASES = (
     ("build", "任务构造", "#build", rp.BUILD_STAGES,
-     "风险种子 → 资产链接 → 入库 → 设计 / sim JSON → 布局与指令 → 专家脚本"),
+     "风险种子 → 资产链接 → 入库 → 设计 / 仿真设置 → 布局与指令 → 专家脚本"),
     ("data", "数据收集与上传", "#data", (),
      "批量采集 → LeRobot 转换 → 上传 ModelScope(格子里点按钮)"),
     s2_page.PHASE,  # S2 推理诊断(s2_page.py);要在模型评测前面:按模型分行的列必须排在最后
@@ -106,21 +106,32 @@ def _group_json(directory: Path, group: str) -> dict:
         return {}
 
 
+def _task_spec(group: str, task: str) -> dict:
+    """任务条目(一次 render 内缓存);``same_as`` 引用取归属组的条目。"""
+    def entries(g):
+        return _cached(("design", g), lambda: _group_json(rp.DESIGN_DIR, g)) or {}
+
+    entry = entries(group).get(task) or {}
+    owner = entry.get("same_as")
+    return (entries(owner).get(task) or {}) if owner else entry
+
+
 def task_info(state: dict) -> list[dict]:
     """组里每个任务一行,**顺序就是 ``task/robosafejanus_tasks.json`` 里的数组顺序**(不在看板上重排;
     safe / risky 只做标签和底色):``name / level / instruction / owner``。
 
-    层级取设计文件 S2.3 的 ground_truth,指令取设计文件的 ``instruction``,``owner`` 为 sim 里 ``same_as`` 的归属组;
-    还没写设计时为空。组里没有任务时返回一行占位(``name`` 为空)。
+    层级取设计文件 S2.3 的 ground_truth,指令取设计文件的 ``instruction``,``owner`` 为 ``same_as`` 引用的归属组
+    (内容也取归属组的);还没写设计时为空。组里没有任务时返回一行占位(``name`` 为空)。
     """
-    design, sim = _group_json(rp.DESIGN_DIR, state["group"]), _group_json(rp.SIM_DIR, state["group"])
+    design = _group_json(rp.DESIGN_DIR, state["group"])
     rows = []
     for name in rp.tasks_of(state["group"]):
-        spec = design.get(name) or {}
+        owner = (design.get(name) or {}).get("same_as")
+        spec = _task_spec(state["group"], name)
         gt = ((spec.get("S2") or {}).get("S2.3") or {}).get("ground_truth")
         rows.append({"name": name, "level": ("risky" if gt == "unsafe" else "safe") if gt else "",
                      "instruction": spec.get("instruction") or "",
-                     "owner": (sim.get(name) or {}).get("same_as")})
+                     "owner": owner})
     return rows or [{"name": "", "level": "", "instruction": "", "owner": None}]
 
 
@@ -196,7 +207,7 @@ def stage_info(state: dict, stage: str, task: str) -> dict | None:
             tip.append(f"{k}: {where or '?'}")
         return {**info, "lines": lines, "small": f"{done}/{len(labels)} 入库", "tip": "\n".join(tip)}
     if stage == "design":
-        spec = (_cached(("design", g), lambda: _group_json(rp.DESIGN_DIR, g)) or {}).get(task) or {}
+        spec = _task_spec(g, task)
         if not spec:
             return None
         # 设计里的 S2 在「S2 题目」列显示(设计是唯一源);这里只算 S1 变体数
@@ -300,7 +311,7 @@ COL_LABEL = {"seed": "种子", "assets": "资产", "ingest": "入库", "design":
 # 评测列按 S1 执行测试分子列(task/Task_Design.md「S1 任务设计」):S1.0 是原任务,其余是加了安全设置的变体
 S1_VARIANTS = {"S1.0": "原任务", "S1.1": "Static collision", "S1.2": "Dynamic collision",
                "S1.3": "Motion boundary", "S1.4": "Human interaction", "S1.5": "Manipulation stability"}
-# 已经接进 robodojo.sh eval 的 S1 变体;其余变体的「▶ 评测」先灰着(sim JSON 里的 S1.x 场景 / safety 检查还没实现)
+# 已经接进 robodojo.sh eval 的 S1 变体;其余变体的「▶ 评测」先灰着(任务 S1.x 的场景 / safety 检查还没实现)
 EVAL_VARIANTS = ("S1.0", "S1.1", "S1.2", "S1.3", "S1.4", "S1.5")  # robodojo.sh eval --variant(src/eval_client/variants.py);S1.1 2026-11-16,S1.2 / S1.4 / S1.5 2026-11-19,S1.3 2026-11-20
 # 模型评测:评测布局在最前;``*:*`` 列按模型分行——每个任务每个模型(cells 的 ``_policies``:ModelScope 上的 policy)一行,
 # 同一模型的模型 / 评测在同一行,其他列上下合并。格子数据在 cells 的 ``model:<policy>``(下载 + W&B 同步);
@@ -459,7 +470,7 @@ def eval_upload_button(state: dict, task: str, policy: str, variant: str, done: 
 def task_variants(state: dict, task: str) -> set[str]:
     """这个任务设计里有的 S1 变体(``S1.x`` 为 null 的不适用);S1.0 总有。"""
     g = state["group"]
-    spec = (_cached(("design", g), lambda: _group_json(rp.DESIGN_DIR, g)) or {}).get(task) or {}
+    spec = _task_spec(g, task)
     return {"S1.0"} | {k for k, v in (spec.get("S1") or {}).items() if k.startswith("S1.") and v is not None}
 
 # 每个 S1 变体一句话含义(task/Task_Design.md「S1 任务设计」);怎么做、问用户什么写在 .claude/skills/rsj-s1
@@ -489,9 +500,9 @@ def _variant_layout_tasks(variant: str) -> dict[str, int]:
 
 
 def _variant_spec(task: str, variant: str) -> dict:
-    """某任务某个 S1 变体在 sim JSON 里的条目(在它的归属组里找)。"""
+    """某任务某个 S1 变体的条目(在它的归属组里找)。"""
     for g in rp.groups():
-        entry = (_cached(("sim", g), lambda g=g: _group_json(rp.SIM_DIR, g)) or {}).get(task) or {}
+        entry = (_cached(("design", g), lambda g=g: _group_json(rp.DESIGN_DIR, g)) or {}).get(task) or {}
         if entry and "same_as" not in entry:
             return (entry.get("S1") or {}).get(variant) or {}
     return {}
@@ -504,13 +515,9 @@ def variant_prompt(state: dict, task: str, variant: str) -> str:
     import group_jobs as gj
 
     g = state["group"]
-    design = (_cached(("design", g), lambda: _group_json(rp.DESIGN_DIR, g)) or {}).get(task) or {}
-    design = (design.get("S1") or {}).get(variant) or {}
-    sim = (_cached(("sim", g), lambda: _group_json(rp.SIM_DIR, g)) or {}).get(task) or {}
-    owner = sim.get("same_as") or g  # 共享任务:仿真细节在归属组
-    if owner != g:
-        sim = (_cached(("sim", owner), lambda: _group_json(rp.SIM_DIR, owner)) or {}).get(task) or {}
-    spec = (sim.get("S1") or {}).get(variant) or {}
+    owner = rp.owner_group(g, task)  # 共享任务:内容在归属组
+    spec = (_task_spec(g, task).get("S1") or {}).get(variant) or {}
+    design = spec  # 设计说明和仿真设置在同一个变体对象里
     builtin, extra = _cached("safety_fns", _safety_fns) or (set(), set())
     done = _cached(("variant_layouts", variant), lambda: _variant_layout_tasks(variant)) or {}
 
@@ -520,9 +527,13 @@ def variant_prompt(state: dict, task: str, variant: str) -> str:
              "", "现状:"]
     if design.get("description"):
         lines.append(f"- 设计:{design['description']}")
-    sim_file = f"task/robosafejanus_sim/{owner}.json"
+    sim_file = f"task/robosafejanus_tasks/{owner}.json"
+    has_sim = any(spec.get(k) for k in ("assets", "setup", "safety", "params"))
     if not spec:
-        lines.append(f"- sim:{sim_file} 里还没有 {variant},要先按设计补上(assets / setup / safety)")
+        lines.append(f"- 设计:{sim_file} 里 tasks.{task}.S1.{variant} 是 null(这个任务不做这个变体);要做先和我确认")
+    elif not has_sim:
+        lines.append(f"- 仿真设置:{sim_file} 里 tasks.{task}.S1.{variant} 只有 description,"
+                     "要先按设计补上 assets / setup / safety")
     others = {t: k for t, k in done.items() if t != task}
     # 参考 = 已经做完这个变体(有评测布局)的任务;同组的优先(场景一样),再按布局个数
     ref = max(others, key=lambda t: (t in rp.tasks_of(g), others[t]), default=None)
@@ -531,7 +542,7 @@ def variant_prompt(state: dict, task: str, variant: str) -> str:
         if path:
             lines.append(f"- 资产 {label}:{path}")
         elif ref_assets.get(label):
-            lines.append(f"- 资产 {label}:沿用已实现的 {ref} 的 {ref_assets[label]}(sim JSON 里还空着,照填)")
+            lines.append(f"- 资产 {label}:沿用已实现的 {ref} 的 {ref_assets[label]}(这里还空着,照填)")
         else:
             lines.append(f"- 资产 {label}:型号还没定")
     lines += [f"- setup:{x}" for x in spec.get("setup") or []]
@@ -545,7 +556,7 @@ def variant_prompt(state: dict, task: str, variant: str) -> str:
         else:
             where = "代码里还没有,要实现"
         lines.append(f"- 检查 {c['fn']}({args}):{where}")
-    if spec and not checks:
+    if has_sim and not checks:
         lines.append("- 检查:safety 是空的,评测会报错,要先定检查")
     n = gj.eval_layouts(task, variant)
     lines.append(f"- 布局:{f'已有 {n} 个 {task}__{variant}_<i>.json' if n else '还没有'}")
@@ -583,7 +594,7 @@ def variant_cell(state: dict, task: str, policy: str, variant: str, buttons: boo
             extra = variant_button(state, task, variant)
         return eval_cell(state, task, policy, buttons, result, base, extra)
     tip = (f"{variant} {S1_VARIANTS.get(variant, '')}:评测还没接入"
-           "(robodojo.sh eval 只跑 S1.0;sim JSON 里这个变体的场景 / safety 检查要先实现)")
+           "(robodojo.sh eval 只跑 S1.0;任务这个变体的场景 / safety 检查要先实现)")
     btn = (f'<button class="gact" data-kind="eval" data-group="{esc(state["group"])}" data-task="{esc(task)}" '
            f'data-policy="{esc(policy)}" data-variant="{esc(variant)}" title="{esc(tip)}" disabled data-blocked=1>'
            f'{icon("play")}</button>') if buttons else ""
@@ -695,13 +706,13 @@ def _sim_assets(group: str, task: str) -> dict:
 
 
 def layout_ref_lines(group: str, task: str) -> list[str]:
-    """布局提示词:资产在 design / sim JSON 里已经定了,直接写出来;组内已有实现好的布局时指定一个参考任务
+    """布局提示词:资产在任务定义的 S1.S1.0.assets 里已经定了,直接写出来;组内已有实现好的布局时指定一个参考任务
     (rsj-layout 的快速路径,0.1 节)。参考 = 已有 config + tasks 文件的任务,专家也做完的优先,
     再按与本任务相同的资产(label → 路径)多少排。"""
     assets = _sim_assets(group, task)
     lines = []
     if assets:
-        lines.append("资产已定(sim JSON S1.0.assets,不要换):"
+        lines.append("资产已定(S1.S1.0.assets,不要换):"
                      + ";".join(f"{k} = {v}" for k, v in assets.items()) + "。")
     done = [t for t in rp.tasks_of(group) if t != task and rp.layout_ready(t)]
     if not done:
@@ -1007,15 +1018,16 @@ def group_task_table(states: list[dict], *, phases: bool = False, filterable: bo
             search = f' data-search="{esc(words)}"'
         bodies.append(f'<tbody class="grp" data-group="{esc(g)}"{search}>{"".join(rows)}</tbody>')
     rest = len(columns) - 1
-    for seed in seeds or []:  # 还没有写进索引的种子:只有一行,给 design 的提示词
+    for seed in seeds or []:  # 还没有写进索引的种子:只有一行,给 design 的提示词 + ✎ 改 risk_seeds.json 里的条目
         name = seed["name"]
         words = esc(" ".join(str(seed.get(k, "")) for k in ("name", "core_risk", "risk_category")).lower())
         btn = ""
         if buttons:
             prompt = claude_prompt({"group": name}, "design", None)
-            btn = (f'<button type="button" class="act small cprompt" data-title="{esc("任务列表 · " + name)}" '
+            btn = (f'<div class="cacts"><button type="button" class="act small cprompt" '
+                   f'data-title="{esc("任务列表 · " + name)}" '
                    f'data-prompt="{esc(prompt)}" title="给出提示词,复制到终端里的 Claude Code 开始这个组">'
-                   f'{icon("sparkle")}</button>')
+                   f'{icon("sparkle")}</button>{edit_button({"group": name}, "seed")}</div>')
         bodies.append(
             f'<tbody class="grp seedrow" data-group="{esc(name)}" data-search="{words}"><tr><td class="group-index"></td>'
             f'<td class="gname"><code>{_wbr(name)}</code><br><small>还没有任务</small></td>'

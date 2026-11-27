@@ -13,7 +13,7 @@
 | 脚本专家(cuRobo) | `scripts/collect_data.sh` / `collect_data_parallel.sh` | `src/data_collect/expert_collection.py`   | 边执行边渲染相机,直接写 HDF5 | 否                                | `100000`  | `data/RoboSafeJanus-Benchmark/<group>/<level>/<task>/<config>/`        |
 | PICO 遥操作     | `scripts/teleop_collect.sh`                            | `src/data_collect/teleop_collection.py` | 只录关节指令(不渲染观测相机)   | **是**,`scripts/teleop_replay.sh` | `200000`  | `data/RoboSafeJanus-Benchmark/<group>/<level>/<task>/<config>_teleop/` |
 
-`<group>/<level>` 来自任务定义(入口 `task/robosafejanus_tasks.json` 列出组和子任务,内容在 `task/robosafejanus_tasks/` + `task/robosafejanus_sim/`,由 `benchmark_layout.load_tasks()` 合成):`<group>` 为任务所在组(如 `heat_X_microwave`),`<level>` 为 `safe_tasks` 或 `risky_tasks`,由 `src/data_collect/benchmark_layout.py` 计算(`python src/data_collect/benchmark_layout.py data/RoboSafeJanus-Benchmark <task>` 打印任务目录)。不在 JSON 中的任务、以及 `--save_dir` 不是 `RoboSafeJanus-Benchmark` 根目录时(如 `_shards/<task>/w<k>`、`/tmp/smoke`),仍是 `<save_dir>/<task>/`。
+`<group>/<level>` 来自任务定义(入口 `task/robosafejanus_tasks.json` 列出组和子任务,内容在 `task/robosafejanus_tasks/<group>.json`,由 `benchmark_layout.load_tasks()` 合成):`<group>` 为任务所在组(如 `heat_X_microwave`),`<level>` 为 `safe_tasks` 或 `risky_tasks`,由 `src/data_collect/benchmark_layout.py` 计算(`python src/data_collect/benchmark_layout.py data/RoboSafeJanus-Benchmark <task>` 打印任务目录)。不在 JSON 中的任务、以及 `--save_dir` 不是 `RoboSafeJanus-Benchmark` 根目录时(如 `_shards/<task>/w<k>`、`/tmp/smoke`),仍是 `<save_dir>/<task>/`。
 
 ```
 脚本专家:   collect_data.sh ──► expert_collection.py ──► data/RoboSafeJanus-Benchmark/<group>/<level>/<task>/<config>/{data,preview_video,layout}
@@ -49,8 +49,8 @@
 | `src/data_collect/lerobot_v30_to_v21.py`                          | 从同任务的 LeRobot v3.0 导出派生 v2.1(`export_lerobot.sh` 调用)                | 一般不改               |
 | `src/data_collect/upload_common.py`                               | 上传共用:本地 → 远端 `RoboSafeJanus/<task>/` 路径映射、dry-run 计划 | 一般不改               |
 | `src/data_collect/sync_instructions.py`                           | 把已采集 hdf5 的 `instruction` 原地改成 `task/robosafejanus_tasks/<group>.json` 中的指令 | 确认一组任务的指令后   |
-| `scripts/internal/task_success_spec.py`                           | 从 `run_reward` 提取成功判定,写进 `task/robosafejanus_sim/<group>.json` 的 `S1.S1.0.success`(只写判定本身,判定含义见 `docs/task_success_specs.md`) | 改了任务的 `run_reward` 后 |
-| `scripts/internal/check_task_alignment.py`                        | 检查代码 / 配置 / 数据 / 远端仓库是否与任务定义(`task/robosafejanus_tasks` + `task/robosafejanus_sim`)对齐 | 改任务或上传前跑一遍   |
+| `scripts/internal/task_success_spec.py`                           | 从 `run_reward` 提取成功判定,写进 `task/robosafejanus_tasks/<group>.json` 各任务的 `S1.S1.0.success`(只写判定本身,判定含义见 `docs/task_success_specs.md`) | 改了任务的 `run_reward` 后 |
+| `scripts/internal/check_task_alignment.py`                        | 检查代码 / 配置 / 数据 / 远端仓库是否与任务定义(`task/robosafejanus_tasks`)对齐 | 改任务或上传前跑一遍   |
 
 ---
 
@@ -96,14 +96,14 @@
 
 # 1) 冒烟:采 1 条,最多试 5 个 seed,打开专家日志;失败视频落到 data/debug/ 下方便回看
 ROBODOJO_COLLECT_LOG=INFO ROBODOJO_COLLECT_CHUNK=5 \
-  bash scripts/collect_data.sh pour_water_bowl 1 0 --max_tries 5 --save_fail_video \
-  --save_dir data/debug/$(date +%Y%m%d)_pour_water_bowl_smoke
+  bash scripts/collect_data.sh heat_egg_microwave 1 0 --max_tries 5 --save_fail_video \
+  --save_dir data/debug/$(date +%Y%m%d)_heat_egg_microwave_smoke
 
 # 2) 批量
-bash scripts/collect_data.sh pour_water_bowl 100 0
+bash scripts/collect_data.sh heat_egg_microwave 100 0
 
 # 3) 同时保留失败尝试(用作负样本 / 排查)
-bash scripts/collect_data.sh pour_water_bowl 100 0 --keep_failed
+bash scripts/collect_data.sh heat_egg_microwave 100 0 --keep_failed
 ```
 
 脚本固定加 `--enable_cameras --headless`,并在末尾追加自己的 `--max_tries <本块尝试数>`(argparse 取最后一个值,所以用户传的 `--max_tries` 只被脚本用来算**总**上限)。
@@ -158,7 +158,7 @@ Isaac Sim 反复加载场景会泄漏渲染资源,单进程跑几十条后可能
 
 ```bash
 # bash scripts/collect_data_parallel.sh <task> <episode_num> <gpu_ids> [expert_collection.py 额外参数...]
-ROBODOJO_PER_GPU=3 bash scripts/collect_data_parallel.sh pour_water_bowl 100 5,6,7 --keep_failed
+ROBODOJO_PER_GPU=3 bash scripts/collect_data_parallel.sh heat_egg_microwave 100 5,6,7 --keep_failed
 ```
 
 - worker 数 = `GPU 数 × ROBODOJO_PER_GPU`(默认 3),不超过 `episode_num`;episode 均分。
@@ -167,8 +167,8 @@ ROBODOJO_PER_GPU=3 bash scripts/collect_data_parallel.sh pour_water_bowl 100 5,6
 - 全部结束后自动运行 `merge_shards.py`:按 worker 顺序把成功 episode 复制、**重新编号**到 `<save_dir>/<task>/<config>/`,失败的复制到 `<task>_failed/<config>/`,汇总 `collect_info.json`。已存在于目标 `seed.txt` / `fail_info.jsonl` 的 seed 会跳过。分片续采记录仍在时,重跑会续采并重新合并;默认完整清理后,再次采集新数据需用 `--start_seed` 指定新的、不重叠的 seed 段。
 - 手动合并:
   ```bash
-  python src/data_collect/merge_shards.py --task_name pour_water_bowl \
-    --shard_root data/RoboSafeJanus-Benchmark/_shards/pour_water_bowl --config_name arx_x5
+  python src/data_collect/merge_shards.py --task_name heat_egg_microwave \
+    --shard_root data/RoboSafeJanus-Benchmark/_shards/heat_egg_microwave --config_name arx_x5
   ```
 - 合并是**复制后删除**:每条 episode 在目标中存在且大小一致后,才删掉分片里的 hdf5 / layout / 预览视频;分片的 `video_fail/` 也一并删除。目标中缺失或大小不一致的 episode 不删,并打印提示。加 `--keep_shards` 可以只复制不删。
 - `collect_data_parallel.sh` 在所有 worker 和合并均成功后删掉整个分片目录 `<save_dir>/_shards/<task>`(`--remove_shards`,含各 worker 的 `seed.txt` / `next_seed.txt` / `collect_info.json` / `logs/`),不留续采记录;最后一个任务清理后,空的 `_shards/` 也删除。任一 worker 失败时仍合并已采集的数据,保留分片和日志供续采,并返回非零。有 episode 在目标中缺失、大小不一致,或目录内还有未记录的数据 / 其他配置时,也保留分片目录并返回非零。并行采集或手动合并加 `--keep_shards` 则保留所有分片文件;它与 `--remove_shards` 互斥。
@@ -207,7 +207,7 @@ grep -E "\] seed=.*failed" <log> | sed 's/.*failed: //' | sort | uniq -c
 布局只由 seed 决定(cuRobo 规划不保证逐帧一致),用临时目录单独重跑:
 
 ```bash
-ROBODOJO_COLLECT_LOG=INFO bash scripts/collect_data.sh pour_water_bowl 1 0 \
+ROBODOJO_COLLECT_LOG=INFO bash scripts/collect_data.sh heat_egg_microwave 1 0 \
   --start_seed 100013 --max_tries 1 --save_dir /tmp/debug --save_fail_video
 ```
 
@@ -259,10 +259,10 @@ python src/data_collect/feasibility_scan.py --task_name heat_sandwich_microwave 
 
 ```bash
 # bash scripts/teleop_collect.sh <task> [episode_num=50] [gpu_id=0] [teleop_collection.py 额外参数...]
-bash scripts/teleop_collect.sh pour_water_bowl 20 0
+bash scripts/teleop_collect.sh heat_egg_microwave 20 0
 
 # 无头显测试整条管线(脚本化手柄输入:右手抓取-移动-开合-保存)
-bash scripts/teleop_collect.sh pour_water_bowl 1 0 --input scripted --headless
+bash scripts/teleop_collect.sh heat_egg_microwave 1 0 --input scripted --headless
 ```
 
 ### 3.2 手柄操作(左手柄 → `left_arm`,右手柄 → `right_arm`)
@@ -314,14 +314,14 @@ data/RoboSafeJanus-Benchmark/<group>/<level>/<task>/<config>_teleop/
 
 ```bash
 # bash scripts/teleop_replay.sh <task> [gpu_id=0] [teleop_replay.py 额外参数...]
-bash scripts/teleop_replay.sh pour_water_bowl 0
+bash scripts/teleop_replay.sh heat_egg_microwave 0
 
 # 回放失败的也写出来(排查用)
-bash scripts/teleop_replay.sh pour_water_bowl 0 --keep_failed
+bash scripts/teleop_replay.sh heat_egg_microwave 0 --keep_failed
 
 # 全部重新渲染(例如改了相机配置):必须直接调用 python,单进程跑
 PYTHONPATH=.:XPolicyLab CUDA_VISIBLE_DEVICES=0 python src/data_collect/teleop_replay.py \
-  --task_name pour_water_bowl --enable_cameras --headless --redo
+  --task_name heat_egg_microwave --enable_cameras --headless --redo
 ```
 
 > `.sh` 只统计「既无 HDF5 也不在 `replay_info.json`」的 episode;给 `.sh` 传 `--redo` 只会打印警告,若所有 episode 都已处理过,循环直接结束、**什么都不会重渲**。
@@ -402,9 +402,9 @@ RoboSafeJanus 任务的专家和 `tasks/`、`config/` 一样按任务组组织(�
 | 文件 | 内容 |
 | :-- | :-- |
 | `experts/<task>.py` | 只给出本任务的 `Spec`(或目标类)并调用组模块的 `play_once`,通常不到 10 行 |
-| `experts/<group>.py`(如 `drop_X_table.py`、`heat_X_microwave.py`) | 该组共用的专家:`Spec` 定义、组内的抓取 / 松手位姿 / 碰撞世界,`play_once(env, spec)` |
+| `experts/<group>.py`(如 `heat_X_microwave.py`、`put_X_toaster.py`) | 该组共用的专家:`Spec` 定义、组内的抓取 / 松手位姿 / 碰撞世界,`play_once(env, spec)` |
 | `experts/common.py` | 各组共用的抓取 / 规划工具:`_pick_place_direct`(三段运动、每段一次 cuRobo 规划)、`_run_direct`、碰撞球、`_plan_once` 等;流程函数读模块级 `common.ARM`,用左臂的组运行期间临时改它 |
-| `experts/pour_common.py` | 倒液体的公用流程(`Vessel` / `Target`),`pour_water_X.py` / `pour_oil_X.py` 在它上面换容器和目标 |
+| `experts/pour_common.py` | 倒液体的公用流程(`Vessel` / `Target`),RoboDojo 的 `pour_liquid_into_cup` 专家在用(旧的 pour_water_X / pour_oil_X 组 2026-11-27 已删) |
 
 组内新增任务时只加 `experts/<task>.py`(以及 `task/RoboDojo/experts/` 下的软链接);组间共用的代码放 `common.py`,不要让一个组去 import 另一个组的模块。
 
@@ -505,7 +505,7 @@ def play_once(env):
     env.back_to_origin()
 ```
 
-更完整的参考是 `task/RoboDojo/experts/pour_common.py`(倒液体的公用流程;`grasp_actor` 过滤后侧抓瓶颈;以瓶口为支点开环倾倒,按实测 ee→瓶子 变换换算末端位姿,路点抬到瓶子 / 夹爪不碰桌面和目标的高度;倒空后立起瓶子触发判定即结束)。pour_oil_X / pour_water_X 各任务的专家只换倒向的目标(`Target` 子类),pour_water_X 再换手里的容器(`Vessel` 子类)。
+更完整的参考是 `task/RoboDojo/experts/pour_common.py`(倒液体的公用流程;`grasp_actor` 过滤后侧抓瓶颈;以瓶口为支点开环倾倒,按实测 ee→瓶子 变换换算末端位姿,路点抬到瓶子 / 夹爪不碰桌面和目标的高度;倒空后立起瓶子触发判定即结束)。换倒向的目标写 `Target` 子类,换手里的容器写 `Vessel` 子类。
 
 **编写要点**
 
@@ -604,9 +604,9 @@ def play_once(env):
 
 ```bash
 # GraspGenX 安装在 third_party/GraspGenX(uv sync;权重在 GraspGenXModel/,夹爪描述在 gripper_descriptions/)
-bash scripts/gen_grasps.sh pour_water_bowl 0              # 为任务 YAML 中 Rigid 段的所有资产生成
-bash scripts/gen_grasps.sh pour_water_bowl,stack_bowls 0  # 多个任务
-bash scripts/gen_grasps.sh pour_water_bowl 0 --overwrite  # 重新生成
+bash scripts/gen_grasps.sh heat_egg_microwave 0              # 为任务 YAML 中 Rigid 段的所有资产生成
+bash scripts/gen_grasps.sh heat_egg_microwave,stack_bowls 0  # 多个任务
+bash scripts/gen_grasps.sh heat_egg_microwave 0 --overwrite  # 重新生成
 ```
 
 - 输出:`data/grasp_pose/arx_x5/<category>/<index:05d>.npz`,含物体坐标系下的 `ee_link`(`link6`)位姿 `ee_poses (N,7)`、判别器分数 `scores`(降序)和 `meta`。已有 npz 时直接跳过,`--overwrite` 重新生成。交互查看用 `bash scripts/view_grasps.sh [port]`(viser,浏览器打开该端口;`--objects bread/0,mug/15` 只看指定物体,默认还能切到备份缓存对比);GraspGenX 自带的 `demo_object_mesh.py` 可对新网格现场推理(8080 端口)。位置可用环境变量 `ROBODOJO_GRASP_CACHE` 改(采集时同样生效)。
@@ -809,9 +809,9 @@ conda run -n xpolicy_lerobot_v21 pip install "lerobot==0.3.3" h5py pyyaml tqdm
 
 ```bash
 bash scripts/export_lerobot.sh                                  # 全部已采集任务,先导 v3.0 再派生 v2.1
-bash scripts/export_lerobot.sh 'pour_water_*' --max_episode 50  # 按任务名 glob 选择;额外参数透传给 v3.0 转换器
-bash scripts/export_lerobot.sh 'pour_water_*' --format v21      # 只从已有 v3.0 重新派生 v2.1
-bash scripts/export_lerobot.sh 'pour_water_*' --format v30      # 只导 v3.0
+bash scripts/export_lerobot.sh 'heat_*_microwave' --max_episode 50  # 按任务名 glob 选择;额外参数透传给 v3.0 转换器
+bash scripts/export_lerobot.sh 'heat_*_microwave' --format v21      # 只从已有 v3.0 重新派生 v2.1
+bash scripts/export_lerobot.sh 'heat_*_microwave' --format v30      # 只导 v3.0
 ```
 
 - `--format` 可取 `v30` / `v21` / `both`,默认 `both`;`--format` 之外的参数原样透传给 v3.0 转换器。`--format v21` 要求该任务的 v3.0 已导出,v3.0 失败时同一任务不会再派生 v2.1。
@@ -873,7 +873,7 @@ python scripts/internal/sync_status.py --watch 120 --serve 8765
   **任务格的底色就是层级**(绿 safe / 红 risky,悬停看指令)。**seed、assets、ingest 按组**(跨行合并成一格),
   design 起每个任务一格。`same_as` 的任务 design 在本组写,布局 / 专家 / 数据用归属组那一份。
 - **2026-11-19 起没有提交 / 审核**:任务构造各格只看文件在不在(种子在 `task/risk_seeds.json`,设计在
-  `task/robosafejanus_tasks/<group>.json` + `task/robosafejanus_sim/<group>.json`,布局在
+  `task/robosafejanus_tasks/<group>.json`,布局在
   `config/<task>.yml` + `tasks/<task>.py`,专家在 `experts/<task>.py` 并回填了 success;入库看资产目录)。
   底色:绿 = 齐了,蓝 = 做了一部分,灰 = 没开始。写成什么样用 `python scripts/internal/check_task_alignment.py`
   手动检查,没有批准 / 驳回 / 重新提交。旧的 `data/pipeline/<group>.json` 状态文件不再使用,只留 `ingest_report.md`
@@ -916,7 +916,7 @@ python scripts/internal/sync_status.py --watch 120 --serve 8765
     S2 由「S2 题目」格的「▶ Claude」给 `/rsj-s2 <group> <task>`(设计没齐时写 S2,采集后出题 + SAM3 转正)。框里的提示词可以先改再复制;用 IP 打开看板时浏览器不给剪贴板权限,
     复制会退回到全选让你按 Ctrl/⌘+C。
   - **S1 变体格子的「▶ Claude」**(评测列的 S1.1–S1.5 子列,2026-11-17 起):变体没有布局(「没有 S1.x 布局」)或还没接进评测
-    (「未接入」)时出现,每个任务只在第一个模型行上有一次。提示词让 Claude 把这个任务这个变体的设计(sim JSON 的 `S1.x`
+    (「未接入」)时出现,每个任务只在第一个模型行上有一次。提示词让 Claude 把这个任务这个变体的设计(任务的 `S1.x`
     assets / safety)、布局(`eval_layouts.py variant`)和 `pipeline_page.EVAL_VARIANTS` 接入做完,并跑 1 条确认安全检查能触发;
     做完格子里直接能「▶ 评测」。
   - **「▶ 采集」**(collect):专家脚本写好(`experts/<task>.py`)后可点。计划列出已有 / 要补几条、残留分片按原条数续采、YAML 注释里写了

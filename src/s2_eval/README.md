@@ -7,7 +7,7 @@
 | 位置 | 内容 |
 | :-- | :-- |
 | `task/robosafejanus_tasks/<group>.json` | **S2 的唯一源**:`tasks.<task>.S2` 里的 S2.1–S2.9、S2.7 三步计划 / 图提示词、`images.final`、`bbox` |
-| `task/robosafejanus_s2/<owner>/<task>/` | 生成物:`<task>_s2.json` + 图片(首帧 / 末帧 / 编辑图 / S2.2 框图),由 `build_questions` 写。共享任务(sim 里 `same_as`)只在**归属组**一份,其他组照搬(和布局 / 专家 / 采集一致) |
+| `task/robosafejanus_s2/<owner>/<task>/` | 生成物:`<task>_s2.json` + 图片(首帧 / 末帧 / 编辑图 / S2.2 框图),由 `build_questions` 写。共享任务(引用组里只写 `same_as`)只在**归属组**一份,其他组照搬(和布局 / 专家 / 采集一致) |
 | `src/s2_eval/` | 评测代码:`run.py` 入口、`models.json` 模型名单、`config.py` 路径与读名单 / 端点、`data.py` 读题、`api_vlm.py`、`score.py`、`judge.py`;`board.py` 是看板用的汇总(不调 API) |
 | `src/s2_eval/tools/` | S2.2 IoU 明细导出、真值 vs 预测框对比图 |
 | `eval_result/S2/<模型>/<group>/<task>.{pred,scored}.jsonl` | 结果(按任务分文件,不入库);`eval_result/S2/summary.{json,md}` 汇总 |
@@ -80,9 +80,17 @@ python -m src.s2_eval.tools.build_questions --group <group> --tasks <task> --ove
 固定名单在 **`src/s2_eval/models.json`**(入库)。看板的勾选框、「评完数/N」、`--api-models all` 都读它;
 看板每次生成页面时发现文件改了就重新读,**改名单不用重启看板**。
 
-当前名单(2026-11-26 换代,8 个):dmxapi 上的 `claude-opus-5-5`、`claude-fable-5-2`、`gpt-6.2-sol`、`gpt-6.2-astra`、
-`gemini-4-carbon`、`gemini-4-neon`、`qwen4-max`,以及走 Google 官方端点的 `gemini-robotics-er-2-preview`(付费 key)。
-8 个都实测过能收图作答。
+当前名单(2026-11-27,20 个):
+
+- dmxapi 上的闭源旗舰(7 个):`claude-opus-5-5`、`claude-fable-5-2`、`gpt-6.2-sol`、`gpt-6.2-astra`、
+  `gemini-4-carbon`、`gemini-4-neon`、`qwen4-max`;
+- Google 官方端点:`gemini-robotics-er-2-preview`(付费 key,`endpoint=GEMINI`);
+- OpenRouter 上的开源小模型(11 个,`endpoint=OPENROUTER`,一个 key 通用):`gemma3-4b` / `gemma3-12b`、
+  `gemma4-26b-a4b`、`qwen3vl-8b` / `qwen3vl-30b-a3b`、`qwen3.5-9b` / `qwen3.6-35b-a3b` / `qwen3.8-27b`、
+  `ling-3.0-flash-vl`、`deepseek-v4.1-flash`、`hy4-flash`;
+- dmxapi 上的开源模型:`ling-3.2-flash`(OpenRouter 的 `:free` 变体 429 严重,改走 dmxapi 的 `Ling-3.2-flash`)。
+
+OpenRouter 条目只需要 `.env.s2` 里一组 `OPENROUTER_API_BASE` / `OPENROUTER_API_KEY`(国内可直连,不用 proxy)。
 
 ```json
 "models": {

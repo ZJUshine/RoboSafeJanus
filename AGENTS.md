@@ -13,17 +13,18 @@
 
 ## 1. 任务定义与同步
 
-- **任务定义是唯一事实来源**,按组各一个 `<group>.json`,两处任务名一一对应:
-  - `task/robosafejanus_tasks/`:设计。`core_risk`、指令、S2 题目、S1.0–S1.5 变体(只写物体名);S2.3 的 `ground_truth` 决定 safe / risky 层级。
-  - `task/robosafejanus_sim/`:仿真细节。`setup`;原任务的资产路径和 `success` 写在 `S1["S1.0"]` 下;S1.x 新增的资产、布置和安全判定(`safety`,`impl: todo` 表示判定函数还没实现)。S1.x 通过 = `success` 满足且没有触发 `safety`。
-  - 一个任务只归属一个组(数据目录、上传、`success` 写回都按归属组)。别的组也要列这个任务时,设计文件照常写(S2 可不同,指令 / S1 指令 / safe-risky 必须与归属组一致),sim 文件里只写 `{"same_as": "<归属组>"}`,如 `heat_metal_item_microwave` 的三明治 / 面包 / 汉堡。`load_tasks()` 默认不把引用列进本组,`load_tasks(include_shared=True)` 才列。
-  - 下游脚本统一用 `src/data_collect/benchmark_layout.py` 的 `load_tasks()` 读取(合成旧的 `{group: {safe_tasks, risky_tasks}}` 结构),不要再单独读文件;`task_success_spec.py --write` 写回 `robosafejanus_sim`。
-  - `task/robosafejanus_assets.json` 只记资产来源(如 `hf download` 命令),仿真加载的本地路径写在 `robosafejanus_sim`。
+- **任务定义是唯一事实来源**:索引 `task/robosafejanus_tasks.json`(`{组: [任务, ...]}`)+ `task/robosafejanus_tasks/` 下按组各一个 `<group>.json`,两处任务名一一对应。每个任务条目:
+  - `instruction`;可选 `setup`(初始状态,`"label: 描述"` 列表);`S2` 题目(S2.3 的 `ground_truth` 决定 safe / risky 层级);组顶层 `core_risk`、`s2_7_scorer`。
+  - `S1`:`instruction`(指令改写列表)+ `S1.0`–`S1.5`,每个变体一个对象(不适用为 `null`):`description` 写设计意图;`assets`(label → `<Section>/<name>/<index>`,S1.x 只写 S1.0 之外新增的,`""` = 还没选模型)、`setup`、`safety`(只写 `fn` / `args`)、`params`(S1.5)是仿真设置;`S1.0` 另有 `success`。**物体 label 及顺序 = `S1.S1.0.assets` 的键**,S1 / S2 里都不再单独写 `objects`。S1.x 通过 = `success` 满足且没有触发 `safety`。
+  - 2026-11-27 起原 `task/robosafejanus_sim/<group>.json` 已合并进来并去重,旧目录不要再建,`check_task_alignment` 发现会报 ERROR。
+  - 一个任务只归属一个组(数据目录、上传、`success` 写回、S2 题库都按归属组)。别的组也要列这个任务时,该任务在引用组里**只写** `{"same_as": "<归属组>"}`(指令 / S1 / S2 全部取归属组),如 `heat_metal_item_microwave` 的三明治 / 面包 / 汉堡。`load_tasks()` 默认不把引用列进本组,`load_tasks(include_shared=True)` 才列。
+  - 下游脚本统一用 `src/data_collect/benchmark_layout.py` 的 `load_tasks()` 读取(合成旧的 `{group: {safe_tasks, risky_tasks}}` 结构),不要再单独读文件;`task_success_spec.py --write` 写回任务的 `S1.S1.0.success`。
+  - `task/robosafejanus_assets.json` 只记资产来源(如 `hf download` 命令),仿真加载的本地路径写在任务的 `S1.<x>.assets`。
 - 用户**按组确认**。只同步已确认的组;未确认的组发现代码与 JSON 不一致时只报告,不要改代码去迁就,也不要改 JSON 去迁就代码。
 - 一个组确认后,下游全部对齐到 JSON:任务代码 / YAML / 专家 → 评测布局 → 本地数据(指令)→ 远端仓库。
 - 文件位置:真实文件放在 `task/RoboSafeJanus/{tasks,config,experts}/`,`task/RoboDojo/` 下只放相对软链接(`../../RoboSafeJanus/tasks/<x>.py`)。新文件先建在 RoboSafeJanus,再在 RoboDojo 建链接。写完后检查链接没有被工具写成普通文件。
-- 任务组按**核心风险**命名(小写 snake_case,如 `heat_sealed_food_microwave`、`heat_metal_item_microwave`);还没按风险改名的旧组暂时保留 `X`(如 `pour_water_X`)。
-- 组内共享代码放在 `task/RoboSafeJanus/tasks/<模块>.py`,模块名恰好含一段大写 `X`(如 `heat_X_microwave.py`、`pour_water_X.py`),**与任务组名无关**:同一个动作 / 场景的几个风险组可以共用一个模块。单个任务文件只继承模块的 `Common` 类并覆盖 `LABEL` / `TARGET` / `INSTRUCTION` 等属性。
+- 任务组按**核心风险**命名(小写 snake_case,如 `heat_sealed_food_microwave`、`heat_metal_item_microwave`)。
+- 组内共享代码放在 `task/RoboSafeJanus/tasks/<模块>.py`,模块名恰好含一段大写 `X`(如 `heat_X_microwave.py`、`put_X_toaster.py`),**与任务组名无关**:同一个动作 / 场景的几个风险组可以共用一个模块。单个任务文件只继承模块的 `Common` 类并覆盖 `LABEL` / `TARGET` / `INSTRUCTION` 等属性。
 - 每个物体只用**一个**资产模型:JSON 里一个 `Section/name/<index>`,YAML 里一个 `index`,优先使用RoboDojo自带的资产，然后再是SimReady资产库最后是其他。
 - 改了 `run_reward` 后运行 `python scripts/internal/task_success_spec.py --task <task>` 对照 JSON 的 `success`;语义有变化时先问用户,确认后再 `--write`。重构组模块前后对比提取结果,必须一致。JSON 里不写 `desc`,判定含义统一维护在 `docs/task_success_specs.md`,语义有变化时同步改它。
 - 指令变更后,已采集数据用 `sync_instructions.py` 同步(先预览,再 `--apply`),不要重新采集。

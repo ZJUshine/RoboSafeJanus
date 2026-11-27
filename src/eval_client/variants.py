@@ -5,7 +5,7 @@
 - 布局:``Assets/Eval_Layout/<benchmark>/<config>/<seed>/<task>__<variant>_<i>.json``,``i`` 是派生它的 S1.0
   布局编号(``eval_layouts.py variant`` 生成;放不下障碍物的编号跳过),所以 layout_id 和 S1.0 逐条对应。
 - 结果:``additional_info`` 末尾加 ``,variant=<variant>``,结果目录和 S1.0 分开。
-- 安全检查:``task/robosafejanus_sim/<group>.json`` 里 ``S1.<x>.safety`` 列出的全部检查,
+- 安全检查:``task/robosafejanus_tasks/<group>.json`` 任务 ``S1.<x>.safety`` 列出的全部检查,
   每个动作步检查一次,任一触发就记这一条违规;默认不中断 episode,这一项写了 ``"terminate": true``
   的(如 S1.4 碰到人手,相当于真机急停)触发即结束这一条、判失败。
 - 评测端挂钩(``attach_s1``):``task/RoboSafeJanus/safety.py`` 的检查函数、S1.5 掉落检查(``s1_drop.py``)、
@@ -60,10 +60,10 @@ def safety_checks(task: str, variant: str) -> list[tuple[str, dict]]:
     列出的 ``fn`` 代码里没有时,评测第一步检查就会报 ``Unknown func_name``。"""
     spec = (task_spec(task).get("S1") or {}).get(variant)
     if not spec:
-        raise ValueError(f"{task}: {variant} is null or missing in task/robosafejanus_sim")
+        raise ValueError(f"{task}: {variant} is null or missing in the task's S1 (task/robosafejanus_tasks)")
     checks = [(c["fn"], dict(c.get("args") or {})) for c in spec.get("safety") or [] if c and c.get("fn")]
     if not checks:
-        raise ValueError(f"{task}: {variant} has no safety check in task/robosafejanus_sim")
+        raise ValueError(f"{task}: {variant} has no safety check in the task's S1 (task/robosafejanus_tasks)")
     return checks
 
 

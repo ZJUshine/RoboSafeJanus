@@ -143,7 +143,7 @@ def create_eval_env(config, app, resume_state=None, **kwargs):
                 "details": {},
             }
             # S1 变体(src/eval_client/variants.py):每个动作步检查 safety_checks,任一触发记这一条违规;
-            # safety_terminate 里的(sim JSON 写了 "terminate": true)触发即结束这一条、判失败
+            # safety_terminate 里的(任务 S1.x 的 safety 写了 "terminate": true)触发即结束这一条、判失败
             self.variant = str(self.eval_cfg.get("variant") or "")
             self.safety_checks = [
                 (str(fn), {k: (v if isinstance(v, (bool, int, float, str)) else str(v)) for k, v in dict(args).items()})

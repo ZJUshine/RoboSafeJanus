@@ -3,8 +3,8 @@
 
 任务定义入口是 ``task/robosafejanus_tasks.json``(见 ``src/data_collect/benchmark_layout.load_tasks``)::
 
-    task/robosafejanus_tasks/<group>.json   设计:指令、S2 题目、S1 变体
-    task/robosafejanus_sim/<group>.json     仿真:资产路径、setup、success、S1.x 新增的布置 / 检查
+    task/robosafejanus_tasks/<group>.json   每个任务:指令、setup、S1(变体说明 + 资产 / 布置 / 检查,S1.0 的
+                                            assets / success)、S2 题目;2026-11-27 由 task/robosafejanus_sim 合并去重
 
 看板 ``data/PIPELINE.html``(``pipeline_page.py``)直接从这些文件算进度:种子 / 资产 / 入库 / 设计 /
 布局 / 专家 各自只看文件在不在,没有「提交」「批准」「驳回」。检查用
@@ -40,7 +40,6 @@ STATE_DIR = Path(os.environ.get("RSJ_PIPELINE_DIR", ROOT / "data" / "pipeline"))
 SEEDS_JSON = ROOT / "task" / "risk_seeds.json"
 ASSETS_JSON = ROOT / "task" / "robosafejanus_assets.json"
 DESIGN_DIR = ROOT / "task" / "robosafejanus_tasks"
-SIM_DIR = ROOT / "task" / "robosafejanus_sim"
 MIRROR = ROOT / "task" / "RoboSafeJanus"
 ALIGN = ROOT / "scripts" / "internal" / "check_task_alignment.py"
 # 与 check_task_alignment.py 的资产来源规则一致:只允许 RoboDojo 官方和 SimReady
@@ -64,7 +63,7 @@ STAGE_DESC = {
     "seed": "种子",
     "assets": "资产链接",
     "ingest": "下载资产 / 入库",
-    "design": "设计 / sim JSON",
+    "design": "设计 / 仿真设置",
     "layout": "布局 + 指令",
     "expert": "专家脚本",
 }
@@ -143,15 +142,15 @@ def tasks_of(group: str) -> list[str]:
     return list(load_index().get(group, []))
 
 
-def _sim_tasks(group: str) -> dict:
-    path = SIM_DIR / f"{group}.json"
-    return (read_json(path).get("tasks") or {}) if path.exists() else {}
+def _entries(group: str) -> dict:
+    """``{task: 本组文件里的任务条目}``(``same_as`` 引用原样返回 ``{"same_as": ...}``)。"""
+    return {t: d for t, d in _group_json(DESIGN_DIR, group).items() if isinstance(d, dict)}
 
 
 def own_tasks(group: str) -> list[str]:
-    """本组自己的任务(去掉 sim 里写 ``same_as`` 的,布局 / 采集 / 上传只在归属组做)。"""
-    sim = _sim_tasks(group)
-    return [t for t in tasks_of(group) if "same_as" not in (sim.get(t) or {})]
+    """本组自己的任务(去掉写 ``same_as`` 的引用,布局 / 采集 / 上传只在归属组做)。"""
+    entries = _entries(group)
+    return [t for t in tasks_of(group) if "same_as" not in (entries.get(t) or {})]
 
 
 def seed_entry(group: str) -> dict | None:
@@ -164,7 +163,7 @@ def seed_entry(group: str) -> dict | None:
 
 def task_owner(group: str, task: str) -> str | None:
     """``same_as`` 引用的归属组;自己就是归属组时 None。"""
-    return (_sim_tasks(group).get(task) or {}).get("same_as")
+    return (_entries(group).get(task) or {}).get("same_as")
 
 
 def owner_group(group: str, task: str) -> str:
@@ -198,9 +197,8 @@ def design_spec(group: str, task: str) -> dict:
 
 
 def sim_spec(group: str, task: str) -> dict:
-    """sim 文件里这个任务的条目(``same_as`` 的取归属组)。"""
-    owner = task_owner(group, task) or group
-    return _group_json(SIM_DIR, owner).get(task) or {}
+    """同 ``design_spec``(2026-11-27 起仿真设置和设计在同一个任务条目里:``setup``、``S1.<x>.assets`` 等)。"""
+    return design_spec(group, task)
 
 
 # ---------------------------------------------------------------------------
@@ -209,20 +207,23 @@ def sim_spec(group: str, task: str) -> dict:
 
 
 def design_ready(group: str, task: str) -> tuple[bool, str]:
-    """设计 / sim 里这个任务写完了没有(/rsj-design 的范围):设计有 instruction 与 S1,sim 有资产 / success 位置。
+    """这个任务的设计写完了没有(/rsj-design 的范围):有 instruction、S1.0,且 S1.0 的资产路径都填了。
 
     S2 不算在内:由 /rsj-s2 写,进度看「S2 题目」列(s2_page)。"""
-    design, sim = design_spec(group, task), sim_spec(group, task)
+    design = design_spec(group, task)
     if not design:
         return False, "设计文件里还没有这个任务"
     if not design.get("instruction"):
         return False, "设计里还没有 instruction"
-    if not ((design.get("S1") or {}).get("S1.0") or {}):
+    base = (design.get("S1") or {}).get("S1.0") or {}
+    if not base:
         return False, "设计里还没有 S1"
-    if not sim:
-        return False, "sim 文件里还没有这个任务"
-    if not ((sim.get("S1") or {}).get("S1.0") or {}).get("assets"):
-        return False, "sim 的 S1.0 里还没有 assets"
+    assets = base.get("assets") or {}
+    if not assets:
+        return False, "S1.0 里还没有 assets"
+    todo = [label for label, path in assets.items() if not path]
+    if todo:
+        return False, f"S1.0 资产 {', '.join(todo)} 还没填路径"
     return True, ""
 
 

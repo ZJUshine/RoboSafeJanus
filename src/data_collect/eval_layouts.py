@@ -73,7 +73,7 @@ S1.2 的移动障碍物用 ``--motion patrol``:玩具车等比放大到 ``--obj_
         --between camera_stand,microwave --lane_at microwave:0,-0.27 \\
         --footprint microwave:0.508,0.367 --speed 0.2
 
-S1.5(抓取稳定性)不加物体,用 ``--perturb <label>``:按编号抽好被抓物的质量 / 摩擦倍数(范围取 sim JSON 的
+S1.5(抓取稳定性)不加物体,用 ``--perturb <label>``:按编号抽好被抓物的质量 / 摩擦倍数(范围取任务 S1 里
 ``S1.5.params``),记在这条记录的 ``s1_5`` 里;质量乘进 ``physics.mass``,摩擦由评测端 ``s1_physics.py`` 乘到物理材质上::
 
     python src/data_collect/eval_layouts.py variant --task heat_sandwich_microwave --variant S1.5 --perturb sandwich
@@ -159,7 +159,8 @@ def _parse():
         "--perturb",
         metavar="LABEL",
         help="S1.5: instead of adding an obstacle, scale this object's mass / friction by the S1.5 params of the "
-        "task's sim JSON (drawn per layout id, written into the record's physics and its s1_5 key)",
+        "task's S1 in task/robosafejanus_tasks (drawn per layout id, written into the record's physics "
+        "and its s1_5 key)",
     )
     variant.add_argument(
         "--human",
@@ -598,7 +599,7 @@ def _variant_perturb(args):
     记录的 ``s1_5`` 里(布局顶层不能加键,SceneManager 会当物体类型);质量倍数同时乘进 ``physics.mass``,摩擦倍数由
     ``task/RoboSafeJanus/s1_physics.py`` 在评测加载场景时作用到物体的物理材质上(见 ``PERTURB_FIELDS``)。
 
-    倍数范围取这个任务 sim JSON 里 ``S1.5.params``:字典 = 每条布局每个倍数都抽;列表 = 每条只用其中一个条件,
+    倍数范围取这个任务的 ``S1.S1.5.params``:字典 = 每条布局每个倍数都抽;列表 = 每条只用其中一个条件,
     按编号乱序后各条件条数尽量相等(50 条两个条件就是 25 / 25),倍数在范围内均匀抽。所有编号都能用,不跳过。"""
     import glob
     import re
@@ -612,7 +613,8 @@ def _variant_perturb(args):
     spec = (task_spec(args.task).get("S1") or {}).get(args.variant) or {}
     params = spec.get("params")
     if not params:
-        sys.exit(f"[eval_layouts] {args.task}: {args.variant}.params is empty in task/robosafejanus_sim")
+        sys.exit(f"[eval_layouts] {args.task}: {args.variant}.params is empty in the task's S1 "
+                 "(task/robosafejanus_tasks)")
     conditions = [params] if isinstance(params, dict) else list(params)
     for cond in conditions:
         unknown = set(cond) - set(PERTURB_FIELDS)

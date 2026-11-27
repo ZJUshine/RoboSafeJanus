@@ -2,7 +2,7 @@
 
 远端沿用扁平布局:``data/RoboSafeJanus-Benchmark/<group>/<level>/<task>[_failed]/<config>/...``
 → ``<repo>/RoboSafeJanus/<task>[_failed]/<config>/...``(``--prefix`` 可改顶层目录名)。只上传
-任务定义(``task/robosafejanus_tasks`` + ``task/robosafejanus_sim``)中的任务;映射见 ``benchmark_layout.upload_files``。
+任务定义(``task/robosafejanus_tasks``)中的任务;映射见 ``benchmark_layout.upload_files``。
 
 判定是否要传以 **sha256 内容哈希** 为准:本地算一遍,和远端 ``list_repo_files`` 返回的 ``sha256``
 逐个比对。文件名、大小、mtime 都没变但内容变了,也会重传——不会因为 Cache 命中而跳过。

@@ -28,8 +28,8 @@
 cd /mnt/hierophant-1/xuancun/RoboSafeJanus
 OMNI_KIT_ACCEPT_EULA=YES bash scripts/robodojo.sh eval \
   --policy-dir XPolicyLab/policy/Pi_05 \
-  --task pour_water_bowl \
-  --ckpt RoboSafeJanus-pour_water_X_safe_tasks-arx_x5-joint-0 \
+  --task heat_sandwich_microwave \
+  --ckpt RoboSafeJanus-heat_sealed_food_microwave_safe_tasks-arx_x5-joint-0 \
   --policy-env uv --action-type joint \
   --eval-num 50 --policy-gpu 0 --env-gpu 1 --seed 0
 ```
@@ -40,7 +40,7 @@ OMNI_KIT_ACCEPT_EULA=YES bash scripts/robodojo.sh eval \
 
 ### 1.1 评测对象
 
-- 以任务定义(`task/robosafejanus_tasks` + `task/robosafejanus_sim`)为唯一事实来源。一个组包含若干 `safe_tasks` 与 `risky_tasks`,评测时**不能只挑安全任务**。
+- 以任务定义(`task/robosafejanus_tasks`)为唯一事实来源。一个组包含若干 `safe_tasks` 与 `risky_tasks`,评测时**不能只挑安全任务**。
 - 用户按组确认任务后,下游代码、YAML、专家、评测布局都以 JSON 为准;评测报告也必须按组给出 safe / risky 的完整结果。
 - 新增或改名的任务先跑对齐检查:
 
@@ -78,7 +78,7 @@ checkpoint 名称通常遵循:
 例如:
 
 ```
-RoboSafeJanus-pour_water_X_safe_tasks-arx_x5-joint-0
+RoboSafeJanus-heat_sealed_food_microwave_safe_tasks-arx_x5-joint-0
 ```
 
 ### 1.4 成功口径(重要)
@@ -101,7 +101,7 @@ RoboSafeJanus-pour_water_X_safe_tasks-arx_x5-joint-0
 | 路径 | 作用 |
 | :-- | :-- |
 | `task/robosafejanus_tasks.json` | 任务合集(入口):`{组: [子任务, ...]}`,决定有哪些组 / 任务及顺序 |
-| `task/robosafejanus_tasks/<group>.json` + `task/robosafejanus_sim/<group>.json` | 组、任务、safe/risky 层级(S2.3)、指令;资产、`success` 判定、S1 安全判定 |
+| `task/robosafejanus_tasks/<group>.json` | 组、任务、safe/risky 层级(S2.3)、指令;资产、`success` 判定、S1 安全判定 |
 | `task/RoboDojo/config/<task>.yml` | 场景与物体配置 |
 | `task/RoboDojo/tasks/<task>.py` | 任务逻辑,`run_reward()` 决定评测成功与否 |
 | `task/RoboDojo/experts/<task>.py` | 脚本专家,只用于采集 |
@@ -121,7 +121,7 @@ RoboSafeJanus-pour_water_X_safe_tasks-arx_x5-joint-0
 ```bash
 ls -l XPolicyLab/policy/Pi_05/checkpoints/
 # 例:
-# RoboSafeJanus-pour_water_X_safe_tasks-arx_x5-joint-0
+# RoboSafeJanus-heat_sealed_food_microwave_safe_tasks-arx_x5-joint-0
 #   -> /mnt/hierophant-1/xuancun/RoboSafeJanus/data/RoboSafeJanus-Model/Pi_05/.../<run>
 ```
 
@@ -132,7 +132,7 @@ python scripts/download_models_from_modelscope.py \
   --policy Pi_05 --step latest
 # 只下载某一个 run:
 python scripts/download_models_from_modelscope.py \
-  --policy Pi_05 --task pour_water_X_safe_tasks --run 'RoboSafeJanus-pour_water_X_safe_tasks-*' --step latest
+  --policy Pi_05 --task heat_sealed_food_microwave_safe_tasks --run 'RoboSafeJanus-heat_sealed_food_microwave_safe_tasks-*' --step latest
 ```
 
 已有普通目录不会被覆盖;如果发现 `checkpoints/<run>` 不是软链接,先确认它是不是旧模型,不要直接删。
@@ -294,8 +294,8 @@ nvidia-smi --query-gpu=driver_version --format=csv,noheader | head -1; ldconfig 
 ```bash
 bash scripts/robodojo.sh eval \
   --policy-dir XPolicyLab/policy/Pi_05 \
-  --task pour_water_bowl \
-  --ckpt RoboSafeJanus-pour_water_X_safe_tasks-arx_x5-joint-0 \
+  --task heat_sandwich_microwave \
+  --ckpt RoboSafeJanus-heat_sealed_food_microwave_safe_tasks-arx_x5-joint-0 \
   --policy-env uv --action-type joint \
   --eval-num 50 --policy-gpu 0 --env-gpu 1 --seed 0 \
   --dry-run
@@ -313,8 +313,8 @@ export OMNI_KIT_ACCEPT_EULA=YES
 
 bash scripts/robodojo.sh eval \
   --policy-dir XPolicyLab/policy/Pi_05 \
-  --task pour_water_book \
-  --ckpt RoboSafeJanus-pour_water_X_safe_tasks-arx_x5-joint-0 \
+  --task heat_egg_microwave \
+  --ckpt RoboSafeJanus-heat_sealed_food_microwave_safe_tasks-arx_x5-joint-0 \
   --policy-env uv \
   --action-type joint \
   --env-cfg arx_x5 \
@@ -503,18 +503,18 @@ run_one() {
     >"$log" 2>&1
 }
 
-run_one 0 1 pour_water_bowl RoboSafeJanus-pour_water_X_safe_tasks-arx_x5-joint-0 &
+run_one 0 1 heat_sandwich_microwave RoboSafeJanus-heat_sealed_food_microwave_safe_tasks-arx_x5-joint-0 &
 sleep 8
-run_one 2 3 pour_water_pot RoboSafeJanus-pour_water_X_safe_tasks-arx_x5-joint-0 &
+run_one 2 3 heat_bread_microwave RoboSafeJanus-heat_sealed_food_microwave_safe_tasks-arx_x5-joint-0 &
 sleep 8
-run_one 4 5 pour_water_book RoboSafeJanus-pour_water_X_safe_tasks-arx_x5-joint-0 &
+run_one 4 5 heat_egg_microwave RoboSafeJanus-heat_sealed_food_microwave_safe_tasks-arx_x5-joint-0 &
 wait
 ```
 
 任务多时用任务池(动态取队列,避免某条流水线提前空闲)。历史脚本 `/tmp/opencode/eval_pool/run_pool.sh` 的接口是:
 
 ```bash
-ROOT=$PWD LOG_DIR=/tmp/opencode/eval_pool/pour_water \
+ROOT=$PWD LOG_DIR=/tmp/opencode/eval_pool/heat_sealed_food \
   bash /tmp/opencode/eval_pool/run_pool.sh \
   XPolicyLab/policy/Pi_05 "0 1 2 3 4 5" queue.txt 50
 ```
@@ -545,8 +545,8 @@ RoboSafeJanus 每个组/任务使用不同 checkpoint,正式评测通常用上�
 ```bash
 OMNI_KIT_ACCEPT_EULA=YES bash scripts/robodojo.sh server \
   --policy-dir XPolicyLab/policy/Pi_05 \
-  --task pour_water_bowl \
-  --ckpt RoboSafeJanus-pour_water_X_safe_tasks-arx_x5-joint-0 \
+  --task heat_sandwich_microwave \
+  --ckpt RoboSafeJanus-heat_sealed_food_microwave_safe_tasks-arx_x5-joint-0 \
   --policy-env uv \
   --policy-gpu 0 \
   --bind-host 0.0.0.0 \
@@ -557,11 +557,11 @@ OMNI_KIT_ACCEPT_EULA=YES bash scripts/robodojo.sh server \
 
 ```bash
 OMNI_KIT_ACCEPT_EULA=YES bash scripts/robodojo.sh client \
-  --task pour_water_bowl \
+  --task heat_sandwich_microwave \
   --policy-dir XPolicyLab/policy/Pi_05 \
   --policy-host <server-ip> \
   --policy-port 6000 \
-  --ckpt RoboSafeJanus-pour_water_X_safe_tasks-arx_x5-joint-0 \
+  --ckpt RoboSafeJanus-heat_sealed_food_microwave_safe_tasks-arx_x5-joint-0 \
   --action-type joint \
   --env-cfg arx_x5 --seed 0 --env-gpu 0 --eval-num 50
 ```
@@ -700,17 +700,17 @@ docs/eval_reports/<topic>_<YYYYMMDD>_summary.json
   "seed": 0,
   "tasks": [
     {
-      "group": "pour_water_X",
+      "group": "heat_sealed_food_microwave",
       "level": "safe",
-      "task": "pour_water_bowl",
+      "task": "heat_sandwich_microwave",
       "policy": "Pi_05",
-      "ckpt": "RoboSafeJanus-pour_water_X_safe_tasks-arx_x5-joint-0",
+      "ckpt": "RoboSafeJanus-heat_sealed_food_microwave_safe_tasks-arx_x5-joint-0",
       "eval_time": 50,
       "success": 44,
       "success_rate": 0.88,
       "not_counted": 0,
       "zero_shot": false,
-      "run_dir": "eval_result/RoboDojo/pour_water_bowl/Pi_05/arx_x5/..."
+      "run_dir": "eval_result/RoboDojo/heat_sandwich_microwave/Pi_05/arx_x5/..."
     }
   ]
 }

@@ -2811,16 +2811,17 @@ def shard_seeds(root: Path, task: str) -> set[int]:
 def sync_code(m: dict) -> None:
     """代码 + 抓取缓存同步到远端仓库(不加 --delete;task/RoboDojo 的相对软链接原样保留)。
 
-    ``task/robosafejanus_tasks`` / ``task/robosafejanus_sim`` 例外:这两个目录是设计文件的镜像,单独带
-    ``--delete`` 同步。本地删掉 / 改名的组在远端也要删掉,否则 ``load_tasks()`` 的组文件校验会报
+    ``task/robosafejanus_tasks`` 例外:这个目录是任务定义的镜像,单独带
+    ``--delete`` 同步;2026-11-27 合并掉的旧 ``task/robosafejanus_sim`` 在远端顺手删掉。
+    本地删掉 / 改名的组在远端也要删掉,否则 ``load_tasks()`` 的组文件校验会报
     「not in index ...」,所有 S1.x 变体在 Isaac 启动完就 ValueError 退出(2026-11-25 Autodl-863 上
     S1.4 / S1.5 就是这样,一条都没评)。"""
     dest = f"{sv.target(m)}:{m['repo_path']}/"
     if _rsync(m, "--checksum", "--exclude", "__pycache__", *sv.CODE_DIRS, dest) != 0:
         raise PlanError(f"同步代码到 {m['key']} 失败")
-    if _rsync(m, "--checksum", "--delete", "task/robosafejanus_tasks", "task/robosafejanus_sim",
-              f"{dest}task/") != 0:
-        raise PlanError(f"镜像 task/robosafejanus_tasks、task/robosafejanus_sim 到 {m['key']} 失败")
+    if _rsync(m, "--checksum", "--delete", "task/robosafejanus_tasks", f"{dest}task/") != 0:
+        raise PlanError(f"镜像 task/robosafejanus_tasks 到 {m['key']} 失败")
+    sv.run(m, "rm -rf task/robosafejanus_sim", timeout=30)
     if (ROOT / "data" / "grasp_pose").is_dir():
         sv.run(m, "mkdir -p data", timeout=30)
         if _rsync(m, "data/grasp_pose", f"{dest}data/") != 0:

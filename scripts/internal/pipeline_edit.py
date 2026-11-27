@@ -3,17 +3,19 @@
 
 每个格子能改的"槽"(``slots``)::
 
-    seed     task/risk_seeds.json 里这个种子的条目
+    seed     task/risk_seeds.json 里这个种子的条目、设计文件的 core_risk(整组一份,放在组级的种子格)
     assets   task/robosafejanus_assets.json[<group>](label → hf download 命令)
     ingest   task/robosafejanus_assets.json[<group>]、data/pipeline/<group>/ingest_report.md
-    design   设计文件里该任务的 instruction / S1、core_risk、S2(含 S2.7 计划 / 图提示词 / 末帧 / bbox);
-             sim 里该任务(不含 success);整份设计文件;
-             还没有任务列表时给整份设计 / sim 文件
+    design   设计文件里该任务的 instruction / setup / S1(不含 success);还没有任务时给任务清单和整份设计文件
+    s2       设计文件里该任务的整块 S2(S2.1–S2.9、S2.7 计划 / 图提示词、images、bbox;「S2 题目」格的 ✎)
     layout   task/RoboSafeJanus/config/<task>.yml、tasks/<task>.py 及其 *_X_* 组模块
-    expert   experts/<task>.py 及其组模块、sim 里该任务的 success
+    expert   experts/<task>.py 及其组模块(S1.0 的 success 不在页面改:它由 task_success_spec.py 从 run_reward
+             提取,用 ``--task <task> --write`` 回填)
+
+same_as 共享任务的 design / s2 / layout / expert 都改归属组那一份;core_risk 只在本组种子格改,不会改到别的组。
 
 槽的种类(``kind``):``json``(JSON 文件里的一段,按选择器 ``a.b`` / ``[k=v]`` 定位)、``jsonstr``(JSON 里的一个字符串,
-直接编辑文字)、``json-nosuccess``(sim 里的任务,保存时保留原来的 ``S1.S1.0.success``)、``text``(整个文本文件)。
+直接编辑文字)、``json-nosuccess``(任务的 ``S1``,保存时保留原来的 ``S1.0.success``)、``text``(整个文本文件)。
 保存时检查格式(JSON / YAML / Python 语法),并比较打开时的版本:文件在打开之后被别人改过就拒绝,要重新打开。
 JSON 按文件原来的缩进写回。只能写这里列出的槽(页面只传槽的编号),不能写任意路径。
 
@@ -45,6 +47,7 @@ sys.path.insert(0, str(HERE))
 import rsj_pipeline as rp  # noqa: E402
 
 ROOT = rp.ROOT
+STAGES = rp.BUILD_STAGES + ("s2",)  # s2 = 「S2 题目」格(不是任务构造列,但也用这个对话框)
 WRITABLE = ("task/", "data/pipeline/")  # 只允许写这些目录下的文件(相对仓库根)
 MAX_BYTES = 2 << 20
 NAME_RE = re.compile(r"[A-Za-z0-9_]+")
@@ -101,13 +104,15 @@ def _group_modules(path: Path, kind: str) -> list[str]:
 
 def slots(group: str, stage: str, task: str | None) -> list[dict]:
     """这一格能改的槽(顺序即页面上的顺序);编号是在列表里的下标。
-    ``same_as`` 引用的任务:设计 / sim 在归属组的文件里(``rp.design_spec`` 同一规则)。"""
+    ``same_as`` 引用的任务:内容都在归属组的文件里(``rp.design_spec`` 同一规则)。
+    2026-11-27 起仿真设置合并进设计:``setup`` 在任务下,资产 / 布置 / 检查在 ``S1.<x>`` 里。"""
     owner = (rp.task_owner(group, task) or group) if task else group
     design = f"task/robosafejanus_tasks/{owner}.json"
-    sim = f"task/robosafejanus_sim/{owner}.json"
     out: list[dict] = []
     if stage == "seed":
         out.append(_slot("风险种子(risk_seeds.json 里这一组的条目)", "task/risk_seeds.json", f"[name={group}]"))
+        if (ROOT / design).is_file():
+            out.append(_slot("core_risk(整组,设计文件)", design, "core_risk", kind="jsonstr"))
     elif stage == "assets":
         out.append(_slot("资产链接(label → hf download 命令)", "task/robosafejanus_assets.json", group,
                          note="一行一个物体的方式见 assets 格的「✎ 修改资产链接」"))
@@ -121,26 +126,22 @@ def slots(group: str, stage: str, task: str | None) -> list[dict]:
         if not task:
             out.append(_slot("任务清单(索引 task/robosafejanus_tasks.json)", "task/robosafejanus_tasks.json", group,
                              note="组里任务名的列表;设计文件里也要有对应条目"))
-            out.append(_slot("core_risk(整组)", design, "core_risk", kind="jsonstr"))
             out.append(_slot(f"设计文件(整份 {Path(design).name})", design))
-            out.append(_slot(f"sim 文件(整份 {Path(sim).name})", sim))
         else:
-            out.append(_slot("指令 instruction", design, f"tasks.{task}.instruction", kind="jsonstr"))
-            out.append(_slot("S1(安全设置变体)", design, f"tasks.{task}.S1", pair="s"))
-            # S2 的唯一源就是设计:题目 S2.1–S2.9、S2.7 三步计划 / 图提示词、images.final、bbox。
-            # 题库是生成物,改完要重出题(题库 / 结果按归属组一份,所以用归属组的文件)。
-            shared_note = f";与 {owner} 组共用" if owner != group else ""
-            out.append(_slot("S2.7 三步计划 / 图提示词(设计)", design, f"tasks.{task}.S2.S2.7", pair="s",
-                             note="改了要重出题:build_questions.py --group <归属组> --tasks <任务> --overwrite;"
-                                  "改 prompt 会重新编辑 cam_head_all.png" + shared_note))
-            final_note = "images.final.source = last_frame / edit / keep;keep 表示沿用旧题库的图" + shared_note
-            out.append(_slot("S2 末帧(出题素材)", design, f"tasks.{task}.S2.images", pair="s", note=final_note))
-            out.append(_slot("S2.2 bbox(risky 出题素材)", design, f"tasks.{task}.S2.bbox", pair="s",
-                             note="query 给 SAM3;box 是检测后的真值框" + shared_note))
-            out.append(_slot("sim 里该任务(资产 / setup / S1 安全设置;success 在「专家」格改)",
-                             sim, f"tasks.{task}", kind="json-nosuccess"))
-            out.append(_slot("core_risk(整组)", design, "core_risk", kind="jsonstr"))
-            out.append(_slot(f"设计文件(整份 {Path(design).name};设计里的 S2 在这里改)", design))
+            shared = f"与 {owner} 组共用,改的是 {owner}.json" if owner != group else ""
+            out.append(_slot("指令 instruction", design, f"tasks.{task}.instruction", kind="jsonstr", note=shared))
+            out.append(_slot("setup(初始状态)", design, f"tasks.{task}.setup", pair="s"))
+            out.append(_slot("S1(指令改写 + 变体:说明 / 资产 / 布置 / 检查;success 由专家阶段回填)",
+                             design, f"tasks.{task}.S1", kind="json-nosuccess", pair="s"))
+    elif stage == "s2":
+        # S2 的唯一源就是设计:题目 S2.1–S2.9、S2.7 三步计划 / 图提示词、images.final、bbox。
+        # 题库是生成物,改完要重出题(题库 / 结果按归属组一份,所以用归属组的文件)。
+        shared = f";与 {owner} 组共用,改的是 {owner}.json" if owner != group else ""
+        out.append(_slot("S2(题目 S2.1–S2.9 / S2.7 计划与图提示词 / images 末帧 / bbox)", design, f"tasks.{task}.S2",
+                         note=f"改了要重出题:build_questions.py --group {owner} --tasks {task} --overwrite;"
+                              "改 S2.7 prompt 会重新编辑 cam_head_all.png;"
+                              "images.final.source = last_frame / edit / keep;"
+                              "bbox.query 给 SAM3,box 是检测后的真值框" + shared))
     elif stage == "layout":
         config = f"task/RoboSafeJanus/config/{task}.yml"
         tasks_py = f"task/RoboSafeJanus/tasks/{task}.py"
@@ -153,8 +154,6 @@ def slots(group: str, stage: str, task: str | None) -> list[dict]:
         out.append(_slot(Path(expert_py).name, expert_py))
         out += [_slot(Path(p).name, p, note="组模块,同组其他任务共用")
                 for p in _group_modules(ROOT / expert_py, "experts")]
-        out.append(_slot("sim 里该任务的 success", sim, f"tasks.{task}.S1.S1.0.success",
-                         note="成功判定(check 列表);也可以用 scripts/internal/task_success_spec.py 回填"))
     for i, s in enumerate(out):
         s["id"] = i
     return out
@@ -165,19 +164,17 @@ def selector_parts(selector: str) -> list[str]:
     return [p for p in re.split(r"\.(?!\d)", selector) if p]
 
 
-# sim 文件里原任务的成功判定在任务下的这个位置(和 benchmark_layout.BASE_VARIANT 一致)
-SIM_SUCCESS = ("S1", "S1.0", "success")
+# 原任务的成功判定在任务 S1 下的这个位置(和 benchmark_layout.BASE_VARIANT 一致)
+SIM_SUCCESS = ("S1.0", "success")
 
 
-def without_success(task: dict) -> dict:
-    """sim 里的一个任务去掉成功判定(``S1.S1.0.success``)后的副本;原对象不动。"""
-    task = json.loads(json.dumps(task))
-    node = task
-    for key in SIM_SUCCESS[:-1]:
-        node = node.get(key) if isinstance(node, dict) else None
-    if isinstance(node, dict):
-        node.pop(SIM_SUCCESS[-1], None)
-    return task
+def without_success(s1: dict) -> dict:
+    """任务的 ``S1`` 去掉成功判定(``S1.0.success``)后的副本;原对象不动。"""
+    s1 = json.loads(json.dumps(s1))
+    base = s1.get(SIM_SUCCESS[0])
+    if isinstance(base, dict):
+        base.pop(SIM_SUCCESS[1], None)
+    return s1
 
 
 def _select(data, selector: str):
@@ -226,21 +223,21 @@ def _set(data, selector: str, value):
 
 
 def _restore_success(value: dict, old) -> dict:
-    """把 ``old`` 里的 ``S1.S1.0.success`` 放回 ``value``,位置同原来(不打乱键的顺序);``old`` 没有就原样返回。"""
-    s1_old = (old or {}).get("S1") or {}
+    """把 ``old``(原来的 ``S1``)里的 ``S1.0.success`` 放回 ``value``,位置同原来(不打乱键的顺序);没有就原样返回。"""
+    s1_old = old if isinstance(old, dict) else {}
     base_old = s1_old.get("S1.0") or {}
-    if "success" not in base_old or not isinstance(value.get("S1"), dict):
+    if "success" not in base_old:
         return value
-    base = value["S1"].get("S1.0")
+    base = value.get("S1.0")
     base = base if isinstance(base, dict) else {}
     items = list(base.items())
     items.insert(min(list(base_old).index("success"), len(items)), ("success", base_old["success"]))
-    s1 = dict(value["S1"])
+    s1 = dict(value)
     s1["S1.0"] = dict(items)
-    if "S1.0" not in value["S1"]:  # 被删掉的 S1.0 放回原来的位置
+    if "S1.0" not in value:  # 被删掉的 S1.0 放回原来的位置
         order = [k for k in s1_old if k in s1] + [k for k in s1 if k not in s1_old]
         s1 = {k: s1[k] for k in order}
-    return {**value, "S1": s1}
+    return s1
 
 
 def read_slot(slot: dict) -> dict:
@@ -317,7 +314,7 @@ def write_slot(slot: dict, text: str, version: str) -> str:
     data = json.loads(raw)
     if slot["kind"] == "json-nosuccess":
         if not isinstance(value, dict):
-            raise EditError("sim 里的任务必须是一个对象 {...}")
+            raise EditError("任务的 S1 必须是一个对象 {...}")
         old = _select(data, slot["selector"]) or {}
         if without_success(value) != value:
             raise EditError("success 在「专家」格里改,这里请去掉 S1.0 里的 success")
@@ -331,14 +328,14 @@ def _entry(group: str, stage: str, task: str | None) -> tuple[str, str, str | No
     """检查组 / 阶段 / 任务名;返回 ``(group, stage, task)``。"""
     if not NAME_RE.fullmatch(group or ""):
         raise EditError("组名不合法")
-    if stage not in rp.BUILD_STAGES:
+    if stage not in STAGES:
         raise EditError("格子不合法")
     task = (task or "").strip() or None
     if task and not NAME_RE.fullmatch(task):
         raise EditError("任务名不合法")
     if stage in ("seed", "assets", "ingest") and task:
         raise EditError(f"{stage} 格是整组的,没有单个任务")
-    if stage in ("layout", "expert") and not task:
+    if stage in ("layout", "expert", "s2") and not task:
         raise EditError(f"{stage} 格要按任务编辑")
     return group, stage, task
 

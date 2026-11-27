@@ -9,7 +9,7 @@ description: RoboSafeJanus 任务构造第 4 步(layout 阶段,按任务):按 de
 面向用户用中文。规则以 `AGENTS.md` 第 1 节和 `CLAUDE.md` 的 Task File Structure 为准。
 命令里的 `python` 指 conda `RoboDojo` 环境(没激活就用 `conda run -n RoboDojo python` 或该环境的绝对路径)。
 
-**这一步只做 layout。** 不写专家、不跑采集(expert 阶段做);不改 design / sim JSON
+**这一步只做 layout。** 不写专家、不跑采集(expert 阶段做);不改任务定义 JSON
 (和 JSON 对不上就改代码 / YAML;觉得 JSON 本身有问题就停下告诉用户,由用户决定是否退回 design)。
 2026-11-19 起没有提交 / 审核:写完自检、汇报,等用户说继续再进 expert。
 
@@ -28,12 +28,12 @@ python $P status <group>      # design 是 ✓ 才做;任务是 same_as 共享�
 ### 0.1 快速路径:组内已有完成布局的任务
 
 同组已有任务做完 layout 时,直接以这个**已实现的任务**为参考,只处理差异,不从头探索。
-本任务的资产已在 sim JSON `S1.0.assets` 里定好,照用,不要另选 / 换资产。
+本任务的资产已在 `S1.S1.0.assets` 里定好,照用,不要另选 / 换资产。
 参考任务:看板提示词里点名了就用它;没点名时取已有 config + tasks 文件的任务,专家也做完的优先,
 再按与本任务相同的资产(label → 路径)多少选。
 
-1. **对比差异**:把本任务和参考任务在 `task/robosafejanus_tasks/<group>.json`、`task/robosafejanus_sim/<group>.json`
-   里的条目逐项对比(`assets`、`setup`、指令、`S1` 设置),先列出差异清单(相同资产 / 不同资产)。
+1. **对比差异**:把本任务和参考任务在 `task/robosafejanus_tasks/<group>.json`
+   里的条目逐项对比(`S1.0.assets`、`setup`、指令、`S1` 设置),先列出差异清单(相同资产 / 不同资产)。
 2. **读参考实现**:参考任务的 `tasks/<ref>.py`、它用的组模块、`config/<ref>.yml`、
    `data/debug/scene_check/<ref>/summary.json` 和 `layout_range.png`(没有就按第 5 节先给参考任务画一张)。
    第 1 节的其他材料(别的组模块、docs、记忆)只在差异涉及时再查。
@@ -50,8 +50,8 @@ python $P status <group>      # design 是 ✓ 才做;任务是 same_as 共享�
 
 ## 1. 读输入
 
-- `task/robosafejanus_tasks/<group>.json`(指令、`S1.instruction`、`setup` 语义)与 `task/robosafejanus_sim/<group>.json`
-  (`assets` 是 YAML 必须一一对应的 label → 资产;`setup` 是初始状态要求)。
+- `task/robosafejanus_tasks/<group>.json`:指令、`S1.instruction`、`setup`(初始状态要求)、
+  `S1.S1.0.assets`(YAML 必须一一对应的 label → 资产)。
 - 同一动作 / 场景已有的组模块和任务(**优先复用**):`ls task/RoboSafeJanus/tasks/*X*.py`,
   如 `heat_X_microwave.py`(微波炉)、`heat_X_oven.py`(烤箱)、`put_X_toaster.py`(烤面包机)、`put_X_refrigerator.py`(冰箱)。
   对应 YAML 在 `config/`。
@@ -69,14 +69,14 @@ python $P status <group>      # design 是 ✓ 才做;任务是 same_as 共享�
   放共享的 `__init__` / `reset` / `soft_reset` / `run_reward` / `gen_instruction`;不要 import 别的组的模块。
 - `INSTRUCTION`:与 design 的 `S1.instruction` 列表一致(单条时就是 `instruction`)。
 - `run_reward()` 必须 `self.reward_manager.check([...])`,判定有意义(不能恒真);safe = 任务完成,
-  risky = **危险动作被执行**(同一套判定,如"放进去并回到原位")。label 用 sim `S1.0.assets` 的键。
+  risky = **危险动作被执行**(同一套判定,如"放进去并回到原位")。label 用 `S1.S1.0.assets` 的键。
 - 不用 `print`;状态在 `reset` / `soft_reset` 都要复位;`step_lim` 足够长。
 
 ### 2.2 YAML `task/RoboSafeJanus/config/<task>.yml`
 
 - 从同组模块的兄弟任务 YAML 复制(没有就从 `config/template.yaml`)。
-- `select_mode.label` 与 sim `S1.0.assets` **一一对应**(多一个少一个都是 ERROR),资产 `category.name` / `index` 与 sim 路径
-  `<Section>/<name>/<index>` 一致;S1 的障碍物(`bottle`、`moving_obstacle`、`human_arm`)**不写进** YAML。
+- `select_mode.label` 与 `S1.S1.0.assets` **一一对应**(多一个少一个都是 ERROR),资产 `category.name` / `index` 与 sim 路径
+  `<Section>/<name>/<index>` 一致;S1 的障碍物(`bottle`、`car`、`human_arm`)**不写进** YAML。
 - 质量:每个 SimReady 刚体组的 `common.physics.mass` 填**资产源数据**,即
   `ext_assets/robodojo_format/SimReady/<类目>/00000/metadata.json` 的 `physics.mass`(缩放变体也填未缩放原资产的值,
   保留 4 位小数),注释写"资产源数据(SimReady_<类目>)"。2026-11-22 起 `rigid.py` 不再截断,YAML 值就是仿真里的质量;
