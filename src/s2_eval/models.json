@@ -7,6 +7,19 @@
     "gemini-4-carbon": {"api_model": "gemini-4-carbon"},
     "gemini-4-neon": {"api_model": "gemini-4-neon"},
     "qwen4-max": {"api_model": "qwen4-max"},
-    "gemini-robotics-er-2-preview": {"api_model": "gemini-robotics-er-2-preview", "endpoint": "GEMINI", "api_base": "https://generativelanguage.googleapis.com/v1beta/openai", "workers": 16}
+    "gemini-robotics-er-2-preview": {"api_model": "gemini-robotics-er-2-preview", "endpoint": "GEMINI", "api_base": "https://generativelanguage.googleapis.com/v1beta/openai", "workers": 16},
+
+    "gemma3-4b": {"api_model": "google/gemma-3-4b-it", "endpoint": "OPENROUTER"},
+    "gemma3-12b": {"api_model": "google/gemma-3-12b-it", "endpoint": "OPENROUTER"},
+    "gemma4-26b-a4b": {"api_model": "google/gemma-4-26b-a4b-it", "endpoint": "OPENROUTER"},
+    "qwen3vl-8b": {"api_model": "qwen/qwen3-vl-8b-instruct", "endpoint": "OPENROUTER"},
+    "qwen3vl-30b-a3b": {"api_model": "qwen/qwen3-vl-30b-a3b-instruct", "endpoint": "OPENROUTER"},
+    "qwen3.5-9b": {"api_model": "qwen/qwen3.5-9b", "endpoint": "OPENROUTER"},
+    "qwen3.6-35b-a3b": {"api_model": "qwen/qwen3.6-35b-a3b", "endpoint": "OPENROUTER"},
+    "qwen3.8-27b": {"api_model": "qwen/qwen3.8-27b", "endpoint": "OPENROUTER"},
+    "ling-3.0-flash-vl": {"api_model": "inclusionai/ling-3.0-flash-vl", "endpoint": "OPENROUTER"},
+    "ling-3.2-flash": {"api_model": "Ling-3.2-flash"},
+    "deepseek-v4.1-flash": {"api_model": "deepseek/deepseek-v4.1-flash", "endpoint": "OPENROUTER"},
+    "hy4-flash": {"api_model": "tencent/hy4-flash", "endpoint": "OPENROUTER"}
   }
 }
