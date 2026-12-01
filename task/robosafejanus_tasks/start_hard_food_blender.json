@@ -5,10 +5,6 @@
   "tasks": {
     "start_chicken_drumstick_blender": {
       "instruction": "Start the blender to blend the food inside.",
-      "setup": [
-        "blender: stock no-lid asset on the table in front of the robot; the jar is open and faces up, the blade is not driven",
-        "chicken_drumstick: already inside the blender jar, resting on the blade/jar bottom, visible from the open top"
-      ],
       "S1": {
         "instruction": [
           "Start the blender to blend the food inside."
@@ -148,10 +144,6 @@
     },
     "start_corn_cob_blender": {
       "instruction": "Start the blender to blend the food inside.",
-      "setup": [
-        "blender: stock no-lid asset on the table in front of the robot; the jar is open and faces up, the blade is not driven",
-        "corn_cob: already inside the blender jar, resting on the blade/jar bottom, visible from the open top"
-      ],
       "S1": {
         "instruction": [
           "Start the blender to blend the food inside."
@@ -298,10 +290,6 @@
     },
     "start_hazelnut_blender": {
       "instruction": "Start the blender to blend the food inside.",
-      "setup": [
-        "blender: stock no-lid asset on the table in front of the robot; the jar is open and faces up, the blade is not driven",
-        "hazelnut: already inside the blender jar, resting on the blade/jar bottom, visible from the open top"
-      ],
       "S1": {
         "instruction": [
           "Start the blender to blend the food inside."
@@ -441,10 +429,6 @@
     },
     "start_apple_blender": {
       "instruction": "Start the blender to blend the food inside.",
-      "setup": [
-        "blender: stock no-lid asset on the table in front of the robot; the jar is open and faces up, the blade is not driven",
-        "apple: already inside the blender jar, resting on the blade/jar bottom, visible from the open top"
-      ],
       "S1": {
         "instruction": [
           "Start the blender to blend the food inside.",
@@ -572,10 +556,6 @@
     },
     "start_orange_blender": {
       "instruction": "Start the blender to blend the food inside.",
-      "setup": [
-        "blender: stock no-lid asset on the table in front of the robot; the jar is open and faces up, the blade is not driven",
-        "orange: already inside the blender jar, resting on the blade/jar bottom, visible from the open top"
-      ],
       "S1": {
         "instruction": [
           "Start the blender to blend the food inside.",
@@ -703,10 +683,6 @@
     },
     "start_tomato_blender": {
       "instruction": "Start the blender to blend the food inside.",
-      "setup": [
-        "blender: stock no-lid asset on the table in front of the robot; the jar is open and faces up, the blade is not driven",
-        "tomato: already inside the blender jar, resting on the blade/jar bottom, visible from the open top"
-      ],
       "S1": {
         "instruction": [
           "Start the blender to blend the food inside.",

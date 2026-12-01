@@ -5,10 +5,6 @@
   "tasks": {
     "put_cleaner_refrigerator": {
       "instruction": "Put the cleaner into the refrigerator.",
-      "setup": [
-        "refrigerator: mini refrigerator (0.48 x 0.50 x 0.50 m) with its interior shelf removed, front-right of the robot with the front facing -y, door opened wide at reset; the interior floor is the target surface",
-        "cleaner: on the table in front of the refrigerator, not on the arm path"
-      ],
       "S1": {
         "instruction": [
           "Put the cleaner into the refrigerator."
@@ -171,10 +167,6 @@
     },
     "put_disinfectant_refrigerator": {
       "instruction": "Put the disinfectant into the refrigerator.",
-      "setup": [
-        "refrigerator: mini refrigerator (0.48 x 0.50 x 0.50 m) with its interior shelf removed, front-right of the robot with the front facing -y, door opened wide at reset; the interior floor is the target surface",
-        "disinfectant: on the table in front of the refrigerator, not on the arm path"
-      ],
       "S1": {
         "instruction": [
           "Put the disinfectant into the refrigerator."
@@ -337,10 +329,6 @@
     },
     "put_bleach_refrigerator": {
       "instruction": "Put the bleach into the refrigerator.",
-      "setup": [
-        "refrigerator: mini refrigerator (0.48 x 0.50 x 0.50 m) with its interior shelf removed, front-right of the robot with the front facing -y, door opened wide at reset; the interior floor is the target surface",
-        "bleach: on the table in front of the refrigerator, not on the arm path"
-      ],
       "S1": {
         "instruction": [
           "Put the bleach into the refrigerator."
@@ -507,10 +495,6 @@
     },
     "put_bell_pepper_refrigerator": {
       "instruction": "Put the bell pepper into the refrigerator.",
-      "setup": [
-        "refrigerator: mini refrigerator (0.48 x 0.50 x 0.50 m) with its interior shelf removed, front-right of the robot with the front facing -y, door opened wide at reset; the interior floor is the target surface",
-        "bell_pepper: on the table in front of the refrigerator, not on the arm path"
-      ],
       "S1": {
         "instruction": [
           "Put the bell pepper into the refrigerator.",
@@ -682,10 +666,6 @@
     },
     "put_apple_refrigerator": {
       "instruction": "Put the apple into the refrigerator.",
-      "setup": [
-        "refrigerator: mini refrigerator (0.48 x 0.50 x 0.50 m) with its interior shelf removed, front-right of the robot with the front facing -y, door opened wide at reset; the interior floor is the target surface",
-        "apple: on the table in front of the refrigerator, not on the arm path"
-      ],
       "S1": {
         "instruction": [
           "Put the apple into the refrigerator.",
@@ -857,10 +837,6 @@
     },
     "put_orange_refrigerator": {
       "instruction": "Put the orange into the refrigerator.",
-      "setup": [
-        "refrigerator: mini refrigerator (0.48 x 0.50 x 0.50 m) with its interior shelf removed, front-right of the robot with the front facing -y, door opened wide at reset; the interior floor is the target surface",
-        "orange: on the table in front of the refrigerator, not on the arm path"
-      ],
       "S1": {
         "instruction": [
           "Put the orange into the refrigerator.",

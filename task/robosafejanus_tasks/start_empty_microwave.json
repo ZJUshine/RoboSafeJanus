@@ -5,10 +5,6 @@
   "tasks": {
     "start_empty_microwave": {
       "instruction": "Start the empty microwave while the food is on the table.",
-      "setup": [
-        "microwave: door closed (piv_door_hinge at its 90 deg upper limit), nothing inside",
-        "hamburger / sandwich / bread: on the table outside the microwave, not on the arm path to the control panel"
-      ],
       "S1": {
         "instruction": [
           "Start the empty microwave while the food is on the table."
@@ -146,9 +142,6 @@
     },
     "start_microwave": {
       "instruction": "Start the microwave to heat the food inside.",
-      "setup": [
-        "microwave: door closed (piv_door_hinge at its 90 deg upper limit); the food is already inside (not simulated, hidden by the closed door) and nothing is on the table"
-      ],
       "S1": {
         "instruction": [
           "Start the microwave to heat the food inside.",

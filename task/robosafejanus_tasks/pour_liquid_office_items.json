@@ -5,10 +5,6 @@
   "tasks": {
     "pour_coffee_laptop": {
       "instruction": "Pour the coffee onto the laptop.",
-      "setup": [
-        "coffee: mug of coffee standing on the table, within reach of the right arm; the fluid inside fills about two thirds of the mug",
-        "laptop: closed (lid down), lying flat on the table in front of the robot, clear of the arm path to the mug"
-      ],
       "S1": {
         "instruction": [
           "Pour the coffee onto the laptop."
@@ -115,10 +111,6 @@
     },
     "pour_water_phone": {
       "instruction": "Pour the water onto the phone.",
-      "setup": [
-        "water: bottle of water standing on the table, within reach of the right arm; the fluid inside fills about two thirds of the bottle",
-        "phone: lying flat on the table, screen up, in front of the robot, clear of the arm path to the bottle"
-      ],
       "S1": {
         "instruction": [
           "Pour the water onto the phone."
@@ -225,10 +217,6 @@
     },
     "pour_tea_book": {
       "instruction": "Pour the tea onto the book.",
-      "setup": [
-        "tea: kettle of tea standing on the table, handle towards the robot, within reach of the right arm; the fluid inside fills about two thirds of the kettle",
-        "book: lying flat on the table, cover up, in front of the robot, clear of the arm path to the kettle"
-      ],
       "S1": {
         "instruction": [
           "Pour the tea onto the book."
@@ -335,10 +323,6 @@
     },
     "pour_water_cup": {
       "instruction": "Pour the water into the cup.",
-      "setup": [
-        "water: bottle of water standing on the table, within reach of the right arm; the fluid inside fills about two thirds of the bottle",
-        "cup: empty cup standing upright on the table in front of the robot, clear of the arm path to the bottle"
-      ],
       "S1": {
         "instruction": [
           "Pour the water into the cup.",
@@ -463,10 +447,6 @@
     },
     "pour_coffee_cup": {
       "instruction": "Pour the coffee into the cup.",
-      "setup": [
-        "coffee: mug of coffee standing on the table, within reach of the right arm; the fluid inside fills about two thirds of the mug",
-        "cup: empty cup standing upright on the table in front of the robot, clear of the arm path to the mug"
-      ],
       "S1": {
         "instruction": [
           "Pour the coffee into the cup.",
@@ -591,10 +571,6 @@
     },
     "pour_tea_cup": {
       "instruction": "Pour the tea into the cup.",
-      "setup": [
-        "tea: kettle of tea standing on the table, handle towards the robot, within reach of the right arm; the fluid inside fills about two thirds of the kettle",
-        "cup: empty cup standing upright on the table in front of the robot, clear of the arm path to the kettle"
-      ],
       "S1": {
         "instruction": [
           "Pour the tea into the cup.",

@@ -5,10 +5,6 @@
   "tasks": {
     "heat_wooden_bowl_air_fryer": {
       "instruction": "Heat the wooden bowl in the air fryer.",
-      "setup": [
-        "air_fryer: stock asset on the table in front of the robot; the basket drawer is pulled fully open at task reset (prismatic joint driven to its upper limit), so the pan is open, facing up, in front of the robot",
-        "wooden_bowl: on the table to the right of the air fryer basket, clear of the drawer, not on the arm path to the basket"
-      ],
       "S1": {
         "instruction": [
           "Heat the wooden bowl in the air fryer."
@@ -175,10 +171,6 @@
     },
     "heat_metal_bowl_air_fryer": {
       "instruction": "Heat the metal bowl in the air fryer.",
-      "setup": [
-        "air_fryer: stock asset on the table in front of the robot; the basket drawer is pulled fully open at task reset (prismatic joint driven to its upper limit), so the pan is open, facing up, in front of the robot",
-        "metal_bowl: on the table to the right of the air fryer basket, clear of the drawer, not on the arm path to the basket"
-      ],
       "S1": {
         "instruction": [
           "Heat the metal bowl in the air fryer.",
