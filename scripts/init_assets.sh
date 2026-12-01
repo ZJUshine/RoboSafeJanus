@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-set -e
+set -eo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CURRENT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
@@ -27,14 +27,41 @@ ASSET_ROOT="${ASSET_ROOT:-${CURRENT_DIR}/data/RoboSafeJanus-Asset}"
 # MS_SOURCE_PREFIX only to force a specific one.
 MS_SOURCE_PREFIX="${MS_SOURCE_PREFIX:-}"
 
+# Hugging Face dataset repo. The remote Assets folder is stored at repo root:
+#   hf://datasets/RoboDojo-Benchmark/RoboDojo/Assets/
+HF_ENDPOINT="${HF_ENDPOINT:-https://huggingface.co}"
 HF_REPO_ID="${HF_REPO_ID:-RoboDojo-Benchmark/RoboDojo}"
 HF_REVISION="${HF_REVISION:-main}"
-HF_REPO_URL="${HF_REPO_URL:-https://huggingface.co/datasets/${HF_REPO_ID}}"
+HF_REPO_URL="${HF_REPO_URL:-${HF_ENDPOINT%/}/datasets/${HF_REPO_ID}}"
 
 TARGET_DIR="${CURRENT_DIR}/Assets"
 EXT_TARGET_DIR="${CURRENT_DIR}/ext_assets"
 ASSET_CACHE_DIR="${CURRENT_DIR}/.cache/robodojo_assets_repo"
+INSTALL_MARKER="${ASSET_CACHE_DIR}/.git/robodojo-assets-incomplete"
 REQUIRED_ASSET_SUBDIRS=(Robots Object Material Eval_Layout)
+UPDATE_ASSETS="false"
+
+usage() {
+  cat <<'EOF'
+Usage: bash scripts/init_assets.sh [--update]
+
+Options:
+  --update    Pull the latest Assets revision even when Assets already exists.
+              ASSET_SOURCE=modelscope (default): re-run the resumable ModelScope download
+              into ASSET_ROOT and rewrite the baked-in paths again.
+              ASSET_SOURCE=hf: fetch into the sparse asset cache
+              (.cache/robodojo_assets_repo/Assets).
+  -h, --help  Show this help.
+EOF
+}
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --update) UPDATE_ASSETS="true"; shift ;;
+    -h|--help) usage; exit 0 ;;
+    *) error "Unknown argument: $1" ;;
+  esac
+done
 
 assets_ready() {
   if [[ ! -d "${TARGET_DIR}" ]]; then
@@ -144,7 +171,10 @@ download_assets_modelscope() {
   # Point the baked-in absolute paths at ASSET_ROOT, which has the same Assets/ + ext_assets/
   # layout. The source prefix is detected from the files, so it works for any build machine.
   rewrite_source_prefixes "${ASSET_ROOT}/" "${ASSET_ROOT}/Assets" "${ASSET_ROOT}/ext_assets"
-  ln -s "${ASSET_ROOT}/Assets" "${TARGET_DIR}"
+  # --update refreshes ASSET_ROOT in place; the Assets link already points there.
+  if [[ ! -L "${TARGET_DIR}" ]]; then
+    ln -s "${ASSET_ROOT}/Assets" "${TARGET_DIR}"
+  fi
   link_ext_assets
 }
 
@@ -166,31 +196,77 @@ download_assets_hf() {
   info "HF repo: ${HF_REPO_ID} (revision=${HF_REVISION})"
   mkdir -p "$(dirname "${ASSET_CACHE_DIR}")"
 
-  if [[ ! -d "${ASSET_CACHE_DIR}/.git" ]]; then
-    clone_asset_repo
-  else
-    if [[ -n "$(git -C "${ASSET_CACHE_DIR}" config --get remote.origin.promisor || true)" ]]; then
-      warn "Existing cache was created as a partial clone and may hit Hugging Face promisor fetch errors."
-      archive_asset_cache "${ASSET_CACHE_DIR}"
-      clone_asset_repo
-    else
-      info "Updating sparse asset repo cache..."
-      if ! git -C "${ASSET_CACHE_DIR}" fetch --depth 1 origin "${HF_REVISION}"; then
-        warn "Failed to update existing asset cache."
-        archive_asset_cache "${ASSET_CACHE_DIR}"
-        clone_asset_repo
-      fi
-    fi
+  local active_cache="false"
+  if [[ -L "${TARGET_DIR}" && "$(readlink -m "${TARGET_DIR}")" == "$(readlink -m "${ASSET_CACHE_DIR}/Assets")" ]]; then
+    active_cache="true"
+  elif assets_ready; then
+    error "'${TARGET_DIR}' is outside the managed cache. Update that directory manually."
   fi
 
-  git -C "${ASSET_CACHE_DIR}" sparse-checkout set Assets
-  git -C "${ASSET_CACHE_DIR}" checkout "${HF_REVISION}"
+  # Rebuild legacy partial clones only when they are not serving the current Assets link.
+  if [[ "${active_cache}" == "false" && -d "${ASSET_CACHE_DIR}/.git" ]] &&
+     [[ "$(git -C "${ASSET_CACHE_DIR}" config --get remote.origin.promisor || true)" == "true" ]]; then
+    archive_asset_cache "${ASSET_CACHE_DIR}"
+  fi
 
-  info "Pulling only Assets/** LFS objects..."
+  if [[ ! -d "${ASSET_CACHE_DIR}/.git" ]]; then
+    clone_asset_repo
+  fi
+  info "Fetching Assets revision ${HF_REVISION}..."
+  git -C "${ASSET_CACHE_DIR}" fetch --depth 1 "${HF_REPO_URL}" "${HF_REVISION}"
+  local revision_commit
+  revision_commit="$(git -C "${ASSET_CACHE_DIR}" rev-parse --verify 'FETCH_HEAD^{commit}')"
+
+  # Download before changing the live tree so network failures leave the previous assets usable.
   git -C "${ASSET_CACHE_DIR}" lfs install --local >/dev/null
-  git -C "${ASSET_CACHE_DIR}" lfs pull --include="Assets/**" --exclude=""
+  git -C "${ASSET_CACHE_DIR}" lfs fetch --include="Assets/**" --exclude="" "${HF_REPO_URL}" "${revision_commit}"
 
-  ln -s "${ASSET_CACHE_DIR}/Assets" "${TARGET_DIR}"
+  # HEAD can advance before all files are materialized. Keep the marker through verification.
+  touch "${INSTALL_MARKER}"
+  GIT_LFS_SKIP_SMUDGE=1 git -C "${ASSET_CACHE_DIR}" sparse-checkout set Assets
+  GIT_LFS_SKIP_SMUDGE=1 git -C "${ASSET_CACHE_DIR}" checkout -B "${HF_REVISION}" "${revision_commit}"
+  git -C "${ASSET_CACHE_DIR}" lfs checkout 'Assets/**'
+  local remaining_pointer
+  remaining_pointer="$(git -C "${ASSET_CACHE_DIR}" lfs ls-files --include='Assets/**' --exclude='' |
+    awk '$2 == "-" && !found { print; found = 1 }')"
+  if [[ -n "${remaining_pointer}" ]]; then
+    error "Asset still contains an LFS pointer: ${remaining_pointer}. Retry with --update."
+  fi
+  verify_assets "${ASSET_CACHE_DIR}/Assets"
+  rm -f "${INSTALL_MARKER}"
+
+  if [[ "${active_cache}" == "false" && ( -d "${TARGET_DIR}" || -L "${TARGET_DIR}" ) ]]; then
+    local partial_dir="${TARGET_DIR}.partial.$(date +%Y%m%d_%H%M%S)"
+    warn "Moving incomplete Assets to '${partial_dir}' before linking the verified cache."
+    mv "${TARGET_DIR}" "${partial_dir}"
+  fi
+  if [[ ! -L "${TARGET_DIR}" && ! -e "${TARGET_DIR}" ]]; then
+    ln -s "${ASSET_CACHE_DIR}/Assets" "${TARGET_DIR}"
+  fi
+}
+
+prepare_modelscope_target() {
+  local managed_link="false"
+  if [[ -L "${TARGET_DIR}" && "$(readlink -m "${TARGET_DIR}")" == "$(readlink -m "${ASSET_ROOT}/Assets")" ]]; then
+    managed_link="true"
+  fi
+
+  if [[ "${managed_link}" == "true" ]]; then
+    # Assets -> ASSET_ROOT/Assets: download (again) into ASSET_ROOT, keep the link.
+    return 0
+  fi
+  if [[ -L "${TARGET_DIR}" ]]; then
+    warn "Removing stale Assets symlink '${TARGET_DIR}' -> '$(readlink "${TARGET_DIR}")'."
+    rm "${TARGET_DIR}"
+  elif [[ -d "${TARGET_DIR}" ]]; then
+    if assets_ready; then
+      error "'${TARGET_DIR}' is a real directory outside ASSET_ROOT (${ASSET_ROOT}). Update that directory manually."
+    fi
+    local partial_dir="${TARGET_DIR}.partial.$(date +%Y%m%d_%H%M%S)"
+    warn "'${TARGET_DIR}' exists but is incomplete."
+    warn "Moving incomplete directory to '${partial_dir}' before recreating Assets."
+    mv "${TARGET_DIR}" "${partial_dir}"
+  fi
 }
 
 download_assets() {
@@ -198,43 +274,40 @@ download_assets() {
   info "Assets target: ${TARGET_DIR}"
   info "Asset source: ${ASSET_SOURCE}"
 
-  if assets_ready; then
-    warn "'${TARGET_DIR}' already exists, skipping..."
-    return 0
-  fi
-
-  if [[ -L "${TARGET_DIR}" ]]; then
-    warn "Removing stale Assets symlink '${TARGET_DIR}' -> '$(readlink "${TARGET_DIR}")'."
-    rm "${TARGET_DIR}"
-  elif [[ -d "${TARGET_DIR}" ]]; then
-    local partial_dir="${TARGET_DIR}.partial.$(date +%Y%m%d_%H%M%S)"
-    warn "'${TARGET_DIR}' exists but is incomplete."
-    warn "Moving incomplete directory to '${partial_dir}' before recreating Assets."
-    mv "${TARGET_DIR}" "${partial_dir}"
-  fi
-
   case "${ASSET_SOURCE}" in
-    modelscope) download_assets_modelscope ;;
+    modelscope)
+      prepare_modelscope_target
+      download_assets_modelscope
+      ;;
+    # download_assets_hf handles an existing / partial Assets target itself (managed cache + --update).
     hf) download_assets_hf ;;
     *) error "Unknown ASSET_SOURCE='${ASSET_SOURCE}' (expected modelscope or hf)." ;;
   esac
 }
 
 verify_assets() {
-  if [[ ! -d "${TARGET_DIR}" ]]; then
-    error "Expected '${TARGET_DIR}' after download, but it was not created."
+  local dir="$1"
+  if [[ ! -d "${dir}" ]]; then
+    error "Expected '${dir}' after download, but it was not created."
   fi
 
   local subdir
   for subdir in "${REQUIRED_ASSET_SUBDIRS[@]}"; do
-    if [[ ! -d "${TARGET_DIR}/${subdir}" ]]; then
-      error "Asset subdir '${subdir}' missing under ${TARGET_DIR}; download incomplete."
+    if [[ ! -d "${dir}/${subdir}" ]]; then
+      error "Asset subdir '${subdir}' missing under ${dir}; download incomplete."
     fi
   done
 }
 
 check_download_tools
-download_assets
-verify_assets
+if assets_ready && [[ "${UPDATE_ASSETS}" != "true" && ! -e "${INSTALL_MARKER}" ]]; then
+  info "Assets already present (pass --update to pull latest Assets)."
+else
+  mkdir -p "$(dirname "${ASSET_CACHE_DIR}")"
+  exec 9>"${ASSET_CACHE_DIR}.lock"
+  flock -x 9
+  download_assets
+fi
+verify_assets "${TARGET_DIR}"
 
 info "Assets directory is ready: ${TARGET_DIR}"

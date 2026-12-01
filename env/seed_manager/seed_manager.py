@@ -1,5 +1,4 @@
 from collections.abc import Iterable, Mapping
-from copy import deepcopy
 import os
 from pathlib import Path
 import re
@@ -28,6 +27,7 @@ class SeedManager:
         self,
         completed_layout_ids: Iterable[int] | None = None,
         abandoned_layout_ids: Iterable[int] | None = None,
+        unstable_layout_ids: Iterable[int] | None = None,
     ):
         self.eval_seed = self.config.get("seed", 0)
         layout_dir = Path(ASSETS_PATH, "Eval_Layout", BENCHMARK, self.config_name, str(self.eval_seed))
@@ -46,7 +46,11 @@ class SeedManager:
             self.seed_info[int(file_path.stem.rsplit("_", 1)[-1])] = {"scene_layout": str(file_path)}
 
         all_layout_ids = sorted(self.seed_info)
-        excluded = set(int(s) for s in (completed_layout_ids or [])) | set(int(s) for s in (abandoned_layout_ids or []))
+        excluded = (
+            set(int(s) for s in (completed_layout_ids or []))
+            | set(int(s) for s in (abandoned_layout_ids or []))
+            | set(int(s) for s in (unstable_layout_ids or []))
+        )
         if excluded:
             self.seed_list: List[int] = [s for s in all_layout_ids if s not in excluded]
             print(
@@ -87,24 +91,14 @@ class SeedManager:
             self.idx += len(batch)
             self._current_batch_seeds = batch
             return batch
-        if self.idx + self.num_envs > self.ed_idx:
-            batch = self.seed_list[self.idx : self.ed_idx]
-            result = deepcopy(batch)
-            for _ in range(self.num_envs - len(result)):
-                batch.append(self.seed_list[self.ed_idx - 1])  # pad with last seed if not enough remaining
-        else:
-            batch = self.seed_list[self.idx : self.idx + self.num_envs]
-        self.idx += self.num_envs
+        batch = self.seed_list[self.idx : min(self.idx + self.num_envs, self.ed_idx)]
+        self.idx += len(batch)
+        if len(batch) < self.num_envs:
+            # None marks an inactive slot.  Reusing the last real layout here
+            # silently evaluates one layout twice and changes the denominator.
+            batch = batch + [None] * (self.num_envs - len(batch))
         self._current_batch_seeds = batch
         return batch
-
-    def requeue(self, seed: int) -> None:
-        """把一个因 PhysX 崩溃被放弃的 seed 排到队尾,再给它一次机会。
-
-        只在评测循环里用(``src/eval_client/main.py``):崩掉的那条重试一两次通常能跑出来;
-        重试次数有上限,连续崩掉的最后还是算放弃。"""
-        self.seed_list.append(int(seed))
-        self.ed_idx = len(self.seed_list)
 
     def get_seed_scene_info(self, seed: int) -> Dict[str, Any]:
         seed_info = self.seed_info.get(seed)
