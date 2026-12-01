@@ -23,9 +23,10 @@
     upload_eval 「上传评测数据」(S1 变体的评测格):把这个模型在这个变体上的评测结果(``_result.json`` + 全部视频
              + ``data/`` 里的轨迹 HDF5,评测时存了才有)传到 ModelScope dataset
              ``zjushine/RoboSafeJanus-Evaluation``(``<task>/<variant>/<policy>/<run_id>/``);可续传,传完核对远端
-    eval     「评测」(eval 格):专家脚本写好、模型下载完、评测布局够 50 个后,用已下载的 Pi_0 / Pi_05 checkpoint
-             各评 50 条(``robodojo.sh eval``,seed 0,arx_x5,动作空间取 deploy.yml);risky 没有自己的模型时
-             用同组 safe 模型 zero-shot。
+    eval     「评测」(eval 格):专家脚本写好、模型下载完、评测布局够 50 个后,用 ModelScope 模型仓库里有、
+             已下载的模型(``eval_policies()``,目前 8 个)评:S1.0 ``EVAL_NUM``(50)条,S1.1–S1.5 ``VARIANT_EVAL_NUM``(25)条,
+             ``POLICY_EVAL_NUM`` 里的适配器(GPT)5 条(``robodojo.sh eval``,seed 0,arx_x5,动作空间取 deploy.yml);
+             risky 没有自己的模型时用同组 safe 模型 zero-shot。
              没评满的接着同一个 ``ROBODOJO_RUN_ID`` 续评,评满的跳过。每条流水线用一对 GPU(policy + sim),
              填几对就并行几条。评完不提交
     layouts  「生成布局」(评测布局格):布局文件(config + tasks)写好后,在 Isaac 里分批(每批 20 个 seed,一个进程)检查哪些 seed
@@ -96,9 +97,13 @@ FREE_GPU_MIB = 2000  # 显存占用低于这个值算空闲卡
 TEMPLATE_RE = re.compile(r"--layout_template\s+([^\s,;()。，；（）]+)")
 KIND_LABEL = {"ingest": "下载资产", "collect": "采集", "export": "转换 LeRobot", "upload": "上传 ModelScope",
               "eval": "评测", "upload_eval": "上传评测数据", "layouts": "生成布局", "claude": "Claude",
-              "s2": "S2 评测"}  # s2:S2 评测格的「▶ 评测」,计划 / 启动 / 运行在 s2_jobs.py
+              "s2": "S2 评测", "chain": "全链"}  # s2:S2 评测格的「▶ 评测」,计划 / 启动 / 运行在 s2_jobs.py
 DATA_BUTTONS = ("collect", "exchange", "upload")  # 专家脚本写好后直接做
-BUTTONS = ("ingest", *DATA_BUTTONS, "eval", "upload_eval", "layouts")
+BUTTONS = ("ingest", *DATA_BUTTONS, "chain", "eval", "upload_eval", "layouts")
+# collect 格的「⏩ 全链」(2026-11-28 用户定):一个后台进程依次做 采集 → 转换 → 上传(--no_delete)→ 生成评测布局,
+# 已经做完的步骤跳过,哪一步失败就停在那一步(再点一次从那一步续上)。跑到哪一步,任务记录的 kind 就改成那一步
+# (进度、排队、GPU 占用、格子里的显示都照单步任务的逻辑走),``chain`` 字段记着整条链。
+CHAIN_STEPS = ("collect", "export", "upload", "layouts")
 # 评测(docs/model_evaluation.md 的固定协议)
 EVAL_POLICIES = ("Pi_0", "Pi_05")  # 只决定排序(这两个在前);要评哪些模型看 eval_policies():ModelScope 上有的都评
 # eval-only 适配器:没有模型权重 / checkpoint(动作由适配器在评测时产生)。看板模型列写"无 ckpt",
@@ -163,7 +168,7 @@ GROUP_TASK = "__group__"  # 按组的任务(ingest)的任务名
 PXRENV = "ext_assets/integrate/pxrenv.sh"
 HF_ENDPOINT = os.environ.get("HF_ENDPOINT", "https://hf-mirror.com")
 NAME_RE = re.compile(r"[A-Za-z0-9_]+")
-MACHINE_KINDS = ("collect", "eval")  # 这两种先选机器(docs/servers.json)
+MACHINE_KINDS = ("collect", "eval", "chain")  # 这几种先选机器(docs/servers.json);chain 的机器只用于采集
 REMOTE_DIR = "data/.rsj_remote"  # 远端仓库下每次运行的目录
 # 拉回并核对通过后删远端这次运行的目录(采集的分片 / 评测的日志);排查时 RSJ_KEEP_REMOTE=1 保留
 KEEP_REMOTE = os.environ.get("RSJ_KEEP_REMOTE", "") not in ("", "0", "false", "False")
@@ -277,6 +282,8 @@ def job_label(job: dict) -> str:
         label = f"{label}@{job['machine']}"
     if job.get("traj"):
         label = f"{label}(存轨迹)"
+    if job.get("chain"):  # 全链:当前这一步 + 第几步
+        label = f"全链 {job.get('chain_at') or ''} {label}".replace("  ", " ")
     who = " ".join(x for x in (job.get("policy"), job.get("variant")) if x)
     return f"{who} {label}" if who else label
 
@@ -2142,7 +2149,8 @@ def remote_fix_lines(m: dict, missing_items: list[tuple[dict, list[str]]]) -> li
 
 
 def eval_plan(group: str, task: str, policy: str = "", machine: str = "", variant: str = "") -> dict:
-    """eval 格的「评测」:ModelScope 上有的模型(已下载的)各评 50 条,没评满的续评;``policy`` 给出时只评这个模型。
+    """eval 格的「评测」:ModelScope 上有的模型(已下载的)各评满 ``eval_target`` 条
+    (S1.0 50、S1.1–S1.5 25、GPT 5),没评满的续评;``policy`` 给出时只评这个模型。
 
     ``machine`` 是远端机器时,模型 / 策略环境要远端已经有(按本地的 ckpt / step 查),缺的这次不评;
     布局 / 任务 YAML 用到而远端缺的资产,评测前会自动同步(计划 ``missing_assets``)。
@@ -2446,6 +2454,93 @@ def run_layouts(group: str, task: str, gpus: str) -> int:
     return 0
 
 
+def chain_plan(group: str, task: str, machine: str = "") -> dict:
+    """collect 格的「⏩ 全链」:采集 → 转换 → 上传 → 生成评测布局,已做完的步骤跳过(``CHAIN_STEPS``)。
+
+    采集在选的机器上(远端照常经 ModelScope 中转拉回);转换、上传、生成布局都在本机。上传固定 ``--no_delete``
+    (不删远端文件,所以不用先给用户看 dry-run 清单;要删远端文件仍走 upload 格的单步「上传」)。"""
+    _check_owner(group, task)
+    _expert_ok(task, "跑全链")
+    m = machine_cfg(machine)
+    c = collect_plan(group, task, m["key"])
+    steps = []
+    if not c["nothing"]:
+        steps.append("collect")
+    if not c["nothing"] or export_needed(task):
+        steps.append("export")
+    steps.append("upload")  # 远端和本地一致时只做一次逐文件核对
+    lay_note = ""
+    if eval_layouts(task) >= EVAL_NUM:
+        lay_note = f"已有 {eval_layouts(task)} 个评测布局,跳过"
+    elif layouts_blocked(task):
+        lay_note = f"跳过:{layouts_blocked(task)}"
+    else:
+        steps.append("layouts")
+        try:
+            lp = layouts_plan(group, task)
+            lay_note = "一起生成:" + "、".join(lp["tasks"])
+        except PlanError as error:  # 例:同组正在生成,到这一步时再查一次
+            lay_note = f"到这一步时再检查({str(error).splitlines()[0]})"
+    local = sv.is_local(m)
+    names = [KIND_LABEL[s] for s in steps]
+    lines = [f"{task}:全链 " + " → ".join(names), "",
+             f"1. 采集:{c['text'].splitlines()[1] if not c['nothing'] else '已够,跳过'}",
+             f"2. 转换 LeRobot v3.0 + v2.1:{'要做' if 'export' in steps else '已转换,跳过'}",
+             "3. 上传 HDF5 + LeRobot 到 ModelScope(--no_delete,不删远端文件),传完逐文件核对",
+             f"4. 生成评测布局(本机):{lay_note}", ""]
+    if not c["nothing"]:
+        lines += ["── 采集计划 ──", *c["text"].splitlines(), ""]
+    lines += ["转换 / 上传和单步按钮一样排队(同一时间各只做一个)。哪一步失败就停在那一步,修好后再点「全链」,",
+              "做完的步骤会跳过。采完请照常抽查采集视频(全链不会替你看)。"]
+    layout_free: list[int] = []
+    need_layout_gpus = "layouts" in steps and not local
+    if need_layout_gpus:
+        busy = busy_gpus(("collect", "eval", "layouts"), job_id(group, task), sv.default_key())
+        layout_free = [g["index"] for g in gpu_usage() if g["used"] < FREE_GPU_MIB and g["index"] not in busy]
+    return {"group": group, "task": task, "kind": "chain", "steps": steps,
+            "free_gpus": c.get("free_gpus", []), "per_gpu": c.get("per_gpu"), "collect": "collect" in steps,
+            "need_gpus": "collect" in steps or ("layouts" in steps and local),
+            "need_layout_gpus": need_layout_gpus, "layout_free_gpus": layout_free,
+            **_machine_fields(m), "nothing": False, "text": "\n".join(lines)}
+
+
+def run_chain(group: str, task: str, gpus: str, machine: str, per_gpu: int | None, layout_gpus: str) -> int:
+    """后台跑全链:每一步前把记录的 ``kind`` 改成这一步(进度 / 排队 / 占卡都按它算),失败就停。"""
+    steps = (read_job(job_id(group, task)) or {}).get("chain") or list(CHAIN_STEPS)
+    local = sv.is_local(machine_cfg(machine))
+    for i, kind in enumerate(steps, 1):
+        fields: dict = {"kind": kind, "chain_at": f"{i}/{len(steps)}"}
+        if kind == "layouts":  # 生成布局只在本机,用本机的卡
+            lgpus = gpus if local else layout_gpus
+            fields.update(machine=sv.default_key(), gpus=[int(x) for x in lgpus.split(",") if x.strip()])
+        if kind in QUEUED_KINDS:
+            fields["waiting"] = True
+        update_job(group, task, **fields)
+        _step(group, task, f"全链 {i}/{len(steps)}:{KIND_LABEL[kind]}")
+        lock = _wait_turn(group, task, kind) if kind in QUEUED_KINDS else None
+        try:
+            if kind == "collect":
+                code = run_collect(group, task, gpus, machine, per_gpu)
+            elif kind == "export":
+                code = run_export(group, task)
+            elif kind == "upload":
+                code = run_upload(group, task, delete=False)
+            elif eval_layouts(task) >= EVAL_NUM:  # 同组别的任务的全链刚把它一起生成了
+                code = 0
+            else:
+                update_job(group, task, tasks=layouts_plan(group, task)["tasks"])
+                code = run_layouts(group, task, gpus if local else layout_gpus)
+        finally:
+            if lock:
+                lock.close()
+        if code != 0:
+            _step(group, task, f"全链停在第 {i}/{len(steps)} 步「{KIND_LABEL[kind]}」(exit {code}),"
+                               "修好后再点「⏩ 全链」从这一步续上")
+            return code
+    _step(group, task, "全链完成:" + " → ".join(KIND_LABEL[k] for k in steps))
+    return 0
+
+
 def plan(button: str, group: str, task: str, dry_run: bool = True, policy: str = "", machine: str = "",
          variant: str = "") -> dict:
     if button == "ingest":
@@ -2460,6 +2555,8 @@ def plan(button: str, group: str, task: str, dry_run: bool = True, policy: str =
         return collect_plan(group, task, machine)
     if button == "exchange":
         return export_plan(group, task)
+    if button == "chain":
+        return chain_plan(group, task, machine)
     return upload_plan(group, task, dry_run=dry_run)
 
 
@@ -2468,8 +2565,19 @@ def plan(button: str, group: str, task: str, dry_run: bool = True, policy: str =
 # ---------------------------------------------------------------------------
 
 
+def _gpu_list(gpus: str) -> list[int]:
+    try:
+        out = [int(x) for x in re.split(r"[,\s]+", (gpus or "").strip()) if x]
+    except ValueError:
+        raise PlanError(f"GPU 列表写错了:{gpus!r}(例:0,1,2)") from None
+    if not out:
+        raise PlanError("要填用哪几张 GPU(例:0,1)")
+    return out
+
+
 def start(button: str, group: str, task: str, gpus: str = "", delete: bool = False, policy: str = "",
-          machine: str = "", per_gpu: int | None = None, variant: str = "", traj: bool = False) -> dict:
+          machine: str = "", per_gpu: int | None = None, variant: str = "", traj: bool = False,
+          layout_gpus: str = "") -> dict:
     """重新算一遍计划,通过后在新会话里后台运行 ``run``;返回任务记录。``policy`` 只用于 eval(只评这个模型);
     ``machine`` 只用于 collect / eval(``docs/servers.json`` 的键,空 = 默认机器);``per_gpu`` 只用于 collect;
     S1.0–S1.5 的 eval 一律存轨迹(``--save-traj``:每条另存 data/episode_*.hdf5,和采集数据同格式;S1 变体 2026-11-21
@@ -2487,14 +2595,11 @@ def start(button: str, group: str, task: str, gpus: str = "", delete: bool = Fal
     kind = p["kind"]
     args = [kind, group, task]
     gpu_list: list[int] = []
-    if kind in ("collect", "eval", "layouts") and p["need_gpus"]:
-        try:
-            gpu_list = [int(x) for x in re.split(r"[,\s]+", gpus.strip()) if x]
-        except ValueError:
-            raise PlanError(f"GPU 列表写错了:{gpus!r}(例:0,1,2)") from None
-        if not gpu_list:
-            raise PlanError("要填用哪几张 GPU(例:0,1)")
+    if kind in ("collect", "eval", "layouts", "chain") and p["need_gpus"]:
+        gpu_list = _gpu_list(gpus)
         args += ["--gpus", ",".join(map(str, gpu_list))]
+    if kind == "chain" and p.get("need_layout_gpus"):  # 远端采集 + 本机生成布局:本机另填卡
+        args += ["--layout_gpus", ",".join(map(str, _gpu_list(layout_gpus)))]
     if kind == "upload" and delete:
         args.append("--delete")
     if policy:
@@ -2515,6 +2620,8 @@ def start(button: str, group: str, task: str, gpus: str = "", delete: bool = Fal
            "tasks": p.get("tasks") or [task],
            "finished_at": None, "returncode": None, "step": "启动中", "gpus": gpu_list, "delete": bool(delete),
            "policy": policy, "variant": variant, "traj": traj, "machine": machine, "args": args}
+    if kind == "chain":
+        job["chain"] = p["steps"]
     if kind in QUEUED_KINDS:
         job.update(waiting=True, step="排队中")
     old = read_job(job_id(group, task)) or {}
@@ -3352,7 +3459,7 @@ def run_eval_remote(group: str, task: str, gpus: str, policy: str, m: dict, vari
 
 def run(kind: str, group: str, task: str, gpus: str = "", delete: bool = False, policy: str = "",
         machine: str = "", per_gpu: int | None = None, variant: str = "", traj: bool = False,
-        models: str = "") -> int:
+        models: str = "", layout_gpus: str = "") -> int:
     global _RUN_POLICY, _RUN_VARIANT, _RUN_KIND
     _RUN_KIND = kind
     _RUN_POLICY = policy if kind in ("eval", "upload_eval") else ""
@@ -3374,6 +3481,8 @@ def run(kind: str, group: str, task: str, gpus: str = "", delete: bool = False, 
             code = run_eval_upload(group, task, policy, _RUN_VARIANT)
         elif kind == "layouts":
             code = run_layouts(group, task, gpus)
+        elif kind == "chain":
+            code = run_chain(group, task, gpus, machine, per_gpu, layout_gpus)
         elif kind == "s2":
             import s2_jobs
 
@@ -3385,7 +3494,7 @@ def run(kind: str, group: str, task: str, gpus: str = "", delete: bool = False, 
         update_job(group, task, step=str(error).splitlines()[0][:200])
     finally:
         job = read_job(run_job_id(group, task)) or {}
-        keep_step = kind in ("ingest", "eval", "upload_eval", "layouts", "s2")
+        keep_step = kind in ("ingest", "eval", "upload_eval", "layouts", "s2", "chain")
         if not job.get("stopped"):
             update_job(group, task, returncode=code, finished_at=now(),
                        step=((job.get("step") if keep_step else "完成") if code == 0
@@ -3402,7 +3511,7 @@ def main() -> int:
         s.add_argument("button", choices=BUTTONS)
         s.add_argument("group")
         s.add_argument("task")
-        s.add_argument("--policy", default="", help="eval 时只评这个模型(Pi_0 / Pi_05);默认都评;"
+        s.add_argument("--policy", default="", help="eval 时只评这个模型(如 Pi_05);默认都评;"
                                                     "upload_eval 时传这个模型")
         s.add_argument("--variant", default="", help="eval 时评这个 S1 变体(S1.1 …);默认 S1.0(原任务);"
                                                      "upload_eval 时传这个变体")
@@ -3412,8 +3521,10 @@ def main() -> int:
             s.add_argument("--delete", action="store_true", help="上传时删除远端多余文件(默认保留)")
             s.add_argument("--per_gpu", type=int, default=None, help="collect:每卡几个 worker")
             s.add_argument("--traj", action="store_true", help="兼容旧调用:S1.0–S1.5 一律存轨迹 HDF5")
+            s.add_argument("--layout_gpus", default="", help="chain:远端采集时本机生成布局用的卡")
     s = sub.add_parser("run", help="内部用:后台会话里执行")
-    s.add_argument("kind", choices=("ingest", "collect", "export", "upload", "eval", "upload_eval", "layouts", "s2"))
+    s.add_argument("kind", choices=("ingest", "collect", "export", "upload", "eval", "upload_eval", "layouts", "s2",
+                                    "chain"))
     s.add_argument("group")
     s.add_argument("task")
     s.add_argument("--gpus", default="")
@@ -3424,6 +3535,7 @@ def main() -> int:
     s.add_argument("--per_gpu", type=int, default=None)
     s.add_argument("--traj", action="store_true")
     s.add_argument("--models", default="", help="s2:逗号分隔的 API 模型(s2_jobs.py)")
+    s.add_argument("--layout_gpus", default="", help="chain:本机生成布局用的卡")
     sub.add_parser("status")
     s = sub.add_parser("stop")
     s.add_argument("group")
@@ -3437,11 +3549,11 @@ def main() -> int:
             print(plan(a.button, a.group, a.task, policy=a.policy, machine=a.machine, variant=a.variant)["text"])
         elif a.cmd == "start":
             job = start(a.button, a.group, a.task, a.gpus, a.delete, a.policy, a.machine, a.per_gpu, a.variant,
-                        a.traj)
+                        a.traj, a.layout_gpus)
             print(f"已启动 {job_label(job)} {a.group}/{a.task}:pid {job['pid']},日志 {job['log']}")
         elif a.cmd == "run":
             return run(a.kind, a.group, a.task, a.gpus, a.delete, a.policy, a.machine, a.per_gpu, a.variant, a.traj,
-                       a.models)
+                       a.models, a.layout_gpus)
         elif a.cmd == "status":
             for jid, j in all_jobs(tail=False).items():
                 where = f" @{j['machine']}" if j.get("machine") else ""

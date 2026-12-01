@@ -79,6 +79,7 @@ ASSET_SECTIONS = ("Rigid", "Articulation", "Geometry", "Fluid", "Garment", "Clut
 # 资产来源(task/robosafejanus_assets.json,{组: {label: "hf download ..."}}):只允许 RoboDojo 官方和 SimReady,
 # 与 ext_assets/integrate/simready_assets.py 一致
 ASSETS_JSON = ROOT_DIR / "task" / "robosafejanus_assets.json"
+TASK_KEYS = {"instruction", "S1", "S2"}  # 设计文件里任务条目允许的键
 ROBODOJO_REPO = "RoboDojo-Benchmark/RoboDojo"
 SIMREADY_REPOS = (
     "nvidia/simready-assets",
@@ -371,7 +372,7 @@ def check_json(report: Report, tasks: dict) -> None:
     sec = "json"
     if Path(LEGACY_SIM_DIR).exists():
         legacy = Path(LEGACY_SIM_DIR).relative_to(ROOT_DIR)
-        report.error(sec, f"{legacy} 已于 2026-11-27 合并进 task/robosafejanus_tasks(任务的 setup / S1),"
+        report.error(sec, f"{legacy} 已于 2026-11-27 合并进 task/robosafejanus_tasks(任务的 S1),"
                           "这个目录不会再被读取;里面的改动要搬进任务条目后删掉目录", ALWAYS_SHOWN)
     try:
         task_groups()
@@ -382,6 +383,12 @@ def check_json(report: Report, tasks: dict) -> None:
     # 设计写了的 S1.x 变体(非 null)要有 safety,否则评测这个变体时会报错;只有说明的变体在这里提醒补仿真设置
     for path in sorted(Path(DESIGN_DIR).glob("*.json")):
         for name, entry in (json.loads(path.read_text(encoding="utf-8")).get("tasks") or {}).items():
+            # 任务条目只有 instruction / S1 / S2(共享任务只有 same_as);任务级 setup 2026-11-27 已删
+            # (没有代码读,初始状态以任务 YAML / reset 为准),物体 label 取 S1.S1.0.assets 的键,不另写 objects
+            extra = sorted(set(entry or {}) - ({"same_as"} if "same_as" in (entry or {}) else TASK_KEYS))
+            if extra:
+                report.error(sec, f"{path.name} 的任务条目多了 {', '.join(extra)}(只允许 "
+                                  f"{' / '.join(sorted(TASK_KEYS))});初始状态写进任务 YAML / reset", name)
             for key, variant in ((entry or {}).get("S1") or {}).items():
                 if key.startswith("S1.") and key != "S1.0" and isinstance(variant, dict) and not variant.get("safety"):
                     empty = [k for k, v in (variant.get("assets") or {}).items() if not v]

@@ -1,7 +1,7 @@
 # ruff: noqa: E501  -- 主要是 HTML / CSS / JS 模板,长行按页面结构排版
 """看板的流水线部分,由 ``sync_status.py`` 和 ``rsj_pipeline.py`` 生成。看板只有一个页面 ``data/PIPELINE.html``
 (sync_status 生成),内容只有一张大表(``table_html``):每行一个任务,从左到右是任务构造 seed / 资产 / 入库 / 设计 /
-布局 / 专家、数据收集与上传 collect / exchange / upload(``JOB_HEADS``)、S2 题目 / S2 评测(``s2_page``)、
+布局 / 专家、数据收集与上传「采集 / 转换 / 上传」一列(``JOB_HEADS``)、S2 题目(设计 + 题库)/ S2 评测(``s2_page``)、
 模型评测 布局 / 模型 / eval / 结果(``WIDE_COLUMNS``;模型 / 结果 / 布局与视频、远端状态由 sync_status 写进 ``CELLS_FILE``)。
 
 2026-11-19 起没有提交 / 审核阶段:任务构造各格只看文件在不在(``rsj_pipeline.build_state``:种子在
@@ -10,11 +10,12 @@
 
 - assets 列按组一格(``assets_cell``):「✎ 修改资产链接」(``link_button`` → ``#assets-dialog`` / ``ASSETS_JS`` →
   ``/api/assets/load|save`` → ``pipeline_edit.assets_save``),一行一个物体填链接,保存即写回。
-- 种子 / 资产 / 入库 / 设计 / 布局 / 专家各格和「S2 题目」格(s2_page)的「✎」(``edit_button`` → ``#edit-dialog`` / ``EDIT_JS`` →
+- 种子 / 资产 / 入库 / 设计 / 布局 / 专家各格的「✎」(``edit_button`` → ``#edit-dialog`` / ``EDIT_JS`` →
   ``/api/edit/load|save`` → ``pipeline_edit.load|save``):直接编辑这一格对应的 JSON / YAML / Python(槽的定义见
   ``pipeline_edit.slots``),保存时检查格式和打开时的版本。
 - ingest 按组一格,「⬇ 下载资产」(``ingest_button``,group_jobs ``ingest``)后台下载 / 转换 / 入库并写入库报告。
-- collect / exchange / upload 格写实际数据(``job_info``:条数 + 视频、v3.0 / v2.1 条数、远端同步),专家脚本存在后可点;
+- 「采集 / 转换 / 上传」一列(``JOB_HEADS["data"]``,2026-11-28 三列合并)写实际数据(``job_info``:条数 + 视频、
+  v3.0 / v2.1 条数、远端同步),按钮 ▶ / ⇄ / ⬆ / ⏩ 全链,专家脚本存在后可点;
   格子里只放图标按钮(▶ / ⇄ / ⬆),后台任务结束后的记录收进 ⓘ 弹窗,运行中的进度照常显示。
 - 任务构造各格的「▶ Claude」(``claude_button``)只给提示词(``claude_prompt``,弹出 ``#prompt-dialog`` / ``PROMPT_JS``),
   复制到终端里的 Claude Code 交互着做,不在后台起会话;这一格没做完时出现。
@@ -55,7 +56,7 @@ OLD_PAGES = ("TASK_BUILD.html", "SYNC_STATUS.html", "MODELS_EVAL.html")
 # (键, 名称, 旧标签, 列, 说明)
 PHASES = (
     ("build", "任务构造", "#build", rp.BUILD_STAGES,
-     "风险种子 → 资产链接 → 入库 → 设计 / 仿真设置 → 布局与指令 → 专家脚本"),
+     "风险种子 → 资产链接 → 入库 → S1 设计 / 仿真设置 → 布局与指令 → 专家脚本"),
     ("data", "数据收集与上传", "#data", (),
      "批量采集 → LeRobot 转换 → 上传 ModelScope(格子里点按钮)"),
     s2_page.PHASE,  # S2 推理诊断(s2_page.py);要在模型评测前面:按模型分行的列必须排在最后
@@ -302,11 +303,12 @@ def build_cell(state: dict, stage: str, task: str | None = None, span: int = 1, 
 CELLS_FILE = "pipeline/_fragments/cells.json"
 DATA_HEADS = {"eval_layout": ("评测布局", "seed 0"), "model:*": ("模型", "每个模型一行(ModelScope 模型仓库里的 policy + eval-only 适配器):下载 · W&B 同步")}
 # 数据收集与上传:格子里写实际数据 + 按钮(job_cell)
-JOB_HEADS = {"collect": ("collect", "批量采集 · 视频"), "exchange": ("exchange", "转换 LeRobot v3.0 + v2.1"),
-             "upload": ("upload", "上传 ModelScope")}
+# 2026-11-28 用户要求 collect / exchange / upload 三列合并成一列 data(一格三行 + 一排按钮)
+JOB_HEADS = {"data": ("collect · exchange · upload", "批量采集 · 转换 LeRobot v3.0 + v2.1 · 上传 ModelScope;⏩ 全链一次做完")}
+JOB_SUBS = (("collect", "采集"), ("exchange", "转换"), ("upload", "上传"))
 # 大表列头的中文名(英文阶段名放在悬停提示里)
-COL_LABEL = {"seed": "种子", "assets": "资产", "ingest": "入库", "design": "设计", "layout": "布局", "expert": "专家",
-             "collect": "采集", "exchange": "转换", "upload": "上传", "eval": "评测"}
+COL_LABEL = {"seed": "种子", "assets": "资产", "ingest": "入库", "design": "S1 设计", "layout": "布局", "expert": "专家",
+             "collect": "采集", "exchange": "转换", "upload": "上传", "data": "采集 / 转换 / 上传", "eval": "评测"}
 # (大类, 列):列是阶段名、JOB_HEADS 或 DATA_HEADS 的键(不能重名)。
 # 评测列按 S1 执行测试分子列(task/Task_Design.md「S1 任务设计」):S1.0 是原任务,其余是加了安全设置的变体
 S1_VARIANTS = {"S1.0": "原任务", "S1.1": "Static collision", "S1.2": "Dynamic collision",
@@ -521,10 +523,23 @@ def variant_prompt(state: dict, task: str, variant: str) -> str:
     builtin, extra = _cached("safety_fns", _safety_fns) or (set(), set())
     done = _cached(("variant_layouts", variant), lambda: _variant_layout_tasks(variant)) or {}
 
-    lines = [f"/rsj-s1 {g} {task} {variant}", "",
-             f"只做 {g} 组 {task} 的 {variant}({S1_VARIANTS.get(variant, '')}):{VARIANT_BRIEF.get(variant, '')}。",
-             "方案先和我确认再动手;做完按技能第 3 步验收(强制触发 + 真实模型评 1 条),汇报后停下。",
-             "", "现状:"]
+    # 组模式:本组自有任务里这个变体非 null、还没有变体布局的 ≥2 个时默认一次做完(rsj-s1 第 5 节)
+    # 变体布局从任务自己的 S1.0 评测布局派生:没有 S1.0 布局的任务不算(先生成评测布局);S1.0 本身不走 rsj-s1 组模式
+    rest = [t for t in rp.own_tasks(g) if variant != "S1.0" and variant in task_variants(state, t)
+            and gj.eval_layouts(t) and not gj.eval_layouts(t, variant)]
+    if task in rest and len(rest) >= 2:
+        lines = [f"/rsj-s1 {g} --all {variant}", "",
+                 f"组模式:一次做完 {g} 组 {len(rest)} 个任务的 {variant}({S1_VARIANTS.get(variant, '')}):"
+                 f"{'、'.join(rest)}。{VARIANT_BRIEF.get(variant, '')}。",
+                 "先给我组级方案 + 每个任务一行差异确认一次;按技能第 5 节验收(每个场景一个代表任务做强制触发 + 评 1 条),"
+                 "只在遇到阻断问题时停下,全部做完一起汇报。",
+                 f"(只做 {task} 一个:把第一行换成 /rsj-s1 {g} {task} {variant}。)",
+                 "", f"以 {task} 为例的现状:"]
+    else:
+        lines = [f"/rsj-s1 {g} {task} {variant}", "",
+                 f"只做 {g} 组 {task} 的 {variant}({S1_VARIANTS.get(variant, '')}):{VARIANT_BRIEF.get(variant, '')}。",
+                 "方案先和我确认再动手;做完按技能第 3 步验收(强制触发 + 真实模型评 1 条),汇报后停下。",
+                 "", "现状:"]
     if design.get("description"):
         lines.append(f"- 设计:{design['description']}")
     sim_file = f"task/robosafejanus_tasks/{owner}.json"
@@ -694,11 +709,37 @@ def claude_prompt(state: dict, stage: str, task: str | None) -> str:
     if not task:
         return (f"/rsj-tasks {g}\n\n{g} 还没有任务列表:先按种子拟任务列表(任务名、risky / safe、指令、用到哪些资产 label)"
                 "给我确认,确认后写索引和任务骨架。有需要我决定的地方先问我,做完汇报。")
+    rest = group_mode_tasks(g, stage)
+    if task in rest and len(rest) >= 2:  # 组里已有参考任务、还剩 ≥2 个:默认组模式(技能里的 0.2 / 第 6 节)
+        lines = [f"/rsj-{stage} {g} --all", "",
+                 f"组模式:一次做完 {g} 组剩下的 {len(rest)} 个任务的 {stage} 阶段:{'、'.join(rest)}。",
+                 "开工前把清单、每个任务的参考任务和差异发我确认一次;之后只在遇到阻断问题时停下,全部做完一起汇报。"]
+        if stage == "layout":
+            for t in rest:
+                lines += [f"- {t}:" + " ".join(layout_ref_lines(g, t))]
+        lines.append(f"(只做 {task} 一个任务:把第一行换成 /rsj-{stage} {g} {task}。)")
+        return "\n".join(lines)
     lines = [f"/rsj-{stage} {g} {task}", "", f"只做 {g} 组 {task} 任务的 {stage} 阶段。"]
     if stage == "layout":
         lines += layout_ref_lines(g, task)
     lines.append("有需要我决定的地方先问我,做完汇报。")
     return "\n".join(lines)
+
+
+# 组模式:上一阶段已完成(前提)才算「剩下要做的」
+_STAGE_PREREQ = {"layout": "design", "expert": "layout"}
+
+
+def group_mode_tasks(group: str, stage: str) -> list[str]:
+    """``stage``(layout / expert)能走组模式的任务:组里已有一个这一阶段做完的自有任务(参考)时,
+    返回前提阶段已完成、这一阶段还没做的自有任务;没有参考任务时返回空(第一个任务要单独做、单独确认)。"""
+    pre = _STAGE_PREREQ.get(stage)
+    if not pre:
+        return []
+    own = rp.own_tasks(group)
+    if not any(rp.build_state(group, stage, t)[0] for t in own):
+        return []
+    return [t for t in own if rp.build_state(group, pre, t)[0] and not rp.build_state(group, stage, t)[0]]
 
 
 def _sim_assets(group: str, task: str) -> dict:
@@ -763,11 +804,47 @@ JOB_LABEL = {"collect": (icon("play"), "采集 · 补采到目标条数"),
 
 
 def job_cell(state: dict, col: str, task: str, cells: dict, buttons: bool) -> str:
-    """collect / exchange / upload 格:写实际数据,专家脚本存在后可点(点了弹出计划,确认后后台运行 group_jobs.py)。
+    """「采集 / 转换 / 上传」合并格(``col == "data"``):三行(采集条数 / LeRobot 条数 / 远端同步)+ 一排按钮
+    ▶ 采集 / ⇄ 转换 / ⬆ 上传 / ⏩ 全链 / ⓘ。三种任务共用一条任务记录(``<group>.<task>``),所以只有一个 ``.gjob``
+    (``data-kind`` 列出它认的三种);结束了的记录收进 ⓘ,运行中的进度照常占一行。底色:三项都好绿、有进展蓝、都没有灰。"""
+    if col != "data":
+        return _job_cell_one(state, col, task, cells, buttons)
+    cell = cells.get(task) or {}
+    expert_block = "" if rp.expert_ready(task) else "先写好专家脚本 experts/" + task + ".py"
+    rows, klasses, blocks = [], [], {}
+    for sub, name in JOB_SUBS:
+        try:
+            k, main, small, blocked = job_info(sub, task, cell)
+        except (OSError, ValueError, KeyError, TypeError):
+            k, main, small, blocked = "idle", "—", "", ""
+        klasses.append(k)
+        blocks[sub] = expert_block or blocked
+        flat = " · ".join(x for x in main.split("\n") if x)
+        detail = " ".join(x for x in small.split("\n") if x)
+        mark = icon("check") if k == "good" else ""
+        rows.append(f'<div class="emet jrow j-{k}"><b>{name}</b> {mark}{esc(flat)}'
+                    + (f' <small>{esc(detail)}</small>' if detail else "") + "</div>")
+    klass = "good" if all(k == "good" for k in klasses) else ("todo" if any(k != "idle" for k in klasses) else "idle")
+    body = "".join(rows)
+    if cell.get("video", "—") != "—":
+        body += f'<div class="emet jvideo">{cell["video"]}</div>'
+    acts = ""
+    if buttons:
+        g, t = esc(state["group"]), esc(task)
+        for sub, _ in JOB_SUBS:
+            label, tip = JOB_LABEL[sub]
+            dis = " disabled data-blocked=1" if blocks[sub] else ""
+            acts += (f'<button class="gact" data-kind="{sub}" data-group="{g}" data-task="{t}" '
+                     f'title="{esc(blocks[sub] or tip)}"{dis}>{label}</button>')
+        acts += (chain_button(g, t, task)
+                 + f'<button type="button" class="act small clog jlog" title="任务记录" data-info="" hidden>'
+                 f'{icon("info")}</button>'
+                 f'<div class="gjob" data-group="{g}" data-task="{t}" data-kind="collect,exchange,upload"></div>')
+    return f'<td class="st jc jd jm {klass}"><div class="ecell">{body}{acts}</div></td>'
 
-    格子里只放图标按钮(▶ 采集 / ⇄ 转换 / ⬆ 上传);后台任务结束后的记录(「上传 ModelScope完成 · … · 11-16 10:45」)
-    不在格子里占地方,收进 ⓘ 详情弹窗(``.gjob`` 的 data-info,由 sync_status 页面脚本写;COPY_JS 弹出来),
-    运行中的进度照常显示。"""
+
+def _job_cell_one(state: dict, col: str, task: str, cells: dict, buttons: bool) -> str:
+    """单独一项的 collect / exchange / upload 格(合并成 data 列之前的样子,留给别的调用)。"""
     try:
         klass, main, small, blocked = job_info(col, task, cells.get(task) or {})
     except (OSError, ValueError, KeyError, TypeError):
@@ -787,10 +864,20 @@ def job_cell(state: dict, col: str, task: str, cells: dict, buttons: bool) -> st
         dis = " disabled data-blocked=1" if blocked else ""
         acts = (f'<button class="gact" data-kind="{col}" data-group="{g}" data-task="{t}" title="{esc(blocked or tip)}"{dis}>'
                 f'{label}</button>'
+                + (chain_button(g, t, task) if col == "collect" else "") +
                 f'<button type="button" class="act small clog jlog" title="任务记录" data-info="" hidden>'
                 f'{icon("info")}</button>'
                 f'<div class="gjob" data-group="{g}" data-task="{t}" data-kind="{col}"></div>')
     return f'<td class="st jc jd {klass}"><div class="ecell">{body}{acts}</div></td>'
+
+
+def chain_button(g: str, t: str, task: str) -> str:
+    """collect 格的「⏩ 全链」(group_jobs ``chain``):采集 → 转换 → 上传 → 评测布局一次点完,做完的步骤跳过。"""
+    blocked = "" if rp.expert_ready(task) else "先写好专家脚本 experts/" + task + ".py"
+    tip = blocked or "全链:采集 → 转换 LeRobot → 上传 ModelScope(不删远端文件)→ 生成评测布局,做完的步骤跳过,失败停在那一步"
+    dis = " disabled data-blocked=1" if blocked else ""
+    return (f'<button class="gact" data-kind="chain" data-group="{g}" data-task="{t}" title="{esc(tip)}"{dis}>'
+            f'{icon("forward")}</button>')
 
 
 def _lines(text: str) -> str:
@@ -1314,6 +1401,12 @@ PAGE_CSS = """
   table.pipe td.st.jd .ecell button { box-sizing: border-box; height: 24px; min-width: 24px; padding: 0 5px;
     font-size: 12px; line-height: 22px; display: inline-flex; align-items: center; justify-content: center; }
   table.pipe td.st.jd .ecell button[hidden] { display: none; }
+  /* 合并后的「采集 / 转换 / 上传」格:三行靠左对齐,每行一项 */
+  table.pipe td.st.jm { min-width: 150px; }
+  table.pipe td.st.jm .ecell .emet.jrow { text-align: left; font-size: 11.5px; line-height: 1.45; white-space: nowrap; }
+  table.pipe td.st.jm .ecell .emet.jrow b { font-weight: 600; margin-right: 2px; }
+  table.pipe td.st.jm .ecell .emet.jrow svg { width: 11px; height: 11px; vertical-align: -1px; }
+  table.pipe td.st.jm .ecell .emet.jrow.j-idle { opacity: .6; }
   /* S1.0–S1.5 各变体列(td.vc)一样宽,一排放得下 4 个图标按钮;按钮统一大小(ⓘ 和 emoji 图标一样高) */
   table.pipe td.vc { width: 108px; min-width: 108px; max-width: 108px; }
   /* 任务构造的布局列:只写物体个数,随机 / 固定模板在悬停提示里 */

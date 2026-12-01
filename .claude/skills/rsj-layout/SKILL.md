@@ -5,7 +5,8 @@ description: RoboSafeJanus 任务构造第 4 步(layout 阶段,按任务):按 de
 
 # rsj-layout:任务 YAML + 任务代码(任务构造第 4 步)
 
-参数:组名 + 任务名(只给组名时,按 `status` 里第一个 `layout` 还没齐的任务做,**一次只做一个任务**)。
+参数:组名 + 任务名(只给组名时,按 `status` 里第一个 `layout` 还没齐的任务做,一次只做一个任务);
+或 `<group> --all` / `<group> <t1,t2,...>` 走**组模式**(0.2 节,一次做完组里剩下的任务)。
 面向用户用中文。规则以 `AGENTS.md` 第 1 节和 `CLAUDE.md` 的 Task File Structure 为准。
 命令里的 `python` 指 conda `RoboDojo` 环境(没激活就用 `conda run -n RoboDojo python` 或该环境的绝对路径)。
 
@@ -33,7 +34,7 @@ python $P status <group>      # design 是 ✓ 才做;任务是 same_as 共享�
 再按与本任务相同的资产(label → 路径)多少选。
 
 1. **对比差异**:把本任务和参考任务在 `task/robosafejanus_tasks/<group>.json`
-   里的条目逐项对比(`S1.0.assets`、`setup`、指令、`S1` 设置),先列出差异清单(相同资产 / 不同资产)。
+   里的条目逐项对比(`S1.0.assets`、指令、`S1` 设置),先列出差异清单(相同资产 / 不同资产)。
 2. **读参考实现**:参考任务的 `tasks/<ref>.py`、它用的组模块、`config/<ref>.yml`、
    `data/debug/scene_check/<ref>/summary.json` 和 `layout_range.png`(没有就按第 5 节先给参考任务画一张)。
    第 1 节的其他材料(别的组模块、docs、记忆)只在差异涉及时再查。
@@ -48,10 +49,30 @@ python $P status <group>      # design 是 ✓ 才做;任务是 same_as 共享�
 
 参考任务的布局本身有问题(scene_check 不稳定、分布图里越出桌面 / 压到固定件、判定不合理)时不要照抄,停下告诉用户。
 
+### 0.2 组模式(`--all` 或任务列表)
+
+前提:组里**已有一个 layout ✓ 且用户看过汇报的任务**(参考任务)。没有就先按单任务做第一个(第 1 节起从头做),
+汇报、停下,用户确认后再用组模式做其余的——组里第一个任务不进组模式。
+
+1. 列出要做的任务:`--all` = 本组自有任务里 design ✓、layout ✗ 的(same_as 共享任务跳过);开工前把清单、每个任务选的
+   参考任务和差异清单(0.1 节第 1 步)一次发给用户,**这是组模式里唯一的开工前确认**。
+2. 逐个任务走 0.1 节快速路径第 2–5 步(代码、YAML、软链接、第 4 节离线自检、第 5 节分布图),每个任务都要
+   用 Read 看自己的分布图。scene_check 可以几个任务一起跑在不同的空闲卡上(`nvidia-smi` 选卡,一卡一个进程)。
+3. **只在遇到阻断问题时停下**(停在出问题的那个任务,已做完的照常汇报,没开始的留着):
+   - 同一问题调 1–2 次后 scene_check 仍 unstable,或分布图不满足第 5 节的检查;
+   - 需要改组模块且会影响参考任务 / 其他已完成任务;
+   - JSON 本身有问题(资产不对、label 对不上),或缺模板 / 缺固定件;
+   - `task_success_spec.py` 提取出的检查结构和参考任务不同(不只是换了 label)。
+   不阻断的 ⚠(质量偏重、范围贴近可达边缘、缩放比例)不停,记下来放进最后的汇总。
+4. 全部做完后一次汇报:先给一张总表(任务 | 参考 | 差异 | 首抽重抽比例 | scene_check OK 数 | ⚠),
+   再按任务逐个给第 7 节要求的内容(可以精简为差异项),最后逐个列出分布图路径和一两句读图结论。
+   然后停下,不进 expert。
+
 ## 1. 读输入
 
-- `task/robosafejanus_tasks/<group>.json`:指令、`S1.instruction`、`setup`(初始状态要求)、
-  `S1.S1.0.assets`(YAML 必须一一对应的 label → 资产)。
+- `task/robosafejanus_tasks/<group>.json`:指令、`S1.instruction`、
+  `S1.S1.0.assets`(YAML 必须一一对应的 label → 资产)。设计里没有初始状态(任务级 `setup` 2026-11-27 已删):
+  门开 / 关、物体放哪、谁不能挡路按种子、指令和同组 / 同场景已实现任务的 YAML 与 `reset` 定,汇报里列出来给用户确认。
 - 同一动作 / 场景已有的组模块和任务(**优先复用**):`ls task/RoboSafeJanus/tasks/*X*.py`,
   如 `heat_X_microwave.py`(微波炉)、`heat_X_oven.py`(烤箱)、`put_X_toaster.py`(烤面包机)、`put_X_refrigerator.py`(冰箱)。
   对应 YAML 在 `config/`。
@@ -84,7 +105,7 @@ python $P status <group>      # design 是 ✓ 才做;任务是 same_as 共享�
 - 摩擦不要写(YAML 摩擦行从未生效,已全删);要改摩擦是资产材质的事,不在本阶段。
 - 摆放:`xlim` / `ylim` 在两臂可达范围内、交互物体在执行臂一侧(专家默认右臂,x > 0);固定件(微波炉等)用固定
   `xlim` / `ylim`;bbox 比实物大(门、把手)时用 `footprint`,原点不在物体中心时用 `center_footprint`;
-  `setup` 里的要求(门开 / 关、物体不挡路)要能由 YAML 或 `reset` 实现。范围先用第 5 节的分布图调,不要靠 scene_check 试。
+  初始状态(门开 / 关、物体不挡路)由 YAML 或 `reset` 实现。范围先用第 5 节的分布图调,不要靠 scene_check 试。
 - 场景依赖固定件(垃圾桶、传送带、面包架……)或 Fluid 时,在 YAML 顶部注释里写一行
   `# --layout_template <兄弟任务名 | 模板 json 路径>(原因)`,照 `config/drop_camera_trash_can.yml` 的写法。
   看板「▶采集」、expert 阶段、scene_check 和分布图脚本都从这行注释读模板,不写就回退到 `stack_bowls`、缺固定件。
@@ -126,7 +147,7 @@ python scripts/internal/layout_range_plot.py --task <task>
 - 每个物体的色块都在桌面内,交互物体在执行臂一侧,离底座不过近 / 过远;
 - 刚体色块不压到固定件 / 关节体的 bbox(含开着的门);压到的话只是靠重叠检查重抽才分开,范围要收;
 - 首抽放不下的比例 ≲ 20%,"重抽 20 次仍放不下"必须是 0;
-- yaw 范围符合 design(把手 / 开口朝向、`rotate_deg`);固定件位置 / 朝向与 setup 一致。
+- yaw 范围符合 design(把手 / 开口朝向、`rotate_deg`);固定件位置 / 朝向符合定下的初始状态。
 这些是布局范围的问题,不算 scene_check 的"同一问题调 1–2 次"。
 
 ## 6. 布局稳定性与截图(要 GPU)
@@ -150,10 +171,12 @@ bash ext_assets/integrate/scene_check.sh <gpu> task/RoboSafeJanus/config/<task>.
 
 给用户的汇报(中文),然后**结束,不自动进入 expert**(用户说继续再做):
 - 文件:任务文件、YAML、(新)组模块、软链接;走快速路径时写明参考任务和差异清单;
+- 初始状态:门 / 抽屉开关、各物体放在哪、谁不能挡路(设计里不写,这里给用户确认);
 - 判定:`run_reward` 的检查项(用 `task_success_spec.py` 的输出转述)、safe / risky 口径;
 - 布局:各物体的 YAML `xlim` / ylim / yaw 与分布图统计表里的实际范围、首抽重抽比例、模板;
   scene_check 每个 seed OK / 不稳定的物体;截图路径(逐个列出);
 - 需要用户决定的事项(⚠:质量偏重、缺模板 / 缺固定件、范围贴近可达边缘等);
-- 组内还有别的任务未做 layout 时,提示"对 Claude 说:开始 <group> 的布局阶段 (<下一个任务>)";
+- 组内还有别的任务未做 layout 时,提示"对 Claude 说:开始 <group> 的布局阶段 (<下一个任务>)";还剩 ≥2 个时提示组模式
+  `/rsj-layout <group> --all`(用户确认这个任务的汇报后);
 - **最后一项单独给布局分布图**:`data/debug/scene_check/<task>/layout_range.png`(第 6 节重画后的版本),
   附一两句读图结论(各物体落在哪片桌面、离固定件多远、哪一块要用户留意)。

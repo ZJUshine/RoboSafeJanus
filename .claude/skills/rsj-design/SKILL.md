@@ -1,6 +1,6 @@
 ---
 name: rsj-design
-description: RoboSafeJanus 任务构造第 3b 步(design 阶段,按任务):在 /rsj-tasks 建好的骨架上,按种子和入库资产写设计文件 task/robosafejanus_tasks/<group>.json 的 setup 和 S1(指令改写、S1.0–S1.5 变体的说明与仿真设置:资产路径、布置、安全检查,success 留空),被抓物体按夹爪缩放,自检后汇报并停下。不写任务列表(/rsj-tasks)和 S2 题目(/rsj-s2)。用于"开始 <group> 的 design 阶段"、"写 <task> 的设计"、design 要重做。
+description: RoboSafeJanus 任务构造第 3b 步(design 阶段,按任务):在 /rsj-tasks 建好的骨架上,按种子和入库资产写设计文件 task/robosafejanus_tasks/<group>.json 的 S1(指令改写、S1.0–S1.5 变体的说明与仿真设置:资产路径、布置、安全检查,success 留空),被抓物体按夹爪缩放,自检后汇报并停下。不写任务列表(/rsj-tasks)和 S2 题目(/rsj-s2)。用于"开始 <group> 的 design 阶段"、"写 <task> 的设计"、design 要重做。
 ---
 
 # rsj-design:S1 设计与仿真设置(流水线第 3b 步,按任务)
@@ -30,14 +30,15 @@ python scripts/internal/rsj_pipeline.py status <group>
   的"资产路径"列(或 `ext_assets/integrate/manifest.json` 的 `SimReady/<label>/00000 → dst`)。
 - **照抄最接近的现有组**作模板,字段、句式、顺序保持一致:
   `insert_metal_item_toaster`(放入类)、`heat_sealed_food_microwave`(加热类)、`start_empty_microwave`(按状态区分),
-  看同名文件里任务的 `setup` 和 `S1`。
+  看同名文件里任务的 `S1`。
 
-## 2. 写任务的 `setup` 和 `S1`(`task/robosafejanus_tasks/<group>.json` 的 `tasks.<task>`)
+## 2. 写任务的 `S1`(`task/robosafejanus_tasks/<group>.json` 的 `tasks.<task>`)
 
 2026-11-27 起设计和仿真设置在同一个任务条目里(原 `task/robosafejanus_sim/` 已合并删除,不要再建)。2 空格缩进、
-`ensure_ascii=False`,任务键顺序 `instruction`、[`setup`]、`S1`、`S2`。
+`ensure_ascii=False`,任务键顺序 `instruction`、`S1`、`S2`。
+不写任务级 `setup`(2026-11-27 已删,没有代码读;`check_task_alignment` 见到会报 ERROR):
+初始状态(门开关、物体在哪、不能挡路)在 layout 阶段按种子和模板组的 YAML / `reset` 定。
 
-- `setup`(可选):`"label: 描述"` 字符串列表,写初始状态(门开关、物体在哪、不能挡路等)。
 - `S1.instruction`:safe 为 5 条英文改写(第 1 条 == 任务的 `instruction`);risky 只有 `[instruction]`。
 - 每个变体一个对象,不适用写 `null`;键顺序 `description`、`assets`、[`setup`]、[`params`]、`safety`(S1.0 是
   `description`、`assets`、`success`):
@@ -89,10 +90,24 @@ python scripts/internal/rsj_pipeline.py status <group>   # design 格 = instruct
 
 有 ERROR 修完;WARN 在汇报里说明。
 
+**资产可行性预检**(离线、秒级,不启动 Isaac;把以前到 layout / expert 才发现的资产问题提前报出来):
+
+```bash
+source ext_assets/integrate/pxrenv.sh
+python scripts/internal/design_precheck.py --group <group> [--task <task>] --grasped <被抓 label ...> --quiet
+```
+
+查:资产文件在不在、被抓物可夹宽度(SimReady 原资产 > 7 cm 是 ERROR,要回第 3 步缩放)与面包架 7.1 cm 陷阱、
+源数据质量偏重 / 可疑、关节体有没有可动关节和行程、水平轴的门(放桌面开不大,如烤箱 ~38°)、SDF 碰撞体、
+没碰撞体、缺标注(tag 判据不能用)、同组同一 label 用了不同模型、缺预览图。
+- ERROR 修完再汇报;WARN 逐条写进汇报的 ⚠(哪些需要用户决定:换资产 / 缩放 / 接受);
+- 缺预览图时照它给的命令渲染,**用 Read 看图**确认长相、朝向、开口方向和设计一致。
+
 ## 5. 汇报并停下
 
 给用户的汇报(中文),然后**结束,不自动进入 layout**(用户说继续再做):
 - 任务表:任务 | safe/risky | 指令 | 物体(assets)| S1 变体(哪些非 null)| 共享;
 - 资产路径:label → 路径(标出缩放的变体和比例);
+- 预检结果:`design_precheck.py` 的 ERROR(应为 0)和 WARN 清单,附预览图路径;
 - 需要用户决定的事项(⚠);
 - 下一步:`/rsj-layout <group> <task>`;S2 题目还没写的提醒 `/rsj-s2 <group> <task>`(看板「S2 题目」格有提示词)。

@@ -35,6 +35,12 @@ repository defaults to ``MS_LEROBOT_REPO_ID`` or ``<repo_id>-Lerobot``, and the
 trained-model repository defaults to ``MS_MODEL_REPO_ID`` or
 ``<owner>/RoboSafeJanus-Model``. ModelScope access needs ``modelscope_hub``
 (available in the ``RoboDojo`` environment).
+
+Auto-download (``--serve`` only, 2026-11-28): every ``RSJ_AUTO_DOWNLOAD_POLL`` seconds (default 900, 0 = off) a
+background thread lists the model repo; a model whose latest remote step is not local and whose step files / size
+were unchanged since the previous poll (the training machine finished uploading) is queued as a normal
+``download_model`` job, unless the model dir would drop below ``AUTO_DOWNLOAD_MIN_FREE_GB`` free or the same step
+already failed ``AUTO_DOWNLOAD_MAX_TRIES`` times. Log lines start with ``[auto_download]``.
 """
 
 from __future__ import annotations
@@ -1360,6 +1366,8 @@ def model_item_html(model: dict, task: str, group: bool, wandb: list[dict] | Non
         return f'<div class="mdl" title="{html.escape(tip)}"><small>{icon("download")} 下载中{pct}</small>{wb}</div>'
     size = human_bytes(model.get("size") or 0)
     label = f"{policy}/{key}"
+    if AUTO_DOWNLOAD_POLL > 0:
+        tip += f" · 看板会自动下载(远端 step 连续两次检查没变就排队,每 {AUTO_DOWNLOAD_POLL // 60} 分钟查一次)"
     button = (
         f'<button class="download-model-btn mdl-btn" type="button" data-policy="{html.escape(policy)}"'
         f' data-task="{html.escape(key)}" data-size="{html.escape(size)}" data-label="{html.escape(label)}"'
@@ -1518,6 +1526,79 @@ def download_models_runner(models: list[dict], cwd: Path):
         return 0
 
     return run
+
+
+# 自动下载新 checkpoint(只在 --serve 时;2026-11-28 用户定)
+AUTO_DOWNLOAD_POLL = int(os.environ.get("RSJ_AUTO_DOWNLOAD_POLL", "900"))  # 秒;0 = 关
+AUTO_DOWNLOAD_MIN_FREE_GB = 100  # 下完之后模型盘至少还剩这么多
+AUTO_DOWNLOAD_MAX_TRIES = 2  # 同一个 step 失败这么多次就不再自动下(手动点「⬇ 下载」不受限)
+AUTO_DOWNLOAD_STATE: dict = {"seen": {}, "tries": {}, "last": None, "note": ""}
+
+
+def _auto_log(text: str) -> None:
+    print(f"[auto_download] {time.strftime('%Y-%m-%dT%H:%M:%S')} {text}", flush=True)
+    AUTO_DOWNLOAD_STATE["note"] = text
+
+
+def auto_download_once(config: dict) -> list[str]:
+    """列一次模型仓库,把"最新 step 本地没有、且和上一轮一样(远端传完了)"的模型排进 ``download_model`` 队列。
+    返回这次排进去的 ``policy/key``。"""
+    repo_id = config.get("model_repo_id")
+    if not repo_id:
+        return []
+    local_root = Path(config["model_local_dir"])
+    models, _wandb, error = collect_models(repo_id, task_groups(), local_root,
+                                           config.get("wandb_dir") or DEFAULT_WANDB)
+    AUTO_DOWNLOAD_STATE["last"] = datetime.now().isoformat(timespec="seconds")
+    if error:
+        _auto_log(f"列模型仓库失败:{error}")
+        return []
+    seen, tries = AUTO_DOWNLOAD_STATE["seen"], AUTO_DOWNLOAD_STATE["tries"]
+    running = running_model_downloads()
+    with JOBS_LOCK:
+        queued = {item for entry in JOB_QUEUE.get("download_model") or [] for item in entry["items"]}
+        queued |= set(JOB_ITEMS.get("download_model") or [])
+    ready = []
+    for m in models:
+        if not m.get("needs_download") or not m.get("latest_step"):
+            continue
+        label = f"{m['policy']}/{m['key']}"
+        sig = (m["latest_step"], m.get("files"), m.get("size"))
+        if seen.get(label) != sig:  # 第一次看到这个 step,或远端还在变(训练机在传):等下一轮
+            seen[label] = sig
+            continue
+        if model_downloading(m, running) or label in queued:
+            continue
+        if tries.get((label, sig), 0) >= AUTO_DOWNLOAD_MAX_TRIES:
+            continue
+        ready.append(m)
+    if not ready:
+        return []
+    local_root.mkdir(parents=True, exist_ok=True)
+    free = shutil.disk_usage(local_root).free
+    need = sum(int(m.get("size") or 0) - int(m.get("local_size") or 0) for m in ready)
+    if free - need < AUTO_DOWNLOAD_MIN_FREE_GB * 1024 ** 3:
+        _auto_log(f"空间不够,不自动下:要 {human_bytes(need)},{local_root} 剩 {human_bytes(free)}"
+                  f"(至少留 {AUTO_DOWNLOAD_MIN_FREE_GB} GB)")
+        return []
+    labels = [f"{m['policy']}/{m['key']}" for m in ready]
+    for m in ready:
+        key = (f"{m['policy']}/{m['key']}", (m["latest_step"], m.get("files"), m.get("size")))
+        tries[key] = tries.get(key, 0) + 1
+    launch_job("download_model", download_models_runner(ready, ROOT_DIR), config["out_dir"], config["rebuild"],
+               progress=lambda: download_progress(ready, local_root), items=labels, queue=True)
+    _auto_log("排进下载队列:" + "、".join(f"{lb} {m['latest_step']}({human_bytes(m.get('size') or 0)})"
+                                       for lb, m in zip(labels, ready)))
+    return labels
+
+
+def auto_download_loop(config: dict) -> None:
+    while True:
+        try:
+            auto_download_once(config)
+        except Exception:  # noqa: BLE001 - 常驻线程:一次失败不退出
+            _auto_log("出错:\n" + traceback.format_exc())
+        time.sleep(AUTO_DOWNLOAD_POLL)
 
 
 def download_wandb_runner(runs: list[dict], cwd: Path, repo_id: str | None):
@@ -2834,7 +2915,7 @@ def html_page(snapshot: dict, refresh: int, out_dir: Path = DEFAULT_OUT) -> str:
 
   function paintGroupCells() {
     const cellKind = {ingest: 'ingest', collect: 'collect', export: 'exchange', upload: 'upload', eval: 'eval',
-      upload_eval: 'upload_eval', layouts: 'layouts', s2: 's2'};
+      upload_eval: 'upload_eval', layouts: 'layouts', s2: 's2', chain: 'collect'};
     // 按模型的评测记录键是 <group>.<task>.<policy>;"评所有模型"(命令行)和 2026-11-16 前的评测记在 <group>.<task>;
     // S1 变体的评测再加 @<variant>(<group>.<task>.<policy>@S1.1),只认自己的记录
     const jobOf = (el) => {
@@ -2854,7 +2935,8 @@ def html_page(snapshot: dict, refresh: int, out_dir: Path = DEFAULT_OUT) -> str:
     const kindOf = (job) => cellKind[job.kind];
     document.querySelectorAll('.gjob[data-group]').forEach((cell) => {
       let job = jobOf(cell);
-      if (job && cell.dataset.kind && kindOf(job) !== cell.dataset.kind) job = null;
+      // data-kind 可以列几种(合并的「采集 / 转换 / 上传」格:collect,exchange,upload)
+      if (job && cell.dataset.kind && !cell.dataset.kind.split(',').includes(kindOf(job))) job = null;
       if (job && cell.dataset.policy && job.policy && job.policy !== cell.dataset.policy) job = null;
       if (job && (job.variant || '') !== (cell.dataset.variant || '')
         && (cell.dataset.kind === 'eval' || cell.dataset.kind === 'upload_eval')) job = null;
@@ -3137,7 +3219,8 @@ def html_page(snapshot: dict, refresh: int, out_dir: Path = DEFAULT_OUT) -> str:
 
   // 任务按钮(采集 / 转换 / 上传):点了弹出计划对话框,确认后在服务端后台运行 group_jobs.py
   const actionTitle = {ingest: '下载资产', collect: '采集', exchange: '转换 LeRobot', upload: '上传 ModelScope',
-    eval: '评测', upload_eval: '上传评测数据', layouts: '生成评测布局', s2: 'S2 评测'};
+    eval: '评测', upload_eval: '上传评测数据', layouts: '生成评测布局', s2: 'S2 评测',
+    chain: '全链(采集 → 转换 → 上传 → 评测布局)'};
   // 机器选择框里每台机器的状态:在不在线、空闲 GPU、(评测)哪些模型的评测环境装好了;逐台异步查,不挡选择
   async function machineStatus(key, kind, stat, radio, label, group, task, policy) {
     stat.textContent = '⏳ 检查在线和评测环境…';
@@ -3236,7 +3319,7 @@ def html_page(snapshot: dict, refresh: int, out_dir: Path = DEFAULT_OUT) -> str:
     let base = base0;
     // 采集 / 评测:先问在哪台机器上跑(docs/servers.json),选了再生成那台机器的计划;换机器就重新生成
     let machineCtl = null;
-    if (kind === 'collect' || kind === 'eval') {
+    if (kind === 'collect' || kind === 'eval' || kind === 'chain') {
       try {
         const res = await api('api/group/machines?group=' + encodeURIComponent(group) + '&task=' + encodeURIComponent(task),
           {method: 'POST', signal: controller.signal});
@@ -3306,10 +3389,12 @@ def html_page(snapshot: dict, refresh: int, out_dir: Path = DEFAULT_OUT) -> str:
       let gpuInput = null;
       let perGpuInput = null;
       let deleteBox = null;
-      if (['collect', 'eval', 'layouts'].includes(plan.kind) && plan.need_gpus) {
+      let layoutGpuInput = null;
+      if (['collect', 'eval', 'layouts', 'chain'].includes(plan.kind) && plan.need_gpus) {
         const label = document.createElement('label');
         label.textContent = {eval: '用哪几张 GPU(两两一对:policy 卡,sim 卡):',
-          layouts: '用哪几张 GPU(一个任务一张):'}[plan.kind] || '用哪几张 GPU:';
+          layouts: '用哪几张 GPU(一个任务一张):',
+          chain: '用哪几张 GPU(采集;本机时生成布局也用这些):'}[plan.kind] || '用哪几张 GPU:';
         gpuInput = document.createElement('input');
         gpuInput.type = 'text';
         gpuInput.value = (plan.free_gpus || []).join(',');
@@ -3317,7 +3402,17 @@ def html_page(snapshot: dict, refresh: int, out_dir: Path = DEFAULT_OUT) -> str:
         label.append(gpuInput, '(默认是' + (plan.machine ? ' ' + plan.machine + ' 上' : '') + '现在空闲的卡,逗号分隔)');
         fields.append(label);
       }
-      if (plan.kind === 'collect' && plan.need_gpus) {
+      if (plan.kind === 'chain' && plan.need_layout_gpus) {
+        const label = document.createElement('label');
+        label.textContent = '本机生成评测布局用哪几张 GPU:';
+        layoutGpuInput = document.createElement('input');
+        layoutGpuInput.type = 'text';
+        layoutGpuInput.value = (plan.layout_free_gpus || []).join(',');
+        layoutGpuInput.placeholder = '例:1,2';
+        label.append(layoutGpuInput, '(一个进程约 21 GB;默认本机现在空闲的卡)');
+        fields.append(label);
+      }
+      if ((plan.kind === 'collect' && plan.need_gpus) || (plan.kind === 'chain' && plan.collect)) {
         const label = document.createElement('label');
         label.textContent = '每卡 worker 数:';
         perGpuInput = document.createElement('input');
@@ -3377,7 +3472,8 @@ def html_page(snapshot: dict, refresh: int, out_dir: Path = DEFAULT_OUT) -> str:
         todo.onclick = () => modelBoxes.forEach((b) => { b.checked = !b.dataset.complete; });
       }
       ok.textContent = {ingest: '开始下载', collect: '开始采集', export: '开始转换', upload: '确认上传',
-        upload_eval: '确认上传', eval: '开始评测', layouts: '开始生成', s2: '开始评测'}[plan.kind]
+        upload_eval: '确认上传', eval: '开始评测', layouts: '开始生成', s2: '开始评测',
+        chain: '开始全链'}[plan.kind]
         || '确认开始';
       ok.style.display = '';
       ok.disabled = false;
@@ -3385,6 +3481,7 @@ def html_page(snapshot: dict, refresh: int, out_dir: Path = DEFAULT_OUT) -> str:
         ok.disabled = true;
         const params = new URLSearchParams({confirm: '1'});
         if (gpuInput) params.set('gpus', gpuInput.value.trim());
+        if (layoutGpuInput) params.set('layout_gpus', layoutGpuInput.value.trim());
         if (perGpuInput && perGpuInput.value.trim()) params.set('per_gpu', perGpuInput.value.trim());
         if (deleteBox && deleteBox.checked) params.set('delete', '1');
         if (plan.kind === 's2') params.set('models', modelBoxes.filter((b) => b.checked).map((b) => b.value).join(','));
@@ -3733,7 +3830,8 @@ class StatusRequestHandler(SimpleHTTPRequestHandler):
                                                   variant=variant))
             job = group_jobs.start(action, group, task, (query.get("gpus") or [""])[0],
                                    (query.get("delete") or [""])[0] == "1", policy, machine, per_gpu, variant,
-                                   (query.get("traj") or [""])[0] == "1")
+                                   (query.get("traj") or [""])[0] == "1",
+                                   layout_gpus=(query.get("layout_gpus") or [""])[0])
         except group_jobs.PlanError as error:
             return self._json({"error": str(error)}, status=409)
         except subprocess.TimeoutExpired:
@@ -4236,6 +4334,10 @@ def main() -> int:
         threading.Thread(target=server.serve_forever, daemon=True).start()
         print(f"[sync_status] serving {out_dir} at http://{args.host}:{args.serve}/PIPELINE.html",
               flush=True)
+        if model_repo_id and AUTO_DOWNLOAD_POLL > 0:
+            threading.Thread(target=auto_download_loop, args=(StatusRequestHandler.job_config,),
+                             daemon=True).start()
+            print(f"[sync_status] auto-download new checkpoints every {AUTO_DOWNLOAD_POLL} s", flush=True)
 
     while True:
         if not refresh and not server:

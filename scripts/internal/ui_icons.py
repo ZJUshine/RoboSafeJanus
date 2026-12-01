@@ -7,6 +7,7 @@ emoji 是彩色位图,不受主题控制、跨系统渲染不一致、和文字�
 
 ICONS = {
     "play": '<path d="M7 4.6v14.8L20 12z" fill="currentColor" stroke="none"/>',
+    "forward": '<path d="M4 5.5v13l8-6.5zM12 5.5v13l8-6.5z" fill="currentColor" stroke="none"/>',
     "download": '<path d="M12 3v11m0 0 4.5-4.5M12 14 7.5 9.5M4 20h16"/>',
     "upload": '<path d="M12 21V10m0 0 4.5 4.5M12 10l-4.5 4.5M4 4h16"/>',
     "transfer": '<path d="M4 8h13m0 0-3-3m3 3-3 3M20 16H7m0 0 3-3m-3 3 3 3"/>',

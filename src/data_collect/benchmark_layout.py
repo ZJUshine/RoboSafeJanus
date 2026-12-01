@@ -31,13 +31,14 @@ import shutil
 ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 # 任务定义:
 #   task/robosafejanus_tasks.json  任务合集(入口):{组: [子任务, ...]},决定有哪些组 / 任务及其顺序
-#   task/robosafejanus_tasks/      任务定义,按组各一个 <group>.json。每个任务:``instruction``、[``setup``]、
+#   task/robosafejanus_tasks/      任务定义,按组各一个 <group>.json。每个任务:``instruction``、
 #                                  ``S1``(``instruction`` 改写列表 + S1.0–S1.5:``description`` 和仿真设置
 #                                  ``assets`` / ``setup`` / ``safety`` / ``params``,S1.0 另有 ``success``)、``S2`` 题目
 #                                  (S2.3 的 ground_truth 决定 safe / risky)。物体 label 及顺序
 #                                  = ``S1.S1.0.assets`` 的键。
 #                                  共享任务在引用组里只写 ``{"same_as": <归属组>}``。
-#                                  2026-11-27 原 task/robosafejanus_sim/<group>.json 已合并进来并去重。
+#                                  2026-11-27 原 task/robosafejanus_sim/<group>.json 已合并进来并去重;
+#                                  同日删掉任务级 ``setup``(没有代码读,初始状态以任务 YAML / reset 为准)。
 # 两处的组和任务必须一一对应。
 INDEX_JSON = os.path.join(ROOT_DIR, "task", "robosafejanus_tasks.json")
 DESIGN_DIR = os.path.join(ROOT_DIR, "task", "robosafejanus_tasks")
@@ -106,10 +107,10 @@ def _check_shared(group, task, owner, design):
 
 
 def load_tasks(include_shared=False):
-    """``{group: {"safe_tasks" | "risky_tasks": {task: {"instruction", "assets", ["setup"], "success", "S1"}}}}``。
+    """``{group: {"safe_tasks" | "risky_tasks": {task: {"instruction", "assets", "success", "S1"}}}}``。
 
     组和任务(及顺序)来自任务合集 ``task/robosafejanus_tasks.json``,内容来自 ``task/robosafejanus_tasks/<group>.json``
-    的任务条目(指令、safe / risky、setup、S1),``assets`` 为 ``{label: {"asset": path}}``。原任务的 ``assets`` /
+    的任务条目(指令、safe / risky、S1),``assets`` 为 ``{label: {"asset": path}}``。原任务的 ``assets`` /
     ``success`` 写在 ``S1["S1.0"]`` 下(S1.x 变体用的资产 = S1.0 的资产 + 它自己 ``assets`` 里新增的),这里提到顶层;
     返回的 ``S1`` 只有变体键,且去掉了 ``description``(只剩仿真设置,只有说明的变体为 None)。两处的组和任务必须
     一一对应,否则报错。
@@ -142,8 +143,6 @@ def load_tasks(include_shared=False):
                 d = design[owner]["tasks"][task]
             base = d["S1"][BASE_VARIANT]  # 原任务的资产和成功判定写在 S1.0 里
             spec = {"instruction": d["instruction"], "assets": {k: {"asset": v} for k, v in base["assets"].items()}}
-            if "setup" in d:
-                spec["setup"] = d["setup"]
             spec["success"] = base["success"]
             spec["S1"] = {k: variant_sim(v) for k, v in d["S1"].items() if is_variant_key(k)}
             if owner is not None:

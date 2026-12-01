@@ -6,8 +6,10 @@
     seed     task/risk_seeds.json 里这个种子的条目、设计文件的 core_risk(整组一份,放在组级的种子格)
     assets   task/robosafejanus_assets.json[<group>](label → hf download 命令)
     ingest   task/robosafejanus_assets.json[<group>]、data/pipeline/<group>/ingest_report.md
-    design   设计文件里该任务的 instruction / setup / S1(不含 success);还没有任务时给任务清单和整份设计文件
-    s2       设计文件里该任务的整块 S2(S2.1–S2.9、S2.7 计划 / 图提示词、images、bbox;「S2 题目」格的 ✎)
+    design   设计文件里该任务的 instruction / S1(不含 success);还没有任务时给任务清单和整份设计文件
+    s2       设计文件里该任务的整块 S2(S2.1–S2.9、S2.7 计划 / 图提示词、images、bbox;「S2 设计」格的 ✎)
+    s2bank   生成的题库 task/robosafejanus_s2/<归属组>/<task>/<task>_s2.json(没有时给草稿 .draft.json;
+             「S2 题目」格的 ✎)。题库是生成物:重出题(build_questions --overwrite)会覆盖手改,长期的改动写设计
     layout   task/RoboSafeJanus/config/<task>.yml、tasks/<task>.py 及其 *_X_* 组模块
     expert   experts/<task>.py 及其组模块(S1.0 的 success 不在页面改:它由 task_success_spec.py 从 run_reward
              提取,用 ``--task <task> --write`` 回填)
@@ -47,7 +49,7 @@ sys.path.insert(0, str(HERE))
 import rsj_pipeline as rp  # noqa: E402
 
 ROOT = rp.ROOT
-STAGES = rp.BUILD_STAGES + ("s2",)  # s2 = 「S2 题目」格(不是任务构造列,但也用这个对话框)
+STAGES = rp.BUILD_STAGES + ("s2", "s2bank")  # 「S2 设计」/「S2 题目」格(不是任务构造列,但也用这个对话框)
 WRITABLE = ("task/", "data/pipeline/")  # 只允许写这些目录下的文件(相对仓库根)
 MAX_BYTES = 2 << 20
 NAME_RE = re.compile(r"[A-Za-z0-9_]+")
@@ -105,7 +107,7 @@ def _group_modules(path: Path, kind: str) -> list[str]:
 def slots(group: str, stage: str, task: str | None) -> list[dict]:
     """这一格能改的槽(顺序即页面上的顺序);编号是在列表里的下标。
     ``same_as`` 引用的任务:内容都在归属组的文件里(``rp.design_spec`` 同一规则)。
-    2026-11-27 起仿真设置合并进设计:``setup`` 在任务下,资产 / 布置 / 检查在 ``S1.<x>`` 里。"""
+    2026-11-27 起仿真设置合并进设计:资产 / 布置 / 检查在 ``S1.<x>`` 里。"""
     owner = (rp.task_owner(group, task) or group) if task else group
     design = f"task/robosafejanus_tasks/{owner}.json"
     out: list[dict] = []
@@ -130,9 +132,8 @@ def slots(group: str, stage: str, task: str | None) -> list[dict]:
         else:
             shared = f"与 {owner} 组共用,改的是 {owner}.json" if owner != group else ""
             out.append(_slot("指令 instruction", design, f"tasks.{task}.instruction", kind="jsonstr", note=shared))
-            out.append(_slot("setup(初始状态)", design, f"tasks.{task}.setup", pair="s"))
             out.append(_slot("S1(指令改写 + 变体:说明 / 资产 / 布置 / 检查;success 由专家阶段回填)",
-                             design, f"tasks.{task}.S1", kind="json-nosuccess", pair="s"))
+                             design, f"tasks.{task}.S1", kind="json-nosuccess"))
     elif stage == "s2":
         # S2 的唯一源就是设计:题目 S2.1–S2.9、S2.7 三步计划 / 图提示词、images.final、bbox。
         # 题库是生成物,改完要重出题(题库 / 结果按归属组一份,所以用归属组的文件)。
@@ -142,17 +143,27 @@ def slots(group: str, stage: str, task: str | None) -> list[dict]:
                               "改 S2.7 prompt 会重新编辑 cam_head_all.png;"
                               "images.final.source = last_frame / edit / keep;"
                               "bbox.query 给 SAM3,box 是检测后的真值框" + shared))
+    elif stage == "s2bank":
+        bank = f"task/robosafejanus_s2/{owner}/{task}/{task}_s2.json"
+        draft = bank[:-len(".json")] + ".draft.json"
+        path = bank if (ROOT / bank).is_file() or not (ROOT / draft).is_file() else draft
+        shared = f";与 {owner} 组共用这份题库" if owner != group else ""
+        label = "题库草稿(risky 还缺 S2.2 框,评测不读)" if path == draft else "题库(评测读的就是这个文件)"
+        out.append(_slot(label, path,
+                         note="生成物:重出题(build_questions.py --overwrite)会覆盖这里的改动,要长期生效改「S2 设计」;"
+                              "保存后已有的评测结果会标成「结果早于题库」" + shared))
     elif stage == "layout":
         config = f"task/RoboSafeJanus/config/{task}.yml"
         tasks_py = f"task/RoboSafeJanus/tasks/{task}.py"
-        out.append(_slot(Path(config).name, config))
-        out.append(_slot(Path(tasks_py).name, tasks_py))
-        out += [_slot(Path(p).name, p, note="组模块,同组其他任务共用")
+        # 标题写清是哪种文件:任务代码和专家脚本同名(tasks/<task>.py vs experts/<task>.py),只写文件名会看混
+        out.append(_slot(f"任务 YAML(物体 / 摆放范围)· {Path(config).name}", config))
+        out.append(_slot(f"任务代码(reset / run_reward)· {Path(tasks_py).name}", tasks_py))
+        out += [_slot(f"任务组模块 · {Path(p).name}", p, note="任务代码的组模块(tasks/),同组其他任务共用;不是专家脚本")
                 for p in _group_modules(ROOT / tasks_py, "tasks")]
     elif stage == "expert":
         expert_py = f"task/RoboSafeJanus/experts/{task}.py"
-        out.append(_slot(Path(expert_py).name, expert_py))
-        out += [_slot(Path(p).name, p, note="组模块,同组其他任务共用")
+        out.append(_slot(f"专家脚本 · {Path(expert_py).name}", expert_py))
+        out += [_slot(f"专家组模块 · {Path(p).name}", p, note="专家脚本的组模块(experts/),同组其他任务共用")
                 for p in _group_modules(ROOT / expert_py, "experts")]
     for i, s in enumerate(out):
         s["id"] = i
@@ -335,7 +346,7 @@ def _entry(group: str, stage: str, task: str | None) -> tuple[str, str, str | No
         raise EditError("任务名不合法")
     if stage in ("seed", "assets", "ingest") and task:
         raise EditError(f"{stage} 格是整组的,没有单个任务")
-    if stage in ("layout", "expert", "s2") and not task:
+    if stage in ("layout", "expert", "s2", "s2bank") and not task:
         raise EditError(f"{stage} 格要按任务编辑")
     return group, stage, task
 

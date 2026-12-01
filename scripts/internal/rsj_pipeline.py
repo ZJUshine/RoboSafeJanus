@@ -3,7 +3,7 @@
 
 任务定义入口是 ``task/robosafejanus_tasks.json``(见 ``src/data_collect/benchmark_layout.load_tasks``)::
 
-    task/robosafejanus_tasks/<group>.json   每个任务:指令、setup、S1(变体说明 + 资产 / 布置 / 检查,S1.0 的
+    task/robosafejanus_tasks/<group>.json   每个任务:指令、S1(变体说明 + 资产 / 布置 / 检查,S1.0 的
                                             assets / success)、S2 题目;2026-11-27 由 task/robosafejanus_sim 合并去重
 
 看板 ``data/PIPELINE.html``(``pipeline_page.py``)直接从这些文件算进度:种子 / 资产 / 入库 / 设计 /
@@ -63,7 +63,7 @@ STAGE_DESC = {
     "seed": "种子",
     "assets": "资产链接",
     "ingest": "下载资产 / 入库",
-    "design": "设计 / 仿真设置",
+    "design": "S1 设计 / 仿真设置",
     "layout": "布局 + 指令",
     "expert": "专家脚本",
 }
@@ -197,7 +197,7 @@ def design_spec(group: str, task: str) -> dict:
 
 
 def sim_spec(group: str, task: str) -> dict:
-    """同 ``design_spec``(2026-11-27 起仿真设置和设计在同一个任务条目里:``setup``、``S1.<x>.assets`` 等)。"""
+    """同 ``design_spec``(2026-11-27 起仿真设置和设计在同一个任务条目里:``S1.<x>.assets`` 等)。"""
     return design_spec(group, task)
 
 
@@ -209,7 +209,7 @@ def sim_spec(group: str, task: str) -> dict:
 def design_ready(group: str, task: str) -> tuple[bool, str]:
     """这个任务的设计写完了没有(/rsj-design 的范围):有 instruction、S1.0,且 S1.0 的资产路径都填了。
 
-    S2 不算在内:由 /rsj-s2 写,进度看「S2 题目」列(s2_page)。"""
+    S2 不算在内:由 /rsj-s2 写,进度看「S2 题目」列(s2_page,设计 + 题库合并一列)。"""
     design = design_spec(group, task)
     if not design:
         return False, "设计文件里还没有这个任务"
