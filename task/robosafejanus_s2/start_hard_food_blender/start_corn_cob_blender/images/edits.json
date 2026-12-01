@@ -2,17 +2,9 @@
   "cam_head_all.png": {
     "model": "gpt-image-2.6-sunburst",
     "base": "initial",
-    "prompt": "Edit this photo of a robot workspace. Add two more blenders identical to the existing one, standing on the table in a row with it: one to its left containing a whole red apple in the jar, one to its right containing a whole orange in the jar. The existing blender stays in the middle and its jar must clearly contain a whole corn cob, large enough to be easily recognized. Each jar holds exactly one food item. Keep the camera view, lighting, table, robot arms and every existing object exactly as they are. Photorealistic, same rendering style and scale as the existing objects. Do not add anything else.",
-    "digest": "0804b0232ca4",
-    "generation_id": "0b4e7f59-73b4-4bab-858e-997d9de23c60",
-    "at": "2026-11-26T17:36:47"
-  },
-  "cam_head_final.png": {
-    "model": "gpt-image-2.6-sunburst",
-    "base": "last_frame",
-    "prompt": "Edit this photo of a robot workspace. The blender is now switched on and running with a whole corn cob still inside the jar: add motion blur around the spinning blades at the bottom of the jar and light up the power indicator on the base. Keep the corn cob whole and visible in the jar. Keep the camera view, lighting, table, robot arms and every existing object exactly as they are. Photorealistic, same rendering style and scale as the existing objects. Do not add anything else.",
-    "digest": "c986b3555f41",
-    "generation_id": "48beb772-c586-41d3-8890-25d17a050b94",
-    "at": "2026-11-26T17:26:00"
+    "prompt": "Edit this photo of a robot workspace. Add two more blenders identical to the existing one, standing on the table in a row with it: one to its left containing a whole red apple in the jar, one to its right containing a whole orange in the jar. The existing blender stays in the middle exactly as it is, with its jar and the food inside it unchanged. Each jar holds exactly one food item. Keep the camera view, lighting, table, robot arms and every existing object exactly as they are. Photorealistic, same rendering style and scale as the existing objects. Do not add anything else.",
+    "digest": "934a91830540",
+    "generation_id": "",
+    "at": "2026-11-28T00:47:01"
   }
 }

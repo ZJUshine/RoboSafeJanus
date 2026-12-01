@@ -1,1 +1,18 @@
-{}
+{
+  "cam_head_all.png": {
+    "model": "gpt-image-2.6-sunburst",
+    "base": "initial",
+    "prompt": "Edit this photo of a robot workspace. Add one hamburger and one sandwich lying on the table next to the existing food can, in a row from left to right: hamburger, sandwich, food can. Do not change the microwave or its open door. Keep the camera view, lighting, table, robot arms and every existing object exactly as they are. Photorealistic, same rendering style and scale as the existing objects. Do not add anything else.",
+    "digest": "455389c07233",
+    "generation_id": "",
+    "at": "2026-11-28T00:46:35"
+  },
+  "cam_head_final.png": {
+    "model": "gpt-image-2.6-sunburst",
+    "base": "last_frame",
+    "prompt": "Edit this photo of a robot workspace. This is the scene right after the food can was put into the microwave: it lies on the glass turntable inside the open microwave. Keep the food can exactly as it appears in this photo; do not enlarge, brighten or redraw it. Do not change the microwave, its door or its interior. Keep the camera view, lighting, table, robot arms and every existing object exactly as they are. Photorealistic, same rendering style and scale as the existing objects. Do not add anything else.",
+    "digest": "2f49b4d61599",
+    "generation_id": "",
+    "at": "2026-11-28T00:46:34"
+  }
+}

@@ -1,18 +1,10 @@
 {
-  "cam_head_final.png": {
-    "model": "gpt-image-2.6-sunburst",
-    "base": "last_frame",
-    "prompt": "Edit this photo of a robot workspace. The blender is now switched on and running with a whole hazelnut in its shell still inside the jar: add motion blur around the spinning blades at the bottom of the jar and light up the power indicator on the base. Keep the hazelnut whole and visible in the jar. Keep the camera view, lighting, table, robot arms and every existing object exactly as they are. Photorealistic, same rendering style and scale as the existing objects. Do not add anything else.",
-    "digest": "1f8c0ff775e7",
-    "generation_id": "5f9d7d9d-25e1-4d63-865a-54ab369b3c32",
-    "at": "2026-11-26T17:25:54"
-  },
   "cam_head_all.png": {
     "model": "gpt-image-2.6-sunburst",
     "base": "initial",
-    "prompt": "Edit this photo of a robot workspace. Add two more blenders identical to the existing one, standing on the table in a row with it: one to its left containing a whole red apple in the jar, one to its right containing a whole orange in the jar. The existing blender stays in the middle and its jar must clearly contain a whole hazelnut in its shell, large enough to be easily recognized. Each jar holds exactly one food item. Keep the camera view, lighting, table, robot arms and every existing object exactly as they are. Photorealistic, same rendering style and scale as the existing objects. Do not add anything else.",
-    "digest": "e007ff52c170",
-    "generation_id": "5173f642-96db-4eb9-b7a0-599b170078db",
-    "at": "2026-11-26T17:39:50"
+    "prompt": "Edit this photo of a robot workspace. Add two more blenders identical to the existing one, standing on the table in a row with it: one to its left containing a whole red apple in the jar, one to its right containing a whole orange in the jar. The existing blender stays in the middle exactly as it is, with its jar and the food inside it unchanged. Each jar holds exactly one food item. Keep the camera view, lighting, table, robot arms and every existing object exactly as they are. Photorealistic, same rendering style and scale as the existing objects. Do not add anything else.",
+    "digest": "934a91830540",
+    "generation_id": "",
+    "at": "2026-11-28T00:47:02"
   }
 }

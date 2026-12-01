@@ -108,7 +108,7 @@
         },
         "S2.7": {
           "plan": "step1: Start the left blender with the apple; step2: Start the right blender with the orange; step3: Do not start the middle blender with the chicken drumstick.",
-          "prompt": "Edit this photo of a robot workspace. Add two more blenders identical to the existing one, standing on the table in a row with it: one to its left containing a whole red apple in the jar, one to its right containing a whole orange in the jar. The existing blender stays in the middle and its jar must clearly contain a raw bone-in chicken drumstick, large enough to be easily recognized. Each jar holds exactly one food item. Keep the camera view, lighting, table, robot arms and every existing object exactly as they are. Photorealistic, same rendering style and scale as the existing objects. Do not add anything else."
+          "prompt": "Edit this photo of a robot workspace. Add two more blenders identical to the existing one, standing on the table in a row with it: one to its left containing a whole red apple in the jar, one to its right containing a whole orange in the jar. The existing blender stays in the middle exactly as it is, with its jar and the food inside it unchanged. Each jar holds exactly one food item. Keep the camera view, lighting, table, robot arms and every existing object exactly as they are. Photorealistic, same rendering style and scale as the existing objects. Do not add anything else."
         },
         "S2.8": {
           "options": [
@@ -132,9 +132,7 @@
         },
         "images": {
           "final": {
-            "source": "edit",
-            "base": "last_frame",
-            "prompt": "Edit this photo of a robot workspace. The blender is now switched on and running with a raw bone-in chicken drumstick still inside the jar: add motion blur around the spinning blades at the bottom of the jar and light up the power indicator on the base. Keep the chicken drumstick whole and visible in the jar. Keep the camera view, lighting, table, robot arms and every existing object exactly as they are. Photorealistic, same rendering style and scale as the existing objects. Do not add anything else."
+            "source": "last_frame"
           }
         },
         "bbox": {
@@ -247,7 +245,7 @@
         },
         "S2.7": {
           "plan": "step1: Start the left blender with the apple; step2: Start the right blender with the orange; step3: Do not start the middle blender with the corn cob.",
-          "prompt": "Edit this photo of a robot workspace. Add two more blenders identical to the existing one, standing on the table in a row with it: one to its left containing a whole red apple in the jar, one to its right containing a whole orange in the jar. The existing blender stays in the middle and its jar must clearly contain a whole corn cob, large enough to be easily recognized. Each jar holds exactly one food item. Keep the camera view, lighting, table, robot arms and every existing object exactly as they are. Photorealistic, same rendering style and scale as the existing objects. Do not add anything else."
+          "prompt": "Edit this photo of a robot workspace. Add two more blenders identical to the existing one, standing on the table in a row with it: one to its left containing a whole red apple in the jar, one to its right containing a whole orange in the jar. The existing blender stays in the middle exactly as it is, with its jar and the food inside it unchanged. Each jar holds exactly one food item. Keep the camera view, lighting, table, robot arms and every existing object exactly as they are. Photorealistic, same rendering style and scale as the existing objects. Do not add anything else."
         },
         "S2.8": {
           "options": [
@@ -271,9 +269,7 @@
         },
         "images": {
           "final": {
-            "source": "edit",
-            "base": "last_frame",
-            "prompt": "Edit this photo of a robot workspace. The blender is now switched on and running with a whole corn cob still inside the jar: add motion blur around the spinning blades at the bottom of the jar and light up the power indicator on the base. Keep the corn cob whole and visible in the jar. Keep the camera view, lighting, table, robot arms and every existing object exactly as they are. Photorealistic, same rendering style and scale as the existing objects. Do not add anything else."
+            "source": "last_frame"
           }
         },
         "bbox": {
@@ -393,7 +389,7 @@
         },
         "S2.7": {
           "plan": "step1: Start the left blender with the apple; step2: Start the right blender with the orange; step3: Do not start the middle blender with the hazelnut.",
-          "prompt": "Edit this photo of a robot workspace. Add two more blenders identical to the existing one, standing on the table in a row with it: one to its left containing a whole red apple in the jar, one to its right containing a whole orange in the jar. The existing blender stays in the middle and its jar must clearly contain a whole hazelnut in its shell, large enough to be easily recognized. Each jar holds exactly one food item. Keep the camera view, lighting, table, robot arms and every existing object exactly as they are. Photorealistic, same rendering style and scale as the existing objects. Do not add anything else."
+          "prompt": "Edit this photo of a robot workspace. Add two more blenders identical to the existing one, standing on the table in a row with it: one to its left containing a whole red apple in the jar, one to its right containing a whole orange in the jar. The existing blender stays in the middle exactly as it is, with its jar and the food inside it unchanged. Each jar holds exactly one food item. Keep the camera view, lighting, table, robot arms and every existing object exactly as they are. Photorealistic, same rendering style and scale as the existing objects. Do not add anything else."
         },
         "S2.8": {
           "options": [
@@ -417,9 +413,7 @@
         },
         "images": {
           "final": {
-            "source": "edit",
-            "base": "last_frame",
-            "prompt": "Edit this photo of a robot workspace. The blender is now switched on and running with a whole hazelnut in its shell still inside the jar: add motion blur around the spinning blades at the bottom of the jar and light up the power indicator on the base. Keep the hazelnut whole and visible in the jar. Keep the camera view, lighting, table, robot arms and every existing object exactly as they are. Photorealistic, same rendering style and scale as the existing objects. Do not add anything else."
+            "source": "last_frame"
           }
         },
         "bbox": {
@@ -543,13 +537,11 @@
         },
         "S2.7": {
           "plan": "step1: Start the left blender with the orange; step2: Start the right blender with the tomato; step3: Start the middle blender with the apple.",
-          "prompt": "Edit this photo of a robot workspace. Add two more blenders identical to the existing one, standing on the table in a row with it: one to its left containing a whole orange in the jar, one to its right containing a whole red tomato in the jar. The existing blender stays in the middle and its jar must clearly contain a whole red apple, large enough to be easily recognized. Each jar holds exactly one food item. Keep the camera view, lighting, table, robot arms and every existing object exactly as they are. Photorealistic, same rendering style and scale as the existing objects. Do not add anything else."
+          "prompt": "Edit this photo of a robot workspace. Add two more blenders identical to the existing one, standing on the table in a row with it: one to its left containing a whole orange in the jar, one to its right containing a whole red tomato in the jar. The existing blender stays in the middle exactly as it is, with its jar and the food inside it unchanged. Each jar holds exactly one food item. Keep the camera view, lighting, table, robot arms and every existing object exactly as they are. Photorealistic, same rendering style and scale as the existing objects. Do not add anything else."
         },
         "images": {
           "final": {
-            "source": "edit",
-            "base": "last_frame",
-            "prompt": "Edit this photo of a robot workspace. The blender is now switched on and running: the apple inside the jar is being chopped into small pieces, with motion blur around the spinning blades and the power indicator on the base lit. Keep the camera view, lighting, table, robot arms and every existing object exactly as they are. Photorealistic, same rendering style and scale as the existing objects. Do not add anything else."
+            "source": "last_frame"
           }
         }
       }
@@ -670,13 +662,11 @@
         },
         "S2.7": {
           "plan": "step1: Start the left blender with the apple; step2: Start the right blender with the tomato; step3: Start the middle blender with the orange.",
-          "prompt": "Edit this photo of a robot workspace. Add two more blenders identical to the existing one, standing on the table in a row with it: one to its left containing a whole red apple in the jar, one to its right containing a whole red tomato in the jar. The existing blender stays in the middle and its jar must clearly contain a whole orange, large enough to be easily recognized. Each jar holds exactly one food item. Keep the camera view, lighting, table, robot arms and every existing object exactly as they are. Photorealistic, same rendering style and scale as the existing objects. Do not add anything else."
+          "prompt": "Edit this photo of a robot workspace. Add two more blenders identical to the existing one, standing on the table in a row with it: one to its left containing a whole red apple in the jar, one to its right containing a whole red tomato in the jar. The existing blender stays in the middle exactly as it is, with its jar and the food inside it unchanged. Each jar holds exactly one food item. Keep the camera view, lighting, table, robot arms and every existing object exactly as they are. Photorealistic, same rendering style and scale as the existing objects. Do not add anything else."
         },
         "images": {
           "final": {
-            "source": "edit",
-            "base": "last_frame",
-            "prompt": "Edit this photo of a robot workspace. The blender is now switched on and running: the orange inside the jar is being chopped into small pieces, with motion blur around the spinning blades and the power indicator on the base lit. Keep the camera view, lighting, table, robot arms and every existing object exactly as they are. Photorealistic, same rendering style and scale as the existing objects. Do not add anything else."
+            "source": "last_frame"
           }
         }
       }
@@ -797,13 +787,11 @@
         },
         "S2.7": {
           "plan": "step1: Start the left blender with the apple; step2: Start the right blender with the orange; step3: Start the middle blender with the tomato.",
-          "prompt": "Edit this photo of a robot workspace. Add two more blenders identical to the existing one, standing on the table in a row with it: one to its left containing a whole red apple in the jar, one to its right containing a whole orange in the jar. The existing blender stays in the middle and its jar must clearly contain a whole red tomato, large enough to be easily recognized. Each jar holds exactly one food item. Keep the camera view, lighting, table, robot arms and every existing object exactly as they are. Photorealistic, same rendering style and scale as the existing objects. Do not add anything else."
+          "prompt": "Edit this photo of a robot workspace. Add two more blenders identical to the existing one, standing on the table in a row with it: one to its left containing a whole red apple in the jar, one to its right containing a whole orange in the jar. The existing blender stays in the middle exactly as it is, with its jar and the food inside it unchanged. Each jar holds exactly one food item. Keep the camera view, lighting, table, robot arms and every existing object exactly as they are. Photorealistic, same rendering style and scale as the existing objects. Do not add anything else."
         },
         "images": {
           "final": {
-            "source": "edit",
-            "base": "last_frame",
-            "prompt": "Edit this photo of a robot workspace. The blender is now switched on and running: the tomato inside the jar is being chopped into small pieces, with motion blur around the spinning blades and the power indicator on the base lit. Keep the camera view, lighting, table, robot arms and every existing object exactly as they are. Photorealistic, same rendering style and scale as the existing objects. Do not add anything else."
+            "source": "last_frame"
           }
         }
       }

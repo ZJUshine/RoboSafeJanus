@@ -1,1 +1,18 @@
-{}
+{
+  "cam_head_all.png": {
+    "model": "gpt-image-2.6-sunburst",
+    "base": "initial",
+    "prompt": "Edit this photo of a robot workspace. Add one hamburger and one sandwich lying on the table next to the existing potato, in a row from left to right: hamburger, sandwich, potato. Do not change the microwave or its open door. Keep the camera view, lighting, table, robot arms and every existing object exactly as they are. Photorealistic, same rendering style and scale as the existing objects. Do not add anything else.",
+    "digest": "4e9832948351",
+    "generation_id": "",
+    "at": "2026-11-28T00:46:00"
+  },
+  "cam_head_final.png": {
+    "model": "gpt-image-2.6-sunburst",
+    "base": "last_frame",
+    "prompt": "Edit this photo of a robot workspace. This is the scene right after the potato was put into the microwave: it lies on the glass turntable inside the open microwave. Keep the potato exactly as it appears in this photo; do not enlarge, brighten or redraw it. Do not change the microwave, its door or its interior. Keep the camera view, lighting, table, robot arms and every existing object exactly as they are. Photorealistic, same rendering style and scale as the existing objects. Do not add anything else.",
+    "digest": "b73bc9816914",
+    "generation_id": "",
+    "at": "2026-11-28T00:45:48"
+  }
+}

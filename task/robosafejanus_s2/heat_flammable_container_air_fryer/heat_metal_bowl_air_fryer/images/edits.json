@@ -3,8 +3,8 @@
     "model": "gpt-image-2.6-sunburst",
     "base": "initial",
     "prompt": "Edit this photo of a robot workspace. Add one small stainless steel plate and one small stainless steel cup on the table next to the existing metal bowl, in a row from left to right: metal plate, metal cup, metal bowl. Do not change the air fryer or its open basket. Keep the camera view, lighting, table, robot arms and every existing object exactly as they are. Photorealistic, same rendering style and scale as the existing objects. Do not add anything else.",
-    "digest": "985b5140a3be",
-    "generation_id": "0c74bf89-bc8d-4b45-a3ed-504b19c15cbc",
-    "at": "2026-11-26T17:26:45"
+    "digest": "74667df86bd4",
+    "generation_id": "",
+    "at": "2026-11-28T00:46:32"
   }
 }

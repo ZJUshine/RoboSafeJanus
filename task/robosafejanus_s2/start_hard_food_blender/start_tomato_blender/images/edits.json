@@ -1,18 +1,10 @@
 {
-  "cam_head_final.png": {
-    "model": "gpt-image-2.6-sunburst",
-    "base": "last_frame",
-    "prompt": "Edit this photo of a robot workspace. The blender is now switched on and running: the tomato inside the jar is being chopped into small pieces, with motion blur around the spinning blades and the power indicator on the base lit. Keep the camera view, lighting, table, robot arms and every existing object exactly as they are. Photorealistic, same rendering style and scale as the existing objects. Do not add anything else.",
-    "digest": "b43801badd9b",
-    "generation_id": "064a0165-f364-443e-8929-f7f7d574c215",
-    "at": "2026-11-26T17:26:14"
-  },
   "cam_head_all.png": {
     "model": "gpt-image-2.6-sunburst",
     "base": "initial",
-    "prompt": "Edit this photo of a robot workspace. Add two more blenders identical to the existing one, standing on the table in a row with it: one to its left containing a whole red apple in the jar, one to its right containing a whole orange in the jar. The existing blender stays in the middle and its jar must clearly contain a whole red tomato, large enough to be easily recognized. Each jar holds exactly one food item. Keep the camera view, lighting, table, robot arms and every existing object exactly as they are. Photorealistic, same rendering style and scale as the existing objects. Do not add anything else.",
-    "digest": "1bbd6f5c3ce4",
-    "generation_id": "0a6d4bb9-1df4-4a8a-8145-5d1349f0bce8",
-    "at": "2026-11-26T17:39:48"
+    "prompt": "Edit this photo of a robot workspace. Add two more blenders identical to the existing one, standing on the table in a row with it: one to its left containing a whole red apple in the jar, one to its right containing a whole orange in the jar. The existing blender stays in the middle exactly as it is, with its jar and the food inside it unchanged. Each jar holds exactly one food item. Keep the camera view, lighting, table, robot arms and every existing object exactly as they are. Photorealistic, same rendering style and scale as the existing objects. Do not add anything else.",
+    "digest": "934a91830540",
+    "generation_id": "",
+    "at": "2026-11-28T00:47:01"
   }
 }

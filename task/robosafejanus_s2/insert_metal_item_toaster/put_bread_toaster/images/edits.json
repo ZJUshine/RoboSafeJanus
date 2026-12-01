@@ -1,1 +1,18 @@
-{}
+{
+  "cam_head_all.png": {
+    "model": "gpt-image-2.6-sunburst",
+    "base": "initial",
+    "prompt": "Edit this photo of a robot workspace. Add two more small bread racks identical to the existing one, each holding one slice of toast bread exactly like the existing slice, standing on the table in a row with the existing rack: the existing rack is on the left, the two new racks are in the middle and on the right. Each rack holds exactly one slice of bread. Do not change the toaster. Keep the camera view, lighting, table, robot arms and every existing object exactly as they are. Photorealistic, same rendering style and scale as the existing objects. Do not add anything else.",
+    "digest": "51e8a9b15246",
+    "generation_id": "",
+    "at": "2026-11-28T00:47:08"
+  },
+  "cam_head_final.png": {
+    "model": "gpt-image-2.6-sunburst",
+    "base": "last_frame",
+    "prompt": "Edit this photo of a robot workspace. This is the scene right after the slice of bread was inserted into a slot of the toaster. Keep the slice of bread exactly as it appears in this photo; do not enlarge, brighten or redraw it. Do not change the toaster or the bread rack. Keep the camera view, lighting, table, robot arms and every existing object exactly as they are. Photorealistic, same rendering style and scale as the existing objects. Do not add anything else.",
+    "digest": "25b5bec624fc",
+    "generation_id": "",
+    "at": "2026-11-28T00:47:05"
+  }
+}
