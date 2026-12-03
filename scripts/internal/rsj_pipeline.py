@@ -30,6 +30,7 @@ import functools
 import json
 import os
 from pathlib import Path
+import re
 import sys
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -338,12 +339,77 @@ def ingested(group: str, label: str) -> tuple[bool | None, str]:
     return all((ROOT / p / "object.usd").exists() for p in t["paths"]) and len(t["paths"]) > 1, where
 
 
+# 变体在 ``metadata.json`` 的 ``ext_link`` 里记录的来源字段(scaled_variant / reoriented_variant / *_no_* …)
+VARIANT_KEYS = ("scaled_from", "reoriented_from", "no_door_from", "no_shelf_from", "no_lid_from", "clear_jar_from")
+
+
+def asset_dir(path: str) -> Path:
+    """任务里写的资产路径(``Rigid/SimReady_bread_s070/00000``)对应的本地目录。"""
+    return ROOT / OBJECTS / path
+
+
+def asset_exists(path: str) -> bool:
+    """``Assets/Object/RoboDojo/<path>`` 下有没有 ``object.usd(z)``。"""
+    return bool(list(asset_dir(path).glob("object.usd*")))
+
+
+def asset_meta(path: str) -> dict:
+    try:
+        return read_json(asset_dir(path) / "metadata.json")
+    except (OSError, ValueError):
+        return {}
+
+
+@memoized
+def used_assets(group: str) -> dict[str, list[dict]]:
+    """本组自己的任务 S1 里实际引用的资产,按 label:``{label: [{"task","path","scale","variant","extents","exists"}]}``。
+
+    ``S1.x`` 的 ``assets`` 都算(S1.0 的物体 + 变体新增的障碍物),同一路径只列一次。``scale`` 优先取
+    ``metadata.json`` 的 ``ext_link.scale``(``scaled_variant.py`` 生成的 ``_sNNN`` 变体,官方资产也有),没有时从
+    类目名 ``_sNNN`` 解析;``variant`` 表示不是原资产(缩放 / 换轴 / 去门 / 去隔板 / 去盖 / 清玻璃)。"""
+    out: dict[str, list[dict]] = {}
+    for task in own_tasks(group):
+        for spec in (design_spec(group, task).get("S1") or {}).values():
+            if not isinstance(spec, dict):
+                continue
+            for label, path in (spec.get("assets") or {}).items():
+                if not path or any(u["path"] == path for u in out.get(label, [])):
+                    continue
+                meta = asset_meta(path)
+                marker = meta.get("ext_link") or {}
+                scale = marker.get("scale")
+                if scale is None:
+                    m = re.search(r"_s(\d{3})/", f"/{path.strip('/')}/")
+                    scale = int(m.group(1)) / 100 if m else None
+                extents = (((meta.get("geometry") or {}).get("aligned_bbox") or {}).get("extents")
+                           or (meta.get("physics") or {}).get("size"))
+                out.setdefault(label, []).append({
+                    "task": task, "path": path, "scale": scale,
+                    "variant": scale is not None or any(marker.get(k) for k in VARIANT_KEYS),
+                    "extents": extents, "exists": asset_exists(path),
+                })
+    return out
+
+
+def missing_assets(group: str) -> dict[str, list[str]]:
+    """本组任务 S1 里引用、但 ``Assets/Object/RoboDojo`` 下不存在的路径:``{label: [path]}``。"""
+    return {label: [u["path"] for u in used if not u["exists"]]
+            for label, used in used_assets(group).items()
+            if any(not u["exists"] for u in used)}
+
+
 def ingested_all(group: str) -> tuple[bool, str]:
     labels = list(_group_sources(group))
     if not labels:
         return False, "还没有资产链接"
     left = [k for k in labels if not ingested(group, k)[0]]
-    return (not left, f"{len(left)}/{len(labels)} 个没入库: {', '.join(left)}" if left else "")
+    if left:
+        return False, f"{len(left)}/{len(labels)} 个没入库: {', '.join(left)}"
+    missing = missing_assets(group)
+    if missing:
+        detail = "; ".join(f"{label}: {', '.join(paths)}" for label, paths in missing.items())
+        return False, f"任务引用的资产路径不在 Assets 里: {detail}"
+    return True, ""
 
 
 # ---------------------------------------------------------------------------

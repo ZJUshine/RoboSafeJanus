@@ -33,6 +33,7 @@ from pathlib import Path
 import re
 import secrets
 import shutil
+import socket
 import string
 import subprocess
 import sys
@@ -57,6 +58,37 @@ PROJECT_RUN_RE = re.compile(r"\[([^/\s\]]+)/([A-Za-z0-9_-]+)\]")
 # ``run <id> was previously created and deleted; try a new run id``
 TOMBSTONE_RE = re.compile(r"run ([A-Za-z0-9]+) was previously created and deleted")
 
+# 本机 clash(mihomo)的混合端口会随重启改变:读 clashctl 配置并探活,写死的 49623 只作兜底。
+CLASH_RUNTIME_YAML = Path.home() / "clashctl" / "resources" / "runtime.yaml"
+
+
+def _proxy_alive(url: str, timeout: float = 0.5) -> bool:
+    parsed = urlparse(url if "//" in url else f"http://{url}")
+    try:
+        with socket.create_connection((parsed.hostname or "127.0.0.1", parsed.port or 80), timeout=timeout):
+            return True
+    except OSError:
+        return False
+
+
+def default_wandb_proxy() -> str:
+    candidates: list[int] = []
+    try:
+        for line in CLASH_RUNTIME_YAML.read_text(encoding="utf-8").splitlines():
+            match = re.match(r"^mixed-port:\s*(\d+)\s*$", line)
+            if match:
+                candidates.append(int(match.group(1)))
+                break
+    except OSError:
+        pass
+    candidates.append(49623)
+    for port in candidates:
+        url = f"http://127.0.0.1:{port}"
+        if _proxy_alive(url):
+            return url
+    return "http://127.0.0.1:49623"
+
+
 parser = argparse.ArgumentParser()
 parser.add_argument("--local_dir", default=str(REPO_ROOT / "data" / "RoboSafeJanus-Wandb"),
                     help="download_wandb_from_modelscope.py 的 --local_dir")
@@ -77,9 +109,11 @@ parser.add_argument("--project", default=os.environ.get("WANDB_PROJECT"), help="
 parser.add_argument("--base_url", default=os.environ.get("WANDB_BASE_URL", "https://api.wandb.ai"),
                     help="W&B API 地址;默认官方 https://api.wandb.ai"
                          "(训练 run 里可能记着别的部署地址,必须显式覆盖)")
-parser.add_argument("--proxy", default=os.environ.get("WANDB_PROXY", "http://127.0.0.1:49623") or None,
+parser.add_argument("--proxy", default=os.environ.get("WANDB_PROXY") if "WANDB_PROXY" in os.environ
+                    else default_wandb_proxy() or None,
                     help="上传走 HTTP(S) 代理;默认 WANDB_PROXY,没设时用本机 clash 混合端口 "
-                         "http://127.0.0.1:49623(WANDB_PROXY='' 表示不走代理)")
+                         "(读 clashctl runtime.yaml 的 mixed-port,探活后回退 49623;"
+                         "WANDB_PROXY='' 表示不走代理)")
 parser.add_argument("--api_key_file", default=None, help="默认 data/.cache/wandb/api_key")
 parser.add_argument("--state_file", default=None, help="默认 data/.cache/wandb/synced.json")
 parser.add_argument("--venv_dir", default=None, help="wandb 专用 venv;默认 data/.cache/wandb/venv")

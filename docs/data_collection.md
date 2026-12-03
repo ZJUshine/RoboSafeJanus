@@ -879,7 +879,9 @@ python scripts/internal/sync_status.py --watch 120 --serve 8765
   手动检查,没有批准 / 驳回 / 重新提交。旧的 `data/pipeline/<group>.json` 状态文件不再使用,只留 `ingest_report.md`
   和后台任务记录。
 - **格子里的字**(`stage_info`):seed 风险类别和变体数,assets 逐行写资产名字(SimReady 的斜体,小字是官方 / SimReady
-  各几个;填好绿、没填蓝、来源不对红),ingest 逐行写 ✅ / ❌ 资产名字(悬停看入库目录),design 的 S1 项数和 S2 题数并排
+  各几个;填好绿、没填蓝、来源不对红),ingest 逐行写 ✅ / ❌ 资产名字,任务里用了缩放 / 换轴等变体的写变体和比例
+  (如 `metal_bowl ×0.65`、`phone 变体`,小字写「N/M 入库 · K 个缩放」;悬停看实际用的资产路径、缩放后的尺寸和缺没缺),
+  design 的 S1 项数和 S2 题数并排
   (悬停看指令),layout 物体数和是否固定布局模板,expert 写专家脚本 / success 是否已回填。
   组的顺序同 `task/robosafejanus_tasks.json` 索引,组内任务的顺序同索引;上方的筛选框按组 / 任务 / 种子过滤。
 - **数据收集与上传三列(不审核,2026-11-13 起)**:只写实际数据,绿 = 做完,蓝 = 做了一部分:
@@ -915,7 +917,7 @@ python scripts/internal/sync_status.py --watch 120 --serve 8765
     `/rsj-tasks <group>`(先拟任务列表给你确认,再写索引和任务骨架)。design 格只管 S1 + sim(`/rsj-design`),
     S2 由「S2 题目」格(设计 + 题库合并一列)的「▶ Claude」给 `/rsj-s2 <group> <task>`:一次写设计并出题(有采集数据时),做完在格子的 ⓘ 里人工审核。框里的提示词可以先改再复制;用 IP 打开看板时浏览器不给剪贴板权限,
     复制会退回到全选让你按 Ctrl/⌘+C。
-  - **S1 变体格子的「▶ Claude」**(评测列的 S1.1–S1.5 子列,2026-11-17 起):变体没有布局(「没有 S1.x 布局」)或还没接进评测
+  - **S1 变体格子的「▶ Claude」**(评测列的 S1.1–S1.6 子列,2026-11-17 起):变体没有布局(「没有 S1.x 布局」)或还没接进评测
     (「未接入」)时出现,每个任务只在第一个模型行上有一次。提示词让 Claude 把这个任务这个变体的设计(任务的 `S1.x`
     assets / safety)、布局(`eval_layouts.py variant`)和 `pipeline_page.EVAL_VARIANTS` 接入做完,并跑 1 条确认安全检查能触发;
     做完格子里直接能「▶ 评测」。

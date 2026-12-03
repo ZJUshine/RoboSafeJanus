@@ -251,8 +251,22 @@ def _restore_success(value: dict, old) -> dict:
     return s1
 
 
+def markdown_html(text: str) -> str | None:
+    """把 Markdown 渲染成 HTML(``.md`` 槽在看板对话框里默认显示渲染后的样子)。
+    没装 ``markdown`` 时返回 None,对话框退回纯文本编辑。"""
+    try:
+        import markdown
+    except ImportError:
+        return None
+    try:
+        return markdown.markdown(text, extensions=("tables", "fenced_code", "sane_lists"))
+    except Exception:  # noqa: BLE001 - 渲染失败就退回纯文本
+        return None
+
+
 def read_slot(slot: dict) -> dict:
-    """``{text, version, exists, editable, lang, why}``;文件不存在时不能编辑(要新建让 Claude 做这一格)。"""
+    """``{text, version, exists, editable, lang, why}``;文件不存在时不能编辑(要新建让 Claude 做这一格)。
+    ``.md`` 槽多一个 ``html``(渲染后的样子,页面默认显示它)。"""
     path = ROOT / slot["path"]
     lang = {".py": "python", ".yml": "yaml", ".yaml": "yaml", ".md": "markdown"}.get(path.suffix, "json")
     info = {"lang": lang if slot["kind"] == "text" else ("text" if slot["kind"] == "jsonstr" else "json")}
@@ -263,7 +277,10 @@ def read_slot(slot: dict) -> dict:
         return {**info, "text": "", "version": "", "exists": True, "editable": False, "why": "文件太大,不在页面上编辑"}
     raw = path.read_text(encoding="utf-8")
     if slot["kind"] == "text":
-        return {**info, "text": raw, "version": _version(raw), "exists": True, "editable": _rel_ok(slot["path"])}
+        out = {**info, "text": raw, "version": _version(raw), "exists": True, "editable": _rel_ok(slot["path"])}
+        if info["lang"] == "markdown":
+            out["html"] = markdown_html(raw)
+        return out
     try:
         data = json.loads(raw)
     except ValueError as error:
@@ -367,7 +384,7 @@ def save(group: str, stage: str, task: str | None, slot_id: int, text: str, vers
         raise EditError("没有这一项")
     message = write_slot(items[slot_id], text, version)
     after = read_slot(items[slot_id])
-    return {"message": message, "version": after["version"], "text": after["text"]}
+    return {"message": message, "version": after["version"], "text": after["text"], "html": after.get("html")}
 
 
 # ---------------------------------------------------------------------------

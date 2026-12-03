@@ -57,7 +57,9 @@ import mimetypes
 import os
 from pathlib import Path
 import re
+import shlex
 import shutil
+import socket
 import subprocess
 import sys
 import threading
@@ -82,8 +84,42 @@ DEFAULT_LOCAL = ROOT_DIR / DEFAULT_SAVE_DIR
 DEFAULT_LEROBOT = ROOT_DIR / "data" / "RoboSafeJanus-Benchmark-Lerobot"
 DEFAULT_MODEL = ROOT_DIR / "data" / "RoboSafeJanus-Model"
 DEFAULT_WANDB = ROOT_DIR / "data" / "RoboSafeJanus-Wandb"
-# 上传到 W&B 官方要走本机 clash 的混合端口;WANDB_PROXY="" 表示不走代理
-DEFAULT_WANDB_PROXY = "http://127.0.0.1:49623"
+# 上传到 W&B 官方要走本机 clash 的混合端口;WANDB_PROXY="" 表示不走代理。
+# mihomo(clashctl)重启后混合端口会变(配置文件也是随时重写的),写死 49623 会变成
+# `proxyconnect tcp: ... connect: connection refused`;所以先读 clashctl 的配置并探活,再退回 49623。
+CLASH_RUNTIME_YAML = Path.home() / "clashctl" / "resources" / "runtime.yaml"
+WANDB_PROXY_FALLBACK = "http://127.0.0.1:49623"
+
+
+def _proxy_alive(url: str, timeout: float = 0.5) -> bool:
+    parsed = urlparse(url if "//" in url else f"http://{url}")
+    try:
+        with socket.create_connection((parsed.hostname or "127.0.0.1", parsed.port or 80), timeout=timeout):
+            return True
+    except OSError:
+        return False
+
+
+def default_wandb_proxy() -> str:
+    """本机 clash 混合端口的代理地址:读 runtime.yaml 的 mixed-port,不通再试 49623。"""
+    candidates: list[int] = []
+    try:
+        for line in CLASH_RUNTIME_YAML.read_text(encoding="utf-8").splitlines():
+            match = re.match(r"^mixed-port:\s*(\d+)\s*$", line)
+            if match:
+                candidates.append(int(match.group(1)))
+                break
+    except OSError:
+        pass
+    candidates.append(49623)
+    for port in candidates:
+        url = f"http://127.0.0.1:{port}"
+        if _proxy_alive(url):
+            return url
+    return WANDB_PROXY_FALLBACK
+
+
+DEFAULT_WANDB_PROXY = default_wandb_proxy()
 WANDB_API_KEY_FILE = ROOT_DIR / "data" / ".cache" / "wandb" / "api_key"
 DEFAULT_EVAL = ROOT_DIR / "eval_result"
 DEFAULT_LAYOUT = ROOT_DIR / "Assets" / "Eval_Layout" / "RoboDojo" / "arx_x5"
@@ -1447,9 +1483,10 @@ def wandb_item_html(model: dict, wandb: list[dict]) -> str:
     n = len(groups)
     bits = [f"W&amp;B 已上传 {len(full) + len(interrupted)}/{n}"]
     if interrupted:
-        rids = "、".join(g[-1]["run_dir"].rsplit("-", 1)[-1] for g in interrupted)
+        # 只在格子里写个数:中断的 run 可能有几十个,全列出来会把模型列撑到几千像素
+        # (完整 run id / 目录 / 状态在悬停提示 tip 里)
         steps = sorted({str(g[-1]["last_step"]) for g in interrupted if g[-1].get("last_step") is not None})
-        bits.append(f"{len(interrupted)} 个中断(run {rids}" + (f",到 step {'、'.join(steps)})" if steps else ")"))
+        bits.append(f"{len(interrupted)} 个中断" + (f",到 step {'、'.join(steps)}" if steps else ""))
     if part:
         steps = sorted({str(g[-1]["last_step"]) for g in part if g[-1].get("last_step") is not None})
         bits.append(f"部分 {len(part)}" + (f"(到 step {'、'.join(steps)})" if steps else ""))
@@ -3748,6 +3785,8 @@ class StatusRequestHandler(SimpleHTTPRequestHandler):
             return self._edit(path.rsplit("/", 1)[1])
         if path in ("/api/assets/load", "/api/assets/save"):
             return self._asset_links(path.rsplit("/", 1)[1])
+        if path == "/api/physics/check":
+            return self._physics_check()
         if path.startswith("/api/group/"):
             return self._group(path.rsplit("/", 1)[1])
         self.send_error(404)
@@ -3813,7 +3852,7 @@ class StatusRequestHandler(SimpleHTTPRequestHandler):
             return self._json({"error": "组名 / 任务名不合法"}, status=400)
         if policy and not re.fullmatch(r"[A-Za-z0-9_]+", policy):
             return self._json({"error": "模型名不合法"}, status=400)
-        if variant and not re.fullmatch(r"S1\.[0-5]", variant):
+        if variant and not re.fullmatch(r"S1\.[0-6]", variant):
             return self._json({"error": "S1 变体不合法"}, status=400)
         try:
             if action == "stop":
@@ -3922,6 +3961,49 @@ class StatusRequestHandler(SimpleHTTPRequestHandler):
             threading.Thread(target=write_pipeline_page, args=(Path(config.get("out_dir") or DEFAULT_OUT),),
                              daemon=True).start()
         return self._json(result)
+
+    def _physics_check(self):
+        """运行 design_precheck.py --write-cache(优先通过 pxrenv.sh 查 USD),写缓存并重建看板页面。"""
+        import design_precheck as dp
+
+        query = parse_qs(urlparse(self.path).query)
+        group = (query.get("group") or [""])[0].strip()
+        if not group or not re.fullmatch(r"[A-Za-z0-9_-]+", group):
+            return self._json({"error": "无效组名"}, status=400)
+        if not (dp.DESIGN_DIR / f"{group}.json").is_file():
+            return self._json({"error": f"找不到组设计文件: {group}"}, status=404)
+
+        pxrenv = ROOT_DIR / "ext_assets" / "integrate" / "pxrenv.sh"
+        script = ROOT_DIR / "scripts" / "internal" / "design_precheck.py"
+        if pxrenv.is_file():
+            cmd = ["bash", "-lc",
+                   f"source {shlex.quote(str(pxrenv))} && python {shlex.quote(str(script))} "
+                   f"--group {shlex.quote(group)} --write-cache --quiet"]
+        else:
+            cmd = [sys.executable, str(script), "--group", group, "--write-cache", "--quiet"]
+        try:
+            proc = subprocess.run(cmd, cwd=str(ROOT_DIR), capture_output=True, text=True, timeout=120, check=False)
+        except subprocess.TimeoutExpired:
+            return self._json({"error": "物理审核超时(>120s)"}, status=504)
+        cache = dp.load_audit_cache(group)
+        if not cache:
+            err = (proc.stderr or proc.stdout or "未生成缓存").strip().splitlines()
+            return self._json({"error": err[-1] if err else "未生成缓存"}, status=500)
+
+        config = type(self).job_config
+        write_pipeline_page(Path(config.get("out_dir") or DEFAULT_OUT))
+        tasks_map = cache.get("tasks") or {}
+        n_err = sum(int((v.get("layout") or {}).get("errors") or 0) for v in tasks_map.values())
+        n_warn = sum(int((v.get("layout") or {}).get("warns") or 0) for v in tasks_map.values())
+        usd_tag = "含 USD" if cache.get("has_usd") else "仅元数据"
+        return self._json({
+            "ok": True,
+            "group": group,
+            "has_usd": bool(cache.get("has_usd")),
+            "errors": n_err,
+            "warns": n_warn,
+            "summary": f"{group} 物理审核完成({usd_tag}):{n_err} ERROR, {n_warn} WARN",
+        })
 
     def _videos(self):
         config = type(self).job_config
@@ -4134,12 +4216,16 @@ class StatusRequestHandler(SimpleHTTPRequestHandler):
                 if JOBS["sync_wandb"]["state"] == "running":
                     return self._json({"error": f"{JOB_LABELS['sync_wandb']}正在运行，等它结束后再同步"}, status=409)
             try:
+                # clash 重启后会换端口:启动时的默认值可能已经失效,点同步时再探活一次
+                proxy = config.get("wandb_proxy") or None
+                if proxy and not _proxy_alive(proxy):
+                    proxy = default_wandb_proxy()
                 launch_job(
                     "sync_wandb",
                     sync_wandb_runner(
                         to_download, to_upload, ROOT_DIR, config.get("model_repo_id"),
                         config.get("wandb_entity"), config.get("wandb_project"),
-                        config.get("wandb_proxy"),
+                        proxy,
                     ),
                     config["out_dir"], config["rebuild"],
                 )
@@ -4154,7 +4240,9 @@ class StatusRequestHandler(SimpleHTTPRequestHandler):
             f"本地目录: {config.get('wandb_dir')}",
             f"CLI: {cli_note}",
             f"entity: {config.get('wandb_entity') or '默认（API key 所属账号）'}",
-            f"代理: {config.get('wandb_proxy') or '不使用代理'}",
+            f"代理: {config.get('wandb_proxy') or '不使用代理'}"
+            + ("" if not config.get("wandb_proxy") or _proxy_alive(config["wandb_proxy"])
+               else f"（端口不通，实际会用 {default_wandb_proxy()}）"),
             *notes,
         ]
         return self._json({

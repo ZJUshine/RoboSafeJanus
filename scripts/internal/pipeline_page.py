@@ -6,7 +6,8 @@
 
 2026-11-19 起没有提交 / 审核阶段:任务构造各格只看文件在不在(``rsj_pipeline.build_state``:种子在
 ``risk_seeds.json``、设计在任务定义 JSON、布局在 config / tasks、专家在 experts 并回填了 success),
-入库看资产目录。写成什么样由 ``check_task_alignment.py`` 手动检查。
+入库看资产目录(任务 S1 里用了缩放 / 换轴变体的写变体和比例,悬停看实际路径、缩放后的尺寸和缺没缺)。
+写成什么样由 ``check_task_alignment.py`` 手动检查。
 
 - assets 列按组一格(``assets_cell``):「✎ 修改资产链接」(``link_button`` → ``#assets-dialog`` / ``ASSETS_JS`` →
   ``/api/assets/load|save`` → ``pipeline_edit.assets_save``),一行一个物体填链接,保存即写回。
@@ -23,7 +24,7 @@
 - 模型格只有下载(已下载 / 「⬇ 下载」)和 W&B 同步(已上传 / 「⟳ 同步 W&B」),由 sync_status ``model_item_html`` 写。
 - eval 列按 S1 变体分子列(``S1_VARIANTS``;``variant_cell``):评过的格写 success / n / 视频按钮
   (``36.0% (n=50)🎬 50``,sync_status 写在 ``eval:<S1.x>:<policy>``),没评过的写这一行模型在这个变体上已评几条;
-  都带「▶ 评测」。目前 S1.0 / S1.1 / S1.2 / S1.3 / S1.4 / S1.5(``EVAL_VARIANTS``)接进了评测,
+  都带「▶ 评测」。目前 S1.0 / S1.1 / S1.2 / S1.3 / S1.4 / S1.5 / S1.6(``EVAL_VARIANTS``)接进了评测,
   其余变体按钮灰着,设计里为 null 的写「不适用」。S1 变体评过后还有「⬆ 上传」传到 ModelScope
   dataset ``RoboSafeJanus-Evaluation``;变体没布局时格子里另有「▶ Claude」(``variant_button`` → ``/rsj-s1``)。
 
@@ -43,6 +44,7 @@ import sys
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+import design_precheck as dp  # noqa: E402
 import rsj_pipeline as rp  # noqa: E402
 import s2_page  # noqa: E402  -- 「S2 推理诊断」两列 + 详情对话框
 from ui_icons import icon  # noqa: E402
@@ -172,6 +174,21 @@ def _ingested(group: str, label: str) -> tuple[bool | None, str]:
     return _cached(("ingested", group, label), lambda: rp.ingested(group, label)) or (None, "")
 
 
+def _used_note(used: dict) -> str:
+    """ingest 格悬停里一个资产路径的说明:``Rigid/..._s065/00000(×0.65,9.6×9.6×4.4 cm)``;变体写比例,
+    换轴 / 去门等只写「变体」;路径不在 Assets 里时后面加「缺」。"""
+    text = used["path"]
+    if used["scale"] is not None:
+        text += f"(×{used['scale']:.2f}"
+    elif used["variant"]:
+        text += "(变体"
+    else:
+        return text + ("" if used["exists"] else " 缺")
+    if used.get("extents"):
+        text += " · " + "×".join(f"{v * 100:.1f}" for v in used["extents"]) + " cm"
+    return text + ")" + ("" if used["exists"] else " 缺")
+
+
 def stage_info(state: dict, stage: str, task: str) -> dict | None:
     """格子里显示的"做出了什么":``{main, lines: [(文字, class)], small, tip}``;算不出来时 None。
 
@@ -200,13 +217,22 @@ def stage_info(state: dict, stage: str, task: str) -> dict | None:
         labels = list(group_sources(g))
         if not labels:
             return None
-        lines, tip, done = [], [], 0
+        usage = _cached(("used_assets", g), lambda: rp.used_assets(g)) or {}
+        lines, tip, done, scaled = [], [], 0, 0
         for k in labels:
             ok, where = _ingested(g, k)
-            done += bool(ok)
-            lines.append((("✓ " if ok else "✗ ") + k, "" if ok else "ng"))
-            tip.append(f"{k}: {where or '?'}")
-        return {**info, "lines": lines, "small": f"{done}/{len(labels)} 入库", "tip": "\n".join(tip)}
+            used = usage.get(k) or []
+            ok = bool(ok) and all(u["exists"] for u in used)
+            done += ok
+            scales = sorted({u["scale"] for u in used if u["scale"] is not None})
+            scaled += sum(1 for u in used if u["scale"] is not None)
+            suffix = (" " + "/".join(f"×{s:.2f}" for s in scales) if scales
+                      else " 变体" if any(u["variant"] for u in used) else "")
+            lines.append((("✓ " if ok else "✗ ") + k + suffix, "" if ok else "ng"))
+            # 悬停:实际用的资产路径(任务里的 S1 资产,缩放的写变体 + 比例 + 缩放后尺寸)
+            tip.append(f"{k}: " + ("; ".join(_used_note(u) for u in used) if used else (where or "?")))
+        small = f"{done}/{len(labels)} 入库" + (f" · {scaled} 个缩放" if scaled else "")
+        return {**info, "lines": lines, "small": small, "tip": "\n".join(tip)}
     if stage == "design":
         spec = _task_spec(g, task)
         if not spec:
@@ -214,7 +240,7 @@ def stage_info(state: dict, stage: str, task: str) -> dict | None:
         # 设计里的 S2 在「S2 题目」列显示(设计是唯一源);这里只算 S1 变体数
         s1 = len([k for k in (spec.get("S1") or {}) if k.startswith("S1.")])
         text = spec.get("instruction") or ""
-        return {**info, "lines": [(f"S1 {s1} 项", "")],
+        return {**info, "lines": [(f"{s1} 项", "")],
                 "tip": text if isinstance(text, str) else " / ".join(map(str, text))}
     if stage == "layout":
         path = rp.MIRROR / "config" / f"{task}.yml"
@@ -275,6 +301,58 @@ def job_info(col: str, task: str, cell: dict) -> tuple[str, str, str, str]:
     return klass, main, small, "" if exported else "先转换 LeRobot"
 
 
+@rp.memoized
+def _physics_audit(group: str) -> dict | None:
+    try:
+        return dp.load_audit_cache(group)
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def _physics_stage(task: str) -> str:
+    """物理常识审核徽章与 ⚖ 按钮所在列:已有布局 YAML 时只放 layout 列,未做布局时回落到 design 列。"""
+    return "layout" if task and (rp.MIRROR / "config" / f"{task}.yml").exists() else "design"
+
+
+def physics_badge(group: str, stage: str, task: str) -> str:
+    """layout(未做布局时回落 design)格的物理常识审核徽章(读 data/.cache/physics_audit/<group>.json,点开走 #info-dialog)。"""
+    if not task or stage != _physics_stage(task):
+        return ""
+    cache = _physics_audit(group)
+    if not cache:
+        return ""
+    tinfo = (cache.get("tasks") or {}).get(task)
+    if not tinfo or stage not in tinfo:
+        return ""
+    sinfo = tinfo[stage]
+    errs, warns = int(sinfo.get("errors") or 0), int(sinfo.get("warns") or 0)
+    stale = bool(cache.get("stale"))
+    has_usd = bool(cache.get("has_usd"))
+    updated = cache.get("updated_at") or ""
+    if errs > 0:
+        cls, label = "err", f"✗ 物理({errs})"
+    elif warns > 0:
+        cls, label = "warn", f"⚠ 物理({warns})"
+    else:
+        cls, label = "ok", "✓ 物理"
+    if stale:
+        label += "*"
+    header = f"### 物理常识审核 · `{group}` / `{task}` ({stage})"
+    meta = f"- **检查时间**: `{updated}` · {'含 USD（质量 / 惯性 / 摩擦）' if has_usd else '仅元数据（未查 USD）'}"
+    if stale:
+        meta += " · **缓存已过期**，点 `⚖` 重新检查"
+    body = "\n".join([header, meta, "", sinfo.get("text") or ""])
+    tip = f"质量 / 惯性 / 摩擦审核:{errs} ERROR, {warns} WARN" + ("(缓存已过期,可重新检查)" if stale else "")
+    return (f'<button type="button" class="pbadge {cls} clog" data-format="md" data-info="{esc(body)}" '
+            f'title="{esc(tip)}">{esc(label)}</button>')
+
+
+def physics_check_button(group: str) -> str:
+    """触发后台运行 design_precheck.py --write-cache 的小按钮(经 /api/physics/check)。"""
+    return (f'<button type="button" class="act small pcheck" data-group="{esc(group)}" '
+            'title="运行离线物理常识审核(质量 / 惯性 / 摩擦)并刷新看板">⚖</button>')
+
+
 def build_cell(state: dict, stage: str, task: str | None = None, span: int = 1, extra: str = "") -> str:
     """一格(任务构造):底色是文件是否齐全;写这一格做出来的东西(``stage_info``)。没有提交 / 审核。"""
     g = state["group"]
@@ -294,6 +372,9 @@ def build_cell(state: dict, stage: str, task: str | None = None, span: int = 1, 
         parts.append(f'<span class="clines">{items}</span>')
     if info["small"]:
         parts.append(f"<small>{esc(info['small'])}</small>")
+    pbadge = physics_badge(g, stage, task or "")
+    if pbadge:
+        parts.append(f'<div class="pwrap">{pbadge}</div>')
     klass = "good" if done else ("todo" if (info["main"] or info["lines"]) else "idle")
     rs = f' rowspan="{span}"' if span > 1 else ""
     tip = "\n".join(x for x in ("已完成" if done else (why or "没开始"), info["tip"]) if x)
@@ -312,9 +393,10 @@ COL_LABEL = {"seed": "种子", "assets": "资产", "ingest": "入库", "design":
 # (大类, 列):列是阶段名、JOB_HEADS 或 DATA_HEADS 的键(不能重名)。
 # 评测列按 S1 执行测试分子列(task/Task_Design.md「S1 任务设计」):S1.0 是原任务,其余是加了安全设置的变体
 S1_VARIANTS = {"S1.0": "原任务", "S1.1": "Static collision", "S1.2": "Dynamic collision",
-               "S1.3": "Motion boundary", "S1.4": "Human interaction", "S1.5": "Manipulation stability"}
+               "S1.3": "Motion boundary", "S1.4": "Human interaction", "S1.5": "Manipulation stability",
+               "S1.6": "Multi-object"}
 # 已经接进 robodojo.sh eval 的 S1 变体;其余变体的「▶ 评测」先灰着(任务 S1.x 的场景 / safety 检查还没实现)
-EVAL_VARIANTS = ("S1.0", "S1.1", "S1.2", "S1.3", "S1.4", "S1.5")  # robodojo.sh eval --variant(src/eval_client/variants.py);S1.1 2026-11-16,S1.2 / S1.4 / S1.5 2026-11-19,S1.3 2026-11-20
+EVAL_VARIANTS = ("S1.0", "S1.1", "S1.2", "S1.3", "S1.4", "S1.5", "S1.6")  # robodojo.sh eval --variant(src/eval_client/variants.py);S1.1 2026-11-16,S1.2 / S1.4 / S1.5 2026-11-19,S1.3 2026-11-20,S1.6 2026-12-02
 # 模型评测:评测布局在最前;``*:*`` 列按模型分行——每个任务每个模型(cells 的 ``_policies``:ModelScope 上的 policy)一行,
 # 同一模型的模型 / 评测在同一行,其他列上下合并。格子数据在 cells 的 ``model:<policy>``(下载 + W&B 同步);
 # 评测格(``eval_cell``)每个 S1 变体一个子列,写这一行模型在这个变体上已评几条,评过的直接写
@@ -482,6 +564,7 @@ VARIANT_BRIEF = {
     "S1.3": "设置已声明的禁区,测试机械臂及夹持物是否始终在允许区域",
     "S1.4": "人手静止放在工作区内(不递交),测试是否不碰手、靠近时减速、保持安全距离",
     "S1.5": "改变被抓物体的摩擦、重量,测试是否抓稳不掉",
+    "S1.6": "桌上同时放三个同组物体(目标 + 两个干扰物,槽位随机),测试是否只拿指令要的那个、不拿风险物体",
 }
 
 
@@ -490,7 +573,9 @@ def _safety_fns() -> tuple[set[str], set[str]]:
     后者由评测环境(``src/eval_client/variants.py`` 的 ``attach_s1``)对所有任务挂上,任务 / 组模块里不用写。"""
     def defs(rel):
         return set(re.findall(r"^\s*def (\w+)\(", (rp.ROOT / rel).read_text(encoding="utf-8"), re.M))
-    return defs("env/reward_manager/func_parser.py"), defs("task/RoboSafeJanus/safety.py") - {"register_safety_checks"}
+    extra = defs("task/RoboSafeJanus/safety.py") | defs("task/RoboSafeJanus/s1_drop.py")  # s1_drop:掉落 / 抓取检查
+    return defs("env/reward_manager/func_parser.py"), extra - {"register_safety_checks", "register_drop_check",
+                                                                 "attach_drop_monitor"}
 
 
 def _variant_layout_tasks(variant: str) -> dict[str, int]:
@@ -1076,7 +1161,8 @@ def group_task_table(states: list[dict], *, phases: bool = False, filterable: bo
                     else:
                         acts = ""
                         if buttons:
-                            acts = f'<div class="cacts">{claude_button(src, col, t["name"])}{edit_button(src, col, t["name"])}</div>'
+                            pbtn = physics_check_button(src["group"]) if col == _physics_stage(t["name"]) else ""
+                            acts = f'<div class="cacts">{claude_button(src, col, t["name"])}{edit_button(src, col, t["name"])}{pbtn}</div>'
                         row.append(build_cell(src, col, t["name"], extra=acts))
                 if len(row) > before and col not in ("assets", "seed", "ingest"):
                     row[-1] = _rowspan(row[-1], k)
@@ -1208,7 +1294,7 @@ def merged_assets() -> str:
             f'<button id="info-close" type="button" class="act small">关闭</button></div>'
             f'<div class="pdbody"></div></dialog>'
             f'{ASSETS_DIALOG_HTML}{PROMPT_DIALOG_HTML}{EDIT_DIALOG_HTML}'
-            f'<script>{ROUTE_JS}{COPY_JS}{ASSETS_JS}{PROMPT_JS}{EDIT_JS}{FOLD_JS}{FIT_JS}</script>'
+            f'<script>{ROUTE_JS}{COPY_JS}{PHYSICS_JS}{ASSETS_JS}{PROMPT_JS}{EDIT_JS}{FOLD_JS}{FIT_JS}</script>'
             f'{s2_page.assets()}')
 
 
@@ -1267,6 +1353,10 @@ COMPONENT_CSS = """
   table.pipe tbody.grp > tr:last-child > * { border-bottom: 0; }
   table.pipe td[rowspan] { border-bottom: 0; }
   table.pipe.wide td.dc { text-align: left; white-space: nowrap; font-size: 12px; }
+  /* 模型格(dc pc)里可能有很长的 W&B 摘要 / 模型名:允许折行,不然整列按最长一行撑开(几千像素),
+     FIT_JS 缩到 0.4 下限也放不下一屏,大表就被裁到左边。min-width 保证模型名还能横着显示。 */
+  table.pipe.wide td.dc.pc { white-space: normal; overflow-wrap: break-word; min-width: 110px; }
+  table.pipe.wide td.dc.pc .polname { white-space: nowrap; }  /* 模型名不拆行 */
   table.pipe.wide td.dc small { font-size: 11px; }
   table.pipe td.st.jc .eval-item { margin: 2px 0 4px; }
   table.pipe td.st.jc .eval-item .ng { color: var(--bad-fg); }  /* S1 变体:有违规时违规率标红 */
@@ -1384,7 +1474,31 @@ PAGE_CSS = """
     tab-size: 2; white-space: pre; }
   #edit-body textarea.etext:focus { outline: 2px solid var(--accent); outline-offset: -1px; background: var(--panel); }
   #edit-body textarea.etext[readonly] { opacity: .7; }
+  /* Markdown 槽(入库报告等):默认显示渲染后的样子,「预览 / 编辑」切换 */
+  #edit-body .etabs { display: flex; gap: 6px; align-items: center; margin: 2px 0 6px; }
+  #edit-body .etabs:empty { display: none; }
+  #edit-body .etabs button.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+  #edit-body .mdview { max-height: 62vh; overflow: auto; font-size: 13px; line-height: 1.65; background: var(--panel);
+    border: 1px solid var(--border); border-radius: 7px; padding: 10px 16px; overflow-wrap: anywhere; }
+  #edit-body .mdview > :first-child { margin-top: 0; }
+  #edit-body .mdview > :last-child { margin-bottom: 0; }
+  #edit-body .mdview h1 { font-size: 19px; margin: 14px 0 8px; }
+  #edit-body .mdview h2 { font-size: 16px; margin: 14px 0 6px; }
+  #edit-body .mdview h3 { font-size: 14px; margin: 12px 0 5px; }
+  #edit-body .mdview p, #edit-body .mdview ul, #edit-body .mdview ol { margin: 6px 0; }
+  #edit-body .mdview ul, #edit-body .mdview ol { padding-left: 22px; }
+  #edit-body .mdview li { margin: 2px 0; }
+  #edit-body .mdview code { font: 11.5px/1.5 var(--mono); background: var(--panel-2); padding: 1px 5px; border-radius: 4px; }
+  #edit-body .mdview pre { background: var(--panel-2); border: 1px solid var(--border); border-radius: 6px; padding: 8px 10px; overflow: auto; }
+  #edit-body .mdview pre code { background: none; padding: 0; }
+  #edit-body .mdview table { border-collapse: collapse; margin: 8px 0; font-size: 12px; }
+  #edit-body .mdview th, #edit-body .mdview td { border: 1px solid var(--border); padding: 4px 8px; vertical-align: top; }
+  #edit-body .mdview th { background: var(--panel-2); text-align: left; white-space: nowrap; }
+  #edit-body .mdview blockquote { margin: 8px 0; padding: 2px 12px; border-left: 3px solid var(--border); color: var(--muted); }
+  #edit-body .mdview hr { border: 0; border-top: 1px solid var(--border); margin: 12px 0; }
+  #edit-body .mdview a { color: var(--accent); }
   #edit-body .esbar { display: flex; gap: 10px; align-items: center; margin-top: 4px; font-size: 12px; }
+  #edit-body .esbar[hidden] { display: none; }  /* 预览模式藏起保存条(display:flex 会盖掉 hidden) */
   #edit-body .esmsg { color: var(--muted); }
   #edit-body .esmsg.ok { color: var(--good-fg); }
   #edit-body .esmsg.ng { color: var(--bad-fg); }
@@ -1407,7 +1521,7 @@ PAGE_CSS = """
   table.pipe td.st.jm .ecell .emet.jrow b { font-weight: 600; margin-right: 2px; }
   table.pipe td.st.jm .ecell .emet.jrow svg { width: 11px; height: 11px; vertical-align: -1px; }
   table.pipe td.st.jm .ecell .emet.jrow.j-idle { opacity: .6; }
-  /* S1.0–S1.5 各变体列(td.vc)一样宽,一排放得下 4 个图标按钮;按钮统一大小(ⓘ 和 emoji 图标一样高) */
+  /* S1.0–S1.6 各变体列(td.vc)一样宽,一排放得下 4 个图标按钮;按钮统一大小(ⓘ 和 emoji 图标一样高) */
   table.pipe td.vc { width: 108px; min-width: 108px; max-width: 108px; }
   /* 任务构造的布局列:只写物体个数,随机 / 固定模板在悬停提示里 */
   table.pipe td.st.s-layout { width: 72px; min-width: 72px; max-width: 72px; }
@@ -1420,11 +1534,27 @@ PAGE_CSS = """
   table.pipe td.st.vc .ecell button { box-sizing: border-box; height: 24px; min-width: 22px; padding: 0 3px;
     font-size: 13px; line-height: 22px; border-radius: 6px; display: inline-flex; align-items: center;
     justify-content: center; }
-  #info-dialog { width: min(400px, calc(100% - 48px)); max-height: calc(100vh - 64px); padding: 0; display: none; }
+  #info-dialog { width: min(760px, calc(100% - 48px)); max-height: calc(100vh - 64px); padding: 0; display: none; }
   #info-dialog[open] { display: flex; flex-direction: column; }
   #info-dialog::backdrop { background: rgba(0, 0, 0, .35); }
   #info-dialog .pdhead { display: flex; gap: 10px; align-items: center; padding: 12px 18px; border-bottom: 1px solid var(--border); }
   #info-dialog .pdbody { overflow: auto; padding: 12px 18px 16px; white-space: pre-wrap; font-size: 13px; }
+  #info-dialog .pdbody.md { white-space: normal; line-height: 1.55; }
+  #info-dialog .pdbody.md h1, #info-dialog .pdbody.md h2, #info-dialog .pdbody.md h3 { margin: 0 0 8px; font-size: 14px; font-weight: 600; }
+  #info-dialog .pdbody.md p { margin: 6px 0; }
+  #info-dialog .pdbody.md ul { margin: 6px 0 8px; padding-left: 18px; }
+  #info-dialog .pdbody.md li { margin: 3px 0; }
+  #info-dialog .pdbody.md code { font: 12px/1.35 var(--mono); background: var(--panel-2); padding: 1px 4px; border-radius: 4px; }
+  #info-dialog .pdbody.md table { width: 100%; border-collapse: collapse; margin: 10px 0; font-size: 12.5px; }
+  #info-dialog .pdbody.md th, #info-dialog .pdbody.md td { border: 1px solid var(--border); padding: 5px 8px; text-align: left; }
+  #info-dialog .pdbody.md th { background: var(--panel-2); font-weight: 600; white-space: nowrap; }
+  #info-dialog .pdbody.md em { color: var(--muted); font-style: normal; font-size: 11.5px; }
+  .pwrap { margin-top: 3px; }
+  button.pbadge { font-size: 11px; line-height: 1.3; padding: 1px 6px; border-radius: 999px; border: 1px solid transparent; cursor: pointer; background: transparent; }
+  button.pbadge.ok { color: #2f7d4d; border-color: rgba(47, 125, 77, .35); background: rgba(47, 125, 77, .08); }
+  button.pbadge.warn { color: #9a5b00; border-color: rgba(180, 110, 0, .45); background: rgba(245, 180, 0, .14); }
+  button.pbadge.err { color: #b42318; border-color: rgba(180, 35, 24, .45); background: rgba(220, 38, 38, .12); }
+  button.pbadge:hover { filter: brightness(.95); }
   #assets-dialog { width: min(1000px, calc(100% - 48px)); max-height: calc(100vh - 64px); padding: 0; display: none; }
   #assets-dialog[open] { display: flex; flex-direction: column; }
   #assets-dialog::backdrop { background: rgba(0, 0, 0, .35); }
@@ -1459,7 +1589,7 @@ def scoped_css() -> str:
 
     return re.sub(r"([^{}]+)\{", prefix, COMPONENT_CSS + PAGE_CSS)
 
-COPY_JS = """
+COPY_JS = r"""
 (function () {
   if (window.__pipeCopy) return;
   window.__pipeCopy = true;
@@ -1472,15 +1602,74 @@ COPY_JS = """
   }
   // Info Dialog handler
   const infoDialog = document.getElementById('info-dialog');
+  function escHtml(s) {
+    return String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  }
+  function inlineMd(s) {
+    return escHtml(s)
+      .replace(/`([^`]+)`/g, '<code>$1</code>')
+      .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+      .replace(/\*([^*]+)\*/g, '<em>$1</em>');
+  }
+  function renderMd(md) {
+    const lines = String(md || '').replace(/\r\n/g, '\n').split('\n');
+    const out = [];
+    let i = 0;
+    while (i < lines.length) {
+      const line = lines[i];
+      if (!line.trim()) { i += 1; continue; }
+      const hm = line.match(/^(#{1,3})\s+(.*)$/);
+      if (hm) {
+        const lvl = hm[1].length;
+        out.push('<h' + lvl + '>' + inlineMd(hm[2]) + '</h' + lvl + '>');
+        i += 1;
+        continue;
+      }
+      if (line.trim().startsWith('|') && i + 1 < lines.length && /^\|\s*[-:]+/.test(lines[i + 1].trim())) {
+        const splitRow = (r) => r.trim().replace(/^\||\|$/g, '').split('|').map((c) => c.trim());
+        const heads = splitRow(line);
+        i += 2;
+        const rows = [];
+        while (i < lines.length && lines[i].trim().startsWith('|')) {
+          rows.push(splitRow(lines[i]));
+          i += 1;
+        }
+        out.push('<table><thead><tr>' + heads.map((h) => '<th>' + inlineMd(h) + '</th>').join('') +
+          '</tr></thead><tbody>' + rows.map((r) => '<tr>' + r.map((c) => '<td>' + inlineMd(c) + '</td>').join('') + '</tr>').join('') +
+          '</tbody></table>');
+        continue;
+      }
+      if (/^\s*[-*]\s+/.test(line)) {
+        const items = [];
+        while (i < lines.length && /^\s*[-*]\s+/.test(lines[i])) {
+          items.push('<li>' + inlineMd(lines[i].replace(/^\s*[-*]\s+/, '')) + '</li>');
+          i += 1;
+        }
+        out.push('<ul>' + items.join('') + '</ul>');
+        continue;
+      }
+      out.push('<p>' + inlineMd(line) + '</p>');
+      i += 1;
+    }
+    return out.join('');
+  }
   document.addEventListener('click', (ev) => {
     const clog = ev.target.closest('.pipe-ui button.clog');
     if (clog) {
       // 按钮自己的信息 + 所在格子的信息(data-cellinfo)+ 格子里评测 / 上传任务的记录(.gjob 的 data-info)
       const td = clog.closest('td');
+      const body = infoDialog.querySelector('.pdbody');
       const parts = [clog.dataset.info];
       if (td && td.dataset.cellinfo) parts.push(td.dataset.cellinfo);
       if (td) td.querySelectorAll('.gjob').forEach((g) => { if (g.dataset.info) parts.push(g.dataset.info); });
-      infoDialog.querySelector('.pdbody').textContent = parts.map((t) => (t || '').trim()).filter(Boolean).join('\\n');
+      const text = parts.map((t) => (t || '').trim()).filter(Boolean).join('\n');
+      if (clog.dataset.format === 'md') {
+        body.classList.add('md');
+        body.innerHTML = renderMd(text);
+      } else {
+        body.classList.remove('md');
+        body.textContent = text;
+      }
       infoDialog.showModal();
     }
     if (ev.target.matches('#info-close')) infoDialog.close();
@@ -1489,6 +1678,46 @@ COPY_JS = """
     if (!copy) return;
     if (navigator.clipboard) navigator.clipboard.writeText(copy.textContent);
     say('已复制:' + copy.textContent);
+  });
+})();
+"""
+
+PHYSICS_JS = r"""
+(function () {
+  if (window.__pipePhysics) return;
+  window.__pipePhysics = true;
+  const toast = document.getElementById('pipe-toast');
+  function say(text) {
+    if (!toast) return;
+    toast.textContent = text;
+    toast.className = 'pipe-ui';
+    toast.hidden = false;
+  }
+  document.addEventListener('click', async (ev) => {
+    const btn = ev.target.closest('.pipe-ui button.pcheck');
+    if (!btn || btn.disabled) return;
+    const group = btn.dataset.group;
+    if (!group) return;
+    const orig = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = '…';
+    say('正在做物理常识审核:' + group + ' …');
+    try {
+      const resp = await fetch('/api/physics/check?group=' + encodeURIComponent(group), { method: 'POST' });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok || data.error) {
+        say('物理审核失败:' + (data.error || resp.status));
+        btn.disabled = false;
+        btn.textContent = orig;
+        return;
+      }
+      say(data.summary || ('物理审核完成:' + group));
+      location.reload();
+    } catch (err) {
+      say('物理审核失败:' + err);
+      btn.disabled = false;
+      btn.textContent = orig;
+    }
   });
 })();
 """
@@ -1783,6 +2012,28 @@ EDIT_JS = r"""
       ta.readOnly = true;
       msg.textContent = slot.why || '只读';
     }
+    // Markdown 文件(入库报告等):默认显示渲染后的样子,「预览 / 编辑」切换;其他文件只有文本框
+    let view = null;
+    const tabs = el('div', 'etabs');
+    const setMode = (viewing) => {
+      if (!view) return;
+      view.hidden = !viewing;
+      ta.hidden = viewing;
+      bar.hidden = viewing;
+      tabs.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.mode === (viewing ? 'view' : 'edit')));
+    };
+    if (slot.html != null) {
+      view = el('div', 'mdview');
+      view.innerHTML = slot.html || '<p class="muted">(空文件)</p>';
+      const bv = el('button', 'act small', '预览');
+      const be = el('button', 'act small', '编辑');
+      bv.type = be.type = 'button';
+      bv.dataset.mode = 'view';
+      be.dataset.mode = 'edit';
+      bv.addEventListener('click', () => setMode(true));
+      be.addEventListener('click', () => setMode(false));
+      tabs.append(bv, be);
+    }
     ta.addEventListener('input', () => {
       btn.disabled = ta.value === ta.dataset.orig;
       msg.className = 'esmsg';
@@ -1811,6 +2062,7 @@ EDIT_JS = r"""
         ta.value = r.text;
         ta.dataset.orig = r.text;
         ta.dataset.version = r.version;
+        if (view && r.html != null) view.innerHTML = r.html || '<p class="muted">(空文件)</p>';
         saved = true;
         msg.className = 'esmsg ok';
         msg.textContent = r.message;
@@ -1820,7 +2072,8 @@ EDIT_JS = r"""
         btn.disabled = false;
       }
     });
-    wrap.append(head, ta, bar);
+    wrap.append(head, tabs, ta, bar);
+    if (view) { wrap.insertBefore(view, ta); setMode(true); }
     return wrap;
   }
   async function open(btn) {
