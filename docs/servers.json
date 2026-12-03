@@ -202,7 +202,7 @@
     },
     "Autodl-863": {
       "role": "remote",
-      "description": "远端采集 / 评测服务器(AutoDL 单卡 RTX PRO 6000 Blackwell 96G)",
+      "description": "远端采集 / 评测服务器(AutoDL 双卡 RTX PRO 6000 Blackwell 96G)",
       "ssh": {
         "user": "root",
         "host": "connect.westd.seetacloud.com",
@@ -218,7 +218,7 @@
       "gpus": [
         {
           "model": "NVIDIA RTX PRO 6000 Blackwell Server Edition",
-          "count": 1,
+          "count": 2,
           "memory_gib_per_gpu": 96
         }
       ],
@@ -305,6 +305,55 @@
         "Pi_05": "XPolicyLab/policy/Pi_05/openpi/.venv -> /root/rivermind-data/venvs/Pi_05",
         "Pi_0": "XPolicyLab/policy/Pi_0/openpi/.venv -> /root/rivermind-data/venvs/Pi_0",
         "GR00T_N17": "XPolicyLab/policy/GR00T_N17/gr00t_n17/.venv -> /root/rivermind-data/venvs/GR00T_N17"
+      },
+      "collect_output": "data/RoboSafeJanus-Benchmark/<group>/<level>/<task>/<config>/"
+    },
+    "gpuhome-6000D": {
+      "role": "remote",
+      "description": "远端评测服务器(gpuhome hz01 新 pod;RTX 6000D 85G ×1;仓库/资产在 JuiceFS,conda/模型在本地盘)",
+      "ssh": {
+        "user": "root",
+        "host": "hz01-ssh.gpuhome.cc",
+        "port": 30156,
+        "command": "ssh -p 30156 root@hz01-ssh.gpuhome.cc"
+      },
+      "os": "Ubuntu 24.04.4 LTS",
+      "cpu": {
+        "model": "Intel Xeon Platinum 8480C",
+        "threads": 224
+      },
+      "memory_gib": 1007,
+      "gpus": [
+        {
+          "model": "NVIDIA RTX 6000D",
+          "count": 1,
+          "memory_gib_per_gpu": 84
+        }
+      ],
+      "driver": {
+        "version": "580.119.02",
+        "cuda": "13.x",
+        "isaac_sim_compatible": true,
+        "required_major": 580
+      },
+      "notes": "2026-12-02 接入(gpuhome 新 pod,端口会随实例变):本地盘 /root/rivermind-data 放 conda(lingbot_va / openwam / RoboDojo)与模型;JuiceFS /root/rivermind-fs 放仓库、资产、评测结果(700G,26 万 inode 级别,勿放大文件数任务)。LingBot_VA 环境已核验:torch 2.9.0+cu128、sm_120、flash-attn 2.8.3;base model /root/rivermind-data/models/lingbot-va-base;已有 heat_sealed_food_microwave_safe_tasks / insert_metal_item_toaster_safe_tasks 两个组模型(9.5G/9.5G)。SSH 连续快速建连偶发被重置,脚本里带重试;host key 于 2026-12-02 已加入 known_hosts。",
+      "repo_path": "/root/rivermind-fs/RoboSafeJanus",
+      "data_root": "/root/rivermind-fs",
+      "assets": {
+        "path": "data/RoboSafeJanus-Asset/Assets"
+      },
+      "model_root": "/root/rivermind-data/models",
+      "conda_root": "/root/rivermind-data/miniconda3",
+      "conda_env": {
+        "name": "RoboDojo",
+        "activate": "conda activate RoboDojo",
+        "python": "3.11.18",
+        "torch": "2.7.0+cu128",
+        "isaacsim": "5.1.0"
+      },
+      "policy_conda_envs": {
+        "LingBot_VA": "lingbot_va",
+        "OpenWAM": "openwam"
       },
       "collect_output": "data/RoboSafeJanus-Benchmark/<group>/<level>/<task>/<config>/"
     },
