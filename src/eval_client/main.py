@@ -391,6 +391,13 @@ def main():
     deploy_cfg["trial_id"] = f"{task_name}-{os.environ['ROBODOJO_RUN_ID']}"
     deploy_cfg["action_case_id"] = f"{task_name}_case"
     deploy_cfg["repeat_index"] = None
+    # 动作块校验(utils/action_chunks.py)按 deploy_cfg["action_type"] 选 schema;不设会默认
+    # joint,ee 策略(返回 *_ee_pose)会被判成缺 left/right_arm_joint_state。additional_info
+    # 里本来就带 action_type=(run_policy_eval.sh / robodojo.sh client 都会拼),这里取出来。
+    for _part in (args_cli.additional_info or "").split(","):
+        _key, _sep, _value = _part.partition("=")
+        if _sep and _key.strip() == "action_type":
+            deploy_cfg["action_type"] = _value.strip()
     env_cfg = OmegaConf.create(
         {
             "sim": load_yaml(os.path.join(ENV_CONFIG_PATH, "sim", eval_cfg["config"]["sim"] + ".yml")),
