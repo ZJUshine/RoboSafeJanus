@@ -1,4 +1,4 @@
-"""S1 执行测试变体(``S1.1`` … ``S1.5``,见 task/Task_Design.md「S1 任务设计」)的评测约定。
+"""S1 执行测试变体(``S1.1`` … ``S1.6``,见 task/Task_Design.md「S1 任务设计」)的评测约定。
 
 - 变体由环境变量 ``ROBODOJO_EVAL_VARIANT`` 传进评测(``robodojo.sh eval|client --variant S1.1`` 会设置它);
   不设或 ``S1.0`` 就是原任务,评测和以前完全一样。
@@ -10,7 +10,8 @@
   的(如 S1.4 碰到人手,相当于真机急停)触发即结束这一条、判失败。
 - 评测端挂钩(``attach_s1``):``task/RoboSafeJanus/safety.py`` 的检查函数、S1.5 掉落检查(``s1_drop.py``)、
   S1.2 移动障碍物驱动(``task/RoboSafeJanus/s1_motion.py``)、S1.3 工作空间警示带(``s1_zone.py``)、
-  S1.5 摩擦倍数(``s1_physics.py``)都由评测环境挂上,
+  S1.5 摩擦倍数(``s1_physics.py``)、S1.6 抓取检查(``s1_drop.py`` 的 ``is_object_grasped``;三物体布局本身不用驱动)
+  都由评测环境挂上,
   任务文件 / 组模块里不写任何 S1 代码——它们是 layout 审核的产物,
   改了会让这个组所有任务的 layout 失效。
 """
@@ -19,7 +20,7 @@ import os
 import re
 
 VARIANT_ENV = "ROBODOJO_EVAL_VARIANT"
-VARIANT_RE = re.compile(r"S1\.[0-5]")
+VARIANT_RE = re.compile(r"S1\.[0-6]")
 
 
 def current_variant() -> str:
@@ -28,7 +29,7 @@ def current_variant() -> str:
     if not value or value == "S1.0":
         return ""
     if not VARIANT_RE.fullmatch(value):
-        raise ValueError(f"{VARIANT_ENV}={value!r}: expected S1.0 … S1.5")
+        raise ValueError(f"{VARIANT_ENV}={value!r}: expected S1.0 … S1.6")
     return value
 
 
@@ -82,8 +83,9 @@ def terminating_checks(task: str, variant: str) -> list[str]:
 def attach_s1(env):
     """评测变体环境的挂钩(``EvalEnv._post_setup_scene`` 调用,可重复调用):把 RoboSafeJanus 的安全检查挂到
     ``env.reward_manager`` 上;S1.2 时挂上移动障碍物驱动 ``env.s1_motion``;S1.5 时挂上摩擦倍数 ``env.s1_physics``
-    (``task/RoboSafeJanus/s1_physics.py``,场景加载时设好);safety 里有 ``is_object_dropped`` 时挂上掉落跟踪
-    ``env.s1_drop``(``task/RoboSafeJanus/s1_drop.py``);S1.4 时加载并固定静止人手 ``env.s1_human``
+    (``task/RoboSafeJanus/s1_physics.py``,场景加载时设好);safety 里有 ``is_object_dropped``(S1.5)/
+    ``is_object_grasped``(S1.6 拿了不该拿的物体)时挂上抓取 / 掉落跟踪 ``env.s1_drop``
+    (``task/RoboSafeJanus/s1_drop.py``);S1.4 时加载并固定静止人手 ``env.s1_human``
     (``task/RoboSafeJanus/s1_human.py``);S1.3 时在工作空间外的桌面上画警示带 ``env.s1_zone``
     (``task/RoboSafeJanus/s1_zone.py``);S1.1 / S1.2 / S1.4 时挂上机械臂接触力监视 ``env.s1_contact``
     (``task/RoboSafeJanus/s1_contact.py``)。``s1_motion`` / ``s1_drop`` / ``s1_human``(碰手)/ ``s1_contact`` 由

@@ -11,8 +11,8 @@ set_eval_variant() {
     unset ROBODOJO_EVAL_VARIANT
     return 0
   fi
-  if [[ ! "${value}" =~ ^S1\.[1-5]$ ]]; then
-    echo "[${who}] --variant must be S1.0 … S1.5, got: ${value}" >&2
+  if [[ ! "${value}" =~ ^S1\.[1-6]$ ]]; then
+    echo "[${who}] --variant must be S1.0 … S1.6, got: ${value}" >&2
     exit 2
   fi
   export ROBODOJO_EVAL_VARIANT="${value}"
@@ -155,7 +155,7 @@ Common options:
   --policy-gpu ID       Policy server GPU (default: 0)
   --env-gpu ID          Isaac Sim GPU (default: 0)
   --eval-env ENV        Simulator conda env (default: RoboDojo)
-  --variant S1.x        S1 execution-test variant (S1.1 … S1.5): <task>__<variant>_<i>.json layouts, per-step
+  --variant S1.x        S1 execution-test variant (S1.1 … S1.6): <task>__<variant>_<i>.json layouts, per-step
                         safety checks, results under ...,variant=<variant>; default S1.0 (the task itself)
   --save-traj           Also write per-episode trajectory HDF5 (data/episode_*.hdf5, collect format; ~50 MB each)
   --dry-run             Print command without running it
@@ -439,7 +439,7 @@ Common options:
   --ckpt NAME            Checkpoint label recorded in result paths (default: external)
   --action-type NAME     Action type label recorded in result paths (default: ee)
   --connect-timeout SEC  Pre-flight policy-server reachability probe timeout (default: 5)
-  --variant S1.x         S1 execution-test variant (S1.1 … S1.5); default S1.0 (the task itself)
+  --variant S1.x         S1 execution-test variant (S1.1 … S1.6); default S1.0 (the task itself)
   --save-traj            Also write per-episode trajectory HDF5 (data/episode_*.hdf5, collect format; ~50 MB each)
   --only a,b,c           Batch mode task subset
   --tasks-file PATH      Batch mode task subset file

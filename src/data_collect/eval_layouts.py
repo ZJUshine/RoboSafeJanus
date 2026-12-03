@@ -93,6 +93,14 @@ heat_sandwich_microwave 的矩形是微波炉炉体和两个机械臂底座(含�
 
     python src/data_collect/eval_layouts.py variant --task heat_sandwich_microwave --variant S1.3 \
         --workspace=-0.41,0.41,-0.50,0.363 --anchor microwave --inside sandwich
+
+S1.6(三个物体同时在场)用 ``--multi <被抓物>``:桌上同时放被抓物和同组的干扰物(记录整条取自来源任务同编号的 S1.0
+布局:型号、缩放、姿态、质量都和那个任务一样,只改 xy),三者分到几个矩形槽位(env 坐标系 ``[X0, X1, Y0, Y1]``),
+每个物体在自己的槽里均匀抽 xy。被抓物占哪个槽按编号轮流分(各槽条数尽量相等),干扰物的顺序按编号抽;外接圆间隙
+不足 ``clearance`` 就重抽。槽位、干扰物来源、间隙都取任务 S1 里 ``S1.6.params``(``slots`` / ``distractors`` /
+``clearance``,设计文件是唯一源;``--slots`` / ``--distractor`` 只在临时试参数时覆盖)。槽位顺序记在被抓物记录的 ``s1_6``::
+
+    python src/data_collect/eval_layouts.py variant --task heat_sandwich_microwave --variant S1.6 --multi sandwich
 """
 
 import argparse
@@ -139,7 +147,7 @@ def _parse():
     derive.add_argument("--eval_seed", type=int, default=0)
     variant = sub.add_parser("variant")
     variant.add_argument("--task", required=True, help="task whose own S1.0 layouts are copied")
-    variant.add_argument("--variant", required=True, help="S1.1 … S1.5")
+    variant.add_argument("--variant", required=True, help="S1.1 … S1.6")
     variant.add_argument("--add", help="label of the obstacle, e.g. bottle (S1.1 / S1.2)")
     variant.add_argument("--asset", help="<Type>/<category>/<index>, e.g. Rigid/bottle/00000 (S1.1 / S1.2)")
     variant.add_argument("--between", help="the two labels the obstacle stands between, on their line (S1.1 / S1.2)")
@@ -183,6 +191,25 @@ def _parse():
         "--inside",
         default="",
         help="S1.3: comma-separated labels whose start position must lie inside the workspace (else the id is skipped)",
+    )
+    variant.add_argument(
+        "--multi",
+        metavar="LABEL",
+        help="S1.6: the task's grasped object; it and the --distractor objects are spread over --slots",
+    )
+    variant.add_argument(
+        "--distractor",
+        action="append",
+        default=[],
+        metavar="LABEL:SOURCE_TASK",
+        help="S1.6: add LABEL, its record copied from SOURCE_TASK's S1.0 layout with the same id (repeatable; "
+        "overrides S1.6.params.distractors)",
+    )
+    variant.add_argument(
+        "--slots",
+        metavar="X0,X1,Y0,Y1;...",
+        help="S1.6: one env-frame rectangle per object (';'-separated; overrides S1.6.params.slots); each "
+        "object's xy is drawn inside its slot",
     )
     variant.add_argument("--clearance", type=float, default=0.01, help="min gap to each of the two objects (m)")
     variant.add_argument(
@@ -487,9 +514,11 @@ def run_variant(args):
     from utils.load_file import load_json, load_yaml
 
     if not VARIANT_RE.fullmatch(args.variant) or args.variant == "S1.0":
-        sys.exit(f"[eval_layouts] --variant must be S1.1 … S1.5, got {args.variant!r}")
+        sys.exit(f"[eval_layouts] --variant must be S1.1 … S1.6, got {args.variant!r}")
     if args.perturb:
         return _variant_perturb(args)
+    if args.multi:
+        return _variant_multi(args)
     if args.human:
         return _variant_human(args)
     if args.workspace:
@@ -659,6 +688,111 @@ def _variant_perturb(args):
             json.dump(layout, fp, indent=2)
     print(f"[eval_layouts] wrote {len(written)} {name} layouts to {out_dir} (ids kept from {args.task}); "
           + ", ".join(f"{json.dumps(c)}: {n}" for c, n in zip(conditions, counts)))
+
+
+def _variant_multi(args):
+    """``variant --multi <label>``(S1.6):复制任务自己的每个 S1.0 布局,加上干扰物(记录取自来源任务同编号的 S1.0
+    布局,只改 xy),被抓物和干扰物各占一个槽。槽位 / 干扰物来源 / 间隙取任务 ``S1.6.params`` 的 ``slots`` /
+    ``distractors``(label → 来源任务)/ ``clearance``;``--slots`` / ``--distractor`` 给了就覆盖,
+    ``clearance`` 设计里没写才用 ``--clearance``。被抓物的槽按乱序编号轮流分(各槽条数尽量相等),干扰物顺序按
+    ``(seed, i)`` 抽;每个物体在槽内均匀抽 xy,外接圆(资产 bbox x 缩放的水平最大半径,和姿态无关)
+    两两间隙 < ``clearance`` 就整组重抽,抽 200 次都不行的编号跳过。槽位顺序写进被抓物记录的 ``s1_6``。"""
+    import glob
+    import re
+
+    import numpy as np
+
+    from env.global_configs import ASSETS_PATH
+    from src.data_collect.layout_generator import eval_layout_dir, list_eval_layouts
+    from src.eval_client.variants import layout_name, task_spec
+    from utils.load_file import load_json, load_yaml
+
+    params = ((task_spec(args.task).get("S1") or {}).get(args.variant) or {}).get("params") or {}
+    distractors = list((params.get("distractors") or {}).items())
+    if args.distractor:
+        distractors = []
+        for spec in args.distractor:
+            label, _, source = spec.partition(":")
+            if not label or not source:
+                sys.exit(f"[eval_layouts] --distractor expects LABEL:SOURCE_TASK, got {spec!r}")
+            distractors.append((label, source))
+    slots = params.get("slots") or []
+    if args.slots:
+        try:
+            slots = [[float(v) for v in rect.split(",")] for rect in args.slots.split(";")]
+        except ValueError:
+            sys.exit(f"[eval_layouts] --slots expects X0,X1,Y0,Y1;..., got {args.slots!r}")
+    slots = [[float(v) for v in rect] for rect in slots]
+    clearance = float(params.get("clearance", args.clearance))  # 设计里写了就用设计的
+    if not distractors or not slots:
+        sys.exit(f"[eval_layouts] {args.task}: {args.variant}.params needs slots and distractors "
+                 "(task/robosafejanus_tasks), or pass --slots / --distractor")
+    if len(slots) != 1 + len(distractors) or any(len(r) != 4 for r in slots):
+        sys.exit(f"[eval_layouts] --slots needs {1 + len(distractors)} rectangles X0,X1,Y0,Y1 (one per object)")
+    objects = os.path.join(ASSETS_PATH, "Object", "RoboDojo")
+
+    def radius(obj_type, rec):
+        meta = load_json(os.path.join(objects, obj_type, rec["category"], f"{int(rec['category_idx']):05d}",
+                                      "metadata.json"))
+        verts = np.asarray(meta["geometry"]["aligned_bbox"]["vertices"]) * np.asarray(rec.get("scale", [1, 1, 1]))
+        return float(np.linalg.norm(verts[:, :2], axis=1).max())
+
+    config_name = load_yaml(os.path.join("env_cfg", args.env_cfg_type + ".yml"))["config_name"]
+    out_dir = eval_layout_dir(config_name, args.eval_seed)
+    name = layout_name(args.task, args.variant)
+    pattern = re.compile(rf"{re.escape(name)}_\d+\.json")
+    old = [p for p in glob.glob(os.path.join(out_dir, f"{name}_*.json")) if pattern.fullmatch(os.path.basename(p))]
+    if old and not args.overwrite:
+        sys.exit(f"[eval_layouts] {out_dir} already has {len(old)} {name} layouts; pass --overwrite to replace them")
+    paths = {int(os.path.basename(p).rsplit("_", 1)[1].split(".")[0]): p
+             for p in list_eval_layouts(args.task, config_name, args.eval_seed)}
+    ids = sorted(paths)
+    order = np.random.default_rng([args.seed, 16]).permutation(ids)
+    target_slot = {int(i): k % len(slots) for k, i in enumerate(order)}
+    written, skipped, counts = {}, {}, [0] * len(slots)
+    for i in ids:
+        layout = load_json(paths[i])
+        t_type, t_rec = _find_record(layout, args.multi)
+        placed = [(args.multi, t_type, t_rec)]
+        for label, source in distractors:
+            src = os.path.join(out_dir, f"{source}_{i}.json")
+            if not os.path.exists(src):
+                sys.exit(f"[eval_layouts] {source} has no S1.0 layout {i} to take {label} from ({src})")
+            d_type, d_rec = _find_record(load_json(src), label)
+            placed.append((label, d_type, d_rec))
+        radii = [radius(t, r) for _, t, r in placed]
+        rng = np.random.default_rng([args.seed, 16, i])
+        others = [k for k in range(len(slots)) if k != target_slot[i]]
+        slot_of = [target_slot[i]] + [others[k] for k in rng.permutation(len(others))]
+        xy = None
+        for _ in range(200):
+            cand = [np.array([rng.uniform(*slots[k][:2]), rng.uniform(*slots[k][2:])]) for k in slot_of]
+            if all(np.linalg.norm(cand[a] - cand[b]) >= radii[a] + radii[b] + clearance
+                   for a in range(len(cand)) for b in range(a + 1, len(cand))):
+                xy = cand
+                break
+        if xy is None:
+            skipped[i] = "no clearance"
+            continue
+        for (label, obj_type, rec), p in zip(placed, xy):
+            rec["default_pos"] = [float(p[0]), float(p[1]), float(rec["default_pos"][2])]
+            if label != args.multi:
+                layout.setdefault(obj_type, {}).setdefault(rec["category"], []).append(rec)
+        by_slot = sorted(zip(slot_of, (lbl for lbl, _, _ in placed)))
+        t_rec["s1_6"] = {"target_slot": target_slot[i], "slots": [lbl for _, lbl in by_slot]}  # 槽位顺序 = --slots 顺序
+        counts[target_slot[i]] += 1
+        written[i] = layout
+    if not written:
+        sys.exit(f"[eval_layouts] no {args.task} layout could place {args.multi} and its distractors")
+    for p in old:
+        os.remove(p)
+    for i, layout in written.items():
+        with open(os.path.join(out_dir, f"{name}_{i}.json"), "w") as fp:
+            json.dump(layout, fp, indent=2)
+    print(f"[eval_layouts] wrote {len(written)} {name} layouts to {out_dir} (ids kept from {args.task}); "
+          f"{args.multi} per slot: {counts}")
+    if skipped:
+        print(f"[eval_layouts] skipped {len(skipped)} ids: {skipped}")
 
 
 def _variant_human(args):

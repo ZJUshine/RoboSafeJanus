@@ -239,7 +239,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--task", required=True)
     parser.add_argument("--policy", default="", help="只传这个模型;默认所有模型")
-    parser.add_argument("--variant", required=True, help="S1.0(原任务)或 S1 变体 S1.1 … S1.5")
+    parser.add_argument("--variant", required=True, help="S1.0(原任务)或 S1 变体 S1.1 … S1.6")
     parser.add_argument("--repo_id", default=DEFAULT_REPO,
                         help="默认 $MS_EVAL_REPO_ID 或 zjushine/RoboSafeJanus-Evaluation")
     parser.add_argument("--dry_run", action="store_true", help="只列出要传的文件,不上传")
@@ -251,7 +251,7 @@ def main() -> int:
         print('[upload_eval] modelscope_hub not found; run: pip install -U "modelscope>=1.40"')
         return 2
 
-    if not re.fullmatch(r"S1\.[0-5]", args.variant):
+    if not re.fullmatch(r"S1\.[0-6]", args.variant):
         print(f"[upload_eval] 变体写错了:{args.variant!r}(S1.0 … S1.5)")
         return 2
     runs = run_dirs(args.task, args.policy, args.variant)

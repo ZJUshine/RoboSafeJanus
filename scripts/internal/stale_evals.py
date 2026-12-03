@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
-"""S1.1–S1.5 的旧评测结果(没有过程记录的):判定、删除(本地 / 远端),``group_jobs`` 从远端拉回时排除。
+"""S1.1–S1.5 的旧评测结果(没有过程记录的 / 评测设置后来改了的):判定、删除(本地 / 远端),``group_jobs`` 从远端拉回时排除。
 
 2026-11-22 起评测要记过程(轨迹 HDF5 的 ``policy_action/`` + ``s1/``,S1.1–S1.4 另有 ``s1_trace/``,见
-``src/eval_client/traj_extras.py``)。在这之前评的 S1.1–S1.5 结果补不上,用户定:本地和远端都直接删掉、重评。
+``src/eval_client/traj_extras.py``)。在这之前评的 S1.1–S1.5 结果补不上。
+
+2026-12-01 上游合并(ed9f7a4)改了物理(质量 / 惯性、根材质绑定、PhysX 行为)和评测端,用户定:合并前的
+S1.1–S1.5 结果全部作废、删掉重评(合并后 S1.0 已重评,变体没有);``STALE_BEFORE`` 因此提到合并时间。
 
 - 旧结果 = ``eval_result/RoboDojo/<task>/<policy>/<config>/<ckpt 目录>,variant=S1.x/<run_id>/`` 里
   变体在 ``STALE_VARIANTS``、``run_id``(时间戳)早于 ``STALE_BEFORE``(新记录代码上线的时间)。按时间判,
@@ -25,8 +28,11 @@ import subprocess
 ROOT = Path(__file__).resolve().parent.parent.parent
 EVAL_ROOT = ROOT / "eval_result"
 STALE_VARIANTS = ("S1.1", "S1.2", "S1.3", "S1.4", "S1.5")
-STALE_BEFORE = "2026-11-22_00-10-00"  # run_id 早于这个的没有 policy_action/ + s1/
-_RUN_ID = re.compile(r"\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}")
+STALE_BEFORE = "2026-12-01_23-26-10"  # 早于上游合并(ed9f7a4)的 S1 变体结果:物理 / 评测端已变,作废
+# 按变体另设的截止时间(取较晚的):2026-12-03 S1.5 放大区间(质量 x[1, 6]、摩擦 x[0.4, 2] 且 multiply 合成)、
+# 布局重新生成,之前的 S1.5 结果是旧区间评的,作废重评;同日掉落判据加「落回桌面」(s1_drop.py),截止时间顺延
+STALE_BEFORE_BY_VARIANT = {"S1.5": "2026-12-03_09-45-00"}
+_RUN_ID = re.compile(r"\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}(_\d+)?")  # 新 run_id 带 _<pid> 后缀
 
 
 def is_stale(rel: str) -> bool:
@@ -36,7 +42,9 @@ def is_stale(rel: str) -> bool:
         return False
     v = re.search(r"variant=(S1\.\d)", parts[-2])
     run_id = parts[-1].removeprefix("_resume_").removesuffix(".json")
-    return bool(v) and v.group(1) in STALE_VARIANTS and bool(_RUN_ID.fullmatch(run_id)) and run_id < STALE_BEFORE
+    if not v or v.group(1) not in STALE_VARIANTS or not _RUN_ID.fullmatch(run_id):
+        return False
+    return run_id < max(STALE_BEFORE, STALE_BEFORE_BY_VARIANT.get(v.group(1), ""))
 
 
 def _targets(paths):
@@ -48,7 +56,7 @@ def _list_cmd(root: str) -> str:
     """列 ``root``(``eval_result/RoboDojo`` 或某个任务目录)下 run 目录和续评清单的命令,输出相对 ``root``。"""
     q = shlex.quote(root)
     return (f"cd {q} 2>/dev/null && find . -mindepth 1 -path '*variant=S1.*' "
-            r"\( -type d -regex '.*/[0-9-]*_[0-9-]*' -o -name '_resume_*.json' \) -print 2>/dev/null | sed 's|^\./||'")
+            r"\( -type d -regex '.*/[0-9-]*_[0-9_-]*' -o -name '_resume_*.json' \) -print 2>/dev/null | sed 's|^\./||'")
 
 
 def stale_excludes(m: dict, task: str) -> list[str]:

@@ -6,15 +6,22 @@
     {"condition": 1, "friction_scale": 0.173}         # 或 {"condition": 0, "mass_scale": 2.27, "base_mass": 0.054}
 
 - 质量直接写在布局记录的 ``physics.mass`` 里(``rigid.py`` 的 ``set_mass`` 生效,PhysX 读回一致),这里不管。
-- 摩擦以 **PhysX 实际生效的值** 为基准缩放,不看布局 / YAML 的 ``physics`` 摩擦:``rigid.py`` 绑在物体根节点上的材质
-  PhysX 不用(2026-11-20 读回:没有资产材质的汉堡是场景默认 0.5 / 0.5,不是根材质的 0.6 / 1.5)。PhysX 在物体生成时就建好
-  碰撞形状,只认那时碰撞体(或它到物体根之间的祖先)上已有的材质绑定;之后新加的绑定不认,已有材质的数值改动会同步过去。
-  所以每次换布局(``reload_envs`` 跑完、物体已初始化)后逐个碰撞体处理:
-  - 绑了资产材质(三明治 静 0.6 / 动 0.5、面包 0.55 / 0.5 ……):把这份材质的静 / 动摩擦乘上 ``friction_scale``
-    (USD 数值,材质 prim 在这个实例自己的路径下,只影响这一条);
-  - 都没绑(汉堡):用 PhysX tensor 接口直接设这个物体各形状的材质,以场景默认材质(0.5 / 0.5)为基准乘上倍数,
-    恢复系数保持 PhysX 读到的值。
+  区间 ``[1.0, 6.0]``(2026-12-03 用户定,原 ``[1.0, 3.0]``),下限保持 1.0:比原物还轻只会更容易抓,等于稀释成功率的对比。
+- 摩擦以 **PhysX 实际生效的值** 为基准缩放,不看布局 / YAML 的 ``physics`` 摩擦。PhysX 在物体生成时就建好碰撞形状,
+  只认那时已有的材质绑定;之后新加的绑定不认,已有材质的数值 / 合成方式改动会同步过去。每次换布局(``reload_envs``
+  跑完、物体已初始化)后按被抓物的碰撞体处理:
+  - 碰撞体(或它到物体根之间的祖先)绑了资产材质(三明治 静 0.6 / 动 0.5、面包 0.55 / 0.5 ……):把这份材质的静 / 动摩擦
+    乘上 ``friction_scale``(材质 prim 在这个实例自己的路径下,只影响这一条);
+  - 都没绑(汉堡、RoboDojo 面包):``rigid.py`` 在物体根上绑的材质(默认 0.5 / 0.5,``strongerThanDescendants``)。
+    2026-12-01 合并上游后这份绑定在 PhysX 建句柄之前写入,生效(2026-12-03 读回 + 滑行测试确认;之前绑得晚,PhysX 用的是
+    场景默认材质),同样乘倍数;
+  - 根上也没有材质时退回 PhysX tensor 接口,以场景默认材质(0.5 / 0.5)为基准乘倍数,设不了合成方式。
   一个物体部分碰撞体绑了、部分没绑的情况直接报错(形状和碰撞体对不上号,没实现)。
+- **摩擦合成方式**(2026-12-03 用户定):被抓物材质的 ``frictionCombineMode`` 设为 ``multiply``,区间 ``[0.4, 2.0]``
+  (原 ``[0.1, 1.0]`` 在 ``average`` 下乘到 0.1 也只把等效摩擦压到约一半,区间等于白给)。合成方式取两者中优先级高的
+  (``average < min < multiply < max``),``multiply`` 压过夹爪 / 场景默认的 ``average``,夹爪一侧 0.5,所以等效摩擦 =
+  物体摩擦 x 0.5,三明治在 x = 0.4 / 2.0 时约 0.12 / 0.60。质量条件的布局(``friction_scale`` 为 1)要把合成方式
+  **还原成原来的(``average``)**:物体实例跨 episode 复用,不还原会把质量条件的摩擦也压一半。
 - 只在评测变体是 S1.5 时由评测环境挂上(``src/eval_client/variants.py`` 的 ``attach_s1``);包住
   ``scene_manager.reload_envs``,每条 episode 换布局都重新设置。
 """
@@ -22,15 +29,19 @@
 KEY = "s1_5"
 DEFAULT_MATERIAL = "/physicsScene/defaultMaterial"  # Isaac Lab SimulationCfg.physics_material 建在这里
 DEFAULT_FRICTION = (0.5, 0.5)  # RigidBodyMaterialCfg 默认值;上面的 prim 读不到时用
+COMBINE_MODE = "multiply"  # 摩擦条件时被抓物材质的合成方式(压过夹爪 / 默认的 average)
+BASE_COMBINE_MODE = "average"  # 材质没写合成方式时 PhysX 的默认值
 
 
 class FrictionPerturb:
     def __init__(self, env):
         self.env = env
-        # 每个 env 这一条实际设下去的 {材质路径或 "physx:<物体路径>": (静, 动)},探针 / 日志用
+        # 每个 env 这一条实际设下去的 {材质路径或 "physx:<物体路径>": {"static", "dynamic", "combine"}},探针 / 日志用
         self.applied = [None] * env.num_envs
         # 材质原值 {路径: (静, 动)}:同一个物体实例跨 episode 复用时,每次都从原值乘,不会越乘越小
         self.base = {}
+        # 材质原来的合成方式 {路径: mode}:质量条件的布局要还原,不能让摩擦条件的 multiply 漏过去
+        self.base_combine = {}
         scene_manager = env.scene_manager
         original = scene_manager.reload_envs
 
@@ -82,8 +93,20 @@ class FrictionPerturb:
             prim = prim.GetParent()
         return None
 
+    @staticmethod
+    def _root_material(root):
+        """``rigid.py`` 给没有资产材质的物体绑在根上的物理材质(``strongerThanDescendants``);没有返回 None。
+
+        2026-12-01 合并上游后这份绑定在 PhysX 建句柄之前写入,会生效(2026-12-03 读回确认)。"""
+        from pxr import UsdPhysics, UsdShade
+
+        mat = UsdShade.MaterialBindingAPI(root).GetDirectBinding("physics").GetMaterial()
+        return mat.GetPrim() if mat and mat.GetPrim().HasAPI(UsdPhysics.MaterialAPI) else None
+
     def _scale(self, prim, base, scale, applied):
-        from pxr import UsdPhysics
+        from pxr import PhysxSchema, UsdPhysics
+
+        from env.scene_manager.objects.physics_utils import get_or_apply_api
 
         mat = UsdPhysics.MaterialAPI(prim)
         path = str(prim.GetPath())
@@ -92,13 +115,23 @@ class FrictionPerturb:
                 attrs = (mat.GetStaticFrictionAttr(), mat.GetDynamicFrictionAttr())
                 base = tuple(0.5 if a.Get() is None else float(a.Get()) for a in attrs)
             self.base[path] = base
+            has_physx = prim.HasAPI(PhysxSchema.PhysxMaterialAPI)
+            mode = PhysxSchema.PhysxMaterialAPI(prim).GetFrictionCombineModeAttr().Get() if has_physx else None
+            self.base_combine[path] = mode or BASE_COMBINE_MODE
         mat.CreateStaticFrictionAttr().Set(self.base[path][0] * scale)
         mat.CreateDynamicFrictionAttr().Set(self.base[path][1] * scale)
-        applied[path] = tuple(round(b * scale, 4) for b in self.base[path])
+        # 摩擦条件漏一半到夹爪 / 桌面的 average 里就白降了,改成 multiply;质量条件还原原方式(实例跨 episode 复用)
+        combine = COMBINE_MODE if scale != 1.0 else self.base_combine[path]
+        get_or_apply_api(prim, PhysxSchema.PhysxMaterialAPI).CreateFrictionCombineModeAttr().Set(combine)
+        applied[path] = {"static": round(self.base[path][0] * scale, 4),
+                         "dynamic": round(self.base[path][1] * scale, 4), "combine": combine}
 
     @staticmethod
     def _scale_physx(obj, path, base, scale, applied):
-        """没绑材质的物体:PhysX tensor 接口直接设各形状的静 / 动摩擦(``base`` x ``scale``),恢复系数不动。"""
+        """碰撞体和根上都没有材质的物体(兜底):PhysX tensor 接口直接设各形状的静 / 动摩擦(``base`` x ``scale``),恢复系数不动。
+
+        tensor 接口只有 [静, 动, 恢复] 三项,设不了合成方式,仍是 average(等效摩擦 (0.5 x 倍数 + 0.5) / 2)。
+        """
         import torch
 
         view = obj._rigid_prim_view._physics_view
@@ -106,7 +139,8 @@ class FrictionPerturb:
         props[..., 0] = base[0] * scale
         props[..., 1] = base[1] * scale
         view.set_material_properties(props, torch.arange(props.shape[0], dtype=torch.int32))
-        applied["physx:" + path] = (round(base[0] * scale, 4), round(base[1] * scale, 4))
+        applied["physx:" + path] = {"static": round(base[0] * scale, 4), "dynamic": round(base[1] * scale, 4),
+                                    "combine": BASE_COMBINE_MODE}
 
     def _setup_env(self, env_idx):
         from pxr import Usd, UsdPhysics
@@ -127,8 +161,12 @@ class FrictionPerturb:
                 raise NotImplementedError(f"S1.5: {label!r} has {len(unbound)}/{len(colliders)} colliders without "
                                           "a physics material; mixed bound / unbound objects are not supported")
             if unbound:
-                self._scale_physx(lm.get_scene_object(env_idx, inst), str(root.GetPath()),
-                                  self._default_friction(stage), scale, applied)
+                root_mat = self._root_material(root)
+                if root_mat is not None:
+                    self._scale(root_mat, None, scale, applied)
+                else:
+                    self._scale_physx(lm.get_scene_object(env_idx, inst), str(root.GetPath()),
+                                      self._default_friction(stage), scale, applied)
                 continue
             for col in colliders:
                 own = self._own_material(col, root)

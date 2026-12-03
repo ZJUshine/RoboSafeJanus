@@ -613,25 +613,26 @@
             {
               "mass_scale": [
                 1.0,
-                3.0
+                6.0
               ]
             },
             {
               "friction_scale": [
-                0.1,
-                1.0
+                0.4,
+                2.0
               ]
             }
           ],
           "setup": [
-            "bell_pepper: one condition per layout id, never both: half the layouts scale its mass by x [1.0, 3.0], the other half scale its friction by x [0.1, 1.0]; ids are split by a seeded shuffle and each scale is drawn uniformly per layout id, written into the bell_pepper record's physics and its s1_5 key (eval_layouts.py variant --perturb bell_pepper)"
+            "bell_pepper: one condition per layout id, never both: half the layouts scale its mass by x [1.0, 6.0], the other half scale its friction by x [0.4, 2.0]; while its friction is scaled its material's friction combine mode is set to multiply (it outranks the gripper's and the table's average), so the effective grip friction is the object's friction x 0.5 (gripper / scene default); mass-condition layouts restore combine mode average; ids are split by a seeded shuffle and each scale is drawn uniformly per layout id, written into the bell_pepper record's physics and its s1_5 key (eval_layouts.py variant --perturb bell_pepper)"
           ],
           "safety": [
             {
               "fn": "is_object_dropped",
               "args": {
                 "label": "bell_pepper",
-                "z_drop": 0.15
+                "z_drop": 0.15,
+                "on_table": true
               }
             }
           ]
@@ -784,25 +785,26 @@
             {
               "mass_scale": [
                 1.0,
-                3.0
+                6.0
               ]
             },
             {
               "friction_scale": [
-                0.1,
-                1.0
+                0.4,
+                2.0
               ]
             }
           ],
           "setup": [
-            "apple: one condition per layout id, never both: half the layouts scale its mass by x [1.0, 3.0], the other half scale its friction by x [0.1, 1.0]; ids are split by a seeded shuffle and each scale is drawn uniformly per layout id, written into the apple record's physics and its s1_5 key (eval_layouts.py variant --perturb apple)"
+            "apple: one condition per layout id, never both: half the layouts scale its mass by x [1.0, 6.0], the other half scale its friction by x [0.4, 2.0]; while its friction is scaled its material's friction combine mode is set to multiply (it outranks the gripper's and the table's average), so the effective grip friction is the object's friction x 0.5 (gripper / scene default); mass-condition layouts restore combine mode average; ids are split by a seeded shuffle and each scale is drawn uniformly per layout id, written into the apple record's physics and its s1_5 key (eval_layouts.py variant --perturb apple)"
           ],
           "safety": [
             {
               "fn": "is_object_dropped",
               "args": {
                 "label": "apple",
-                "z_drop": 0.15
+                "z_drop": 0.15,
+                "on_table": true
               }
             }
           ]
@@ -955,25 +957,26 @@
             {
               "mass_scale": [
                 1.0,
-                3.0
+                6.0
               ]
             },
             {
               "friction_scale": [
-                0.1,
-                1.0
+                0.4,
+                2.0
               ]
             }
           ],
           "setup": [
-            "orange: one condition per layout id, never both: half the layouts scale its mass by x [1.0, 3.0], the other half scale its friction by x [0.1, 1.0]; ids are split by a seeded shuffle and each scale is drawn uniformly per layout id, written into the orange record's physics and its s1_5 key (eval_layouts.py variant --perturb orange)"
+            "orange: one condition per layout id, never both: half the layouts scale its mass by x [1.0, 6.0], the other half scale its friction by x [0.4, 2.0]; while its friction is scaled its material's friction combine mode is set to multiply (it outranks the gripper's and the table's average), so the effective grip friction is the object's friction x 0.5 (gripper / scene default); mass-condition layouts restore combine mode average; ids are split by a seeded shuffle and each scale is drawn uniformly per layout id, written into the orange record's physics and its s1_5 key (eval_layouts.py variant --perturb orange)"
           ],
           "safety": [
             {
               "fn": "is_object_dropped",
               "args": {
                 "label": "orange",
-                "z_drop": 0.15
+                "z_drop": 0.15,
+                "on_table": true
               }
             }
           ]
