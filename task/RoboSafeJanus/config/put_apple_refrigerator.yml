@@ -42,7 +42,6 @@ Rigid:
       relative_plane: "Table"
       physics:
         # 资产源数据(SimReady_apple)
-        mass: 0.1568
 
     category:
       -

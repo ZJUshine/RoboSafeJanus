@@ -43,7 +43,6 @@ Rigid:
       physics:
         # 缩放变体 SimReady_orange_s095 的 metadata 质量(0.95 缩放按体积:0.2821 x 0.95^3 = 0.2419 kg)。
         # 与 cleaner 同一个坑(2026-11-23):缩放变体要写变体自己的质量,不是未缩放资产的源数据。
-        mass: 0.2419
 
     category:
       -

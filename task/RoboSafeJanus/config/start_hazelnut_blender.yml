@@ -44,8 +44,6 @@ Rigid:
       qpos: [0.9789, -0.1988, -0.0469, 0.0014]  # scene_check 实测落定姿态(世界 (x, y, z))
       relative_plane: "Table"
       check_mode: "none"  # 在搅拌机杯里,和搅拌机包围盒重叠是预期的
-      physics:
-        mass: 0.0020  # 资产源数据(SimReady_hazelnut_s300)
 
     category:
       -

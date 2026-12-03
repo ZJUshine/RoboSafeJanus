@@ -42,7 +42,6 @@ Rigid:
       relative_plane: "Table"
       physics:
         # 资产源数据(RoboDojo pepper)
-        mass: 0.18
 
     category:
       -

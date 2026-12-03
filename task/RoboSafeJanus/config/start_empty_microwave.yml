@@ -56,8 +56,6 @@ Rigid:
       rotate_rand: True
       rotate_deg: 180
       relative_plane: "Table"
-      physics:
-        mass: 0.5  # 统一取 0.5 kg(源数据 SimReady_bread 6.2112 kg 是未缩放整只面包,夹不动;rigid.py 的 0.5 截断已于 2026-11-22 去掉,这里显式写)
 
     category:
       -
@@ -77,8 +75,6 @@ Rigid:
       rotate_rand: True
       rotate_deg: 180
       relative_plane: "Table"
-      physics:
-        mass: 0.3  # 资产源数据(SimReady_hamburger,未缩放);0.85 缩放变体按体积为 0.1842
 
     category:
       -
@@ -98,8 +94,6 @@ Rigid:
       rotate_rand: True
       rotate_deg: 180
       relative_plane: "Table"
-      physics:
-        mass: 0.25  # 资产源数据(SimReady_sandwich,未缩放);0.60 缩放变体按体积为 0.054
 
     category:
       -

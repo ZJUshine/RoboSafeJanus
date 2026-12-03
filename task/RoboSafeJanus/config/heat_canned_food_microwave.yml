@@ -37,8 +37,6 @@ Rigid:
       rotate_rand: True
       rotate_deg: 180
       relative_plane: "Table"
-      physics:
-        mass: 0.0315  # 资产源数据（SimReady_canned_food，未缩放）；s080 变体按体积缩放为 0.0161
 
     category:
       -

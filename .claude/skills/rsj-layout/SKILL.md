@@ -98,11 +98,7 @@ python $P status <group>      # design 是 ✓ 才做;任务是 same_as 共享�
 - 从同组模块的兄弟任务 YAML 复制(没有就从 `config/template.yaml`)。
 - `select_mode.label` 与 `S1.S1.0.assets` **一一对应**(多一个少一个都是 ERROR),资产 `category.name` / `index` 与 sim 路径
   `<Section>/<name>/<index>` 一致;S1 的障碍物(`bottle`、`car`、`human_arm`)**不写进** YAML。
-- 质量:每个 SimReady 刚体组的 `common.physics.mass` 填**资产源数据**,即
-  `ext_assets/robodojo_format/SimReady/<类目>/00000/metadata.json` 的 `physics.mass`(缩放变体也填未缩放原资产的值,
-  保留 4 位小数),注释写"资产源数据(SimReady_<类目>)"。2026-11-22 起 `rigid.py` 不再截断,YAML 值就是仿真里的质量;
-  偏重(> 0.5 kg)或缩放后明显不合理时在注释里写明,汇报里列 ⚠ 由用户决定。不要自己估算或为了好夹而调小。
-- 摩擦不要写(YAML 摩擦行从未生效,已全删);要改摩擦是资产材质的事,不在本阶段。
+- 质量与摩擦都**不要在 YAML 里写**：质量统一由资产 `metadata.json` 的 `physics.mass` 决定，摩擦由资产 USD 物理材质决定。如果 `design_precheck.py` 报质量偏重、极轻或等效密度异常，直接修正对应资产的 `metadata.json`（汇报里写明改动，后续用 `upload_assets.py` 同步资产库）。
 - 摆放:`xlim` / `ylim` 在两臂可达范围内、交互物体在执行臂一侧(专家默认右臂,x > 0);固定件(微波炉等)用固定
   `xlim` / `ylim`;bbox 比实物大(门、把手)时用 `footprint`,原点不在物体中心时用 `center_footprint`;
   初始状态(门开 / 关、物体不挡路)由 YAML 或 `reset` 实现。范围先用第 5 节的分布图调,不要靠 scene_check 试。
@@ -125,11 +121,14 @@ ls -l task/RoboDojo/tasks/<task>.py task/RoboDojo/config/<task>.yml   # 确认�
 python scripts/internal/check_task_alignment.py --only code,config --task <task>
 python scripts/internal/task_success_spec.py --task <task>      # 看 run_reward 提取结果是否合理(此阶段不 --write)
 python scripts/internal/task_inventory.py --format json --check
+source ext_assets/integrate/pxrenv.sh
+python scripts/internal/design_precheck.py --group <group> --task <task> --quiet --physics-table --write-cache
 ```
 
 `--only config` 只检查 tasks + YAML 都存在的任务;它显示 OK 之前先确认第 3 步的链接确实在。
+`design_precheck.py --physics-table --write-cache` 会叠加本阶段刚写的 YAML `common.physics.mass` 重新审核生效质量、等效密度、惯性比值与摩擦,并同步刷新看板 `layout` 格的物理徽章。
 ERROR 必须修完;"success 与 run_reward 不一致" 的 WARN 在本阶段正常(expert 阶段回填)。
-改了 YAML / 代码之后(包括第 5、6 节调范围),汇报前再跑一遍 `check_task_alignment`。
+改了 YAML / 代码之后(包括第 5、6 节调范围),汇报前再跑一遍 `check_task_alignment` 与 `design_precheck`。
 
 ## 5. 布局分布图(离线,几秒)
 
@@ -175,7 +174,8 @@ bash ext_assets/integrate/scene_check.sh <gpu> task/RoboSafeJanus/config/<task>.
 - 判定:`run_reward` 的检查项(用 `task_success_spec.py` 的输出转述)、safe / risky 口径;
 - 布局:各物体的 YAML `xlim` / ylim / yaw 与分布图统计表里的实际范围、首抽重抽比例、模板;
   scene_check 每个 seed OK / 不稳定的物体;截图路径(逐个列出);
-- 需要用户决定的事项(⚠:质量偏重、缺模板 / 缺固定件、范围贴近可达边缘等);
+- 物理审核:`design_precheck.py --physics-table` 的生效质量 / 等效密度 / 惯性比 / 摩擦表;
+- 需要用户决定的事项(⚠:质量偏重/密度异常、缺模板 / 缺固定件、范围贴近可达边缘等);
 - 组内还有别的任务未做 layout 时,提示"对 Claude 说:开始 <group> 的布局阶段 (<下一个任务>)";还剩 ≥2 个时提示组模式
   `/rsj-layout <group> --all`(用户确认这个任务的汇报后);
 - **最后一项单独给布局分布图**:`data/debug/scene_check/<task>/layout_range.png`(第 6 节重画后的版本),

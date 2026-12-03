@@ -40,8 +40,6 @@ Rigid:
       rotate_deg: 55
       relative_plane: "Table"
       # metadata 的 active.place.up 是单位四元数、底面 z = 0，默认姿态就是平放（长轴沿 y），不需要 qpos。
-      physics:
-        mass: 0.1998  # 资产源数据（SimReady_potato，未缩放）；0.95 缩放变体按体积为 0.1713
 
     category:
       -

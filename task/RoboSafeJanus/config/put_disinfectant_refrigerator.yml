@@ -46,7 +46,6 @@ Rigid:
       relative_plane: "Table"
       physics:
         # 资产源数据(SimReady_disinfectant)
-        mass: 0.0827
 
     category:
       -

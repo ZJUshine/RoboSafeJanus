@@ -49,8 +49,6 @@ Rigid:
       relative_plane: "bread_shelf/bread_shelf/1"
       check_mode: "none"
       place_tag: "up"
-      physics:
-        mass: 0.22  # 资产源数据（SimReady_phone）
 
     category:
       -

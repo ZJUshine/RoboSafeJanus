@@ -43,7 +43,6 @@ Rigid:
       relative_plane: "Table"
       physics:
         # 资产源数据(SimReady_metal_bowl,未缩放 0.6500 kg);s065 变体按体积缩放为 0.1785 kg,YAML 取未缩放原值
-        mass: 0.6500
 
     category:
       -

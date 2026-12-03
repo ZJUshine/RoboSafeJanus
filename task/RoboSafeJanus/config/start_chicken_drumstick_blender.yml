@@ -47,8 +47,6 @@ Rigid:
       qpos: [0.7266, 0.3762, -0.5732, 0.0445]
       relative_plane: "Table"
       check_mode: "none"  # 在搅拌机杯里,和搅拌机包围盒重叠是预期的
-      physics:
-        mass: 0.1200  # 资产源数据(SimReady_chicken_drumstick)
 
     category:
       -

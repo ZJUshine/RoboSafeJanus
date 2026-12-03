@@ -44,7 +44,6 @@ Rigid:
       physics:
         # 资产源数据(内置 RoboDojo bowl/00003,0.25 kg);bowl_s068 变体(0.68 倍)按体积缩放为 0.0786 kg,
         # YAML 取未缩放原值
-        mass: 0.2500
 
     category:
       -

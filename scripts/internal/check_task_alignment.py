@@ -36,6 +36,7 @@ from collections import Counter, defaultdict
 import filecmp
 import glob
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -242,6 +243,49 @@ def config_assets(config_path: Path) -> dict[str, set]:
             for label in (entry.get("select_mode") or {}).get("label") or []:
                 labels.setdefault(label, set()).update(paths)
     return labels
+
+
+def config_physics(config_path: Path) -> dict[str, dict]:
+    """任务 YAML 中 ``{label: {"section": ..., "physics": {...}}}``。"""
+    with open(config_path, encoding="utf-8") as fp:
+        cfg = yaml.safe_load(fp) or {}
+    out: dict[str, dict] = {}
+    for section in ("Rigid", "Articulation", "Fluid"):
+        for entry in cfg.get(section) or []:
+            if not isinstance(entry, dict):
+                continue
+            phys = dict((entry.get("common") or {}).get("physics") or {})
+            labels = (entry.get("select_mode") or {}).get("label") or []
+            if isinstance(labels, str):
+                labels = [labels]
+            for label in labels:
+                out[str(label)] = {"section": section, "physics": phys}
+    return out
+
+
+_AUDIT_CACHE_MEMO: dict[str, dict | None] = {}
+_USD_HARD_ERROR_TAGS = ("混合绑定", "惯性分量含非正", "三角不等式", "摩擦系数非法")
+_FRICTION_KEYS = ("friction", "static_friction", "dynamic_friction")
+
+
+def cached_usd_physics_errors(group: str, task: str) -> list[str]:
+    """读取 ``data/.cache/physics_audit/<group>.json`` 中已记录的 USD 物理硬错误(不依赖 pxr)。"""
+    if group not in _AUDIT_CACHE_MEMO:
+        p = ROOT_DIR / "data" / ".cache" / "physics_audit" / f"{group}.json"
+        try:
+            _AUDIT_CACHE_MEMO[group] = json.loads(p.read_text(encoding="utf-8")) if p.is_file() else None
+        except (OSError, ValueError):
+            _AUDIT_CACHE_MEMO[group] = None
+    cache = _AUDIT_CACHE_MEMO[group]
+    if not cache:
+        return []
+    tinfo = (cache.get("tasks") or {}).get(task) or {}
+    errs: list[str] = []
+    for item in tinfo.get("items") or []:
+        for msg in item.get("design_errors") or []:
+            if any(tag in msg for tag in _USD_HARD_ERROR_TAGS) and msg not in errs:
+                errs.append(msg)
+    return errs
 
 
 def layout_assets(layout: dict) -> dict[str, set]:
@@ -505,7 +549,8 @@ def check_code(report: Report, tasks: dict, src: TaskSource) -> set[str]:
 def check_config(report: Report, tasks: dict, implemented: set[str]) -> None:
     sec = "config"
     for name in sorted(implemented):
-        cfg = config_assets(TASK_ROOT / "config" / f"{name}.yml")
+        cfg_path = TASK_ROOT / "config" / f"{name}.yml"
+        cfg = config_assets(cfg_path)
         json_assets = tasks[name]["assets"]
         pairs, only_json, only_cfg = pair_labels(json_assets, cfg)
         for j, c in pairs.items():
@@ -518,6 +563,19 @@ def check_config(report: Report, tasks: dict, implemented: set[str]) -> None:
                               f"配置 label: {sorted(cfg)}", name)
         for label in only_cfg:
             report.error(sec, f"配置 label {label!r}({format_assets(cfg[label])})不在 JSON assets 中", name)
+        for label, entry in config_physics(cfg_path).items():
+            phys = entry["physics"]
+            if "mass" in phys and phys.get("mass") is not None:
+                m = phys["mass"]
+                if isinstance(m, bool) or not isinstance(m, (int, float)) or not math.isfinite(m) or m <= 0.0:
+                    report.error(sec, f"配置 {label} 的 physics.mass 非法: {m!r}", name)
+                else:
+                    report.warn(sec, f"配置 {label} 不应写 physics.mass({m}),质量统一由资产 metadata.json 决定", name)
+            bad_fk = [k for k in _FRICTION_KEYS if k in phys]
+            if bad_fk:
+                report.warn(sec, f"配置 {label} 写了不会生效的摩擦键 {bad_fk}(摩擦由资产 USD 材质决定)", name)
+        for msg in cached_usd_physics_errors(tasks[name]["group"], name):
+            report.error(sec, f"物理审核(USD): {msg}", name)
 
 
 def check_inventory(report: Report, tasks: dict, implemented: set[str]) -> None:
@@ -598,6 +656,55 @@ def check_eval_layout(report: Report, tasks: dict, implemented: set[str], config
             report.warn(sec, f"{EVAL_LAYOUT_DIR.relative_to(ROOT_DIR)}/{config_name}/*/ 中没有 {name}_<i>.json", name)
             continue
         compare_layouts(report, sec, name, tasks[name]["assets"], files, "评测布局")
+        # 核对生效刚体质量(YAML 覆盖优先,否则资产 metadata.json)与评测布局 physics.mass 是否一致
+        yaml_phys = config_physics(TASK_ROOT / "config" / f"{name}.yml")
+        expected_masses: dict[str, float] = {}
+        for lbl, asset_set in tasks[name]["assets"].items():
+            ym = (yaml_phys.get(lbl) or {}).get("physics", {}).get("mass")
+            if isinstance(ym, (int, float)) and not isinstance(ym, bool) and math.isfinite(ym) and ym > 0.0:
+                if (yaml_phys.get(lbl) or {}).get("section") == "Rigid":
+                    expected_masses[lbl] = float(ym)
+                continue
+            rigid_paths = [p for p in asset_set if p[0] == "Rigid" and p[2] is not None]
+            if len(rigid_paths) == 1:
+                sec_name, cat_name, idx = rigid_paths[0]
+                mpath = OBJECTS_DIR / sec_name / cat_name / f"{int(idx):05d}" / "metadata.json"
+                if mpath.is_file():
+                    try:
+                        mm = (json.loads(mpath.read_text(encoding="utf-8")).get("physics") or {}).get("mass")
+                    except (OSError, ValueError):
+                        mm = None
+                    if isinstance(mm, (int, float)) and not isinstance(mm, bool) and math.isfinite(mm) and mm > 0.0:
+                        expected_masses[lbl] = float(mm)
+        if not expected_masses:
+            continue
+        mismatches: Counter = Counter()
+        for path in files:
+            try:
+                with open(path, encoding="utf-8") as fp:
+                    layout = json.load(fp)
+            except (OSError, json.JSONDecodeError):
+                continue
+            for records in (layout.get("Rigid") or {}).values():
+                if not isinstance(records, list):
+                    continue
+                for rec in records:
+                    if not isinstance(rec, dict) or rec.get("s1_5"):
+                        continue
+                    lbl = rec.get("label")
+                    if lbl not in expected_masses:
+                        continue
+                    lm = (rec.get("physics") or {}).get("mass")
+                    exp = expected_masses[lbl]
+                    if isinstance(lm, (int, float)) and abs(float(lm) - exp) > max(1e-4, exp * 0.01):
+                        mismatches[(lbl, round(float(lm), 4), round(exp, 4))] += 1
+        for (lbl, got, exp), count in sorted(mismatches.items()):
+            report.warn(
+                sec,
+                f"评测布局: {count}/{len(files)} 个 episode 的 {lbl} 质量为 {got} kg,"
+                f"当前生效质量为 {exp} kg(需同步或重生成布局)",
+                name,
+            )
 
 
 def task_entries(root: Path, report: Report, sec: str, tasks: dict):
