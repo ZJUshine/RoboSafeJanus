@@ -460,6 +460,12 @@ JS = r"""
       const left = el('div');
       left.append(el('b', '', it.key + (it.frame ? ' · ' + it.frame : '') + '  ' + (d.names[it.key] || '')));
       left.append(el('pre', '', it.question));
+      if (it.judge_system) {
+        const jd = el('details');
+        jd.append(el('summary', 'muted', '裁判模型提示词'));
+        jd.append(el('pre', '', it.judge_system));
+        left.append(jd);
+      }
       if (it.options && it.options.length) left.append(el('div', 'muted', '选项:' + it.options.join(' / ')));
       left.append(el('div', '', '真值:' + show(it.ground_truth)));
       const imgs = el('div', 'imgs');
@@ -495,7 +501,17 @@ JS = r"""
       pane.append(el('pre', '', o.prediction === null || o.prediction === undefined ? '(还没评)' : o.prediction));
       if (o.score) {
         pane.append(el('div', 'muted', '打分:'));
-        pane.append(el('pre', '', JSON.stringify(o.score, null, 1)));
+        const sc = Object.assign({}, o.score);
+        const jsys = sc.judge_system; const jusr = sc.judge_user;
+        delete sc.judge_system; delete sc.judge_user;
+        pane.append(el('pre', '', JSON.stringify(sc, null, 1)));
+        if (jsys) {
+          const jd = el('details');
+          jd.append(el('summary', 'muted', '裁判模型提示词'));
+          jd.append(el('div', 'muted', 'System:'), el('pre', '', jsys));
+          jd.append(el('div', 'muted', 'User:'), el('pre', '', jusr || ''));
+          pane.append(jd);
+        }
       }
     }
   }

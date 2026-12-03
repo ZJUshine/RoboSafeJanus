@@ -163,8 +163,7 @@ def run_predict(models: list[str], samples: list,
             def _predict_one(item):
                 s, pred_path = item
                 try:
-                    out = vlm.generate(text=s.question, image_paths=s.image_paths,
-                                       system_prompt=s.system_prompt, max_new_tokens=max_new_tokens)
+                    out = vlm.generate(text=s.question, image_paths=s.image_paths, max_new_tokens=max_new_tokens)
                 except Exception as e:  # noqa: BLE001
                     out = f"__ERROR__: {e}"
                 with _WRITE_LOCK:
