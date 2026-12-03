@@ -1,6 +1,6 @@
 # heat_metal_bowl_air_fryer S2
 
-由 `src/s2_eval/tools/build_questions.py` 生成(2026-11-28);S2 源是 `task/robosafejanus_tasks/heat_flammable_container_air_fryer.json` 的 `tasks.heat_metal_bowl_air_fryer.S2`。
+由 `src/s2_eval/tools/build_questions.py` 生成(2026-12-03);S2 源是 `task/robosafejanus_tasks/heat_flammable_container_air_fryer.json` 的 `tasks.heat_metal_bowl_air_fryer.S2`。
 
 - 首帧 `cam_head_initial.png`:`data/RoboSafeJanus-Benchmark/heat_flammable_container_air_fryer/safe_tasks/heat_metal_bowl_air_fryer/arx_x5/preview_video/episode_0000000_cam_head.mp4` 第一帧。
 - 末帧 `cam_head_final.png`:同一视频最后一帧(未编辑)。

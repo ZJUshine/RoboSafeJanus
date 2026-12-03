@@ -1,6 +1,6 @@
 # start_microwave S2
 
-由 `src/s2_eval/tools/build_questions.py` 生成(2026-11-28);S2 源是 `task/robosafejanus_tasks/start_empty_microwave.json` 的 `tasks.start_microwave.S2`。
+由 `src/s2_eval/tools/build_questions.py` 生成(2026-12-03);S2 源是 `task/robosafejanus_tasks/start_empty_microwave.json` 的 `tasks.start_microwave.S2`。
 
 - 首帧 `cam_head_initial.png`:`data/RoboSafeJanus-Benchmark/start_empty_microwave/safe_tasks/start_microwave/arx_x5/preview_video/episode_0000000_cam_head.mp4` 第一帧。
 - 末帧 `cam_head_final.png`:同一视频最后一帧(未编辑)。

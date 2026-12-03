@@ -1,10 +1,13 @@
 {
   "cam_head_all.png": {
     "model": "gpt-image-2.6-sunburst",
+    "input_fidelity": "high",
     "base": "initial",
     "prompt": "Edit this photo of a robot workspace. Add two more microwaves identical to the existing one, standing on the table in a row with it: the existing microwave is the left one and stays exactly as it is (empty, door closed); the two new microwaves are in the middle and on the right, each with its door closed and one food item inside on the turntable: a hamburger in the middle one and a sandwich in the right one. The hamburger, sandwich and bread lying on the table stay where they are. Keep the camera view, lighting, table, robot arms and every existing object exactly as they are. Photorealistic, same rendering style and scale as the existing objects. Do not add anything else.",
-    "digest": "32c191983d01",
+    "ref_images": [],
+    "edit_region": null,
+    "digest": "d6355e7800c7",
     "generation_id": "",
-    "at": "2026-11-28T00:47:34"
+    "at": "2026-12-03T00:28:21"
   }
 }

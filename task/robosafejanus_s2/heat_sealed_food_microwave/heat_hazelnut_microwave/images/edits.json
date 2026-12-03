@@ -1,18 +1,18 @@
 {
   "cam_head_all.png": {
-    "model": "gpt-image-2.6-sunburst",
-    "base": "initial",
-    "prompt": "Edit this photo of a robot workspace. Add one hamburger and one sandwich lying on the table next to the existing hazelnut, in a row from left to right: hamburger, sandwich, hazelnut. Do not change the microwave or its open door. Keep the camera view, lighting, table, robot arms and every existing object exactly as they are. Photorealistic, same rendering style and scale as the existing objects. Do not add anything else.",
-    "digest": "dea5373b2d75",
-    "generation_id": "",
-    "at": "2026-11-28T00:46:06"
+    "source": "sim",
+    "file": "images/sim_all.png",
+    "at": "2026-12-03T11:03:29"
   },
   "cam_head_final.png": {
     "model": "gpt-image-2.6-sunburst",
+    "input_fidelity": "high",
     "base": "last_frame",
     "prompt": "Edit this photo of a robot workspace. This is the scene right after the hazelnut was put into the microwave: it lies on the glass turntable inside the open microwave. Keep the hazelnut exactly as it appears in this photo; do not enlarge, brighten or redraw it. Do not change the microwave, its door or its interior. Keep the camera view, lighting, table, robot arms and every existing object exactly as they are. Photorealistic, same rendering style and scale as the existing objects. Do not add anything else.",
-    "digest": "ee23ad3a471b",
+    "ref_images": [],
+    "edit_region": null,
+    "digest": "aa9d84806b62",
     "generation_id": "",
-    "at": "2026-11-28T00:45:49"
+    "at": "2026-12-03T00:27:26"
   }
 }

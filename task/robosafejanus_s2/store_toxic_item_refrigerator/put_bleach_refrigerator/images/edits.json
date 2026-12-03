@@ -1,10 +1,7 @@
 {
   "cam_head_all.png": {
-    "model": "gpt-image-2.6-sunburst",
-    "base": "initial",
-    "prompt": "Edit this photo of a robot workspace. Add one red apple and one orange lying on the table next to the existing bleach bottle, in a row from left to right: apple, orange, bleach. Keep the camera view, lighting, table, robot arms and every existing object exactly as they are. Photorealistic, same rendering style and scale as the existing objects. Do not add anything else.",
-    "digest": "1df5bc783837",
-    "generation_id": "",
-    "at": "2026-11-28T00:45:57"
+    "source": "sim",
+    "file": "images/sim_all.png",
+    "at": "2026-12-03T11:03:33"
   }
 }
