@@ -38,6 +38,7 @@ import transforms3d as t3d  # noqa: E402
 
 from src.data_collect import common  # noqa: E402
 from src.data_collect.layout_generator import LayoutGenerator, UnsupportedLayoutError  # noqa: E402
+from utils.cluttered_generator import UnStableError  # noqa: E402
 
 OBJ_TYPES = ("Articulation", "Geometry", "Rigid")
 TEMPLATE_RE = re.compile(r"--layout_template\s+([^\s,;()。，；（）]+)")  # 与 group_jobs.TEMPLATE_RE 一致
@@ -179,6 +180,8 @@ def main():
     ap.add_argument("--scene_check", default=None, help="scene_check 输出目录(默认 data/debug/scene_check/<task>)")
     ap.add_argument("--highlight", type=int, nargs="*", default=None, help="实线标出的 seed;默认 scene_check 的 seed")
     ap.add_argument("--out", default=None)
+    ap.add_argument("--multi", action="store_true",
+                    help="按任务的 multi 块撒采集时的真实布局(每条随机多放 1–2 个干扰物),画出摆放区域和干扰物落点")
     args = ap.parse_args()
 
     set_cjk_font()
@@ -199,6 +202,16 @@ def main():
     by_label, by_cat = group_index(task_cfg)
     yaml_labels = [lb for lb in by_label]
 
+    multi = None
+    if args.multi:
+        from src.data_collect.benchmark_layout import multi_spec
+
+        multi = multi_spec(task)
+        if multi is None:
+            sys.exit(f"[layout_range] {task}: 设计里没有 multi 块(只按按钮的任务不采多物体)")
+        base_get = common.make_layout_getter(env_cfg, collect_cfg, task)
+        multi_get, _ = common.make_multi_layout_getter(base_get, env_cfg, task, args.env_cfg_type)
+
     main_seeds = list(range(args.start_seed, args.start_seed + args.n))
     samples, first_fail, failed = {}, 0, []
     for s in main_seeds + [s for s in highlight if s not in main_seeds]:
@@ -210,7 +223,9 @@ def main():
             except OSError:
                 pass  # 下面 sample 报错
         try:
-            samples[s] = gen.sample(s)
+            samples[s] = multi_get(s) if multi else gen.sample(s)
+        except UnStableError as e:  # 多物体:干扰物在这块区域里放不下(采集时记 unstable、换下一个 seed)
+            failed.append((s, f"干扰物放不下:{e}"))
         except UnsupportedLayoutError as e:
             failed.append((s, str(e)))
         except OSError as e:  # 本机缺资产(metadata.json 不在)
@@ -270,11 +285,16 @@ def main():
             f"{lb or cat}(模板)", rec["default_pos"][:2], fontsize=8, color="#555", ha="center", va="center", zorder=2
         )
 
+    if multi:
+        for x0, x1, y0, y1 in multi["area"] or []:
+            ax.add_patch(Rectangle((x0, y0), x1 - x0, y1 - y0, fill=False, ec="#444", ls="-.", lw=1.8, zorder=9))
+            ax.annotate("multi area", ((x0 + x1) / 2, (y0 + y1) / 2), fontsize=8, color="#444",
+                        ha="center", va="center", zorder=10)
     stats = []
     for lb in order:
         c = colors[lb]
         recs = per_label[lb]
-        t, g = by_label.get(lb) or by_cat.get(next(iter(recs.values()))[1])
+        t, g = by_label.get(lb) or by_cat.get(next(iter(recs.values()))[1]) or (None, {})
         cm = g.get("common", {})
         plane = str(cm.get("relative_plane", "Table"))
         on_support = "/" in plane
