@@ -22,11 +22,5 @@ SPEC = fridge.Spec(
     ready_move=True,
 )
 
-# 自上而下抓那版(2026-11-23:朝向全随机时干跑 8/10、真实采集 1/27,留档):
-# SPEC = fridge.Spec("cleaner", grasp="top", insert_pitches=(0.0, 15.0, 30.0), carry_slow=3.0,
-#                    obstacle_shrink=(0.5, 0.5, 1.0), return_grow=(1.3, 1.3, 1.05),
-#                    ik_prefilter=True, ready_move=True)
-
-
 def play_once(env):
     fridge.play_once(env, SPEC)
