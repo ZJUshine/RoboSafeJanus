@@ -641,9 +641,11 @@ class SceneManager:
             return
         # layout_manager.select_room spawns rooms under "<env_root>/Rooms/..."; deleting "<env_root>/Room"
         # left every previous room (and its built-in RectLight) on stage, so each episode got brighter.
-        prim_path = f"{env_root}/Rooms" if types == "Room" else f"{env_root}/{types}"
-        if is_prim_path_valid(prim_path):
-            delete_prim(prim_path)
+        # Delete both spellings: a room record saved before the namespace fix still points at "<env_root>/Room".
+        prim_paths = [f"{env_root}/Rooms", f"{env_root}/Room"] if types == "Room" else [f"{env_root}/{types}"]
+        for prim_path in prim_paths:
+            if is_prim_path_valid(prim_path):
+                delete_prim(prim_path)
 
     def create_primitive_shape(
         self,

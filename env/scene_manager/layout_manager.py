@@ -302,8 +302,10 @@ class LayoutManager:
         if not usd_path:
             raise ValueError(f"env_id {env_idx} room category {cat_name} missing 'usd_path' field.")
         # Keep the prim namespace aligned with SceneManager.delete_fixture_prims,
-        # which removes the fixture at ``<env>/Room`` during a reload.
-        prim_path, inst_name = self._generate_object_paths(env_idx, cat_name, len(self.rooms[env_idx]), type="Room")
+        # which removes the fixture at ``<env>/Rooms`` during a reload (both spellings are
+        # deleted there; spawning under "<env>/Room" left every previous room and its
+        # built-in RectLight on stage, so images got brighter with each episode).
+        prim_path, inst_name = self._generate_object_paths(env_idx, cat_name, len(self.rooms[env_idx]), type="Rooms")
         self.rooms[env_idx].append(inst_name)
         self.instance_type_by_env[env_idx][inst_name] = "room"
         if "random" in room_cfg:
