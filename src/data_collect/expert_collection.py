@@ -23,6 +23,7 @@
 
 import argparse
 from collections import Counter
+from concurrent.futures import Future, ThreadPoolExecutor
 import glob
 import importlib
 import json
@@ -32,6 +33,7 @@ import sys
 import traceback
 
 from isaaclab.app import AppLauncher
+import numpy as np
 
 # 命令行参数;AppLauncher 的参数(--headless、--enable_cameras 等)也一并注册
 parser = argparse.ArgumentParser()
@@ -49,6 +51,14 @@ parser.add_argument(
     help="random: sample new layouts from the task YAML; eval: replay Assets/Eval_Layout (debug only, test leakage)",
 )
 parser.add_argument("--layout_template", type=str, default=None, help="task name or json whose fixtures to reuse")
+parser.add_argument(
+    "--no_multi",
+    action="store_true",
+    help="debug only: drop the distractors. By default a task with a multi block (design file) places 1-2 "
+    "distractors from that block at random in multi.area on every episode; an episode also fails if a "
+    "distractor moved > --distractor_tol",
+)
+parser.add_argument("--distractor_tol", type=float, default=0.02, help="max distractor xy / z shift (m)")
 parser.add_argument("--no_video", action="store_true")
 parser.add_argument("--save_fail_video", action="store_true", help="also save videos of failed attempts (debugging)")
 parser.add_argument(
@@ -67,9 +77,15 @@ add_zero_delay_kit_args(args_cli)
 app_launcher = AppLauncher(args_cli)
 simulation_app = app_launcher.app
 
-from src.data_collect.benchmark_layout import task_dir  # noqa: E402
+from src.data_collect.benchmark_layout import multi_spec, task_dir  # noqa: E402
 from src.data_collect.collect_env import PlanFailError, create_collect_env  # noqa: E402
-from src.data_collect.common import build_env_cfg, make_layout_getter, save_episode  # noqa: E402
+from src.data_collect.common import (  # noqa: E402
+    build_env_cfg,
+    make_layout_getter,
+    make_multi_layout_getter,
+    snapshot_episode,
+    write_episode_snapshot,
+)
 from src.data_collect.hdf5_writer import write_video  # noqa: E402
 from utils.cluttered_generator import UnStableError  # noqa: E402
 
@@ -98,6 +114,9 @@ def main():
     get_layout = make_layout_getter(
         env_cfg, collect_cfg, task_name, args_cli.layout_source, template=args_cli.layout_template
     )
+    distractors = []
+    if not args_cli.no_multi and multi_spec(task_name):
+        get_layout, distractors = make_multi_layout_getter(get_layout, env_cfg, task_name, cfg_name)
 
     # 续采:seed.txt 记录已成功的 seed,从最大成功 seed 的下一个开始
     save_path = os.path.join(task_dir(args_cli.save_dir, task_name), collect_cfg["config_name"])
@@ -114,72 +133,142 @@ def main():
     suc_num, fail_num, tries = len(seed_list), 0, 0
     max_tries = args_cli.max_tries or 10 * args_cli.episode_num
     fail_path = os.path.join(task_dir(args_cli.save_dir, task_name) + "_failed", collect_cfg["config_name"])
-    fail_saved, fail_types = 0, Counter()
-    print(f"[collect] task={task_name} target={args_cli.episode_num} resume_from={suc_num} seed={seed}")
+    fail_saved = 0
+    fail_total = len(glob.glob(os.path.join(fail_path, "data", "*.hdf5"))) if args_cli.keep_failed else 0
+    fail_types = Counter()
+    print(f"[collect] task={task_name} target={args_cli.episode_num} resume_from={suc_num} seed={seed}"
+          + (f" distractors={distractors}" if distractors else ""))
+
+    def _atomic_write_text(path: str, text: str) -> None:
+        tmp = f"{path}.tmp"
+        with open(tmp, "w") as fp:
+            fp.write(text)
+        os.replace(tmp, path)
+
+    def _save_success_bg(snap: dict, ep_idx: int, name: str, ep_seed: int, next_s: int) -> None:
+        n = write_episode_snapshot(snap, save_path, name, freq, video=not args_cli.no_video)
+        seed_list.append(ep_seed)
+        _atomic_write_text(seed_file, " ".join(map(str, seed_list)))
+        _atomic_write_text(next_seed_file, str(next_s))
+        print(f"\033[92m[collect] episode {ep_idx} saved (seed={ep_seed}, {n} steps)\033[0m", flush=True)
+
+    def _save_failed_bg(snap: dict, name: str, ep_seed: int, meta: dict, next_s: int) -> bool:
+        try:
+            n = write_episode_snapshot(snap, fail_path, name, freq, video=not args_cli.no_video, meta=meta)
+        except Exception as e:
+            print(f"[collect] could not save failed seed={ep_seed}: {type(e).__name__}: {e}", flush=True)
+            _atomic_write_text(next_seed_file, str(next_s))
+            return False
+        os.makedirs(fail_path, exist_ok=True)
+        with open(os.path.join(fail_path, "fail_info.jsonl"), "a") as fp:
+            fp.write(json.dumps({"episode": name, "steps": n, **meta}) + "\n")
+        _atomic_write_text(next_seed_file, str(next_s))
+        print(f"[collect] failed attempt kept as {task_name}_failed/{name} ({meta['fail_type']}, {n} steps)",
+              flush=True)
+        return True
 
     env = create_collect_env(env_cfg, simulation_app)
     broken = []
-    while suc_num < args_cli.episode_num and tries < max_tries:
-        tries += 1
-        # 失败分类:unstable(布局不稳)/ plan_failed(规划失败)/ expert_error(专家异常)/ check_failed(判定未过)
-        reason, fail_type, started = "", "", False
-        try:
-            layout = get_layout(seed)
-            env.reset_with_layout(layout, seed)
-            started = True
-            play_once(env)
-            ok = env.check_success()
-            if not ok:
-                fail_type, reason = "check_failed", f"success check failed: {env.failed_checks()}"
-        except UnStableError as e:
-            ok, fail_type, reason = False, "unstable", f"{type(e).__name__}: {e}"
-        except PlanFailError as e:
-            ok, fail_type, reason = False, "plan_failed", f"{type(e).__name__}: {e}"
-        except Exception as e:
-            ok, fail_type, reason = False, "expert_error", f"{type(e).__name__}: {e}"
-            traceback.print_exc()
+    # 单线程后台落盘(JPEG 压缩 + MP4 编码 + HDF5 写入与下一局物理/规划重叠);队列深度限为 1,避免多占内存
+    save_executor = ThreadPoolExecutor(max_workers=1)
+    pending_save: Future | None = None
+    pending_kind = ""
+    try:
+        while suc_num < args_cli.episode_num and tries < max_tries:
+            tries += 1
+            # 失败分类:unstable(布局不稳)/ plan_failed(规划失败)/ expert_error(专家异常)/ check_failed(判定未过)
+            reason, fail_type, started = "", "", False
+            try:
+                layout = get_layout(seed)
+                env.reset_with_layout(layout, seed)
+                started = True
+                start_xyz = {d: env.get_obj_pose(d)[:3] for d in getattr(get_layout, "last", [])}
+                play_once(env)
+                ok = env.check_success()
+                if not ok:
+                    fail_type, reason = "check_failed", f"success check failed: {env.failed_checks()}"
+                # 多物体:干扰物被碰歪 / 抓起(水平或竖直位移超过 --distractor_tol)的 episode 不要
+                moved = {d: env.get_obj_pose(d)[:3] - p for d, p in start_xyz.items()}
+                moved = {d: v for d, v in moved.items()
+                         if np.linalg.norm(v[:2]) > args_cli.distractor_tol or abs(v[2]) > args_cli.distractor_tol}
+                if ok and moved:
+                    ok, fail_type = False, "distractor_moved"
+                    moved_text = ", ".join(f"{d} {np.round(v, 3).tolist()}" for d, v in moved.items())
+                    reason = f"distractor moved: {moved_text}"
+            except UnStableError as e:
+                ok, fail_type, reason = False, "unstable", f"{type(e).__name__}: {e}"
+            except PlanFailError as e:
+                ok, fail_type, reason = False, "plan_failed", f"{type(e).__name__}: {e}"
+            except Exception as e:
+                ok, fail_type, reason = False, "expert_error", f"{type(e).__name__}: {e}"
+                traceback.print_exc()
 
-        if ok:
-            # 成功:episode 编号 = 已成功条数,并立即更新 seed.txt,保证随时中断都能续采
-            name = f"episode_{suc_num:07d}"
-            n = save_episode(env, layout, save_path, name, freq, seed, video=not args_cli.no_video)
-            seed_list.append(seed)
-            with open(seed_file, "w") as fp:
-                fp.write(" ".join(map(str, seed_list)))
-            suc_num += 1
-            print(f"\033[92m[collect] episode {suc_num - 1} saved (seed={seed}, {n} steps)\033[0m")
-        else:
-            fail_num += 1
-            fail_types[fail_type] += 1
-            # 若本次尝试没能通过 reset,env.frames 里还是上一次尝试的帧,所以要检查 started。
-            if args_cli.save_fail_video and started and env.frames:
-                for cam in env.frames[0]["vision"]:
-                    path = os.path.join(save_path, "video_fail", f"seed_{seed}_{cam}.mp4")
-                    write_video(env.frames, path, freq, camera=cam)
-            print(f"\033[91m[collect] seed={seed} failed: {reason}\033[0m")
-            if args_cli.keep_failed and started and fail_type != "unstable" and len(env.frames) >= 2:
-                name = f"episode_{len(glob.glob(os.path.join(fail_path, 'data', '*.hdf5'))):07d}"
-                meta = {"success": False, "fail_type": fail_type, "fail_reason": reason, "seed": seed}
-                try:
-                    n = save_episode(env, layout, fail_path, name, freq, seed, video=not args_cli.no_video, meta=meta)
-                except Exception as e:
-                    print(f"[collect] could not save failed seed={seed}: {type(e).__name__}: {e}")
-                else:
-                    with open(os.path.join(fail_path, "fail_info.jsonl"), "a") as fp:
-                        fp.write(json.dumps({"episode": name, "steps": n, **meta}) + "\n")
+            next_seed = seed + 1
+            if ok:
+                if pending_save is not None:
+                    res = pending_save.result()
+                    if pending_kind == "fail" and res:
+                        fail_saved += 1
+                    pending_save, pending_kind = None, ""
+                ep_idx = suc_num
+                name = f"episode_{ep_idx:07d}"
+                snap = snapshot_episode(env, layout, seed)
+                suc_num += 1
+                pending_save = save_executor.submit(_save_success_bg, snap, ep_idx, name, seed, next_seed)
+                pending_kind = "ok"
+            else:
+                fail_num += 1
+                fail_types[fail_type] += 1
+                # 若本次尝试没能通过 reset,env.frames 里还是上一次尝试的帧,所以要检查 started。
+                if args_cli.save_fail_video and started and env.frames:
+                    for cam in env.frames[0]["vision"]:
+                        path = os.path.join(save_path, "video_fail", f"seed_{seed}_{cam}.mp4")
+                        write_video(env.frames, path, freq, camera=cam)
+                print(f"\033[91m[collect] seed={seed} failed: {reason}\033[0m")
+                if args_cli.keep_failed and started and fail_type != "unstable" and len(env.frames) >= 2:
+                    if pending_save is not None:
+                        res = pending_save.result()
+                        if pending_kind == "fail" and res:
+                            fail_saved += 1
+                        pending_save, pending_kind = None, ""
+                    name = f"episode_{fail_total:07d}"
+                    fail_total += 1
+                    meta = {"success": False, "fail_type": fail_type, "fail_reason": reason, "seed": seed}
+                    snap = snapshot_episode(env, layout, seed)
+                    pending_save = save_executor.submit(_save_failed_bg, snap, name, seed, meta, next_seed)
+                    pending_kind = "fail"
+                elif pending_save is None:
+                    # 没有在途落盘任务时直接写 next_seed.txt;有在途落盘时由后台线程按序写,避免越过未落盘的成功 seed
+                    _atomic_write_text(next_seed_file, str(next_seed))
+            if pending_save is not None and pending_save.done():
+                res = pending_save.result()
+                if pending_kind == "fail" and res:
                     fail_saved += 1
-                    print(f"[collect] failed attempt kept as {task_name}_failed/{name} ({fail_type}, {n} steps)")
-        # 无论成败都推进 seed 并写 next_seed.txt
-        seed += 1
-        with open(next_seed_file, "w") as fp:
-            fp.write(str(seed))
-        # 物理状态坏了(articulation 炸了)就退出,让 collect_data.sh 换新进程续采;不然后面每次 reset 都失败
-        broken = env.broken_robots()
-        if broken:
-            print(f"\033[91m[collect] physics state broken ({', '.join(broken)}); exiting for a fresh process\033[0m")
-            break
+                pending_save, pending_kind = None, ""
+                _atomic_write_text(next_seed_file, str(next_seed))
+            seed = next_seed
+            # 物理状态坏了(articulation 炸了)就退出,让 collect_data.sh 换新进程续采;不然后面每次 reset 都失败
+            broken = env.broken_robots()
+            if broken:
+                print(
+                    f"\033[91m[collect] physics state broken ({', '.join(broken)}); exiting for a fresh process\033[0m"
+                )
+                break
+        if pending_save is not None:
+            res = pending_save.result()
+            if pending_kind == "fail" and res:
+                fail_saved += 1
+            pending_save, pending_kind = None, ""
+            _atomic_write_text(next_seed_file, str(seed))
+    finally:
+        save_executor.shutdown(wait=True)
 
-    info = {"success": suc_num, "fail_this_run": fail_num, "tries_this_run": tries, "fail_types_this_run": fail_types}
+    info = {
+        "success": len(seed_list),
+        "fail_this_run": fail_num,
+        "tries_this_run": tries,
+        "fail_types_this_run": fail_types,
+    }
     if args_cli.keep_failed:
         info["failed_saved_this_run"] = fail_saved
         info["failed_saved_total"] = len(glob.glob(os.path.join(fail_path, "data", "*.hdf5")))

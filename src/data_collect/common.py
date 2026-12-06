@@ -3,6 +3,7 @@
 必须在 ``AppLauncher`` 启动应用之后再导入。
 """
 
+from copy import deepcopy
 import importlib
 import json
 import os
@@ -62,6 +63,105 @@ def make_layout_getter(env_cfg, collect_cfg, task_name, source="random", templat
         template=template,
     )
     return generator.sample
+
+
+def _yaml_area(env_cfg, label):
+    """目标物在任务 YAML 里的可放区域 ``[[x0, x1, y0, y1], ...]``(多物体干扰物的默认摆放区)。"""
+    cfg = OmegaConf.to_container(env_cfg.task_env, resolve=True)
+    for group in cfg.get("Rigid") or []:
+        common = group.get("common") or {}
+        if label in (group.get("select_mode") or {}).get("label", []) and "xlim" in common and "ylim" in common:
+            xlim, ylim = common["xlim"], common["ylim"]
+            if not isinstance(xlim[0], (list, tuple)):
+                xlim = [xlim]
+            if isinstance(ylim[0], (list, tuple)):
+                raise ValueError(f"{label}: ylim with several ranges is not supported by the multi area")
+            return [[float(a), float(b), float(ylim[0]), float(ylim[1])] for a, b in xlim]
+    raise ValueError(f"{label}: no Rigid group with xlim / ylim in the task YAML; give multi.area instead")
+
+
+def make_multi_layout_getter(get_layout, env_cfg, task_name, cfg_name):
+    """多物体训练数据(有 ``multi`` 块的任务,``expert_collection.py`` 默认开):在 ``get_layout(seed)`` 的布局上
+    再随机放 1–2 个干扰物(设置来自设计文件的 ``multi`` 块,见 ``benchmark_layout.multi_spec``)。
+
+    干扰物记录取自 ``multi.distractors`` 里来源任务同一 seed 的随机布局(型号 / 缩放 / 姿态 / 质量随来源),
+    按 :func:`layout_generator.place_random` 放在 ``multi.area``(默认 = 目标物自己 YAML 的 ``xlim`` / ``ylim``)
+    里,和已有物体外接圆保持 ``multi.clearance``。放不下抛 ``UnStableError``(算布局不稳、换下一个 seed)。
+    返回 ``(seed -> layout, 候选干扰物 label 列表)``;``get.last`` 是这条布局实际放了哪些干扰物。"""
+    import numpy as np
+
+    from src.data_collect.benchmark_layout import multi_spec
+    from src.data_collect.layout_generator import find_record, place_random
+    from utils.cluttered_generator import UnStableError
+
+    spec = multi_spec(task_name)
+    if spec is None:
+        raise ValueError(f"{task_name}: no multi block in task/robosafejanus_tasks; write one with /rsj-design")
+    area = spec["area"] or _yaml_area(env_cfg, spec["target"])
+    sources = {}
+    for d_label, source in spec["distractors"].items():
+        src_env_cfg, src_collect_cfg = build_env_cfg(source, cfg_name)
+        sources[d_label] = make_layout_getter(src_env_cfg, src_collect_cfg, source)
+    names = sorted(spec["distractors"])
+
+    def get(seed):
+        layout = get_layout(seed)
+        rng = np.random.default_rng([seed, 16])
+        n = int(rng.integers(spec["count"][0], spec["count"][1] + 1))
+        labels = [names[k] for k in rng.permutation(len(names))[:n]]
+        placed = [(d_label, *find_record(sources[d_label](seed), d_label)) for d_label in labels]
+        if not place_random(layout, placed, area, spec["clearance"], rng):
+            raise UnStableError(f"seed {seed}: distractors do not fit in the multi area {area}")
+        get.last = labels
+        return layout
+
+    get.last = []
+    return get, names
+
+
+def snapshot_episode(env, layout, seed):
+    """在主线程提取当前 episode 落盘所需的纯数据快照,并清空 ``env.frames`` 以便主线程立即开始下一局。"""
+    frames = list(env.frames)
+    env.frames = []
+    return {
+        "frames": frames,
+        "instruction": random.Random(seed).choice(env.instructions()),
+        "delta_matrices": delta_matrices(env._target_robots()),
+        "layout": deepcopy(layout),
+    }
+
+
+def write_episode_snapshot(snap, save_path, name, frequency, video=True, meta=None):
+    """把 ``snapshot_episode`` 捕获的快照原子写成 ``data/<name>.hdf5``、预览视频与 ``layout/<name>.json``。"""
+    data_dir = os.path.join(save_path, "data")
+    os.makedirs(data_dir, exist_ok=True)
+    final_hdf5 = os.path.join(data_dir, f"{name}.hdf5")
+    tmp_hdf5 = f"{final_hdf5}.tmp"
+    # 先写 .hdf5.tmp、预览视频和 layout,全部落盘后再原子改名为正式 .hdf5,
+    # 保证看板或远端同步一旦看到 .hdf5,对应的视频与 layout 也已写完。
+    n = write_episode(
+        snap["frames"],
+        tmp_hdf5,
+        instruction=snap["instruction"],
+        frequency=frequency,
+        delta_matrices=snap["delta_matrices"],
+        video_dir=None,
+        meta=meta,
+    )
+    if video:
+        from src.data_collect.hdf5_writer import write_video
+
+        video_dir = os.path.join(save_path, "preview_video")
+        for cam in snap["frames"][0]["vision"]:
+            write_video(snap["frames"][:-1], os.path.join(video_dir, f"{name}_{cam}.mp4"), frequency, camera=cam)
+    layout_dir = os.path.join(save_path, "layout")
+    os.makedirs(layout_dir, exist_ok=True)
+    tmp_layout = os.path.join(layout_dir, f"{name}.json.tmp")
+    with open(tmp_layout, "w") as fp:
+        json.dump(snap["layout"], fp, indent=1)
+    os.replace(tmp_layout, os.path.join(layout_dir, f"{name}.json"))
+    os.replace(tmp_hdf5, final_hdf5)
+    return n
 
 
 def save_episode(env, layout, save_path, name, frequency, seed, video=True, meta=None):

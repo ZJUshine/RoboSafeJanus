@@ -80,7 +80,7 @@ ASSET_SECTIONS = ("Rigid", "Articulation", "Geometry", "Fluid", "Garment", "Clut
 # 资产来源(task/robosafejanus_assets.json,{组: {label: "hf download ..."}}):只允许 RoboDojo 官方和 SimReady,
 # 与 ext_assets/integrate/simready_assets.py 一致
 ASSETS_JSON = ROOT_DIR / "task" / "robosafejanus_assets.json"
-TASK_KEYS = {"instruction", "S1", "S2"}  # 设计文件里任务条目允许的键
+TASK_KEYS = {"instruction", "S1", "multi", "S2"}  # 设计文件里任务条目允许的键
 ROBODOJO_REPO = "RoboDojo-Benchmark/RoboDojo"
 SIMREADY_REPOS = (
     "nvidia/simready-assets",
@@ -878,6 +878,8 @@ def check_remote(
     outside: Counter = Counter()
     for path, size in remote.items():
         parts = path.split("/")
+        if parts[0] == "collect":  # transfer_collect.py 临时子树(远端采集数据,合并进本地后会删掉)
+            continue
         if parts[0] != prefix or len(parts) < 3:
             if len(parts) > 1:
                 outside[parts[0]] += 1

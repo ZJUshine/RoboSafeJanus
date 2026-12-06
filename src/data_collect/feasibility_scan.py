@@ -152,6 +152,9 @@ def _parse():
     parser.add_argument("--max_seeds_this_run", type=int, default=0, help="stop after this many new seeds (chunking)")
     parser.add_argument("--layout_source", choices=("random", "eval"), default="random")
     parser.add_argument("--layout_template", type=str, default=None)
+    parser.add_argument("--no_multi", action="store_true",
+                        help="drop the distractors (default: like expert_collection.py, a task with a multi block "
+                        "gets 1-2 distractors per seed)")
     parser.add_argument("--funnel_grasps", type=int, default=10, help="funnel: grasp candidates per seed (0 = off)")
     parser.add_argument("--no_dry", action="store_true", help="skip the dry run of play_once")
     parser.add_argument("--max_grasps", type=int, default=0, help="dry run: cap grasp candidates (0 = as the expert)")
@@ -183,8 +186,9 @@ app_launcher = AppLauncher(args_cli)
 simulation_app = app_launcher.app
 
 from env.global_configs import BENCHMARK  # noqa: E402
+from src.data_collect.benchmark_layout import multi_spec  # noqa: E402
 from src.data_collect.collect_env import PlanFailError, create_collect_env  # noqa: E402
-from src.data_collect.common import build_env_cfg, make_layout_getter  # noqa: E402
+from src.data_collect.common import build_env_cfg, make_layout_getter, make_multi_layout_getter  # noqa: E402
 from utils.cluttered_generator import UnStableError  # noqa: E402
 
 common = __import__(f"task.{BENCHMARK}.experts.common", fromlist=["common"])
@@ -481,6 +485,8 @@ def main():
     get_layout = make_layout_getter(
         env_cfg, collect_cfg, task_name, args_cli.layout_source, template=args_cli.layout_template
     )
+    if not args_cli.no_multi and multi_spec(task_name):  # 和采集同一套布局(多物体)
+        get_layout, _ = make_multi_layout_getter(get_layout, env_cfg, task_name, args_cli.env_cfg_type)
     env = create_collect_env(env_cfg, simulation_app)
     dry = None
 

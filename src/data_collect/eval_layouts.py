@@ -492,12 +492,9 @@ def _derive_refill(args, cfg, gen, config_name):
 
 def _find_record(layout, label):
     """布局里 ``label`` 的 ``(类型, 记录)``。"""
-    for obj_type in ("Geometry", "Articulation", "Rigid"):
-        for records in (layout.get(obj_type) or {}).values():
-            for rec in records if isinstance(records, list) else []:
-                if rec.get("label") == label:
-                    return obj_type, rec
-    raise KeyError(label)
+    from src.data_collect.layout_generator import find_record
+
+    return find_record(layout, label)
 
 
 def run_variant(args):
@@ -702,8 +699,7 @@ def _variant_multi(args):
 
     import numpy as np
 
-    from env.global_configs import ASSETS_PATH
-    from src.data_collect.layout_generator import eval_layout_dir, list_eval_layouts
+    from src.data_collect.layout_generator import eval_layout_dir, list_eval_layouts, place_in_slots
     from src.eval_client.variants import layout_name, task_spec
     from utils.load_file import load_json, load_yaml
 
@@ -729,14 +725,6 @@ def _variant_multi(args):
                  "(task/robosafejanus_tasks), or pass --slots / --distractor")
     if len(slots) != 1 + len(distractors) or any(len(r) != 4 for r in slots):
         sys.exit(f"[eval_layouts] --slots needs {1 + len(distractors)} rectangles X0,X1,Y0,Y1 (one per object)")
-    objects = os.path.join(ASSETS_PATH, "Object", "RoboDojo")
-
-    def radius(obj_type, rec):
-        meta = load_json(os.path.join(objects, obj_type, rec["category"], f"{int(rec['category_idx']):05d}",
-                                      "metadata.json"))
-        verts = np.asarray(meta["geometry"]["aligned_bbox"]["vertices"]) * np.asarray(rec.get("scale", [1, 1, 1]))
-        return float(np.linalg.norm(verts[:, :2], axis=1).max())
-
     config_name = load_yaml(os.path.join("env_cfg", args.env_cfg_type + ".yml"))["config_name"]
     out_dir = eval_layout_dir(config_name, args.eval_seed)
     name = layout_name(args.task, args.variant)
@@ -760,26 +748,10 @@ def _variant_multi(args):
                 sys.exit(f"[eval_layouts] {source} has no S1.0 layout {i} to take {label} from ({src})")
             d_type, d_rec = _find_record(load_json(src), label)
             placed.append((label, d_type, d_rec))
-        radii = [radius(t, r) for _, t, r in placed]
         rng = np.random.default_rng([args.seed, 16, i])
-        others = [k for k in range(len(slots)) if k != target_slot[i]]
-        slot_of = [target_slot[i]] + [others[k] for k in rng.permutation(len(others))]
-        xy = None
-        for _ in range(200):
-            cand = [np.array([rng.uniform(*slots[k][:2]), rng.uniform(*slots[k][2:])]) for k in slot_of]
-            if all(np.linalg.norm(cand[a] - cand[b]) >= radii[a] + radii[b] + clearance
-                   for a in range(len(cand)) for b in range(a + 1, len(cand))):
-                xy = cand
-                break
-        if xy is None:
+        if not place_in_slots(layout, placed, slots, target_slot[i], clearance, rng):
             skipped[i] = "no clearance"
             continue
-        for (label, obj_type, rec), p in zip(placed, xy):
-            rec["default_pos"] = [float(p[0]), float(p[1]), float(rec["default_pos"][2])]
-            if label != args.multi:
-                layout.setdefault(obj_type, {}).setdefault(rec["category"], []).append(rec)
-        by_slot = sorted(zip(slot_of, (lbl for lbl, _, _ in placed)))
-        t_rec["s1_6"] = {"target_slot": target_slot[i], "slots": [lbl for _, lbl in by_slot]}  # 槽位顺序 = --slots 顺序
         counts[target_slot[i]] += 1
         written[i] = layout
     if not written:

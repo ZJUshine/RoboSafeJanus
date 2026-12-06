@@ -169,11 +169,12 @@ def create_collect_env(config, app, **kwargs):
             stable, _ = self.scene_manager.layout_manager.check_layout_stability(self)
             if not stable:
                 raise UnStableError(f"Layout for seed {seed} is unstable")
-            # 预热渲染并空跑一段物理,让物体完全静止
-            for _ in range(10):
-                self.render()
+            # 预热渲染并空跑一段物理,让物体完全静止(record=False 仅用于布局稳定性检查,跳过光追渲染加速检查)
+            if record:
+                for _ in range(10):
+                    self.render()
             for _ in range(100):
-                self.sim_step()
+                self.sim_step(render=record)
             # 重置机器人和判定状态,注册本任务的 run_reward 检查
             self.robot_manager.set_origin_endpose()
             self.robot_manager.set_robot_init_state()

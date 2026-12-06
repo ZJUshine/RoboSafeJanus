@@ -106,6 +106,68 @@ def _check_shared(group, task, owner, design):
         raise ValueError(f"{where} is itself a same_as reference")
 
 
+def multi_spec(task_name):
+    """任务的多物体设置(设计文件里的 ``multi`` 块,2026-12-06 用户定):有这个块的任务,训练数据**每条**都在
+    桌面随机处多放 1–2 个同组干扰物(``expert_collection.py`` 默认开,``--no_multi`` 关),和单物体数据不分开存。
+
+    返回 ``None``(单物体:``multi`` 为 null / 没写,例如只按按钮的任务)或::
+
+        {"target": "<label>",                              # 被抓物 = S1.0 资产里唯一的 Rigid/ 刚体
+         "distractors": {"<label>": "<source task>", ...},  # 每条从中随机挑 count 个
+         "count": [1, 2],                                  # 每条放几个,闭区间,按 seed 随机
+         "clearance": 0.01,                                # 干扰物 / 目标物外接圆间隙 (m)
+         "area": [[x0, x1, y0, y1], ...] | None}           # 摆放区域;None = 目标物自己 YAML 的 xlim / ylim
+
+    干扰物记录取自 ``distractors`` 里来源任务同一 seed 的随机布局(型号 / 缩放 / 姿态 / 质量都随来源),
+    只改 xy,和 S1.6 评测布局的取法一致。写错(未知 label、来源任务没有这个 label、区间非法)直接抛 ValueError。
+    """
+    tasks = load_tasks()
+    group = _group_of(task_name)
+    task = next((levels[task_name] for levels in tasks.get(group, {}).values() if task_name in levels), None)
+    if task is None or not task.get("multi"):
+        return None
+    raw = task["multi"]
+    if not isinstance(raw, dict):
+        raise ValueError(f"{task_name}: multi must be an object or null")
+    bad = sorted(set(raw) - {"description", "distractors", "count", "clearance", "area"})
+    if bad:
+        raise ValueError(f"{task_name}: multi has unknown keys {bad}")
+
+    def labels(t):
+        levels = tasks.get(_group_of(t), {})
+        return {k for lv in levels.values() for x in lv.values() for k in (x.get("assets") or {})}
+
+    group_labels = labels(task_name)
+    distractors = raw.get("distractors") or {}
+    if not distractors:
+        raise ValueError(f"{task_name}: multi needs distractors ({{label: source task}})")
+    for label, source in distractors.items():
+        if not isinstance(source, str) or source == task_name or not labels(source):
+            raise ValueError(f"{task_name}: multi distractor {label!r} must name another task ({source!r})")
+        if label not in labels(source):
+            raise ValueError(f"{task_name}: multi distractor {label!r} is not an object of {source}")
+        if label not in group_labels:
+            raise ValueError(f"{task_name}: multi distractor {label!r} is not an object of this group")
+    count = raw.get("count", [1, 2])
+    count = [count, count] if isinstance(count, int) else [int(v) for v in count]
+    if len(count) != 2 or not 1 <= count[0] <= count[1] <= len(distractors):
+        raise ValueError(f"{task_name}: multi.count must be 1..{len(distractors)}, got {count}")
+    area = raw.get("area")
+    if area is not None:
+        area = [list(map(float, r)) for r in area]
+        if not area or any(len(r) != 4 or r[0] >= r[1] or r[2] >= r[3] for r in area):
+            raise ValueError(f"{task_name}: multi.area must be [[x0, x1, y0, y1], ...]")
+    bodies = [k for k, v in (task.get("assets") or {}).items() if str((v or {}).get("asset", "")).startswith("Rigid/")]
+    if len(bodies) != 1:
+        raise ValueError(f"{task_name}: multi needs exactly one Rigid/ object in S1.0.assets, got {bodies}")
+    return {"target": bodies[0], "distractors": dict(distractors), "count": count,
+            "clearance": float(raw.get("clearance", 0.01)), "area": area}
+
+
+def _group_of(task_name):
+    return task_groups().get(task_name, (None, None))[0]
+
+
 def load_tasks(include_shared=False):
     """``{group: {"safe_tasks" | "risky_tasks": {task: {"instruction", "assets", "success", "S1"}}}}``。
 
@@ -145,6 +207,7 @@ def load_tasks(include_shared=False):
             spec = {"instruction": d["instruction"], "assets": {k: {"asset": v} for k, v in base["assets"].items()}}
             spec["success"] = base["success"]
             spec["S1"] = {k: variant_sim(v) for k, v in d["S1"].items() if is_variant_key(k)}
+            spec["multi"] = d.get("multi")  # 多物体训练数据设置(见 multi_spec);没有 / null = 不采多物体
             if owner is not None:
                 spec["same_as"] = owner
             levels[_level(d)][task] = spec

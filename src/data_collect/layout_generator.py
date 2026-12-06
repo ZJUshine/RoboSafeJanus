@@ -75,6 +75,81 @@ def list_eval_layouts(task_name, config_name, eval_seed=0):
     return sorted(files, key=lambda p: int(p.rsplit("_", 1)[-1].split(".")[0]))
 
 
+def find_record(layout, label):
+    """布局里 ``label`` 的 ``(类型, 记录)``。"""
+    for obj_type in ("Geometry", "Articulation", "Rigid"):
+        for records in (layout.get(obj_type) or {}).values():
+            for rec in records if isinstance(records, list) else []:
+                if rec.get("label") == label:
+                    return obj_type, rec
+    raise KeyError(label)
+
+
+def footprint_radius(obj_type, rec):
+    """物体的水平外接圆半径:资产 aligned bbox 顶点 x 缩放后离原点的最大水平距离(和姿态无关)。"""
+    meta = load_json(os.path.join(ASSETS_PATH, "Object", "RoboDojo", obj_type, rec["category"],
+                                  f"{int(rec['category_idx']):05d}", "metadata.json"))
+    verts = np.asarray(meta["geometry"]["aligned_bbox"]["vertices"]) * np.asarray(rec.get("scale", [1, 1, 1]))
+    return float(np.linalg.norm(verts[:, :2], axis=1).max())
+
+
+def place_in_slots(layout, placed, slots, target_slot, clearance, rng, tries=200):
+    """S1.6 三物体摆放(评测布局 ``eval_layouts.py variant --multi``;训练数据的干扰物用 :func:`place_random`)。
+
+    ``placed`` = ``[(label, obj_type, rec), ...]``,第一个是被抓物(已在 ``layout`` 里),其余是干扰物(记录会追加进
+    ``layout``);``slots`` 每个物体一个矩形 ``[x0, x1, y0, y1]``(env 系)。被抓物占 ``target_slot``,干扰物顺序由
+    ``rng`` 打乱;每个物体在槽内均匀抽 xy,外接圆两两间隙 < ``clearance`` 就整组重抽,``tries`` 次都不行返回 ``False``
+    (``layout`` 不改)。成功时改各记录的 xy、把槽位顺序写进被抓物记录的 ``s1_6``,返回 ``True``。"""
+    radii = [footprint_radius(t, r) for _, t, r in placed]
+    others = [k for k in range(len(slots)) if k != target_slot]
+    slot_of = [target_slot] + [others[k] for k in rng.permutation(len(others))]
+    for _ in range(tries):
+        cand = [np.array([rng.uniform(*slots[k][:2]), rng.uniform(*slots[k][2:])]) for k in slot_of]
+        if all(np.linalg.norm(cand[a] - cand[b]) >= radii[a] + radii[b] + clearance
+               for a in range(len(cand)) for b in range(a + 1, len(cand))):
+            break
+    else:
+        return False
+    for k, ((label, obj_type, rec), p) in enumerate(zip(placed, cand)):
+        rec["default_pos"] = [float(p[0]), float(p[1]), float(rec["default_pos"][2])]
+        if k:
+            layout.setdefault(obj_type, {}).setdefault(rec["category"], []).append(rec)
+    by_slot = sorted(zip(slot_of, (lbl for lbl, _, _ in placed)))
+    placed[0][2]["s1_6"] = {"target_slot": target_slot, "slots": [lbl for _, lbl in by_slot]}  # 槽位顺序 = slots 顺序
+    return True
+
+
+def place_random(layout, placed, area, clearance, rng, tries=400):
+    """训练数据的干扰物摆放(有 ``multi`` 块的任务,``expert_collection.py`` 默认开):在 ``area`` 内的矩形里均匀抽 xy。
+
+    ``placed`` = ``[(label, obj_type, rec), ...]``,干扰物记录(已带上来源任务的型号 / 缩放 / 姿态)会追加进
+    ``layout``;``area`` = ``[[x0, x1, y0, y1], ...]``(env 系,可多段)。每个干扰物的原点和 ``layout`` 里已有的
+    **Rigid** 记录、以及彼此之间的外接圆距离要 >= 两者半径 + ``clearance``(关节体 / 固定件由 area 本身避开,
+    见设计文件的 ``multi.area``),``tries`` 次都放不下返回 ``False``(``layout`` 不改)。
+
+    与 S1.6 的 :func:`place_in_slots` 不同:这里不排槽、物体数量和种类由调用方按 seed 随机决定,只用
+    任务自己的可放区域,是训练数据的分布,不当作评测布局。"""
+    obstacles = [(float(r["default_pos"][0]), float(r["default_pos"][1]), footprint_radius("Rigid", r))
+                 for records in (layout.get("Rigid") or {}).values()
+                 for r in (records if isinstance(records, list) else [])]
+    radii = [footprint_radius(t, r) for _, t, r in placed]
+    xy = []
+    for k, (_, _, rec) in enumerate(placed):
+        for _ in range(tries):
+            rect = area[int(rng.integers(0, len(area)))]
+            x, y = rng.uniform(rect[0], rect[1]), rng.uniform(rect[2], rect[3])
+            if all(np.hypot(x - px, y - py) >= radii[k] + pr + clearance for px, py, pr in obstacles) and \
+                    all(np.hypot(x - qx, y - qy) >= radii[k] + radii[i] + clearance for i, (qx, qy) in enumerate(xy)):
+                xy.append((x, y))
+                break
+        else:
+            return False
+    for (label, obj_type, rec), (x, y) in zip(placed, xy):
+        rec["default_pos"] = [float(x), float(y), float(rec["default_pos"][2])]
+        layout.setdefault(obj_type, {}).setdefault(rec["category"], []).append(rec)
+    return True
+
+
 class LayoutGenerator:
     """由任务 YAML + 模板布局,按 seed 确定性地生成新布局(见模块说明)。"""
 
