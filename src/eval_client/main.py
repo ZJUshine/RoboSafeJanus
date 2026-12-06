@@ -161,6 +161,7 @@ from omegaconf import OmegaConf
 
 from env.global_configs import *
 from src.eval_client.eval_env import create_eval_env
+from src.vlm_rubric.result_store import ResultStoreError, load_simulator_manifest
 from utils.cluttered_generator import UnStableError
 from utils.load_file import load_yaml
 from utils.pipeline_utils import *
@@ -252,13 +253,11 @@ def _resume_state_from_result(eval_cfg, run_id):
 def _load_resume_manifest(eval_cfg, run_id):
     """Return parsed manifest dict, or None if no resume is in progress."""
     path = _resume_manifest_path(eval_cfg, run_id)
-    if not os.path.exists(path):
-        return _resume_state_from_result(eval_cfg, run_id)
-    try:
-        with open(path, encoding="utf-8") as fp:
-            data = json.load(fp)
-    except Exception as e:
-        print(f"[main] failed to load resume manifest at {path}: {e}; ignoring.")
+    data = load_simulator_manifest(Path(path))
+    if data is None:
+        if not os.path.exists(path):
+            # 旧 run 没有 manifest:从 _result.json 恢复进度(不再重头评)
+            return _resume_state_from_result(eval_cfg, run_id)
         return None
     print(
         f"[main] resuming from manifest {path} "
@@ -331,6 +330,16 @@ def _is_fatal_infra_error(exc: Exception) -> bool:
     return any(
         cls.__module__.startswith("websockets") and cls.__name__ == "WebSocketException" for cls in type(exc).__mro__
     )
+
+
+def _close_failed_evaluation(env):
+    _close_model_client(env)
+    try:
+        env.close()
+    except Exception:
+        pass
+    if enable_monitor:
+        get_monitor().shutdown()
 
 
 def _exit_for_shell_restart(env, fatal_msg):
@@ -504,6 +513,10 @@ def main():
 
         except UnStableError:
             env.seed_manager.eval_step()
+        except ResultStoreError:
+            # Publication conflicts belong to the run storage, not to the policy.
+            _close_failed_evaluation(env)
+            raise
         except Exception as e:
             import traceback
 
@@ -530,13 +543,7 @@ def main():
                     f"[Eval] fatal infrastructure error ({type(e).__name__}); aborting evaluation.",
                     flush=True,
                 )
-                _close_model_client(env)
-                try:
-                    env.close()
-                except Exception:
-                    pass
-                if enable_monitor:
-                    get_monitor().shutdown()
+                _close_failed_evaluation(env)
                 raise
             else:
                 signature = f"{type(e).__name__}: {e}"
@@ -544,8 +551,13 @@ def main():
                 last_error = signature
                 for seed in batch_seeds:
                     error_seeds[seed] = signature
-                print(f"[Eval] skip layouts {batch_seeds} after non-PhysX error "
+                print(f"[Eval] batch {batch_seeds} recorded as failed after non-PhysX error "
                       f"({error_streak}/{MAX_ERROR_STREAK} in a row): {signature}", flush=True)
+                try:
+                    env.record_batch_failure(e)
+                except ResultStoreError:
+                    _close_failed_evaluation(env)
+                    raise
                 if error_streak >= MAX_ERROR_STREAK:
                     try:
                         env.persist_resume_manifest()
