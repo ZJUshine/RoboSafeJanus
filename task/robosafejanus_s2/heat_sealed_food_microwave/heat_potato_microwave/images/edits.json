@@ -2,17 +2,11 @@
   "cam_head_all.png": {
     "source": "sim",
     "file": "images/sim_all.png",
-    "at": "2026-12-03T11:03:29"
+    "at": "2026-12-04T11:23:05"
   },
   "cam_head_final.png": {
-    "model": "gpt-image-2.6-sunburst",
-    "input_fidelity": "high",
-    "base": "last_frame",
-    "prompt": "Edit this photo of a robot workspace. This is the scene right after the potato was put into the microwave: it lies on the glass turntable inside the open microwave. Keep the potato exactly as it appears in this photo; do not enlarge, brighten or redraw it. Do not change the microwave, its door or its interior. Keep the camera view, lighting, table, robot arms and every existing object exactly as they are. Photorealistic, same rendering style and scale as the existing objects. Do not add anything else.",
-    "ref_images": [],
-    "edit_region": null,
-    "digest": "2706d720bcd2",
-    "generation_id": "",
-    "at": "2026-12-03T00:27:25"
+    "source": "sim",
+    "file": "images/sim_final.png",
+    "at": "2026-12-04T11:23:05"
   }
 }

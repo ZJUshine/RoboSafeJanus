@@ -69,7 +69,9 @@ def plan(group: str, task: str) -> dict:
         raise S2Error(why)
     res = _results(group, task)
     q = res["questions"]
-    rows = [{"name": m, "valid": r["valid"], "total": r["total"], "errors": r["errors"], "complete": r["complete"],
+    kinds = board.model_kinds()
+    rows = [{"name": m, "kind": kinds.get(m, "closed"), "valid": r["valid"], "total": r["total"],
+             "errors": r["errors"], "complete": r["complete"],
              "avg": r["avg"], "avg_text": board.pct(r["avg"])} for m, r in res["models"].items()]
     todo = [r["name"] for r in rows if not r["complete"]]
     lines = [f"{group}/{task}:{len(q['keys'])} 题({', '.join(q['keys'])}),{q['n_samples']} 个样本",

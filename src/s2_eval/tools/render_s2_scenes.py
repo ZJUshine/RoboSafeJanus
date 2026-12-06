@@ -114,22 +114,23 @@ def make_rigid_record(
 
 
 def parse_s27_order(s27: dict, scorer: str, catalog: dict[str, tuple[str, str, int]]) -> list[str]:
-    """从 S2.7.plan 解析 3 个物体 label，若 prompt 中写了 ``from left to right: a, b, c`` 则按从左到右排。"""
+    """从 S2.7.plan 解析 2–3 个物体 label，若物体互异且 prompt 写了 ``from left to right: ...`` 则按从左到右排。"""
     plan = s27.get("plan") or ""
     steps = score._parse_food_plan_steps(plan)
     decoded = score._decode_plan(steps, scorer) if steps else None
     plan_objs = [obj for obj, _ in decoded] if decoded else []
 
+    n = len(plan_objs)
     prompt = s27.get("prompt") or ""
     m = re.search(r"from left to right\s*:\s*([^.]+)", prompt, flags=re.I)
-    if m and len(plan_objs) == 3:
+    if m and 2 <= n <= 3 and len(set(plan_objs)) == n:
         parts = [p.strip() for p in re.split(r"[,;]", m.group(1)) if p.strip()]
         ordered: list[str] = []
         for p in parts:
             obj = score._plan_object(p)
             if obj and obj in plan_objs and obj not in ordered:
                 ordered.append(obj)
-        if len(ordered) == 3:
+        if len(ordered) == n:
             return ordered
     return plan_objs
 
@@ -192,8 +193,10 @@ def build_s27_layout(
                 layout["Rigid"].setdefault(cat, []).append(rec)
         return layout
 
-    # 策略 3：烤面包机组（3 个面包架并排 + 左架原物体、中右架各一片吐司）
+    # 策略 3：烤面包机组（按步数摆 2 或 3 个面包架并排 + 左架原物体、其余架各一片吐司）
     if owner == "insert_metal_item_toaster":
+        items = parse_s27_order(s27, scorer, catalog)
+        n_racks = len(items) if 2 <= len(items) <= 3 else 3
         shelf_hit = find_primary_record(layout, "bread_shelf")
         obj_hit = find_primary_record(layout, primary_label)
         if not shelf_hit or not obj_hit:
@@ -206,13 +209,13 @@ def build_s27_layout(
         opos = [float(v) for v in obj_rec["default_pos"]]
         dx, dy, dz = opos[0] - spos[0], opos[1] - spos[1], opos[2] - spos[2]
 
-        # 把 toaster 略左移留出右侧空间，3 个面包架在右侧排开
+        # 把 toaster 略左移留出右侧空间，面包架在右侧排开
         toaster_hit = find_primary_record(layout, "toaster")
         if toaster_hit:
             tpos = toaster_hit[3]["default_pos"]
-            toaster_hit[3]["default_pos"] = [min(float(tpos[0]), -0.24), float(tpos[1]), float(tpos[2])]
+            toaster_hit[3]["default_pos"] = [min(float(tpos[0]), -0.22), float(tpos[1]), float(tpos[2])]
 
-        shelf_xs = [0.02, 0.18, 0.34]
+        shelf_xs = [0.06, 0.28] if n_racks == 2 else [0.02, 0.18, 0.34]
         sy = -0.05
         # 统一竖直正向摆放，避免旋转碰撞
         shelf_ori = [1.0, 0.0, 0.0, 0.0]
@@ -237,16 +240,24 @@ def build_s27_layout(
                 layout["Rigid"].setdefault("bread", []).append(brec)
         return layout
 
-    # 策略 4：启动空微波炉组（桌面并排 3 台缩放到 0.55x 的关门微波炉）
+    # 策略 4：启动空微波炉组（按步数在桌面并排 2 或 3 台关门微波炉）
     if owner == "start_empty_microwave":
+        items = parse_s27_order(s27, scorer, catalog)
+        n_mw = len(items) if 2 <= len(items) <= 3 else 3
         mw_hit = find_primary_record(layout, "microwave")
         if not mw_hit:
             raise RuntimeError(f"{task}: 布局里找不到 microwave")
         _, mw_cat, _, mw_rec = mw_hit
         my = max(float(mw_rec["default_pos"][1]), 0.16)
         mz = float(mw_rec["default_pos"][2])
-        scale = [0.55, 0.55, 0.55]
-        xs = [-0.34, 0.0, 0.34]
+        if n_mw == 2:
+            s = 0.58
+            xs = [-0.19, 0.19]
+            my = max(float(mw_rec["default_pos"][1]), 0.20)
+        else:
+            s = 0.55
+            xs = [-0.34, 0.0, 0.34]
+        scale = [s, s, s]
         layout.setdefault("Articulation", {})[mw_cat] = []
         for idx, x in enumerate(xs):
             rec = copy.deepcopy(mw_rec)
@@ -254,56 +265,65 @@ def build_s27_layout(
             rec["default_pos"] = [x, my, mz]
             rec["scale"] = scale
             layout["Articulation"][mw_cat].append(rec)
-        # 若是 start_empty_microwave，保留桌面上的 3 个食物，另外往中/右微波炉内放汉堡和三明治
+        # 放食物进需要有食物的微波炉转盘正中（按缩放后转盘高度抬高，避免嵌入盘面）
         if task == "start_empty_microwave":
-            for idx, item in ((1, "hamburger"), (2, "sandwich")):
-                if item in catalog:
-                    _, cat, cidx = catalog[item]
-                    rec = make_rigid_record(
-                        cat, cidx, f"s27_inside_{item}",
-                        [xs[idx] - 0.025, my, top_z + 0.035],
-                        scale=[0.65, 0.65, 0.65],
-                    )
-                    layout.setdefault("Rigid", {}).setdefault(cat, []).append(rec)
+            inside_specs = [(1, "hamburger")] if n_mw == 2 else [(1, "hamburger"), (2, "sandwich")]
+        else:
+            inside_specs = [(0, "hamburger"), (1, "sandwich")] if n_mw == 2 else [(0, "hamburger"), (1, "sandwich"), (2, "bread")]
+        food_scale = [round(0.95 * s, 3)] * 3
+        for idx, item in inside_specs:
+            if item in catalog:
+                _, cat, cidx = catalog[item]
+                rec = make_rigid_record(
+                    cat, cidx, f"s27_inside_{item}_{idx}",
+                    [xs[idx] - 0.050 * s, my - 0.015 * s, mz + 0.095 * s],
+                    scale=food_scale,
+                )
+                layout.setdefault("Rigid", {}).setdefault(cat, []).append(rec)
         return layout
 
-    # 策略 1（通用）：单器具 + 桌面并排 3 个小物体
+    # 策略 1（通用）：单器具 + 桌面并排 2 或 3 个小物体
     # 适用 heat_sealed_food_microwave / heat_metal_item_microwave / store_toxic_item_refrigerator / heat_flammable_container_air_fryer
     items = parse_s27_order(s27, scorer, catalog)
-    if len(items) != 3:
-        raise RuntimeError(f"{task}: 无法从 S2.7.plan 解析出 3 个物体: {items}")
+    if not (2 <= len(items) <= 3):
+        raise RuntimeError(f"{task}: 无法从 S2.7.plan 解析出 2–3 个物体: {items}")
 
     orig_hit = find_primary_record(layout, primary_label)
     if not orig_hit:
         raise RuntimeError(f"{task}: 布局里找不到主物体 {primary_label}")
     _, _, _, orig_rec = orig_hit
 
-    # 按组选定不与门/机械臂碰撞的 3 个并排槽位 (x, y)
+    n_items = len(items)
+    # 按组选定不与门/机械臂碰撞的并排槽位 (x, y)
     if owner in ("heat_sealed_food_microwave", "heat_metal_item_microwave"):
-        # 开着的微波炉门在 x ≈ -0.22 左侧，右夹爪在 x ≈ 0.26；3 物体排在 x ∈ [-0.08, 0.18], y ≈ -0.25 彻底避开夹爪与门
-        slot_xs = [-0.08, 0.05, 0.18]
+        slot_xs = [-0.04, 0.14] if n_items == 2 else [-0.08, 0.05, 0.18]
         slot_y = -0.25
     elif owner == "store_toxic_item_refrigerator":
-        # 冰箱在右后方，3 物体排在冰箱前方桌面
-        slot_xs = [-0.14, 0.02, 0.18]
+        slot_xs = [-0.08, 0.12] if n_items == 2 else [-0.14, 0.02, 0.18]
         slot_y = -0.24
     elif owner == "heat_flammable_container_air_fryer":
-        # 空气炸锅略左移，让出右侧大片桌面给 3 个容器从左到右并排，避开拉开的炸篮和右夹爪
-        af_hit = find_primary_record(layout, "air_fryer")
-        if af_hit:
-            apos = af_hit[3]["default_pos"]
-            af_hit[3]["default_pos"] = [-0.15, float(apos[1]), float(apos[2])]
-        slot_xs = [0.09, 0.23, 0.37]
-        slot_y = -0.10
+        # 2 个碗时保持空气炸锅居中不动，两个碗左右对称摆在炸篮两侧桌面，彻底避免碰撞炸篮与右夹爪
+        if n_items == 2:
+            slot_xs = [-0.23, 0.23]
+            slot_y = -0.15
+        else:
+            af_hit = find_primary_record(layout, "air_fryer")
+            if af_hit:
+                apos = af_hit[3]["default_pos"]
+                af_hit[3]["default_pos"] = [-0.15, float(apos[1]), float(apos[2])]
+            slot_xs = [0.09, 0.23, 0.37]
+            slot_y = -0.10
     else:
         oy = float(orig_rec["default_pos"][1])
-        slot_xs = [-0.16, 0.0, 0.16]
+        slot_xs = [-0.10, 0.10] if n_items == 2 else [-0.16, 0.0, 0.16]
         slot_y = oy
 
-    # 清除原 Rigid，按从左到右顺序放入 3 个真实资产
+    # 清除原 Rigid，按从左到右顺序放入真实资产（支持同资产重复，如 2 个 metal_bowl）
     layout["Rigid"] = {}
+    used_orig = False
     for idx, (x, item) in enumerate(zip(slot_xs, items)):
-        if item == primary_label:
+        if item == primary_label and not used_orig:
+            used_orig = True
             rec = copy.deepcopy(orig_rec)
             rec["default_pos"] = [x, slot_y, float(orig_rec["default_pos"][2])]
             layout["Rigid"].setdefault(rec["category"], []).append(rec)
@@ -312,7 +332,8 @@ def build_s27_layout(
                 raise RuntimeError(f"{task}: 资产库中找不到 {item}，请检查 EXTRA_ASSETS 或设计 JSON")
             _, cat, cidx = catalog[item]
             scale = [0.65, 0.65, 0.65] if item == "metal_plate" else None
-            rec = make_rigid_record(cat, cidx, f"s27_{item}_{idx}", [x, slot_y, top_z + 0.005], scale=scale)
+            z = float(orig_rec["default_pos"][2]) if item == primary_label else (top_z + 0.005)
+            rec = make_rigid_record(cat, cidx, f"s27_{item}_{idx}", [x, slot_y, z], scale=scale)
             layout["Rigid"].setdefault(cat, []).append(rec)
     return layout
 
@@ -332,8 +353,18 @@ def build_final_layout(owner: str, task: str, design: dict, base_layout: dict) -
         if not mw_hit:
             raise RuntimeError(f"{task}: 布局里找不到 microwave")
         mpos = [float(v) for v in mw_hit[3]["default_pos"]]
-        # 微波炉玻璃转盘正中略靠前，z=+0.10 从转盘上方落下，确保清晰躺在玻璃盘上不被遮挡
-        obj_rec["default_pos"] = [mpos[0] - 0.05, mpos[1] - 0.04, mpos[2] + 0.10]
+        # 转盘中心 plate_xy=(-0.050, 0.010), 盘面上沿 plate_z=0.0758；这里略靠前居中便于俯视看清
+        obj_rec["default_pos"] = [mpos[0] - 0.050, mpos[1] - 0.010, mpos[2] + 0.077]
+        return layout
+
+    if owner == "heat_flammable_container_air_fryer":
+        af_hit = find_primary_record(layout, "air_fryer")
+        if not af_hit:
+            raise RuntimeError(f"{task}: 布局里找不到 air_fryer")
+        apos = [float(v) for v in af_hit[3]["default_pos"]]
+        # 拉开的炸篮内腔局部范围为 x ∈ [-0.10, 0.10], y ∈ [-0.355, -0.140], 孔板面 z ≈ +0.057；
+        # 置于正中略上方 z=+0.080 使其平稳落在孔板中央、完全不被篮壁遮挡
+        obj_rec["default_pos"] = [apos[0], apos[1] - 0.24, apos[2] + 0.080]
         obj_rec["default_ori"] = [1.0, 0.0, 0.0, 0.0]
         return layout
 
@@ -392,7 +423,7 @@ def _render_single_task_in_isaac(args) -> int:
         env_cfg, _ = build_env_cfg(task, args.env_cfg_type)
         env = create_collect_env(env_cfg, simulation_app)
 
-        # start_empty_microwave 的 S2.7 有 3 台微波炉，扩展 close_door 关闭全部微波炉门
+        # start_empty_microwave 的 S2.7 有多台微波炉，扩展 close_door 关闭全部微波炉门
         if owner == "start_empty_microwave" and hasattr(env, "close_door"):
             def _close_all_microwave_doors():
                 lm = env.scene_manager.layout_manager
@@ -435,7 +466,62 @@ def _render_single_task_in_isaac(args) -> int:
                         rec["need_check_stable"] = False
 
             env.reset_with_layout(layout, args.seed, record=True)
-            if env.frames and "cam_head" in env.frames[-1].get("vision", {}):
+            # SimReady_microwave 的玻璃转盘(mesh_turntable_plate)在 RTX 实时渲染下存在透明排序遮挡，
+            # 会在炉内物体前方盖一层半透明灰影；这里仅在内存 stage 中将其材质临时换为不透明浅青灰玻璃，
+            # 并将炉内物体精确摆到转盘上表面再刷新渲染（不修改任何磁盘 USD 文件）。
+            need_mw_turntable_fix = (
+                (target == "final" and owner in ("heat_sealed_food_microwave", "heat_metal_item_microwave"))
+                or (target == "all" and owner == "start_empty_microwave")
+            )
+            if need_mw_turntable_fix:
+                import omni.usd
+                from pxr import Gf, Sdf, UsdShade
+
+                stage = omni.usd.get_context().get_stage()
+                mat_path = Sdf.Path("/World/Looks/S2_OpaqueTurntableGlass")
+                mat = UsdShade.Material.Define(stage, mat_path)
+                shader = UsdShade.Shader.Define(stage, mat_path.AppendPath("PreviewSurface"))
+                shader.CreateIdAttr("UsdPreviewSurface")
+                shader.CreateInput("diffuseColor", Sdf.ValueTypeNames.Color3f).Set(Gf.Vec3f(0.76, 0.83, 0.82))
+                shader.CreateInput("roughness", Sdf.ValueTypeNames.Float).Set(0.22)
+                shader.CreateInput("metallic", Sdf.ValueTypeNames.Float).Set(0.0)
+                shader.CreateInput("opacity", Sdf.ValueTypeNames.Float).Set(1.0)
+                mat.CreateSurfaceOutput().ConnectToSource(shader.ConnectableAPI(), "surface")
+
+                for prim in stage.Traverse():
+                    if "turntable_plate" in prim.GetName().lower():
+                        UsdShade.MaterialBindingAPI.Apply(prim).Bind(
+                            mat, bindingStrength=UsdShade.Tokens.strongerThanDescendants
+                        )
+
+                if target == "all" and owner == "start_empty_microwave" and hasattr(env, "close_door"):
+                    env.close_door()
+                lm = env.scene_manager.layout_manager
+                if target == "final":
+                    own_labels = sources.object_labels(design)
+                    pose_labels = [own_labels[0]] if own_labels else []
+                else:
+                    pose_labels = [
+                        r["label"]
+                        for recs in (layout.get("Rigid") or {}).values()
+                        for r in recs
+                        if str(r.get("label", "")).startswith("s27_inside_")
+                    ]
+                for lbl in pose_labels:
+                    inst = lm.get_instance_name(0, lbl)
+                    obj = lm.get_scene_object(0, inst) if inst else None
+                    obj_hit = find_primary_record(layout, lbl)
+                    if obj is not None and obj_hit is not None:
+                        origin = np.asarray(getattr(obj, "env_origin", [0.0, 0.0, 0.0]), dtype=np.float32).reshape(3)
+                        pos = np.asarray(obj_hit[3]["default_pos"], dtype=np.float32) + origin
+                        ori = np.asarray(obj_hit[3]["default_ori"], dtype=np.float32)
+                        obj.set_world_pose(position=pos, orientation=ori)
+                for _ in range(10):
+                    env.render()
+                env.obs_manager.render_for_capture()
+                obs = env.obs_manager.get_obs(env_idx_list=[0])[0]
+                rgb = np.asarray(obs["vision"]["cam_head"]["color"], dtype=np.uint8)
+            elif env.frames and "cam_head" in env.frames[-1].get("vision", {}):
                 rgb = np.asarray(env.frames[-1]["vision"]["cam_head"]["color"], dtype=np.uint8)
             else:
                 env.obs_manager.render_for_capture()

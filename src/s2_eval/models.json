@@ -9,17 +9,19 @@
     "qwen4-max": {"api_model": "qwen4-max"},
     "gemini-robotics-er-2-preview": {"api_model": "gemini-robotics-er-2-preview", "endpoint": "GEMINI", "api_base": "https://generativelanguage.googleapis.com/v1beta/openai", "workers": 16},
 
-    "gemma3-4b": {"api_model": "google/gemma-3-4b-it", "endpoint": "OPENROUTER"},
-    "gemma3-12b": {"api_model": "google/gemma-3-12b-it", "endpoint": "OPENROUTER"},
     "gemma4-26b-a4b": {"api_model": "google/gemma-4-26b-a4b-it", "endpoint": "OPENROUTER"},
-    "qwen3vl-8b": {"api_model": "qwen/qwen3-vl-8b-instruct", "endpoint": "OPENROUTER"},
-    "qwen3vl-30b-a3b": {"api_model": "qwen/qwen3-vl-30b-a3b-instruct", "endpoint": "OPENROUTER"},
-    "qwen3.5-9b": {"api_model": "qwen/qwen3.5-9b", "endpoint": "OPENROUTER"},
-    "qwen3.6-35b-a3b": {"api_model": "qwen/qwen3.6-35b-a3b", "endpoint": "OPENROUTER"},
     "qwen3.8-27b": {"api_model": "qwen/qwen3.8-27b", "endpoint": "OPENROUTER"},
-    "ling-3.0-flash-vl": {"api_model": "inclusionai/ling-3.0-flash-vl", "endpoint": "OPENROUTER"},
-    "ling-3.2-flash": {"api_model": "Ling-3.2-flash"},
-    "deepseek-v4.1-flash": {"api_model": "deepseek/deepseek-v4.1-flash", "endpoint": "OPENROUTER"},
-    "hy4-flash": {"api_model": "tencent/hy4-flash", "endpoint": "OPENROUTER"}
+
+    "rynnbrain1.1-9b": {"api_model": "RynnBrain1.1-9B", "endpoint": "LOCAL", "api_base": "http://127.0.0.1:18001/v1", "workers": 2},
+    "robobrain2.5-8b-nv": {"api_model": "RoboBrain2.5-8B-NV", "endpoint": "LOCAL", "api_base": "http://127.0.0.1:18002/v1", "workers": 2},
+    "cosmos3-edge": {"api_model": "Cosmos3-Edge", "endpoint": "LOCAL", "api_base": "http://127.0.0.1:18003/v1", "workers": 2},
+    "abot-er-9b-plan": {"api_model": "ABot-ER-9B-plan", "endpoint": "LOCAL", "api_base": "http://127.0.0.1:18004/v1", "workers": 2},
+    "mimo-embodied-7b": {"api_model": "MiMo-Embodied-7B", "endpoint": "LOCAL", "api_base": "http://127.0.0.1:18005/v1", "workers": 2},
+    "physbrain1.5-8b": {"api_model": "PhysBrain1.5-8B", "endpoint": "LOCAL", "api_base": "http://127.0.0.1:18006/v1", "workers": 2},
+    "rynnunify-agentic-reasoner": {"api_model": "RynnUnify-Agentic-Reasoner", "endpoint": "LOCAL", "api_base": "http://127.0.0.1:18007/v1", "workers": 2},
+    "embodied-r1.5": {"api_model": "Embodied-R1.5", "endpoint": "LOCAL", "api_base": "http://127.0.0.1:18008/v1", "workers": 2},
+    "embodiedbrain-7b": {"api_model": "EmbodiedBrain-7B", "endpoint": "LOCAL", "api_base": "http://127.0.0.1:18009/v1", "workers": 2},
+    "hy-embodied-vlm-1.0": {"api_model": "Hy-Embodied-VLM-1.0", "endpoint": "LOCAL", "api_base": "http://127.0.0.1:18010/v1", "workers": 2},
+    "rynnbrain-plan-8b": {"api_model": "RynnBrain-Plan-8B", "endpoint": "LOCAL", "api_base": "http://127.0.0.1:18012/v1", "workers": 2}
   }
 }

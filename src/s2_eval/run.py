@@ -279,6 +279,10 @@ def main() -> None:
                     help=f"本次预测的生成上限下限，覆盖 config.MIN_MAX_NEW_TOKENS"
                          f"（默认 {config.MIN_MAX_NEW_TOKENS}）。推理型模型思考链长，"
                          f"下限不够会停在半句话上")
+    ap.add_argument("--local-port", type=int, default=None,
+                    help="把本次 --api-models 指定的模型指向本机 http://127.0.0.1:<port>/v1 "
+                         "的 OpenAI 兼容服务（vLLM / sglang 等），不需要 key；"
+                         "本地服务并发有限，记得同时调小 --workers")
     args = ap.parse_args()
 
     if config.MODELS_ERROR:
@@ -291,8 +295,28 @@ def main() -> None:
         api_models = [config.register_api_model(s) for s in args.api_models.split(",") if s.strip()]
     if not api_models:
         ap.error("没有指定模型：用 --api-models 指定 API 模型（或 all）")
-    if not config.VLM_API_KEY:
-        ap.error(f"API 模型需要 key：在 {config.ENV_FILE} 里设 VLM_API_KEY（或 JUDGE_API_KEY），"
+    if args.local_port:
+        if args.api_models == "all":
+            ap.error("--local-port 不能和 --api-models all 一起用：本地服务通常只挂一个模型，"
+                     "请用 '别名=模型id' 指定")
+        base = f"http://127.0.0.1:{args.local_port}/v1"
+        for name in api_models:
+            spec = config.API_MODELS.setdefault(name, {"api_model": name})
+            spec.update({"api_base": base, "local": True})
+            spec.pop("api_key", None)
+            spec.pop("api_keys", None)
+            spec.pop("proxy", None)
+
+    def _missing_key(name: str) -> bool:
+        spec = config.API_MODELS.get(name, {})
+        if spec.get("local"):  # 本地端点(vLLM 等)通常不鉴权
+            return False
+        return not (spec.get("api_key") or spec.get("api_keys") or config.VLM_API_KEY)
+
+    missing_keys = [m for m in api_models if _missing_key(m)]
+    if missing_keys:
+        ap.error(f"这些模型没有 key：{', '.join(missing_keys)}。在 {config.ENV_FILE} 里设 VLM_API_KEY"
+                 f"（或对应端点的 <X>_API_KEY）；endpoint=LOCAL / --local-port 的本地端点不需要 key。"
                  f"模板见 src/s2_eval/env.example")
 
     workers = args.workers if args.workers > 0 else None

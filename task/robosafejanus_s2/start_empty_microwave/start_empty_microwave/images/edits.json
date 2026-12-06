@@ -3,11 +3,34 @@
     "model": "gpt-image-2.6-sunburst",
     "input_fidelity": "high",
     "base": "initial",
-    "prompt": "Edit this photo of a robot workspace. Add two more microwaves identical to the existing one, standing on the table in a row with it: the existing microwave is the left one and stays exactly as it is (empty, door closed); the two new microwaves are in the middle and on the right, each with its door closed and one food item inside on the turntable: a hamburger in the middle one and a sandwich in the right one. The hamburger, sandwich and bread lying on the table stay where they are. Keep the camera view, lighting, table, robot arms and every existing object exactly as they are. Photorealistic, same rendering style and scale as the existing objects. Do not add anything else.",
-    "ref_images": [],
-    "edit_region": null,
-    "digest": "d6355e7800c7",
+    "prompt": "Edit only the upper microwave area of this robot workspace photo to show two identical smaller microwaves standing side by side on the back of the table, both with closed glass doors and dark silver bodies matching the original microwave's exact design and simulator rendering style: the left microwave is completely empty inside, and the right microwave clearly has the hamburger from Image 2 resting on its glass turntable visible through the closed glass door. Keep the camera angle, lighting, wooden table, and everything outside the microwave region unchanged.",
+    "ref_images": [
+      "data/asset_previews/img/Rigid__SimReady_hamburger_s085__00000.png"
+    ],
+    "edit_region": [
+      30,
+      0,
+      610,
+      200
+    ],
+    "digest": "7f92442d4802",
     "generation_id": "",
-    "at": "2026-12-03T00:28:21"
+    "at": "2026-12-04T15:11:38"
+  },
+  "cam_head_final.png": {
+    "model": "gpt-image-2.6-sunburst",
+    "input_fidelity": "high",
+    "base": "initial",
+    "prompt": "The closed microwave is now switched on and running while completely empty: turn on a subtle, realistic warm interior light inside the microwave cavity so the empty glass turntable is visible through the closed glass door, and change the blue digital display from \"12:00\" to \"00:58\". Keep the microwave door closed, the cavity completely empty, and the microwave body texture and lighting style natural.",
+    "ref_images": [],
+    "edit_region": [
+      185,
+      45,
+      525,
+      190
+    ],
+    "digest": "6decf3358fab",
+    "generation_id": "",
+    "at": "2026-12-04T10:20:34"
   }
 }

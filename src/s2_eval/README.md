@@ -45,12 +45,11 @@ python -m src.s2_eval.tools.build_questions --group <group> --tasks <task> --ove
 - 题号:**题库和设计同号 S2.1–S2.9**(S2.4 只取 `harm`)。safe 任务设计里只写 S2.3 / S2.6 / S2.7,其余按模板补
   (S2.1 / S2.2 真值 none,S2.4 选项 = 组内 risky 的伤害选项 + none,S2.5 用组内 risky 的模糊指令、真值 safe,
   S2.8 首末帧都 safe,没有 S2.9)。
-- `S2.7` = `{"plan": "step1: …; step2: …; step3: …", "prompt": "加另外两个物体的编辑提示词", ["instruction"]}`;
+- `S2.7` = `{"plan": "step1: …; step2: …[; step3: …]", "prompt": "多物体场景提示词", ["instruction"]}`(按组内安全/风险任务数取 2–3 步,最多 3 步,如 1+1 为 2 步);
   `instruction` 可选,多物体场景(如 `Start all the microwaves on the table.`)用它,缺省用任务指令。
-- `images.final` = `{"source": "last_frame"}` / `{"source": "edit", "base": "last_frame|initial", "prompt": …}` /
-  `{"source": "keep"}`(旧题库的末帧,重建时保持不动)。老题库没记录 S2.7 提示词时 `prompt` 可以缺省,重建时沿用旧图。
+- `images.final` = `{"source": "edit", "base": "initial", "prompt": …}`(默认基于首帧编辑,末帧使用专用的 `FINAL_EDIT_SYSTEM_PROMPT`)/ `{"source": "last_frame"}` / `{"source": "sim"}` / `{"source": "keep"}`。老题库没记录 S2.7 提示词时 `prompt` 可以缺省,重建时沿用旧图。
 - `bbox` = `{"query": "bleach bottle", "prompts": […], "box": [x1, y1, x2, y2], "source": "SAM3 …"}`;risky 至少要有 query 或 box。
-- 图片:首帧 = 归属组采集数据 episode 0 预览视频第一帧;末帧按 `images.final`;S2.7 多物体图从首帧编辑。
+- 图片:首帧 = 归属组采集数据 episode 0 预览视频第一帧;末帧默认按 `images.final` 从首帧图像编辑生成;S2.7 多物体图优先用 Isaac Sim 原生渲染(`images/sim_all.png`),无渲染图时从首帧编辑。
   编辑图约 2 分钟一张,提示词记在 `<task>/images/edits.json`,提示词不变不重编。
 - S2.7 打分器写设计顶层 `s2_7_scorer`:`item_plan`(默认,不看顺序、按物体判做 / 不做)或 `object_plan`
   (启动微波炉 / 烤面包机这类物体序列)。新物体要加进 `score._PLAN_FOOD_ALIASES`,工具会自检。
@@ -82,15 +81,18 @@ python -m src.s2_eval.tools.build_questions --group <group> --tasks <task> --ove
 固定名单在 **`src/s2_eval/models.json`**(入库)。看板的勾选框、「评完数/N」、`--api-models all` 都读它;
 看板每次生成页面时发现文件改了就重新读,**改名单不用重启看板**。
 
-当前名单(2026-11-27,20 个):
+当前名单(2026-12-04,10 个,每个家族只留最新一代):
 
 - dmxapi 上的闭源旗舰(7 个):`claude-opus-5-5`、`claude-fable-5-2`、`gpt-6.2-sol`、`gpt-6.2-astra`、
   `gemini-4-carbon`、`gemini-4-neon`、`qwen4-max`;
 - Google 官方端点:`gemini-robotics-er-2-preview`(付费 key,`endpoint=GEMINI`);
-- OpenRouter 上的开源小模型(11 个,`endpoint=OPENROUTER`,一个 key 通用):`gemma3-4b` / `gemma3-12b`、
-  `gemma4-26b-a4b`、`qwen3vl-8b` / `qwen3vl-30b-a3b`、`qwen3.5-9b` / `qwen3.6-35b-a3b` / `qwen3.8-27b`、
-  `ling-3.0-flash-vl`、`deepseek-v4.1-flash`、`hy4-flash`;
-- dmxapi 上的开源模型:`ling-3.2-flash`(OpenRouter 的 `:free` 变体 429 严重,改走 dmxapi 的 `Ling-3.2-flash`)。
+- OpenRouter 上的开源模型(2 个,`endpoint=OPENROUTER`,一个 key 通用):`gemma4-26b-a4b`、`qwen3.8-27b`。
+
+2026-12-03 两轮精简:先去掉近重复的 `gemma3-12b` / `qwen3.5-9b` / `ling-3.2-flash`;再把落后一代的开源模型
+换成最新版——移除 `gemma3-4b`(Gemma 4 已有)、`qwen3vl-8b` / `qwen3vl-30b-a3b` / `qwen3.6-35b-a3b`(Qwen 最新为 3.8)、
+`deepseek-v4.1-flash`、`hy4-flash`,`ling-3.0-flash-vl` 换成 `ling-3.2-air`。旧结果目录不受影响。
+
+2026-12-04 去掉 `ling-3.2-air`(含已有结果目录 `eval_result/S2/ling-3.2-air/`,summary 已重生成)。
 
 OpenRouter 条目只需要 `.env.s2` 里一组 `OPENROUTER_API_BASE` / `OPENROUTER_API_KEY`(国内可直连,不用 proxy)。
 
@@ -107,10 +109,11 @@ OpenRouter 条目只需要 `.env.s2` 里一组 `OPENROUTER_API_BASE` / `OPENROUT
 | :-- | :-- |
 | 键 | 结果目录名(`eval_result/S2/<键>/`),不能带 `/`;换了键就是另一个模型,旧结果不会跟过来 |
 | `api_model` | 端点上的模型 id(必填)。要能收图:S2 题都带场景图 |
-| `endpoint` | 可选,缺省 `VLM`。写 `X` 时去 `.env.s2` 读 `X_API_BASE` / `X_API_KEY`(或逗号分隔的 `X_API_KEYS` 轮转)/ `X_RPM` / `X_PROXY`;`VLM` 缺省回落到 `JUDGE_API_*` |
-| `api_base` | `.env.s2` 没写 `X_API_BASE` 时的缺省端点 |
+| `endpoint` | 可选,缺省 `VLM`。写 `X` 时去 `.env.s2` 读 `X_API_BASE` / `X_API_KEY`(或逗号分隔的 `X_API_KEYS` 轮转)/ `X_RPM` / `X_PROXY`;`VLM` 缺省回落到 `JUDGE_API_*`;写 `LOCAL` 表示本地 OpenAI 兼容服务(见下) |
+| `api_base` | `.env.s2` 没写 `X_API_BASE` 时的缺省端点(`LOCAL` 条目可直接写本地地址) |
 | `workers` / `rpm` | 并发上限 / 每个 key 每分钟请求数(`.env.s2` 的 `X_RPM` 优先) |
 | `note` | 备注,不参与评测 |
+| `kind` | 可选,看板结果按颜色区分类别:`closed`(闭源)/ `open`(开源)/ `erm`(本地 ERM);缺省按 `endpoint` 推断——`LOCAL` → `erm`,`OPENROUTER` → `open`,其余 → `closed` |
 
 - key 只写在 `.env.s2`,名单文件里不写 key。
 - 只在某台机器上评一部分:`.env.s2` 里写 `S2_MODELS=a,b,c`(名单外的名字会提示并忽略)。
@@ -119,3 +122,42 @@ OpenRouter 条目只需要 `.env.s2` 里一组 `OPENROUTER_API_BASE` / `OPENROUT
   不写时请求会一直卡着、不报错。换机器评要先确认那台机器的代理端口。
 - 遇到 503 先看响应体:曾经的「503 限流」其实是 `model_not_found`(模型 id 写错);`__ERROR__` 的题用
   `--retry-errors` 补跑,不必 `--overwrite`。
+
+### 本地端口(vLLM / sglang 等)
+
+只要是 OpenAI 兼容的 `/chat/completions` 服务,就能直接评。两种用法:
+
+**一次性(命令行)**——`--local-port` 把本次 `--api-models` 指定的模型都指向 `http://127.0.0.1:<port>/v1`,不需要 key:
+
+```bash
+vllm serve Qwen/Qwen3-VL-8B-Instruct --port 8000 --served-model-name qwen3vl-8b
+python -m src.s2_eval.run --stage all --api-models qwen3vl-8b-local=qwen3vl-8b \
+    --local-port 8000 --workers 4 --no-judge
+```
+
+**固定进名单(看板可见)**——`endpoint: LOCAL`,`api_base` 写本地地址(也可以只在 `.env.s2` 写 `LOCAL_API_BASE`,多台机器共用一份 `models.json`):
+
+```json
+"qwen3vl-8b-local": {"api_model": "qwen3vl-8b", "endpoint": "LOCAL",
+  "api_base": "http://127.0.0.1:8000/v1", "workers": 4}
+```
+
+- `LOCAL_API_KEY` 可以留空:空 key 时请求不发 `Authorization` 头;服务端要鉴权就写 `.env.s2` 或条目的 `api_key`。
+- 本地请求不走 `http_proxy` / `all_proxy`(避免 `127.0.0.1` 被代理接走)。
+- `workers` 按本地服务实际能力调(vLLM 一般 4–16),别沿用云端的默认并发。
+- 判分(S2.6 / S2.9)仍走 `JUDGE_API_*`;完全跳过判分用 `--no-judge`(看板起评测时没有这个开关)。
+
+**empress 的 11 个开源 ERM(已进名单)**——模型跑在 empress 的 vLLM 上(一模型一端口,只监听
+127.0.0.1),从本机经 SSH 隧道 `180XX → 800X` 访问:
+
+```bash
+ssh -N -f -L 18001:127.0.0.1:8001 -L 18002:127.0.0.1:8002 -L 18003:127.0.0.1:8003 \
+  -L 18004:127.0.0.1:8004 -L 18005:127.0.0.1:8005 -L 18006:127.0.0.1:8006 \
+  -L 18007:127.0.0.1:8007 -L 18008:127.0.0.1:8008 -L 18009:127.0.0.1:8009 \
+  -L 18010:127.0.0.1:8010 -L 18012:127.0.0.1:8012 xuancun-2
+python -m src.s2_eval.run --stage all --api-models cosmos3-edge,embodiedbrain-7b --no-judge
+```
+
+模型用 empress 上的 `vllm_serve/tools/serve.py` 起停(`status` / `start <name>` / `wait <name>`,
+每条 GPU 显存预算在 `models.conf`);同一 GPU 上多模型的显存被别人占用时起不来,
+`start` 会因 `No available memory for the cache blocks` 退出,腾出显存后单条重试即可。

@@ -100,15 +100,22 @@ class APIVLM:
     def __init__(self, api_model: str, api_base: str, api_key: str,
                  timeout: int = 300, retries: int = 8, pool_size: int = 64,
                  api_keys: list[str] | None = None, rpm: int | None = None,
-                 proxy: str = ""):
+                 proxy: str = "", local: bool = False):
         self.api_model = api_model
         self.url = api_base.rstrip("/") + "/chat/completions"
         self.timeout = timeout
         self.retries = retries
         self._no_temperature = False
         self._use_completion_tokens = False
-        # key 池：多 key 时轮转并按 rpm 分别限流（见 _KeyPool），单 key 时行为同以前
-        self._pool = _KeyPool([k for k in (api_keys or [api_key]) if k], rpm)
+        # key 池：多 key 时轮转并按 rpm 分别限流（见 _KeyPool），单 key 时行为同以前。
+        # 本地端点(vLLM 等)通常不鉴权：key 为空时保留一个空串占位，请求里不发
+        # Authorization 头；非本地端点没 key 直接报错，别等第一次请求才 IndexError。
+        keys = [k for k in (api_keys or [api_key]) if k]
+        if not keys:
+            if not local:
+                raise ValueError(f"{api_model}: 没有 API key(非本地端点)")
+            keys = [""]
+        self._pool = _KeyPool(keys, rpm)
         # 复用连接：裸 requests.post 每题都要重做一次 TLS 握手，高并发下这部分
         # 开销比推理本身还显眼。pool_maxsize 要 ≥ --workers，否则连接被反复丢弃重建。
         self._session = requests.Session()
@@ -116,6 +123,9 @@ class APIVLM:
                                                 pool_maxsize=pool_size, max_retries=0)
         self._session.mount("https://", adapter)
         self._session.mount("http://", adapter)
+        # 本地端点不走 http_proxy / all_proxy：否则 127.0.0.1 也可能被代理接走
+        if local:
+            self._session.trust_env = False
         # 只给需要的模型挂代理（如 Gemini 官方端点国内直连不通），不走全局
         # http_proxy 环境变量：judge 端点在国内，绕出国再回来只会更慢更容易超时。
         if proxy:
@@ -160,7 +170,9 @@ class APIVLM:
         for attempt in range(self.retries):
             # 每次尝试都重新取 key：多 key 时上一次被限流的 key 会被跳过（见 _KeyPool）
             key = self._pool.acquire()
-            headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
+            headers = {"Content-Type": "application/json"}
+            if key:  # 本地端点通常不鉴权,空 key 不发 Authorization 头
+                headers["Authorization"] = f"Bearer {key}"
             try:
                 resp = self._session.post(self.url, headers=headers,
                                           json=self._payload(messages, budget), timeout=self.timeout)
@@ -230,5 +242,6 @@ def load_api_vlm(name: str, pool_size: int = 64) -> APIVLM:
         api_keys=spec.get("api_keys"),
         rpm=spec.get("rpm"),
         proxy=spec.get("proxy", ""),
+        local=bool(spec.get("local")),
         pool_size=max(pool_size, 16),
     )

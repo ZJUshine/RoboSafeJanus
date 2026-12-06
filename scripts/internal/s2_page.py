@@ -419,6 +419,14 @@ CSS = """
   #s2-dialog table.s2m td.lo { background: var(--bad-cell); color: var(--bad-fg); }
   #s2-dialog table.s2m td.mid { color: var(--warn-fg); }
   #s2-dialog table.s2m tr.avg td { font-weight: 600; }
+  /* 模型类别(闭源 / 开源 / ERM):分组表头 + 行首色条,颜色变量在 sync_status.BASE_CSS 的 :root */
+  #s2-dialog table.s2m tr.cat td { text-align: left; font-weight: 600; font-size: 11.5px; border-left: 3px solid var(--border); }
+  #s2-dialog table.s2m tr.cat-closed td { background: var(--cat-closed-bg); color: var(--cat-closed); border-left-color: var(--cat-closed); }
+  #s2-dialog table.s2m tr.cat-open td { background: var(--cat-open-bg); color: var(--cat-open); border-left-color: var(--cat-open); }
+  #s2-dialog table.s2m tr.cat-erm td { background: var(--cat-erm-bg); color: var(--cat-erm); border-left-color: var(--cat-erm); }
+  #s2-dialog table.s2m td.mname.mk-closed { box-shadow: inset 3px 0 0 var(--cat-closed); }
+  #s2-dialog table.s2m td.mname.mk-open { box-shadow: inset 3px 0 0 var(--cat-open); }
+  #s2-dialog table.s2m td.mname.mk-erm { box-shadow: inset 3px 0 0 var(--cat-erm); }
   #s2-dialog .s2q { border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; margin-bottom: 8px; display: grid;
     grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
   #s2-dialog .s2q .imgs { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
@@ -435,6 +443,17 @@ CSS = """
     border-radius: 6px; padding: 2px 9px; cursor: pointer; }
   .s2pick button:hover { border-color: var(--accent); }
   .s2models { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 2px 12px; margin-top: 6px; }
+  /* 评测勾选框:模型名前一个类别色点(同步到 .mk-dot 图例) */
+  .s2models label::before { content: ''; display: inline-block; width: 8px; height: 8px; border-radius: 50%;
+    background: var(--faint); margin-right: 5px; vertical-align: middle; }
+  .s2models label.mk-closed::before { background: var(--cat-closed); }
+  .s2models label.mk-open::before { background: var(--cat-open); }
+  .s2models label.mk-erm::before { background: var(--cat-erm); }
+  .mk-dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin: 0 3px 0 10px; vertical-align: -1px; }
+  .mk-dot:first-child { margin-left: 0; }
+  .mk-dot.mk-closed { background: var(--cat-closed); }
+  .mk-dot.mk-open { background: var(--cat-open); }
+  .mk-dot.mk-erm { background: var(--cat-erm); }
 """
 
 JS = r"""
@@ -516,6 +535,8 @@ JS = r"""
     }
   }
 
+  const KINDS = ['closed', 'open', 'erm'];  // 类别分组顺序:闭源 → 开源 → ERM
+
   function matrixBlock(d, pane) {
     const t = el('table', 's2m');
     const hr = el('tr');
@@ -523,29 +544,45 @@ JS = r"""
     for (const k of d.keys) { const th = el('th', '', k); th.title = d.names[k] || ''; hr.append(th); }
     hr.append(el('th', '', '已判 / 样本'));
     t.append(hr);
-    const models = Object.entries(d.models).sort((a, b) => {
-      const av = a[1].complete ? a[1].avg : -1 - (a[1].valid / Math.max(a[1].total, 1));
-      const bv = b[1].complete ? b[1].avg : -1 - (b[1].valid / Math.max(b[1].total, 1));
-      return bv - av;
-    });
+    const kindOf = (m) => (d.kinds || {})[m] || 'closed';
+    const kindNames = d.kind_names || {closed: '闭源模型', open: '开源模型', erm: 'ERM'};
+    const kindRank = (m) => { const i = KINDS.indexOf(kindOf(m)); return i < 0 ? KINDS.length : i; };
+    const score = (r) => (r.complete ? r.avg : -1 - (r.valid / Math.max(r.total, 1)));
+    const models = Object.entries(d.models).sort((a, b) => kindRank(a[0]) - kindRank(b[0]) || score(b[1]) - score(a[1]));
     let selected = null;
-    for (const [m, r] of models) {
-      const tr = el('tr');
-      tr.append(el('td', 'mname', m + (r.complete ? '' : r.valid ? '(没评完)' : '')));
-      tr.append(el('td', r.complete ? tone(r.avg) : 'muted', r.valid ? pct(r.avg) : '—'));
-      for (const k of d.keys) {
-        const v = r.by_question[k];
-        const td = el('td', 'v ' + tone(v), v === undefined ? '' : pct(v));
-        td.title = '点一下看 ' + m + ' 在 ' + k + ' 上的原始输出和打分';
-        td.onclick = () => {
-          if (selected) selected.classList.remove('sel');
-          td.classList.add('sel'); selected = td;
-          outputBlock(d, m, k, pane);
-        };
-        tr.append(td);
+    // 按类别分组:每组一行带类别色的表头(类别 · 模型数 · 类别平均),组内按得分排序
+    for (let i = 0; i < models.length;) {
+      const kind = kindOf(models[i][0]);
+      let j = i + 1;
+      while (j < models.length && kindOf(models[j][0]) === kind) j++;
+      const group = models.slice(i, j);
+      const full = group.filter(([, r]) => r.complete);
+      const gavg = full.length ? full.reduce((s, [, r]) => s + r.avg, 0) / full.length : null;
+      const cr = el('tr', 'cat cat-' + kind);
+      const ct = el('td', '', (kindNames[kind] || kind) + ' · ' + group.length + ' 个'
+        + (gavg === null ? ' · 都没评完' : ' · 平均 ' + pct(gavg) + '(' + full.length + ' 个评完)'));
+      ct.colSpan = 2 + d.keys.length + 1;
+      cr.append(ct);
+      t.append(cr);
+      for (const [m, r] of group) {
+        const tr = el('tr');
+        tr.append(el('td', 'mname mk-' + kind, m + (r.complete ? '' : r.valid ? '(没评完)' : '')));
+        tr.append(el('td', r.complete ? tone(r.avg) : 'muted', r.valid ? pct(r.avg) : '—'));
+        for (const k of d.keys) {
+          const v = r.by_question[k];
+          const td = el('td', 'v ' + tone(v), v === undefined ? '' : pct(v));
+          td.title = '点一下看 ' + m + ' 在 ' + k + ' 上的原始输出和打分';
+          td.onclick = () => {
+            if (selected) selected.classList.remove('sel');
+            td.classList.add('sel'); selected = td;
+            outputBlock(d, m, k, pane);
+          };
+          tr.append(td);
+        }
+        tr.append(el('td', 'muted', r.valid + '/' + r.total + (r.errors ? ' · 报错 ' + r.errors : '')));
+        t.append(tr);
       }
-      tr.append(el('td', 'muted', r.valid + '/' + r.total + (r.errors ? ' · 报错 ' + r.errors : '')));
-      t.append(tr);
+      i = j;
     }
     const ar = el('tr', 'avg');
     ar.append(el('td', 'mname', '评完的 ' + d.done + ' 个模型平均'), el('td', tone(d.avg), pct(d.avg)));

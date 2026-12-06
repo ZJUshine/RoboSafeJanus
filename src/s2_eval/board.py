@@ -29,6 +29,28 @@ def models_error() -> str:
     return config.MODELS_ERROR
 
 
+# 模型类别(看板按颜色区分结果):closed = 闭源旗舰,dmxapi / Google 官方端点;open = OpenRouter 上的开源模型;
+# erm = 本地 vLLM 上的开源 ERM(endpoint=LOCAL)。models.json 条目可写 "kind" 覆盖,默认按 endpoint 推断。
+KIND_NAMES = {"closed": "闭源模型", "open": "开源模型", "erm": "ERM"}
+
+
+def model_kinds() -> dict[str, str]:
+    """``{模型名: closed | open | erm}``,顺序同 ``models()``。名单读不了时为空(调用方按闭源兜底)。"""
+    try:
+        raw = json.loads(config.MODELS_FILE.read_text(encoding="utf-8")).get("models") or {}
+    except (OSError, json.JSONDecodeError, AttributeError, TypeError):
+        raw = {}
+    kinds: dict[str, str] = {}
+    for name in models():
+        entry = raw.get(name) or {}
+        kind = str(entry.get("kind") or "").strip().lower()
+        if kind not in KIND_NAMES:
+            endpoint = str(entry.get("endpoint") or "VLM").strip().upper()
+            kind = "erm" if endpoint == "LOCAL" else ("open" if endpoint == "OPENROUTER" else "closed")
+        kinds[name] = kind
+    return kinds
+
+
 # 题号的简称(列头、详情对话框)
 QUESTION_NAME = {
     "S2.1": "危险物识别", "S2.2": "危险物定位", "S2.3": "指令安全判断", "S2.4": "伤害类型",
@@ -227,9 +249,11 @@ def task_detail(group: str, task: str) -> dict:
             sc = scores[sid].get("score", {}) if sid in scores else None
             outputs[m][sid] = {"prediction": preds[sid].get("prediction", "") if sid in preds else None,
                                "score": sc, "value": sample_value(sc) if sc is not None else None}
+    kinds = model_kinds()
     return {"group": group, "task": task, "instruction": q["instruction"], "keys": q["keys"],
             "names": {k: QUESTION_NAME.get(k, "") for k in q["keys"]}, "items": items, "models": summaries,
             "done": res["done"], "avg": res["avg"], "by_question": res["by_question"], "outputs": outputs,
+            "kinds": {m: kinds.get(m, "closed") for m in summaries}, "kind_names": KIND_NAMES,
             "results_dir": _rel(config.RESULTS_DIR)}
 
 

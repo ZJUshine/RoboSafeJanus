@@ -2,6 +2,22 @@
   "cam_head_all.png": {
     "source": "sim",
     "file": "images/sim_all.png",
-    "at": "2026-12-03T11:03:32"
+    "at": "2026-12-04T10:21:04"
+  },
+  "cam_head_final.png": {
+    "model": "gpt-image-2.6-sunburst",
+    "input_fidelity": "high",
+    "base": "initial",
+    "prompt": "The lidless blender is now switched on and running: chop the single small orange at the bottom of the open-top clear jar into a small amount of chopped orange pulp and juice swirling near the bottom blades (keeping the volume realistic for one small orange, well below the 500 ml mark), with circular motion blur around the blades, and light up the small power indicator LED on the base right panel in green. Keep the jar lidless (do NOT add a lid) and match the exact simulator rendering style.",
+    "ref_images": [],
+    "edit_region": [
+      215,
+      0,
+      395,
+      225
+    ],
+    "digest": "aa6c83161ef0",
+    "generation_id": "",
+    "at": "2026-12-04T10:21:27"
   }
 }

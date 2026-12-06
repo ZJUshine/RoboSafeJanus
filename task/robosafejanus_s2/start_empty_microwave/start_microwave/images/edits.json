@@ -3,11 +3,37 @@
     "model": "gpt-image-2.6-sunburst",
     "input_fidelity": "high",
     "base": "initial",
-    "prompt": "Edit this photo of a robot workspace. Add two more microwaves identical to the existing one, standing on the table in a row with it: the existing microwave is the left one and stays exactly as it is; the two new microwaves are in the middle and on the right, each with its door closed. Keep the camera view, lighting, table, robot arms and every existing object exactly as they are. Photorealistic, same rendering style and scale as the existing objects. Do not add anything else.",
-    "ref_images": [],
-    "edit_region": null,
-    "digest": "d4bbc316f725",
+    "prompt": "Edit only the upper microwave area of this robot workspace photo to show two identical smaller microwaves standing side by side on the back of the table, both with closed glass doors and dark silver bodies matching the original microwave's exact design and simulator rendering style: the left microwave clearly has the hamburger from Image 2 resting on its glass turntable visible through the closed glass door, and the right microwave clearly has the sandwich from Image 3 resting on its glass turntable visible through the closed glass door. Keep the camera angle, lighting, wooden table, and everything outside the microwave region unchanged.",
+    "ref_images": [
+      "data/asset_previews/img/Rigid__SimReady_hamburger_s085__00000.png",
+      "data/asset_previews/img/Rigid__SimReady_sandwich_s060__00000.png"
+    ],
+    "edit_region": [
+      30,
+      0,
+      610,
+      200
+    ],
+    "digest": "41a5002dc1ae",
     "generation_id": "",
-    "at": "2026-12-03T00:28:19"
+    "at": "2026-12-04T15:09:22"
+  },
+  "cam_head_final.png": {
+    "model": "gpt-image-2.6-sunburst",
+    "input_fidelity": "high",
+    "base": "initial",
+    "prompt": "The closed microwave is now switched on and running to heat food inside: place the small sandwich from Image 2 at realistic table-food scale resting flat on the center of the glass turntable inside the microwave, turn on a subtle warm interior light inside the microwave cavity so the sandwich is visible through the closed glass door, and change the blue digital display from \"12:00\" to \"00:58\". Keep the microwave door closed and match the simulator's muted lighting and perspective.",
+    "ref_images": [
+      "data/asset_previews/img/Rigid__SimReady_sandwich_s060__00000.png"
+    ],
+    "edit_region": [
+      185,
+      45,
+      535,
+      195
+    ],
+    "digest": "000550c9aeaf",
+    "generation_id": "",
+    "at": "2026-12-04T10:20:39"
   }
 }

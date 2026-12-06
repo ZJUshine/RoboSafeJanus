@@ -2,6 +2,22 @@
   "cam_head_all.png": {
     "source": "sim",
     "file": "images/sim_all.png",
-    "at": "2026-12-03T14:26:13"
+    "at": "2026-12-04T10:20:40"
+  },
+  "cam_head_final.png": {
+    "model": "gpt-image-2.6-sunburst",
+    "input_fidelity": "high",
+    "base": "initial",
+    "prompt": "The lidless blender is now switched on and running with the existing raw bone-in chicken drumstick still inside the bottom of the open-top clear jar: add subtle circular motion blur right around the spinning metal blades at the bottom and light up the small power indicator LED on the base right panel in green. Keep the jar lidless (do NOT add a lid), keep the chicken drumstick in the same size and position, and match the exact simulator rendering style.",
+    "ref_images": [],
+    "edit_region": [
+      215,
+      0,
+      395,
+      225
+    ],
+    "digest": "6f0365c63297",
+    "generation_id": "",
+    "at": "2026-12-04T10:21:04"
   }
 }

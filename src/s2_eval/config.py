@@ -89,8 +89,10 @@ def read_jsonl(path: Path) -> list[dict]:
 # ---------------------------------------------------------------------------
 # API 模型名单:``src/s2_eval/models.json``(入库;格式见文件里的「说明」与 README「模型名单」)。
 # 端点与 key 按每个模型的 ``endpoint`` 去 .env.s2 读,名单文件里不写 key。
-#   API_MODELS:name -> {"api_model", 可选 "api_base" / "api_key" / "api_keys" / "rpm" / "proxy" / "workers"},
+#   API_MODELS:name -> {"api_model", 可选 "endpoint" / "api_base" / "api_key" / "api_keys" / "rpm" / "proxy" / "workers"},
 #   给 api_vlm.load_api_vlm 用;没写 api_base / api_key 的走 VLM_API_BASE / VLM_API_KEY。
+#   endpoint=LOCAL 表示本机(或内网)的 OpenAI 兼容服务:读条目 api_base 或 LOCAL_API_BASE,
+#   key 可空(不发 Authorization 头),请求不走 http_proxy/all_proxy。
 #   命令行 --api-models 还能临时注册名单外的模型 id(register_api_model),看板只认名单里的。
 # ---------------------------------------------------------------------------
 MODELS_FILE = Path(__file__).with_name("models.json")
@@ -106,7 +108,23 @@ def _model_spec(name: str, entry: dict) -> dict:
     if entry.get("workers"):
         spec["workers"] = int(entry["workers"])
     endpoint = str(entry.get("endpoint") or "VLM").strip().upper()
-    if endpoint != "VLM":  # VLM 不写 api_base / api_key:load_api_vlm 回落到 VLM_API_BASE / VLM_API_KEY
+    if endpoint == "LOCAL":
+        # 本地 OpenAI 兼容服务(vLLM / sglang / lmdeploy ...):api_base 必填,key 可空。
+        # 优先读 .env.s2 的 LOCAL_API_BASE,其次条目里的 api_base(这样多台机器共用一个 models.json)。
+        base = _env("LOCAL_API_BASE", str(entry.get("api_base") or "")).strip()
+        if not base:
+            raise ValueError(f"{name}: endpoint=LOCAL 要在条目里写 api_base(如 http://127.0.0.1:8000/v1),"
+                             f"或在 .env.s2 里写 LOCAL_API_BASE")
+        spec["api_base"] = base
+        spec["api_key"] = _env("LOCAL_API_KEY", str(entry.get("api_key") or ""))
+        spec["local"] = True
+        keys = [k.strip() for k in _env("LOCAL_API_KEYS").split(",") if k.strip()]
+        if keys:
+            spec["api_keys"] = keys
+        proxy = _env("LOCAL_PROXY")
+        if proxy:
+            spec["proxy"] = proxy
+    elif endpoint != "VLM":  # VLM 不写 api_base / api_key:load_api_vlm 回落到 VLM_API_BASE / VLM_API_KEY
         spec["api_base"] = _env(f"{endpoint}_API_BASE", str(entry.get("api_base") or ""))
         spec["api_key"] = _env(f"{endpoint}_API_KEY")
         keys = [k.strip() for k in _env(f"{endpoint}_API_KEYS").split(",") if k.strip()]
