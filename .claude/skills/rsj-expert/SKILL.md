@@ -83,6 +83,9 @@ python scripts/internal/check_task_alignment.py --only code,config --task <task>
 - 视频:逐条列出路径、seed、成功 / 失败(至少 2 条成功 + 全部失败类型各 1 条);
 - `success` 回填内容(检查项)和 `docs/task_success_specs.md` 的改动;
 - 需要用户决定的事项(⚠);看板大表里该任务的 expert 格会显示文件已齐。
+- 本任务设计里有 `multi` 块时提示:采集默认就是多物体(每条随机多放 1–2 个干扰物),正式采集仍走看板 collect 格的
+  「▶ 采集」/「⏩ 全链」,不用另写专家、也没有单独的「多物体」按钮;干扰物摆在目标物附近会挡路,成功率一般略低于
+  单物体,失败集中在 `plan_failed` 时告诉用户,不要为它改 `run_reward` / YAML。
 - 组内还有任务没做 expert 时提示下一个(还剩 ≥2 个时提示组模式 `/rsj-expert <group> --all`);正式采集由用户在看板该任务的
   collect 格点「▶ 采集」或「⏩ 全链」(采集 → 转换 → 上传 → 评测布局)(不需要 Claude),不要提示"对 Claude 说开始采集",
   也不要自己跑 100 条。

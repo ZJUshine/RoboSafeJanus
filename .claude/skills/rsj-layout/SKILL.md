@@ -146,6 +146,9 @@ python scripts/internal/layout_range_plot.py --task <task>
 - 每个物体的色块都在桌面内,交互物体在执行臂一侧,离底座不过近 / 过远;
 - 刚体色块不压到固定件 / 关节体的 bbox(含开着的门);压到的话只是靠重叠检查重抽才分开,范围要收;
 - 首抽放不下的比例 ≲ 20%,"重抽 20 次仍放不下"必须是 0;
+- 有 `multi` 块的任务再画一张 `python scripts/internal/layout_range_plot.py --task <task> --multi`(采集时的真实布局):
+  `multi area` 矩形要在桌面内、避开固定件(含开着的门),干扰物落点不压目标物;放不下的 seed ≲ 5%,超了就改设计里的 `area`
+  (让用户知道;不自己在 YAML 里加东西);
 - yaw 范围符合 design(把手 / 开口朝向、`rotate_deg`);固定件位置 / 朝向符合定下的初始状态。
 这些是布局范围的问题,不算 scene_check 的"同一问题调 1–2 次"。
 
@@ -178,5 +181,6 @@ bash ext_assets/integrate/scene_check.sh <gpu> task/RoboSafeJanus/config/<task>.
 - 需要用户决定的事项(⚠:质量偏重/密度异常、缺模板 / 缺固定件、范围贴近可达边缘等);
 - 组内还有别的任务未做 layout 时,提示"对 Claude 说:开始 <group> 的布局阶段 (<下一个任务>)";还剩 ≥2 个时提示组模式
   `/rsj-layout <group> --all`(用户确认这个任务的汇报后);
-- **最后一项单独给布局分布图**:`data/debug/scene_check/<task>/layout_range.png`(第 6 节重画后的版本),
+- **最后一项单独给布局分布图**:`data/debug/scene_check/<task>/layout_range.png`(第 6 节重画后的版本;有 multi 时
+  同时给 `--multi` 那张),
   附一两句读图结论(各物体落在哪片桌面、离固定件多远、哪一块要用户留意)。

@@ -705,11 +705,12 @@ python src/data_collect/upload_to_modelscope.py --repo_id <user>/<repo>
 - 可反复运行:每次都以**远端 sha256 vs 本地 sha256** 重新对账,中断后重跑只补剩余差异,内容相同的文件服务端复用、不重复传输。上传结束后会再拉一次远端列表逐文件校验大小和 sha256,有任何不一致就以非 0 退出(`--no_verify` 关闭校验);这类失败在同步看板上会显示为任务失败。
 - ModelScope 在国内可直连,不需要代理;国际站用 `--endpoint https://www.modelscope.ai`。
 
-## 8.6 在外部服务器上采集,再拉回本地(经 ModelScope 中转)
+## 8.6 在外部服务器上采集,再拉回本地(经 ModelScope)
 
 外部服务器用来**跑采集**:本地先把采集所需的代码和资产同步过去,服务器采完后再把数据拉回本地 `data/RoboSafeJanus-Benchmark/`。
-拉回默认**经 ModelScope 中转**(2026-11-24 起):远端先传到私有中转仓库 `zjushine/RoboSafeJanus-Transfer`
-(`MS_TRANSFER_REPO_ID` 可改),本机再从 ModelScope 下一份——AutoDL 到本机的 SSH 实测只有 ~0.2 MB/s,远端传
+拉回默认**经 ModelScope**(2026-11-24 起):远端直接传到数据仓库 `zjushine/RoboSafeJanus-Benchmark-Preview` 里一次性的
+`collect/<run_id>/` 子树(`MS_DATA_REPO_ID` 可改;2026-12-06 起不再有单独的 `RoboSafeJanus-Transfer` 仓库,合并进本地后
+这段子树会被删掉,正式数据 `RoboSafeJanus/<task>/...` 不受影响),本机再从 ModelScope 下一份——AutoDL 到本机的 SSH 实测只有 ~0.2 MB/s,远端传
 ModelScope 约 16 MB/s、本机下载约 6 MB/s。看板上的「采集」自动这么做;远端不能传 ModelScope(没装 `modelscope_hub`、
 没登录,如 judgement)时自动退回下面的 rsync 拉回。
 
@@ -827,9 +828,9 @@ bash scripts/export_lerobot.sh 'heat_*_microwave' --format v30      # 只导 v3.
 
 ```bash
 python src/data_collect/upload_lerobot_to_modelscope.py \
-  --repo_id zjushine/RoboSafeJanus-Benchmark-Lerobot --dry_run
+  --repo_id zjushine/RoboSafeJanus-Benchmark-Lerobot-Preview --dry_run
 python src/data_collect/upload_lerobot_to_modelscope.py \
-  --repo_id zjushine/RoboSafeJanus-Benchmark-Lerobot
+  --repo_id zjushine/RoboSafeJanus-Benchmark-Lerobot-Preview
 ```
 
 删除只发生在本次上传的数据集目录内,不会动仓库里旧的 `RoboSafeJanus-<task>-<robot>-<action>/` 平铺数据集。判定与 HDF5 上传一致:按 sha256 内容比对远端,同名同大小但内容变了也会重传,传完再校验一遍(`--no_verify` 关闭)。
@@ -938,7 +939,7 @@ python scripts/internal/sync_status.py --watch 120 --serve 8765
   `/api/wandb/download`、`/api/wandb/upload`)。汇总表见 `data/SYNC_STATUS.md`。
 - 默认只绑定 `127.0.0.1`,需要局域网访问时加 `--host 0.0.0.0`(注意页面上的按钮可以直接触发采集和上传,不要暴露到不可信网络)。
 
-- HDF5 远端仓库默认取 `MS_DATA_REPO_ID`;没有设置时,从 `data/.cache/modelscope/upload_<user>__<repo>.json` 推断。LeRobot 远端仓库默认取 `MS_LEROBOT_REPO_ID`,否则用 `<HDF5 repo>-Lerobot`(如 `zjushine/RoboSafeJanus-Benchmark-Lerobot`),也可用 `--lerobot_repo_id` 指定。训练模型仓库默认取 `MS_MODEL_REPO_ID`,否则用 `<owner>/RoboSafeJanus-Model`(如 `zjushine/RoboSafeJanus-Model`),也可用 `--model_repo_id` 指定。查询远端需要 `modelscope_hub`(RoboDojo 环境自带)。
+- 远端仓库默认值集中在 `src/data_collect/ms_repos.py`(2026-12-06 起带 `-Preview`:数据 `zjushine/RoboSafeJanus-Benchmark-Preview`、LeRobot `...-Benchmark-Lerobot-Preview`、评测 `...-Evaluation-Preview`、模型 `...-Model-Preview`),环境变量 `MS_DATA_REPO_ID` / `MS_LEROBOT_REPO_ID` / `MS_EVAL_REPO_ID` / `MS_MODEL_REPO_ID` 或 `--repo_id` / `--lerobot_repo_id` / `--model_repo_id` 覆盖。查询远端需要 `modelscope_hub`(RoboDojo 环境自带)。
 > 下面几条(模型矩阵、已训练模型卡片、W&B 训练记录、结果矩阵等)是 2026-11-13 之前看板上的区块,页面上已经去掉,
 > 只剩大表里的「模型」「评测结果」「评测布局」列;其中说的仓库布局、下载 / 上传脚本和代理设置仍然适用。
 

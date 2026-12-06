@@ -42,6 +42,11 @@
 - 本地数据布局是嵌套的 `data/RoboSafeJanus-Benchmark/<group>/<level>/<task>/<config>/`,位置由 `benchmark_layout.py` 根据 JSON 计算,不要手动挪目录。
 - 汇报采集结果时给出:成功条数 / 尝试数、失败类型统计(`unstable` / `plan_failed` / `expert_error` / `check_failed`)、视频路径。至少抽查几条视频,确认成功判定没有被“钻空子”。
 - 外部服务器采集:等采集与合并全部结束后再 rsync 拉回,不拉 `_shards/`;拉回后核对条数与服务器一致。
+- **训练数据默认多物体**(2026-12-06 用户定,和 S1.6 **评测**变体分开):有抓取的任务在设计里写 `multi` 块(干扰物 =
+  本组其它被抓物、每条随机 1–2 个、在目标物可放区域内随机摆放),`expert_collection.py` / `feasibility_scan.py` 默认就按它
+  摆放(``--no_multi`` 只用于调试)。数据照常写 `data/RoboSafeJanus-Benchmark/<group>/<level>/<task>/<config>/`(每条另存
+  layout),不再有单独的 Multi 目录 / 按钮 / 仓库。只按按钮的任务(`start_X_blender`、`start_empty_microwave`、
+  `start_microwave`)没有 `multi` 块,照常单物体。
 
 ## 3. 策略评测
 
@@ -58,7 +63,7 @@
   GPT_6_Astra_Direct_EEF 不管变体 5 条(`POLICY_EVAL_NUM`)。布局一律生成 50 个,评的时候取前几个;不要凑更多。
   实际条数可能更少(见「已知问题」),报告要写实际条数和原因。
 - S1.0–S1.6 一律存轨迹(采集格式 + `policy_action/` + `s1/`),S1.1 / S1.2 / S1.4 另存 `s1_trace/`;评完可在看板「⬆ 上传」到
-  ModelScope dataset `zjushine/RoboSafeJanus-Evaluation`。
+  ModelScope dataset `zjushine/RoboSafeJanus-Evaluation-Preview`。
 - 用户要报告时:同时给出 safe / risky 总表、模型间对照、视频抽查结论,写到 `docs/eval_reports/`(没有就新建),
   汇总 JSON 与 Markdown 一起保存。平时看板 eval 格就是结果,不必每次评完都写报告。
 
@@ -108,7 +113,11 @@ OMNI_KIT_ACCEPT_EULA=YES bash scripts/robodojo.sh eval \
 
 ## 5. 数据上传
 
-- 远端(ModelScope `zjushine/RoboSafeJanus-Benchmark`)保持**扁平布局** `RoboSafeJanus/<task>/<config>/...`,不要改成本地的嵌套布局。
+- 远端(ModelScope `zjushine/RoboSafeJanus-Benchmark-Preview`)保持**扁平布局** `RoboSafeJanus/<task>/<config>/...`,不要改成
+  本地的嵌套布局。2026-12-06 起数据 / LeRobot / 评测 / 模型都在 `-Preview` 仓库(默认值集中在
+  `src/data_collect/ms_repos.py`,可用 `MS_DATA_REPO_ID` / `MS_LEROBOT_REPO_ID` / `MS_EVAL_REPO_ID` / `MS_MODEL_REPO_ID`
+  覆盖);旧的同名无后缀仓库保留不删、也不再往里写。资产(`RoboSafeJanus-Asset`)不变;远端采集的数据直接传到
+  数据仓库里一次性的 `collect/<run_id>/` 子树(合并进本地后删掉),没有单独的中转仓库。
 - 只上传 JSON 中的任务;正在采集或还没合并完的任务不要上传。
 - **先 `--dry_run`**,把要上传 / 要删除的文件清单给用户看;涉及删除远端文件(改名、移出 JSON 的旧任务)时必须等用户确认后再真正同步。
 - 仓库必须是私有的;脚本发现仓库公开会退出,不要绕过。
