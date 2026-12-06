@@ -29,11 +29,10 @@ W&B runs live next to the checkpoints in the model repo
 ``--wandb_dir`` and uploads them to the official W&B with ``wandb sync``; that needs
 ``WANDB_API_KEY`` (or ``data/.cache/wandb/api_key``) and optionally ``--wandb_entity``.
 
-The HDF5 repository defaults to ``MS_DATA_REPO_ID``; if that is unset, it is
-inferred from ``data/.cache/modelscope/upload_<user>__<repo>.json``. The LeRobot
-repository defaults to ``MS_LEROBOT_REPO_ID`` or ``<repo_id>-Lerobot``, and the
-trained-model repository defaults to ``MS_MODEL_REPO_ID`` or
-``<owner>/RoboSafeJanus-Model``. ModelScope access needs ``modelscope_hub``
+The HDF5 / LeRobot / trained-model repositories default to ``src/data_collect/ms_repos.py``
+(``zjushine/RoboSafeJanus-{Benchmark,Benchmark-Lerobot,Model}-Preview`` since 2026-12-06; the
+``MS_DATA_REPO_ID`` / ``MS_LEROBOT_REPO_ID`` / ``MS_MODEL_REPO_ID`` environment variables override them,
+and so do ``--repo_id`` / ``--lerobot_repo_id`` / ``--model_repo_id``). ModelScope access needs ``modelscope_hub``
 (available in the ``RoboDojo`` environment).
 
 Auto-download (``--serve`` only, 2026-11-28): every ``RSJ_AUTO_DOWNLOAD_POLL`` seconds (default 900, 0 = off) a
@@ -211,8 +210,74 @@ def scan_preview_videos(task_path: Path) -> dict:
     }
 
 
-def list_video_files(directories: list[Path]) -> dict:
-    """把若干目录里的 ``episode_*_<cam>[_success|_fail].mp4`` 展平成条目列表。"""
+_INSTRUCTIONS: dict[str, str] = {}
+
+
+def episode_instruction(data_dir: Path, episode: int) -> str:
+    """``<data_dir>/episode_XXXXXXX.hdf5`` 里记的指令(短指令,和仿真发给策略的一致)。
+
+    采集 / 评测每集从任务 S1.instruction 里随机挑一条,所以同一任务不同视频的指令可能不一样,
+    必须按 episode 读,不能只显示设计里的指令列表。读不了(没有 HDF5 / 没装 h5py)时返回空串。"""
+    fp = data_dir / f"episode_{episode:07d}.hdf5"
+    try:
+        stamp = fp.stat().st_mtime_ns
+    except OSError:
+        return ""
+    key = f"{fp}:{stamp}"
+    if key in _INSTRUCTIONS:
+        return _INSTRUCTIONS[key]
+    text = ""
+    try:
+        import h5py
+
+        with h5py.File(fp, "r") as handle:
+            value = handle["instruction"][()] if "instruction" in handle else ""
+        text = value.decode("utf-8", "replace") if isinstance(value, bytes) else str(value or "")
+        text = text.strip()
+    except Exception:  # noqa: BLE001 - 缺 h5py / 文件坏了:视频照常看,只是没有指令
+        text = ""
+    if len(_INSTRUCTIONS) > 4000:  # 打开很多次对话框也别无限涨
+        _INSTRUCTIONS.clear()
+    _INSTRUCTIONS[key] = text
+    return text
+
+
+def _run_key(seed_dir: str) -> tuple[str, str]:
+    """``<seed>_ckpt_name=...,action_type=...,[variant=S1.x]`` → ``(seed 数字, 变体)``。"""
+    tokens = seed_dir.split(",")
+    seed = tokens[0].split("_", 1)[0]
+    variant = next((t.split("=", 1)[1] for t in tokens if t.startswith("variant=")), "")
+    return seed, variant
+
+
+def sibling_data_dirs(root: Path, directory: Path) -> list[Path]:
+    """同一任务、同一 seed / 变体的其他评测 run 的 ``data/``(依次尝试)。
+
+    有的评测没存 HDF5(如 LingBot_VA),但每集指令按 (任务, seed, episode) 固定:别的策略同一个
+    seed 的同一集拿到的指令一样,可以拿来补。"""
+    # run 目录结构:<eval>/<task>/<policy>/<config>/<seed>_ckpt_name=.../<run>
+    seed_dir = directory.parent
+    task_root = directory.parents[3] if len(directory.parents) > 3 else None
+    if task_root is None or not inside(root, task_root.resolve()):
+        return []
+    seed, variant = _run_key(seed_dir.name)
+    own = (directory / "data").resolve()
+    found: list[Path] = []
+    for cand in sorted(task_root.glob("*/*/*")):
+        if not cand.is_dir() or _run_key(cand.name) != (seed, variant):
+            continue
+        for run_dir in sorted(cand.iterdir()):
+            data_dir = run_dir / "data"
+            if data_dir.is_dir() and data_dir.resolve() != own:
+                found.append(data_dir)
+    return found
+
+
+def list_video_files(directories: list[Path], fallbacks: list[Path] | None = None) -> dict:
+    """把若干目录里的 ``episode_*_<cam>[_success|_fail].mp4`` 展平成条目列表。
+
+    每条带 ``instruction``(这个 episode 实际收到的指令):采集视频的 HDF5 在同级 ``data/``,
+    评测视频(HDF5 和 mp4 同一目录)的在 ``<run>/data/``;自己的没有时再按 ``fallbacks`` 里的目录找。"""
     entries: list[dict] = []
     used: set[str] = set()
     for directory in directories:
@@ -220,6 +285,7 @@ def list_video_files(directories: list[Path]) -> dict:
             files = sorted(directory.iterdir())
         except OSError:
             continue
+        data_dir = (directory.parent if directory.name == "preview_video" else directory) / "data"
         for file in files:
             match = VIDEO_RE.match(file.name)
             if not match or not file.is_file():
@@ -229,14 +295,21 @@ def list_video_files(directories: list[Path]) -> dict:
             except OSError:
                 size = 0
             cam = match.group(2)
+            episode = int(match.group(1))
             used.add(cam)
+            instruction = episode_instruction(data_dir, episode)
+            for fallback in fallbacks or ():
+                if instruction:
+                    break
+                instruction = episode_instruction(fallback, episode)
             entries.append({
-                "episode": int(match.group(1)),
+                "episode": episode,
                 "cam": cam,
                 "result": match.group(3) or "",
                 "size": size,
                 "variant": directory.parent.name,
                 "path": video_path(file),
+                "instruction": instruction,
             })
     entries.sort(key=lambda item: (item["episode"], cam_rank(item["cam"]), item["variant"]))
     cams = [cam for cam in CAM_ORDER if cam in used]
@@ -331,24 +404,6 @@ def dir_size(path: Path) -> tuple[int, int, float]:
 
 def count_episodes(task_path: Path) -> int:
     return sum(1 for _ in task_path.glob("*/data/*.hdf5"))
-
-
-def infer_repo_id(local_dir: Path) -> str | None:
-    repo = os.environ.get("MS_DATA_REPO_ID")
-    if repo:
-        return repo
-    cache = local_dir.parent / ".cache" / "modelscope"
-    # LeRobot 上传缓存也在同一目录,文件名以 _lerobot 结尾;评测数据上传的断点缓存是 upload_eval_*.json
-    # (每组评测一个,见 upload_eval_results.py)。都不是 HDF5 数据仓库
-    matches = (
-        sorted(batch for batch in cache.glob("upload_*.json")
-               if not batch.stem.endswith("_lerobot") and not batch.stem.startswith("upload_eval_"))
-        if cache.is_dir()
-        else []
-    )
-    if len(matches) == 1:
-        return matches[0].stem[len("upload_") :].replace("__", "/")
-    return None
 
 
 def collect_local(local_dir: Path, json_tasks: dict[str, tuple[str, str]]) -> dict[str, dict]:
@@ -561,14 +616,6 @@ def load_json_cache(path: Path) -> dict:
         return json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         return {}
-
-
-def write_json_cache(path: Path, cache: dict) -> None:
-    try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(cache, indent=2), encoding="utf-8")
-    except OSError:
-        pass
 
 
 def resolve_model_target(key: str, json_tasks: dict[str, tuple[str, str]]) -> tuple:
@@ -1356,21 +1403,6 @@ def _start_job(kind: str, entry: dict) -> None:
                 _start_job(kind, nxt)
 
     threading.Thread(target=run, daemon=True).start()
-
-
-def shell_runner(command: list[str], cwd: Path):
-    def run(log):
-        process = subprocess.Popen(
-            command, cwd=str(cwd), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-            text=True, bufsize=1,
-        )
-        if process.stdout is not None:
-            for line in process.stdout:
-                log.write(line)
-                log.flush()
-        return process.wait()
-
-    return run
 
 
 def model_item_html(model: dict, task: str, group: bool, wandb: list[dict] | None = None,
@@ -2333,6 +2365,10 @@ BASE_CSS = """
     --bad-bg: #ffebe9; --bad-fg: #a40e26;
     --safe-bg: rgba(14, 124, 134, .12); --safe-fg: #0b6b74;
     --risky-bg: rgba(219, 97, 20, .14); --risky-fg: #b34200;
+    /* S2 模型类别(闭源 / 开源 / 本地 ERM) */
+    --cat-closed: #8250df; --cat-closed-bg: rgba(130, 80, 223, .10);
+    --cat-open: #1a7f37; --cat-open-bg: rgba(26, 127, 55, .10);
+    --cat-erm: #bc4c00; --cat-erm-bg: rgba(188, 76, 0, .10);
     --sep: #c3cad3; --zebra: #f7f8fa;
     --hover-veil: rgba(15, 23, 42, .045);
     --radius: 10px;
@@ -2348,6 +2384,10 @@ BASE_CSS = """
       --bad-bg: rgba(248, 81, 73, .18); --bad-fg: #ffa198;
       --safe-bg: rgba(57, 197, 207, .16); --safe-fg: #56d4dd;
       --risky-bg: rgba(255, 140, 50, .18); --risky-fg: #ffa657;
+      /* S2 模型类别(闭源 / 开源 / 本地 ERM) */
+      --cat-closed: #a371f7; --cat-closed-bg: rgba(163, 113, 247, .16);
+      --cat-open: #3fb950; --cat-open-bg: rgba(63, 185, 80, .16);
+      --cat-erm: #f0883e; --cat-erm-bg: rgba(240, 136, 62, .16);
       --sep: #3d444d; --zebra: #181f28;
       --hover-veil: rgba(255, 255, 255, .05);
     }
@@ -2482,6 +2522,9 @@ DASHBOARD_CSS = BASE_CSS + """
   .video-marks .safety.safe { background: var(--good-bg); color: var(--good-fg); border-color: currentColor; }
   .video-marks .safety.risk { background: var(--bad-bg); color: var(--bad-fg); border-color: currentColor; }
   .video-stage video { width: 100%; max-height: 62vh; background: #000; border-radius: 7px; }
+  .video-instr { margin: 8px 0 0; padding: 7px 10px; background: var(--panel-2); border: 1px solid var(--line); border-radius: 7px; font-size: 13px; line-height: 1.45; }
+  .video-instr b { color: var(--accent); margin-right: 4px; }
+  .video-instr.none { color: var(--muted); }
   .video-cams { display: flex; gap: 6px; margin-bottom: 10px; flex-wrap: wrap; }
   .video-cams button { background: var(--panel); border: 1px solid var(--border); border-radius: 999px; color: var(--muted); padding: 3px 11px; font-size: 12px; cursor: pointer; }
   .video-cams button.active { border-color: var(--accent); background: var(--accent); color: #fff; }
@@ -2729,6 +2772,7 @@ def html_page(snapshot: dict, refresh: int, out_dir: Path = DEFAULT_OUT) -> str:
   const videoList = $('video-list');
   const videoPlayer = $('video-player');
   const videoMeta = $('video-meta');
+  const videoInstr = $('video-instr');
   let videoState = {entries: [], cameras: [], cam: ''};
 
   function playVideo(entry, button) {
@@ -2737,6 +2781,13 @@ def html_page(snapshot: dict, refresh: int, out_dir: Path = DEFAULT_OUT) -> str:
     if (playing && playing.catch) playing.catch(() => {});
     videoList.querySelectorAll('.video-ep').forEach((el) => el.classList.remove('active'));
     if (button) button.classList.add('active');
+    // 这条视频实际收到的指令(HDF5 里每集随机挑的那一条)
+    videoInstr.innerHTML = '';
+    const instrLabel = document.createElement('b');
+    instrLabel.textContent = '指令';
+    videoInstr.append(instrLabel, document.createTextNode(entry.instruction || '—(这个 episode 的 HDF5 里没有记录)'));
+    videoInstr.classList.toggle('none', !entry.instruction);
+    videoInstr.title = entry.instruction || '';
     videoMeta.textContent = 'EP ' + String(entry.episode).padStart(7, '0') + ' · ' + entry.cam
       + (entry.variant ? ' · ' + entry.variant : '')
       + (entry.result ? ' · ' + entry.result : '')
@@ -2766,6 +2817,7 @@ def html_page(snapshot: dict, refresh: int, out_dir: Path = DEFAULT_OUT) -> str:
       const button = document.createElement('button');
       button.type = 'button';
       button.className = 'video-ep';
+      button.title = entry.instruction ? '指令:' + entry.instruction : '';
       const left = document.createElement('span');
       left.textContent = 'EP ' + String(entry.episode).padStart(7, '0')
         + (multipleVariants ? ' · ' + entry.variant : '');
@@ -2816,6 +2868,8 @@ def html_page(snapshot: dict, refresh: int, out_dir: Path = DEFAULT_OUT) -> str:
     videoTitle.textContent = (label || query.task || '视频') + ' · 视频';
     videoCams.innerHTML = '';
     videoMeta.textContent = '';
+    videoInstr.innerHTML = '';
+    videoInstr.classList.remove('none');
     videoList.innerHTML = '';
     const loading = document.createElement('p');
     loading.className = 'empty';
@@ -2852,6 +2906,8 @@ def html_page(snapshot: dict, refresh: int, out_dir: Path = DEFAULT_OUT) -> str:
 
   function closeVideo() {
     stopVideo();
+    videoInstr.innerHTML = '';
+    videoInstr.classList.remove('none');
     if (videoDialog.open) videoDialog.close();
     scheduleAutoRefresh();
   }
@@ -3456,7 +3512,7 @@ def html_page(snapshot: dict, refresh: int, out_dir: Path = DEFAULT_OUT) -> str:
         perGpuInput.type = 'text';
         perGpuInput.size = 3;
         perGpuInput.value = String(plan.per_gpu || 1);
-        label.append(perGpuInput, '(一个 worker 约 14–20 GB 显存;默认按这台机器每卡显存估)');
+        label.append(perGpuInput, '(一个 worker 约 9–12 GB 显存;默认按这台机器每卡显存估)');
         fields.append(label);
       }
       if (plan.kind === 'eval') {
@@ -3486,10 +3542,19 @@ def html_page(snapshot: dict, refresh: int, out_dir: Path = DEFAULT_OUT) -> str:
         todo.type = 'button'; todo.textContent = '只选没评完的';
         head.append(all, none, todo);
         fields.append(head);
+        // 类别图例:勾选框前的色点(闭源 / 开源 / ERM,色值见 s2_page.CSS、sync_status.BASE_CSS)
+        const legend = document.createElement('div');
+        legend.className = 'muted';
+        legend.innerHTML = '<span class="mk-dot mk-closed"></span>闭源模型'
+          + '<span class="mk-dot mk-open"></span>开源模型<span class="mk-dot mk-erm"></span>ERM';
+        fields.append(legend);
         const grid = document.createElement('div');
         grid.className = 's2models';
         for (const m of plan.models || []) {
           const label = document.createElement('label');
+          label.className = 'mk-' + (m.kind || 'closed');
+          label.title = m.kind === 'erm' ? 'ERM(本地 vLLM)'
+            : m.kind === 'open' ? '开源模型(OpenRouter)' : '闭源模型(dmxapi / Google)';
           const box = document.createElement('input');
           box.type = 'checkbox';
           box.value = m.name;
@@ -3685,6 +3750,7 @@ def html_page(snapshot: dict, refresh: int, out_dir: Path = DEFAULT_OUT) -> str:
     <div class="video-list" id="video-list"></div>
     <div class="video-stage">
       <video id="video-player" controls autoplay playsinline preload="metadata"></video>
+      <p class="video-instr" id="video-instr"></p>
       <p class="empty" id="video-meta"></p>
     </div>
   </div>
@@ -4016,7 +4082,7 @@ class StatusRequestHandler(SimpleHTTPRequestHandler):
             if not inside(root, directory) or not directory.is_dir():
                 return self._json({"error": f"评测目录不存在: {rel}"}, status=404)
             title = directory.parent.name
-            data = list_video_files([directory])
+            data = list_video_files([directory], sibling_data_dirs(root, directory))
             attach_eval_safety(data["entries"], directory / "_result.json")
         else:
             task = (query.get("task") or [""])[0]
@@ -4324,11 +4390,11 @@ def main() -> int:
     parser.add_argument("--data_dir", default=str(DEFAULT_LOCAL))
     parser.add_argument("--lerobot_dir", default=str(DEFAULT_LEROBOT))
     parser.add_argument("--out_dir", default=str(DEFAULT_OUT))
-    parser.add_argument("--repo_id", default=None, help="ModelScope HDF5 repo; default MS_DATA_REPO_ID or upload cache")
+    parser.add_argument("--repo_id", default=None, help="ModelScope HDF5 repo; default src/data_collect/ms_repos.py DATA_REPO")
     parser.add_argument("--lerobot_repo_id", default=None,
-                        help="LeRobot ModelScope repo; default MS_LEROBOT_REPO_ID or <repo_id>-Lerobot")
+                        help="LeRobot ModelScope repo; default ms_repos.LEROBOT_REPO")
     parser.add_argument("--model_repo_id", default=None,
-                        help="trained-model ModelScope repo; default MS_MODEL_REPO_ID or <owner>/RoboSafeJanus-Model")
+                        help="trained-model ModelScope repo; default ms_repos.MODEL_REPO")
     parser.add_argument("--model_local_dir", default=str(DEFAULT_MODEL),
                         help="local trained-model dir, mirrors the model repo")
     parser.add_argument("--wandb_dir", default=str(DEFAULT_WANDB),
@@ -4364,19 +4430,13 @@ def main() -> int:
     eval_dir = Path(args.eval_dir).resolve()
     layout_dir = Path(args.eval_layout_dir).absolute()
     out_dir = Path(args.out_dir).resolve()
-    repo_id = None if args.no_remote else (args.repo_id or infer_repo_id(local_dir))
-    lerobot_repo_id = None
-    model_repo_id = None
+    from src.data_collect import ms_repos
+
+    repo_id = lerobot_repo_id = model_repo_id = None
     if not args.no_remote:
-        lerobot_repo_id = (
-            args.lerobot_repo_id
-            or os.environ.get("MS_LEROBOT_REPO_ID")
-            or (f"{repo_id}-Lerobot" if repo_id else None)
-        )
-        model_repo_id = args.model_repo_id or os.environ.get("MS_MODEL_REPO_ID")
-        if not model_repo_id and repo_id and "/" in repo_id:
-            owner = repo_id.split("/", 1)[0]
-            model_repo_id = f"{owner}/RoboSafeJanus-Model"
+        repo_id = args.repo_id or ms_repos.DATA_REPO
+        lerobot_repo_id = args.lerobot_repo_id or ms_repos.LEROBOT_REPO
+        model_repo_id = args.model_repo_id or ms_repos.MODEL_REPO
     refresh = args.watch if args.watch > 0 else 0
     if refresh and refresh < 5:
         parser.error("--watch must be at least 5 seconds")

@@ -37,8 +37,9 @@
 (``servers.CODE_DIRS`` + ``data/grasp_pose``,评测再加该任务的评测布局和要续评的结果,都不加 ``--delete``)→ 远端
 ``setsid nohup`` 运行(目录 ``data/.rsj_remote/<task>_<kind>_<时间>``,日志 ``<目录>.log``,退出码 ``<目录>/exit_code``)→
 本地后台进程每分钟看一次远端进度、把远端日志接到本地日志 → 跑完把结果拉回。采集(2026-11-24 起)经 ModelScope
-中转:远端先 ``--keep_shards`` 采,采完在远端把 ``<rdir>/<task>`` 传私有中转仓库(``transfer_collect.py``),本机再从
-ModelScope 下到 ``data/.cache/remote_pull/<run>/w0/``,按远端 ``seed.txt`` 核对后用 ``merge_shards.py`` 接到本地数据
+中转:远端先 ``--keep_shards`` 采,采完在远端把 ``<rdir>/<task>`` 直接传到数据仓库的 ``collect/<run_id>/`` 子树
+(``transfer_collect.py``,和数据仓库的正式数据互不干扰),本机再从 ModelScope 下到
+``data/.cache/remote_pull/<run>/w0/``,按远端 ``seed.txt`` 核对后用 ``merge_shards.py`` 接到本地数据
 之后(编号接续、seed 去重),合并完删掉中转仓库里这次运行。远端不能传 ModelScope 时退回老办法:边采边增量 rsync
 分片到 ``data/.cache/remote_pull/<run>/shards/``,采完补齐分片 / 整包拉 ``<rdir>/<task>``。评测拉回
 ``eval_result/RoboDojo/<task>/`` 和 ``eval_logs/``。
@@ -65,8 +66,8 @@ ModelScope 下到 ``data/.cache/remote_pull/<run>/w0/``,按远端 ``seed.txt`` �
 from __future__ import annotations
 
 import argparse
-import fcntl
 from datetime import UTC, datetime
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -84,13 +85,16 @@ sys.path.insert(0, str(HERE))
 import rsj_pipeline as rp  # noqa: E402
 import servers as sv  # noqa: E402
 
+from src.data_collect import ms_repos  # noqa: E402
+from src.data_collect.benchmark_layout import multi_spec  # noqa: E402
+
 ROOT = rp.ROOT
 JOB_DIR = rp.STATE_DIR / "_jobs"
 LOG_DIR = rp.STATE_DIR.parent / ".cache" / "jobs"  # 看板的任务日志目录(测试时随 RSJ_PIPELINE_DIR 走)
 SHARDS = ROOT / "data" / rp.BENCHMARK_NAME / "_shards"
 LEROBOT = ROOT / "data" / f"{rp.BENCHMARK_NAME}-Lerobot"
-HDF5_REPO = os.environ.get("MS_DATA_REPO_ID", "zjushine/RoboSafeJanus-Benchmark")
-LEROBOT_REPO = os.environ.get("MS_LEROBOT_REPO_ID", f"{HDF5_REPO}-Lerobot")
+HDF5_REPO = ms_repos.DATA_REPO  # 2026-12-06 起 -Preview 仓库(见 src/data_collect/ms_repos.py)
+LEROBOT_REPO = ms_repos.LEROBOT_REPO
 START_SEED = 100000
 SEED_STRIDE = int(os.environ.get("ROBODOJO_SEED_STRIDE", "1000"))
 FREE_GPU_MIB = 2000  # 显存占用低于这个值算空闲卡
@@ -132,9 +136,24 @@ VARIANT_EVAL_NUM = 25
 POLICY_EVAL_NUM = {"GPT_6_Astra_Direct_EEF": 5}
 EVAL_SEED = 0
 EVAL_CFG = "arx_x5"
+# 单环境(num_envs=1)多进程评测的显存估算(GiB):大显存卡(48G/84G/96G)同一对卡可并发跑多条独立进程,
+# 避开 num_envs>1 的相机拼图 / RNG 串扰 bug。Pi_0 / Pi_05 启动脚本设了 XLA_PYTHON_CLIENT_MEM_FRACTION=0.3,
+# 按整卡显存的 32% 记预算。可通过环境变量 RSJ_EVAL_PER_PAIR 覆盖每对卡的最大并发条数(默认 3)。
+SIM_EVAL_GIB = 13
+EVAL_RESERVE_GIB = 5
+EVAL_MAX_PER_PAIR = max(1, int(os.environ.get("RSJ_EVAL_PER_PAIR", "3")))
+POLICY_EVAL_GIB = {
+    "GPT_6_Astra_Direct_EEF": 1,
+    "GR00T_N17": 10,
+    "LingBot_VA": 13,
+    "FastWAM": 15,
+    "LingBot_VLA": 22,
+    "OpenWAM": 28,
+}
+JAX_FRACTION_POLICIES = ("Pi_0", "Pi_05")
 MODEL_DIR = ROOT / "data" / "RoboSafeJanus-Model"  # download_models_from_modelscope.py 的 --local_dir
 EVAL_RESULT = ROOT / "eval_result" / "RoboDojo"
-EVAL_REPO = os.environ.get("MS_EVAL_REPO_ID", "zjushine/RoboSafeJanus-Evaluation")  # 评测结果 + 视频
+EVAL_REPO = ms_repos.EVAL_REPO  # 评测结果 + 视频
 EVAL_UPLOAD = HERE / "upload_eval_results.py"
 EVAL_LAYOUT = ROOT / "Assets" / "Eval_Layout" / "RoboDojo" / EVAL_CFG / str(EVAL_SEED)
 EVAL_LOGS = ROOT / "eval_logs"
@@ -155,15 +174,15 @@ EVAL_TICK_MIN_AGE = 2
 # 采集数据也经 ModelScope 中转(2026-11-24 用户定):远端采完先传中转仓库,本机再从 ModelScope 下一份。
 # AutoDL 到本机的 SSH 实测只有 ~0.2 MB/s(远端的出口限速),远端→ModelScope 约 16 MB/s、本机下载约 6 MB/s。
 # 远端传不了(没装 modelscope_hub / 没登录,如 judgement)时退回原来的 rsync 拉回。
-COLLECT_REPO = os.environ.get("MS_TRANSFER_REPO_ID", "zjushine/RoboSafeJanus-Transfer")
+COLLECT_REPO = ms_repos.DATA_REPO  # 采集数据直接传数据仓库(2026-12-06 起不再有单独的中转仓库)
 COLLECT_TRANSFER = HERE / "transfer_collect.py"
 # 采完后在远端传 ModelScope、本机下载的 step(``job_progress`` 据此显示上传 / 下载进度)
 COLLECT_UPLOAD_STEP = "上传采集数据到 ModelScope"
 COLLECT_DOWNLOAD_STEP = "从 ModelScope 下载采集数据"
 LAYOUT_CACHE = ROOT / "data" / ".cache" / "eval_layouts"  # check 写的稳定 seed 列表(每批一个文件)
-LAYOUT_CHUNK = 10  # 每个 Isaac 进程检查多少个 seed:启动约 1 分钟,一个 seed 约 20 秒;块小、分到多张卡上更快
+LAYOUT_CHUNK = 30  # 每个 Isaac 进程检查多少个 seed:启动约 1 分钟,放大块大小摊薄冷启动(旧缓存块大小不同也能复用)
 LAYOUT_MAX_SEED = 200  # 最多检查到这个 seed,还凑不够 50 个就失败
-LAYOUT_CHUNK_TIMEOUT = 1200  # 一批超过 20 分钟算卡住,杀掉,这批 seed 不要
+LAYOUT_CHUNK_TIMEOUT = 2400  # 一批超过 40 分钟算卡住,杀掉,这批 seed 不要
 GROUP_TASK = "__group__"  # 按组的任务(ingest)的任务名
 PXRENV = "ext_assets/integrate/pxrenv.sh"
 HF_ENDPOINT = os.environ.get("HF_ENDPOINT", "https://hf-mirror.com")
@@ -201,12 +220,12 @@ def job_key(job: dict) -> str:
 
 
 def norm_variant(variant: str) -> str:
-    """评测变体:``""`` / ``S1.0`` = 原任务(返回空串),否则 ``S1.1`` … ``S1.5``。"""
+    """评测变体:``""`` / ``S1.0`` = 原任务(返回空串),否则 ``S1.1`` … ``S1.6``。"""
     variant = (variant or "").strip()
     if variant in ("", "S1.0"):
         return ""
-    if not re.fullmatch(r"S1\.[1-5]", variant):
-        raise PlanError(f"变体写错了:{variant!r}(S1.0 … S1.5)")
+    if not re.fullmatch(r"S1\.[1-6]", variant):
+        raise PlanError(f"变体写错了:{variant!r}(S1.0 … S1.6)")
     return variant
 
 
@@ -1183,6 +1202,19 @@ def _busy(group: str, task: str, kind: str = "", policy: str = "", variant: str 
             raise PlanError(f"{task} 已有任务在运行:{job_label(job)}(开始于 {job.get('started_at')})")
 
 
+def distractor_line(task: str) -> str:
+    """采集计划里的一行:有 ``multi`` 块的任务每条都多放 1–2 个同组干扰物(2026-12-06 用户定,训练数据全是多物体)。"""
+    try:
+        spec = multi_spec(task)
+    except ValueError as error:
+        raise PlanError(f"{task} 的设计 multi 块写错了:{error}") from error
+    if spec is None:
+        return "单物体(设计里没有 multi 块)"
+    lo, hi = spec["count"]
+    return (f"多物体:每条随机多放 {lo}–{hi} 个干扰物({', '.join(sorted(spec['distractors']))}),"
+            f"被抓物 {spec['target']}")
+
+
 def pending_remote_collect(group: str, task: str) -> dict | None:
     """上一次远端采集还没合并回本地的记录 ``{machine, dir, episode_num, start_seed, template, ...}``。"""
     job = read_job(job_id(group, task)) or {}
@@ -1212,14 +1244,16 @@ def collect_plan(group: str, task: str, machine: str = "") -> dict:
     else:
         what = "已够,不用采"
     tpl = f",模板 {t['template']}" if t["template"] else ""
-    lines = [f"{task}:在 {m['key']}(本机)上采到 {rp.COLLECT_TARGET} 条", f"已有 {t['have']} 条 → {what}{tpl}"]
+    lines = [f"{task}:在 {m['key']}(本机)上采到 {rp.COLLECT_TARGET} 条", f"已有 {t['have']} 条 → {what}{tpl}",
+             distractor_line(task)]
     lines += gpu_lines(gpus, busy, m)
     if t["episode_num"]:
-        lines += ["", "用下面填的所有卡,每卡跑「每卡 worker 数」个(一个约 14–20 GB)。中断后再点一次就续采。",
+        lines += ["", "用下面填的所有卡,每卡跑「每卡 worker 数」个(一个约 9–12 GB)。中断后再点一次就续采。",
                   "采完接着点 exchange 格的「转换」。"]
     return {"group": group, "task": task, "kind": "collect", "plan": t, "free_gpus": free,
             "per_gpu": sv.per_gpu_default(m), **_machine_fields(m),
-            "need_gpus": bool(t["episode_num"]), "nothing": not t["episode_num"], "text": "\n".join(lines)}
+            "need_gpus": bool(t["episode_num"]), "nothing": not t["episode_num"],
+            "text": "\n".join(x for x in lines if x)}
 
 
 def remote_collect_plan(group: str, task: str, m: dict, pending: dict | None) -> dict:
@@ -1410,7 +1444,7 @@ def remote_eval_dry_run(m: dict, task: str, policy: str, shown: str) -> tuple[li
 def sync_upload_code(m: dict) -> None:
     """只同步上传评测数据要用的脚本到远端(比 sync_code 整个代码目录快)。"""
     files = ["scripts/internal/upload_eval_results.py", "scripts/internal/stale_evals.py",
-             "src/data_collect/modelscope_listing.py"]
+             "src/data_collect/modelscope_listing.py", "src/data_collect/ms_repos.py"]
     if _rsync(m, "-R", *files, f"{sv.target(m)}:{m['repo_path']}/") != 0:
         raise PlanError(f"同步上传脚本到 {m['key']} 失败")
 
@@ -1445,7 +1479,7 @@ def _transfer_argv(mode: str, task: str, *extra: str) -> list[str]:
 def remote_collect_upload(group: str, task: str, m: dict, rdir: str) -> int:
     """采完后在 ``m`` 上把 ``<rdir>/<task>`` 传到 ModelScope 中转仓库;返回远端退出码。"""
     updir = f"{rdir}_ms_upload"
-    _step(group, task, f"{m['key']} 上{COLLECT_UPLOAD_STEP}")
+    _step(group, task, f"{m['key']} 上{COLLECT_UPLOAD_STEP}({COLLECT_REPO})")
     sync_transfer_code(m)
     cmd = " ".join(shlex.quote(c) for c in _transfer_argv("upload", task, "--run-dir", rdir))
     pid = remote_launch(m, updir, f"PYTHONWARNINGS=ignore python -u {cmd}")
@@ -1469,10 +1503,10 @@ def local_collect_download(group: str, task: str, run_id: str, dest: Path) -> in
 
 
 def cleanup_collect_repo(run_id: str) -> None:
-    """合并进本地数据、核对通过后删掉中转仓库里这次运行;失败只提示,不影响任务结论。"""
+    """合并进本地数据、核对通过后删掉数据仓库里这次运行的 ``collect/<run_id>/``;失败只提示,不影响任务结论。"""
     if _sh([sys.executable, "-u", str(COLLECT_TRANSFER), "cleanup", "--run-id", run_id,
             "--repo_id", COLLECT_REPO]) != 0:
-        print(f"[group_jobs] {now()} 中转仓库里的 {run_id} 没删掉(不影响结果,下次运行还会覆盖 / 续传)",
+        print(f"[group_jobs] {now()} 数据仓库里 collect/{run_id} 没删掉(不影响结果,下次运行还会覆盖 / 续传)",
               flush=True)
 
 
@@ -2245,10 +2279,29 @@ def eval_plan(group: str, task: str, policy: str = "", machine: str = "", varian
     busy = busy_gpus(("collect", "eval", "layouts"), jid, m["key"])
     gpus = machine_gpus(m)
     free = [g["index"] for g in gpus if g["used"] < FREE_GPU_MIB and g["index"] not in busy]
+    gpu_gib = sv.gpu_mem_gib(m)
+    max_per_pair = eval_pair_slots(gpu_gib)
+    # 大显存卡已挂了别的 eval 但显存和槽位还有充裕余量时,允许把共享卡对补进默认推荐(不碰 collect/layouts 占的卡)
+    if len(free) < 2 and max_per_pair > 1 and gpus:
+        hard_busy = busy_gpus(("collect", "layouts"), jid, m["key"])
+        eval_counts: dict[int, int] = {}
+        for j in running(("eval",), exclude=jid):
+            if job_machine(j) == m["key"]:
+                for g_idx in j.get("gpus", []):
+                    eval_counts[g_idx] = eval_counts.get(g_idx, 0) + 1
+        shared = [
+            g["index"] for g in gpus
+            if g["index"] not in free and g["index"] not in hard_busy
+            and eval_counts.get(g["index"], 0) < max_per_pair
+            and (g["total"] - g["used"]) >= 20000
+        ]
+        free = free + shared
     if fix:
         lines += ["", "上面 ⏭ 的模型这次不评,要在远端补完再点一次:", *fix]
     lines += gpu_lines(gpus, busy, m)
-    lines += ["", "下面填的卡两两一对(policy 卡 + sim 卡),一对跑一条,填几对就并行几条;只填 1 张时 policy 和 sim 共用。",
+    slot_note = (f"(这台机器 {gpu_gib}G/卡,按模型显存每对卡最多自动并发 {max_per_pair} 条 num_envs=1 独立进程)"
+                 if max_per_pair > 1 else "")
+    lines += ["", f"下面填的卡两两一对(policy 卡 + sim 卡){slot_note};只填 1 张时 policy 和 sim 共用。",
               f"每条约 1–2 小时。中断后再点一次就续评;日志在 {rp.rel(EVAL_LOGS)}/。"]
     if remote:
         lines += [f"远端:先同步代码 + 这个任务的评测布局 + 缺的资产(自动) + 要续评的结果,"
@@ -2313,7 +2366,12 @@ def layouts_plan(group: str, task: str) -> dict:
               "生成完评测格的「▶ 评测」才会出现。"]
     busy = busy_gpus(("collect", "eval", "layouts"), jid, sv.default_key())  # 生成布局只在本机跑
     gpus = gpu_usage()
-    free = [g["index"] for g in gpus if g["used"] < FREE_GPU_MIB and g["index"] not in busy]
+    free: list[int] = []
+    for g in gpus:
+        if g["used"] < FREE_GPU_MIB and g["index"] not in busy:
+            # 48G+ 大卡默认填两次(同卡并发两个 check 进程)
+            repeats = 2 if g.get("total", 0) >= 44000 else 1
+            free.extend([g["index"]] * repeats)
     if gpus:
         lines += ["", "GPU 显存占用:" + "  ".join(
             f"{g['index']}:{g['used'] // 1024}/{g['total'] // 1024}G" for g in gpus)]
@@ -2496,7 +2554,9 @@ def chain_plan(group: str, task: str, machine: str = "") -> dict:
     need_layout_gpus = "layouts" in steps and not local
     if need_layout_gpus:
         busy = busy_gpus(("collect", "eval", "layouts"), job_id(group, task), sv.default_key())
-        layout_free = [g["index"] for g in gpu_usage() if g["used"] < FREE_GPU_MIB and g["index"] not in busy]
+        for g in gpu_usage():
+            if g["used"] < FREE_GPU_MIB and g["index"] not in busy:
+                layout_free.extend([g["index"]] * (2 if g.get("total", 0) >= 44000 else 1))
     return {"group": group, "task": task, "kind": "chain", "steps": steps,
             "free_gpus": c.get("free_gpus", []), "per_gpu": c.get("per_gpu"), "collect": "collect" in steps,
             "need_gpus": "collect" in steps or ("layouts" in steps and local),
@@ -2576,12 +2636,12 @@ def _gpu_list(gpus: str) -> list[int]:
 
 
 def start(button: str, group: str, task: str, gpus: str = "", delete: bool = False, policy: str = "",
-          machine: str = "", per_gpu: int | None = None, variant: str = "", traj: bool = False,
+          machine: str = "", per_gpu: int | None = None, variant: str = "",
           layout_gpus: str = "") -> dict:
     """重新算一遍计划,通过后在新会话里后台运行 ``run``;返回任务记录。``policy`` 只用于 eval(只评这个模型);
     ``machine`` 只用于 collect / eval(``docs/servers.json`` 的键,空 = 默认机器);``per_gpu`` 只用于 collect;
     S1.0–S1.5 的 eval 一律存轨迹(``--save-traj``:每条另存 data/episode_*.hdf5,和采集数据同格式;S1 变体 2026-11-21
-    用户定,S1.0 2026-11-22 用户改为也存);``traj`` 参数留着兼容旧调用,不再起作用。"""
+    用户定,S1.0 2026-11-22 用户改为也存)。"""
     policy = policy if button in ("eval", "upload_eval") else ""
     variant = norm_variant(variant) if button in ("eval", "upload_eval") else ""
     traj = button == "eval"
@@ -2708,8 +2768,7 @@ def run_collect(group: str, task: str, gpus: str, machine: str = "", per_gpu: in
     t = collect_plan(group, task, m["key"])["plan"]
     if not t["episode_num"]:
         return 0
-    if per_gpu:
-        os.environ["ROBODOJO_PER_GPU"] = str(per_gpu)
+    os.environ["ROBODOJO_PER_GPU"] = str(per_gpu or sv.per_gpu_default(m))
     _step(group, task, f"采集({t['have']} → {rp.COLLECT_TARGET})")
     cmd = ["bash", "scripts/collect_data_parallel.sh", task, str(t["episode_num"]), gpus]
     if t["start_seed"]:
@@ -2803,6 +2862,88 @@ def run_eval_upload(group: str, task: str, policy: str, variant: str) -> int:
     return 0
 
 
+def _policy_eval_gib(policy: str, gpu_gib: int = 0) -> int:
+    """单个模型评测服务端占用的保守显存预算(GiB)。"""
+    if policy in JAX_FRACTION_POLICIES and gpu_gib > 0:
+        return max(14, int(gpu_gib * 0.32))
+    return POLICY_EVAL_GIB.get(policy, 15)
+
+
+def eval_pair_slots(gpu_gib: int, same_gpu: bool = False) -> int:
+    """给定单卡显存(GiB),一对 (policy_gpu, sim_gpu) 最多并发跑几条 num_envs=1 评测。"""
+    if "RSJ_EVAL_PER_PAIR" in os.environ:
+        return EVAL_MAX_PER_PAIR
+    if gpu_gib <= 0:
+        return 1
+    budget = max(0, gpu_gib - EVAL_RESERVE_GIB)
+    unit = (15 + SIM_EVAL_GIB) if same_gpu else SIM_EVAL_GIB
+    return max(1, min(EVAL_MAX_PER_PAIR, budget // unit))
+
+
+def _eval_pairs(gpus: str) -> tuple[list[tuple[int, int]], dict[tuple[int, int], int]]:
+    """解析 GPU 列表为去重后的卡对列表及每对显式重复次数(兼容手动重复写 ``0,1,0,1``)。"""
+    ids = [int(x) for x in gpus.split(",") if x.strip()]
+    raw = [(ids[i], ids[i + 1] if i + 1 < len(ids) else ids[i]) for i in range(0, len(ids), 2)] or [(0, 0)]
+    counts: dict[tuple[int, int], int] = {}
+    for p in raw:
+        counts[p] = counts.get(p, 0) + 1
+    return list(counts), counts
+
+
+def _eval_cost_by_gpu(pair: tuple[int, int], policy: str, gpu_gib: int) -> dict[int, int]:
+    """一条评测在物理卡 ``pair`` 上新增的显存预算 ``{gpu_id: gib}``(单卡同跑时累加)。"""
+    cost: dict[int, int] = {}
+    cost[pair[0]] = cost.get(pair[0], 0) + _policy_eval_gib(policy, gpu_gib)
+    cost[pair[1]] = cost.get(pair[1], 0) + SIM_EVAL_GIB
+    return cost
+
+
+def _can_fit_eval(pair: tuple[int, int], policy: str, used_gib: dict[int, int], pair_cnt: int,
+                  gpu_gib: int, max_slots: int) -> bool:
+    """判断 ``pair`` 当前能否再塞进一条 ``policy`` 评测:空卡对保底放行 1 条,叠加第 2+ 条需满足显存预算。"""
+    if pair_cnt >= max_slots:
+        return False
+    if pair_cnt == 0 and all(used_gib.get(g, 0) == 0 for g in pair):
+        return True
+    if "RSJ_EVAL_PER_PAIR" in os.environ and gpu_gib <= 0:
+        return True
+    budget = max(0, gpu_gib - EVAL_RESERVE_GIB)
+    add = _eval_cost_by_gpu(pair, policy, gpu_gib)
+    return all(used_gib.get(g, 0) + inc <= budget for g, inc in add.items())
+
+
+def _plan_remote_eval_lanes(queue: list[dict], pairs: list[tuple[int, int]],
+                            explicit_counts: dict[tuple[int, int], int],
+                            gpu_gib: int) -> list[tuple[tuple[int, int], list[dict]]]:
+    """为远端 shell 编排并行流水线 ``[(pair, [item, ...]), ...]``。
+
+    重型模型(>=20G,如 OpenWAM / LingBot_VLA)在 <64G 的卡上固定排进所属卡对的第 0 条 lane 串行,
+    轻量模型排进其余 lane,保证同一张 48G 卡上不会同时跑两个重型模型导致 OOM。"""
+    lanes_by_pair: dict[tuple[int, int], list[list[dict]]] = {}
+    for pair in pairs:
+        n_lanes = max(explicit_counts.get(pair, 1), eval_pair_slots(gpu_gib, same_gpu=(pair[0] == pair[1])))
+        lanes_by_pair[pair] = [[] for _ in range(n_lanes)]
+    heavy_rr, light_rr = 0, 0
+    for item in queue:
+        cost = _policy_eval_gib(item["policy"], gpu_gib)
+        if cost >= 20 and gpu_gib < 64:
+            pair = pairs[heavy_rr % len(pairs)]
+            heavy_rr += 1
+            lanes_by_pair[pair][0].append(item)
+        else:
+            # 选当前总任务数最少的 (pair, lane);<64G 且该对有多条 lane 时优先填非 0 号 lane,把 0 号留给重型模型
+            candidates = []
+            for p_idx, pair in enumerate(pairs):
+                p_lanes = lanes_by_pair[pair]
+                for l_idx, lane in enumerate(p_lanes):
+                    prefer = 1 if (gpu_gib < 64 and len(p_lanes) > 1 and l_idx == 0) else 0
+                    candidates.append((len(lane), prefer, (light_rr + p_idx) % len(pairs), l_idx, pair))
+            _, _, _, best_l, best_pair = min(candidates)
+            light_rr += 1
+            lanes_by_pair[best_pair][best_l].append(item)
+    return [(pair, lane) for pair in pairs for lane in lanes_by_pair[pair] if lane]
+
+
 def _eval_cmd(item: dict, task: str, pair: tuple[int, int], target: int, variant: str,
               traj: bool = False) -> list[str]:
     """一个模型的 ``robodojo.sh eval`` 命令(本机 / 远端一样);``traj`` 时加 ``--save-traj``(每条存轨迹 HDF5)。"""
@@ -2821,30 +2962,46 @@ def run_eval(group: str, task: str, gpus: str, policy: str = "", machine: str = 
         return run_eval_remote(group, task, gpus, policy, m, variant, traj)
     queue = eval_plan(group, task, policy, m["key"], variant)["queue"]  # 再确认一次闸门,重新算续评
     tag = f"_{variant}" if variant else ""
-    ids = [int(x) for x in gpus.split(",") if x.strip()]
-    pairs = [(ids[i], ids[i + 1] if i + 1 < len(ids) else ids[i]) for i in range(0, len(ids), 2)] or [(0, 0)]
+    gpu_gib = sv.gpu_mem_gib(m)
+    pairs, explicit_counts = _eval_pairs(gpus)
+    pair_caps = {p: max(explicit_counts[p], eval_pair_slots(gpu_gib, same_gpu=(p[0] == p[1]))) for p in pairs}
+    max_total = sum(pair_caps.values())
     EVAL_LOGS.mkdir(exist_ok=True)
     todo, procs, results = list(queue), [], []
-    _step(group, task, f"评测 {len(queue)} 个模型({len(pairs)} 条并行)")
+    _step(group, task, f"评测 {len(queue)} 个模型(最多 {min(len(queue), max_total)} 条并发)")
     while todo or procs:
-        used = {pair for pair, *_ in procs}
-        for pair in [p for p in pairs if p not in used]:
+        used_gib: dict[int, int] = {}
+        pair_cnt: dict[tuple[int, int], int] = {p: 0 for p in pairs}
+        for p, item_m, *_ in procs:
+            pair_cnt[p] = pair_cnt.get(p, 0) + 1
+            for g_id, inc in _eval_cost_by_gpu(p, item_m["policy"], gpu_gib).items():
+                used_gib[g_id] = used_gib.get(g_id, 0) + inc
+        # 按当前卡对负载从低到高尝试派发:先把每对空卡各跑上 1 条,再往大显存卡里叠加能放得下的模型
+        for pair in sorted(pairs, key=lambda p: (pair_cnt[p], used_gib.get(p[0], 0) + used_gib.get(p[1], 0))):
             if not todo:
                 break
-            m = todo.pop(0)
-            log = EVAL_LOGS / f"{task}{tag}_{m['policy']}_p{pair[0]}_{datetime.now():%Y%m%d_%H%M%S}.log"
-            cmd = _eval_cmd(m, task, pair, m["target"], variant, traj)
+            pick_idx = next((idx for idx, it in enumerate(todo)
+                             if _can_fit_eval(pair, it["policy"], used_gib, pair_cnt[pair], gpu_gib, pair_caps[pair])),
+                            None)
+            if pick_idx is None:
+                continue
+            item_m = todo.pop(pick_idx)
+            pair_cnt[pair] += 1
+            for g_id, inc in _eval_cost_by_gpu(pair, item_m["policy"], gpu_gib).items():
+                used_gib[g_id] = used_gib.get(g_id, 0) + inc
+            log = EVAL_LOGS / f"{task}{tag}_{item_m['policy']}_p{pair[0]}_{datetime.now():%Y%m%d_%H%M%S}.log"
+            cmd = _eval_cmd(item_m, task, pair, item_m["target"], variant, traj)
             # 本机评测:RoboDojo 根目录就是仓库根;不设时 setup_eval_env_client.sh 会退回到
             # 不存在的 ../RoboDojo-eval,客户端直接 bash: no such file。
             env = {**os.environ, "OMNI_KIT_ACCEPT_EULA": "YES", "ROBODOJO_ROOT": str(ROOT),
-                   **policy_env_vars(m["policy"])[0]}
-            if m["run_id"]:
-                env["ROBODOJO_RUN_ID"] = m["run_id"]
-            print(f"$ {'ROBODOJO_RUN_ID=' + m['run_id'] + ' ' if m['run_id'] else ''}{' '.join(cmd)}\n  日志 {log}",
-                  flush=True)
+                   **policy_env_vars(item_m["policy"])[0]}
+            if item_m["run_id"]:
+                env["ROBODOJO_RUN_ID"] = item_m["run_id"]
+            prefix = f"ROBODOJO_RUN_ID={item_m['run_id']} " if item_m["run_id"] else ""
+            print(f"$ {prefix}{' '.join(cmd)}\n  日志 {log}", flush=True)
             fp = open(log, "w", encoding="utf-8")  # noqa: SIM115 - 进程结束后关
-            procs.append((pair, m, subprocess.Popen(cmd, cwd=str(ROOT), stdout=fp, stderr=subprocess.STDOUT,
-                                                    env=env, stdin=subprocess.DEVNULL), fp))
+            procs.append((pair, item_m, subprocess.Popen(cmd, cwd=str(ROOT), stdout=fp, stderr=subprocess.STDOUT,
+                                                         env=env, stdin=subprocess.DEVNULL), fp))
             _step(group, task, "评测中:" + "、".join(f"{x[1]['policy']}(GPU {x[0][0]}/{x[0][1]})" for x in procs))
             time.sleep(8)  # 错开启动,policy server 抢端口 / Isaac 同时初始化容易出问题
         for item in list(procs):
@@ -3354,25 +3511,26 @@ def run_eval_remote(group: str, task: str, gpus: str, policy: str, m: dict, vari
                 pushed = pushed or _rsync(m, "--update", str(manifest), f"{dest}/{rp.rel(manifest)}")
             if pushed != 0:
                 raise PlanError(f"推送续评结果 {rel} 到 {m['key']} 失败")
-    ids = [int(x) for x in gpus.split(",") if x.strip()]
-    pairs = [(ids[i], ids[i + 1] if i + 1 < len(ids) else ids[i]) for i in range(0, len(ids), 2)] or [(0, 0)]
-    lanes: list[list[str]] = [[] for _ in pairs]  # 每对卡一条流水线,模型轮流分到各条上,同一条上依次评
+    pairs, explicit_counts = _eval_pairs(gpus)
+    planned_lanes = _plan_remote_eval_lanes(queue, pairs, explicit_counts, sv.gpu_mem_gib(m))
+    lanes: list[list[str]] = []
     stamp = f"{datetime.now():%Y%m%d_%H%M%S}"
     item_logs: dict[str, str] = {}  # 模型 → 远端评测日志(卡住检测用)
-    for i, item in enumerate(queue):
-        pair = pairs[i % len(pairs)]
-        cmd = _eval_cmd(item, task, pair, item["target"], variant, traj)
-        log = f"{rp.rel(EVAL_LOGS)}/{task}{tag}_{item['policy']}_p{pair[0]}_{stamp}.log"
-        item_logs[item["policy"]] = log
-        run_id = f"ROBODOJO_RUN_ID={shlex.quote(item['run_id'])} " if item["run_id"] else ""
-        # 远端仓库路径和本机不同名,必须显式告诉适配器 / setup 脚本
-        run_id += f"ROBODOJO_ROOT={shlex.quote(m['repo_path'])} "
-        run_id += "".join(f"{k}={shlex.quote(v)} " for k, v in policy_env_vars(item["policy"], m)[0].items())
-        lanes[i % len(pairs)].append(f"{run_id}{' '.join(shlex.quote(c) for c in cmd)} > {shlex.quote(log)} 2>&1"
-                                     f" || fail=1")
+    for pair, lane_items in planned_lanes:
+        cmds: list[str] = []
+        for item in lane_items:
+            cmd = _eval_cmd(item, task, pair, item["target"], variant, traj)
+            log = f"{rp.rel(EVAL_LOGS)}/{task}{tag}_{item['policy']}_p{pair[0]}_{stamp}.log"
+            item_logs[item["policy"]] = log
+            run_id = f"ROBODOJO_RUN_ID={shlex.quote(item['run_id'])} " if item["run_id"] else ""
+            # 远端仓库路径和本机不同名,必须显式告诉适配器 / setup 脚本
+            run_id += f"ROBODOJO_ROOT={shlex.quote(m['repo_path'])} "
+            run_id += "".join(f"{k}={shlex.quote(v)} " for k, v in policy_env_vars(item["policy"], m)[0].items())
+            cmds.append(f"{run_id}{' '.join(shlex.quote(c) for c in cmd)} > {shlex.quote(log)} 2>&1 || fail=1")
+        lanes.append(cmds)
     body = "fail=0; " + " ".join(f"( {'; '.join(lane)}; exit $fail ) & sleep 8;" for lane in lanes if lane)
     inner = body + " ok=0; for j in $(jobs -p); do wait $j || ok=1; done; (exit $ok)"  # 不能 exit:后面要写退出码
-    _step(group, task, f"{m['key']} 上评测 {len(queue)} 个模型({len(pairs)} 条并行)")
+    _step(group, task, f"{m['key']} 上评测 {len(queue)} 个模型({len(lanes)} 条并行)")
     print(f"$ [{m['key']}] {inner}", flush=True)
     r["pid"] = remote_launch(m, rdir, inner)
     update_job(group, task, remote=r)
@@ -3520,7 +3678,6 @@ def main() -> int:
             s.add_argument("--gpus", default="")
             s.add_argument("--delete", action="store_true", help="上传时删除远端多余文件(默认保留)")
             s.add_argument("--per_gpu", type=int, default=None, help="collect:每卡几个 worker")
-            s.add_argument("--traj", action="store_true", help="兼容旧调用:S1.0–S1.5 一律存轨迹 HDF5")
             s.add_argument("--layout_gpus", default="", help="chain:远端采集时本机生成布局用的卡")
     s = sub.add_parser("run", help="内部用:后台会话里执行")
     s.add_argument("kind", choices=("ingest", "collect", "export", "upload", "eval", "upload_eval", "layouts", "s2",
@@ -3549,7 +3706,7 @@ def main() -> int:
             print(plan(a.button, a.group, a.task, policy=a.policy, machine=a.machine, variant=a.variant)["text"])
         elif a.cmd == "start":
             job = start(a.button, a.group, a.task, a.gpus, a.delete, a.policy, a.machine, a.per_gpu, a.variant,
-                        a.traj, a.layout_gpus)
+                        a.layout_gpus)
             print(f"已启动 {job_label(job)} {a.group}/{a.task}:pid {job['pid']},日志 {job['log']}")
         elif a.cmd == "run":
             return run(a.kind, a.group, a.task, a.gpus, a.delete, a.policy, a.machine, a.per_gpu, a.variant, a.traj,

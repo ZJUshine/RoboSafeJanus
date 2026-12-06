@@ -93,14 +93,6 @@ def load_seeds() -> tuple[list[dict], str]:
         return [], f"{rp.SEEDS_JSON.name} 读取失败: {error}"
 
 
-def load_snapshot(out_dir: Path) -> dict:
-    """sync_status 的上一次快照(数据 / 评测统计);没有时为空。"""
-    try:
-        return json.loads((out_dir / "SYNC_STATUS.json").read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return {}
-
-
 def _group_json(directory: Path, group: str) -> dict:
     path = directory / f"{group}.json"
     try:

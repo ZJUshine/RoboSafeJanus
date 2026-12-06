@@ -3,8 +3,8 @@
 #   bash scripts/collect_data_parallel.sh <task_name> <episode_num> <gpu_ids> [传给 expert_collection.py 的额外参数]
 # 例: bash scripts/collect_data_parallel.sh heat_egg_microwave 100 5,6,7 --keep_failed
 #
-# 单个采集进程约占 9 GB 显存、半张卡(瓶颈在自身的 Python/物理循环),所以每张 GPU 由
-# `ROBODOJO_PER_GPU` 个 worker(默认 3)共享。worker k 运行 scripts/collect_data.sh,seed 从
+# 单个采集进程约占 9–12 GB 显存(瓶颈在自身的 Python/物理循环),所以每张 GPU 由
+# `ROBODOJO_PER_GPU` 个 worker(未设时按显存自动取 1..5:24G→2,48G→4,84/96G→5)共享。worker k 运行 scripts/collect_data.sh,seed 从
 # start_seed + k * `ROBODOJO_SEED_STRIDE`(默认 1000)开始,写到 <save_dir>/_shards/<task>/w<k>/;
 # 全部结束后由 src/data_collect/merge_shards.py 合并到 <save_dir>/<group>/<safe_tasks|risky_tasks>/<task>/<config>/,采集和合并成功后删掉整个分片目录
 # (``<save_dir>/_shards/<task>``,含各 worker 的 episode / seed.txt / logs);加 --keep_shards 可保留分片。
@@ -18,7 +18,18 @@ episode_num=${2:?episode_num required}
 IFS=, read -r -a gpus <<< "${3:?gpu_ids required, e.g. 5,6,7}"
 shift 3
 
-per_gpu=${ROBODOJO_PER_GPU:-3}
+if [[ -n "${ROBODOJO_PER_GPU:-}" ]]; then
+  per_gpu=${ROBODOJO_PER_GPU}
+else
+  gpu0_mib=$(nvidia-smi -i "${gpus[0]}" --query-gpu=memory.total --format=csv,noheader,nounits 2>/dev/null | head -n 1 | tr -d ' ' || true)
+  if [[ "${gpu0_mib}" =~ ^[0-9]+$ ]]; then
+    per_gpu=$(( gpu0_mib / 12000 ))
+    (( per_gpu < 1 )) && per_gpu=1
+    (( per_gpu > 5 )) && per_gpu=5
+  else
+    per_gpu=3
+  fi
+fi
 stride=${ROBODOJO_SEED_STRIDE:-1000}
 save_dir="data/RoboSafeJanus-Benchmark"
 start_seed=100000

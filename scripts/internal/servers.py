@@ -26,8 +26,8 @@ ROOT = Path(__file__).resolve().parents[2]
 SERVERS_JSON = ROOT / "docs" / "servers.json"
 SSH_OPTS = ("-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=30",
             "-o", "ServerAliveCountMax=6")
-# 采集每个 worker 实测 14–20 GB 显存(reference-collect-servers);按每卡显存估每卡几个 worker
-WORKER_GIB = 20
+# 采集每个 worker 实测约 9–12 GB 显存;按 12 GB 估算每卡默认 worker 数(24G→2, 48G→4, 84/96G→5)
+WORKER_GIB = 12
 CODE_DIRS = ("env", "env_cfg", "task", "src", "utils", "scripts")  # 采集 / 评测要同步过去的代码(RoboDojo 自有部分)
 
 
@@ -78,10 +78,15 @@ def gpu_summary(m: dict) -> str:
     return "、".join(parts) or "GPU 未知"
 
 
+def gpu_mem_gib(m: dict) -> int:
+    """这台机器单张 GPU 的显存(GiB);未知时 0。"""
+    return int(max((g.get("memory_gib_per_gpu") or 0 for g in m.get("gpus") or []), default=0))
+
+
 def per_gpu_default(m: dict) -> int:
-    """每卡几个采集 worker 的默认值:显存 / 20 GB,1..4;显存未知时 1。"""
-    mem = max((g.get("memory_gib_per_gpu") or 0 for g in m.get("gpus") or []), default=0)
-    return max(1, min(4, int(mem // WORKER_GIB))) if mem else 1
+    """每卡几个采集 worker 的默认值:显存 / 12 GB,1..5;显存未知时 1。"""
+    mem = gpu_mem_gib(m)
+    return max(1, min(5, int(mem // WORKER_GIB))) if mem else 1
 
 
 def machines() -> list[dict]:
