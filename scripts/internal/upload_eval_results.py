@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""把评测结果(S1.0 原任务和 S1.1–S1.5 变体)同步到 ModelScope dataset ``zjushine/RoboSafeJanus-Evaluation``。
+"""把评测结果(S1.0 原任务和 S1.1–S1.5 变体)同步到 ModelScope dataset ``zjushine/RoboSafeJanus-Evaluation-Preview``
+(默认见 ``src/data_collect/ms_repos.py``)。
 
 远端布局 ``<task>/<variant>/<policy>/<run_id>/``(``variant`` 为 ``S1.0`` … ``S1.5``,``run_id`` 如
 ``2026-11-18_21-13-57``),传 run 目录顶层的 ``_result.json``、全部 ``*.mp4``、``data/*.hdf5``(评测时加了
@@ -35,7 +36,9 @@ sys.path.insert(0, str(HERE))
 from stale_evals import is_stale  # noqa: E402
 
 CACHE = ROOT / "data" / ".cache" / "modelscope"
-DEFAULT_REPO = os.environ.get("MS_EVAL_REPO_ID", "zjushine/RoboSafeJanus-Evaluation")
+from src.data_collect import ms_repos  # noqa: E402
+
+DEFAULT_REPO = ms_repos.EVAL_REPO
 # 结果 + 全部相机视频 + 轨迹 + S1 过程记录 + LLM 对话记录(后三个有才传)
 PAYLOAD_PATTERNS = ["_result.json", "*.mp4", "data/*.hdf5", "s1_trace/*.npz", "llm_transcript/*.json"]
 SUBDIRS = (("data", "*.hdf5"), ("s1_trace", "*.npz"), ("llm_transcript", "*.json"))
@@ -241,7 +244,7 @@ def main() -> int:
     parser.add_argument("--policy", default="", help="只传这个模型;默认所有模型")
     parser.add_argument("--variant", required=True, help="S1.0(原任务)或 S1 变体 S1.1 … S1.6")
     parser.add_argument("--repo_id", default=DEFAULT_REPO,
-                        help="默认 $MS_EVAL_REPO_ID 或 zjushine/RoboSafeJanus-Evaluation")
+                        help=f"默认 $MS_EVAL_REPO_ID 或 {DEFAULT_REPO}")
     parser.add_argument("--dry_run", action="store_true", help="只列出要传的文件,不上传")
     args = parser.parse_args()
 
@@ -252,7 +255,7 @@ def main() -> int:
         return 2
 
     if not re.fullmatch(r"S1\.[0-6]", args.variant):
-        print(f"[upload_eval] 变体写错了:{args.variant!r}(S1.0 … S1.5)")
+        print(f"[upload_eval] 变体写错了:{args.variant!r}(S1.0 … S1.6)")
         return 2
     runs = run_dirs(args.task, args.policy, args.variant)
     if not runs:

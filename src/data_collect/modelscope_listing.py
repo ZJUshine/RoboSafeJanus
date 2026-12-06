@@ -6,6 +6,21 @@
 """
 
 from concurrent.futures import ThreadPoolExecutor
+import fnmatch
+
+
+def force_ipv4() -> None:
+    """ModelScope 文件 CDN 有 A/AAAA 双栈,本机 IPv6 路由丢包严重,固定走 IPv4。"""
+    import socket
+
+    import urllib3.util.connection as urllib3_connection
+
+    urllib3_connection.allowed_gai_family = lambda: socket.AF_INET
+
+
+def matches(name: str, patterns) -> bool:
+    """``name`` 命中 ``patterns`` 里任一 glob。"""
+    return any(fnmatch.fnmatch(name, pattern) for pattern in patterns)
 
 
 def _normalize(item):

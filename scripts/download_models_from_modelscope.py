@@ -1,4 +1,5 @@
-"""从 ModelScope 私有 model 仓库(默认 ``zjushine/RoboSafeJanus-Model``)下载训练好的策略 checkpoint。
+"""从 ModelScope 私有 model 仓库(默认 ``zjushine/RoboSafeJanus-Model-Preview``,见
+``src/data_collect/ms_repos.py``)下载训练好的策略 checkpoint。
 
 远端布局:``<POLICY>/<task>/<run>/<step>/...``,例如
 ``Pi_05/heat_sandwich_microwave/RoboSafeJanus-heat_sandwich_microwave-arx_x5-joint-0/1999/params/...``。
@@ -37,16 +38,17 @@ modelscope_hub 默认每个文件只有 1 条流:autodl 上 4 个 ~5 GB 分片�
 
 import argparse
 from collections import defaultdict
-import fnmatch
 import os
 import re
 import shutil
 import sys
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, REPO_ROOT)
+from src.data_collect.ms_repos import MODEL_REPO  # noqa: E402
 
 parser = argparse.ArgumentParser()
-parser.add_argument("--repo_id", type=str, default=os.environ.get("MS_MODEL_REPO_ID", "zjushine/RoboSafeJanus-Model"),
+parser.add_argument("--repo_id", type=str, default=MODEL_REPO,
                     help="<user or org>/<repo>; 也可用环境变量 MS_MODEL_REPO_ID")
 parser.add_argument("--local_dir", type=str, default=os.path.join(REPO_ROOT, "data", "RoboSafeJanus-Model"))
 parser.add_argument("--policy", type=str, nargs="*", default=["*"], help="策略名 fnmatch 模式,如 Pi_05")
@@ -82,20 +84,12 @@ except ImportError:
     sys.exit('[download_models] modelscope_hub not found; run: pip install -U "modelscope>=1.40"')
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from src.data_collect.modelscope_listing import list_repo_files  # noqa: E402
+from src.data_collect.modelscope_listing import force_ipv4, list_repo_files, matches  # noqa: E402
 
 if not args.ipv6:
     # modelscope_hub 用 requests/urllib3,而 urllib3 默认按 getaddrinfo 顺序(IPv6 优先)建连;
     # 这里限制成 AF_INET,避免走丢包严重的 IPv6 路由。
-    import socket
-
-    import urllib3.util.connection as urllib3_connection
-
-    urllib3_connection.allowed_gai_family = lambda: socket.AF_INET
-
-
-def matches(name, patterns):
-    return any(fnmatch.fnmatch(name, pat) for pat in patterns)
+    force_ipv4()
 
 
 def step_key(step):

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""把 ModelScope dataset ``zjushine/RoboSafeJanus-Evaluation`` 上的评测数据下载回本机的评测结果目录。
+"""把 ModelScope dataset ``zjushine/RoboSafeJanus-Evaluation-Preview`` 上的评测数据下载回本机的评测结果目录。
 
 远端评测的轨迹 HDF5 不走 rsync 拉回(``group_jobs.TRAJ_EXCLUDE``):远端评满后直接传 ModelScope,本机再用这个
 脚本从 ModelScope 下载(远端→ModelScope→本机比远端→本机 rsync 快)。只下本机已有的 run(``_result.json`` 已经
@@ -20,21 +20,14 @@ import os
 from pathlib import Path
 import re
 import shutil
-import socket
 import sys
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from upload_eval_results import DEFAULT_REPO, ROOT, human, remote_path, remote_sizes, run_dirs  # noqa: E402
+from src.data_collect.modelscope_listing import force_ipv4  # noqa: E402
 
 STAGING = ROOT / "data" / ".cache" / "eval_download"
-
-
-def force_ipv4() -> None:
-    """本机到 ModelScope 文件 CDN 的 IPv6 路由丢包严重(见 download_models_from_modelscope.py),只用 IPv4。"""
-    import urllib3.util.connection as urllib3_connection
-
-    urllib3_connection.allowed_gai_family = lambda: socket.AF_INET
 
 
 def plan(remote: dict[str, int | None], task: str, variant: str,
@@ -64,7 +57,7 @@ def main() -> int:
     args = parser.parse_args()
 
     if not re.fullmatch(r"S1\.[0-6]", args.variant):
-        print(f"[download_eval] 变体写错了:{args.variant!r}(S1.0 … S1.5)")
+        print(f"[download_eval] 变体写错了:{args.variant!r}(S1.0 … S1.6)")
         return 2
     try:
         from modelscope_hub import HubApi

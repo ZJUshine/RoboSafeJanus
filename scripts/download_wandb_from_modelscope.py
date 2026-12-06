@@ -23,7 +23,6 @@
 
 import argparse
 from collections import defaultdict
-import fnmatch
 import os
 import sys
 
@@ -33,12 +32,13 @@ except ImportError:
     sys.exit('[download_wandb] modelscope_hub not found; run: pip install -U "modelscope>=1.40"')
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from src.data_collect.modelscope_listing import list_repo_files  # noqa: E402
+from src.data_collect.modelscope_listing import force_ipv4, list_repo_files, matches  # noqa: E402
+from src.data_collect.ms_repos import MODEL_REPO  # noqa: E402
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 parser = argparse.ArgumentParser()
-parser.add_argument("--repo_id", type=str, default=os.environ.get("MS_MODEL_REPO_ID", "zjushine/RoboSafeJanus-Model"),
+parser.add_argument("--repo_id", type=str, default=MODEL_REPO,
                     help="<user or org>/<repo>; 也可用环境变量 MS_MODEL_REPO_ID")
 parser.add_argument("--local_dir", type=str, default=os.path.join(REPO_ROOT, "data", "RoboSafeJanus-Wandb"))
 parser.add_argument("--path", type=str, nargs="*", default=None,
@@ -56,15 +56,7 @@ parser.add_argument("--list", action="store_true", help="只列出匹配的 wand
 args = parser.parse_args()
 
 if not args.ipv6:
-    import socket
-
-    import urllib3.util.connection as urllib3_connection
-
-    urllib3_connection.allowed_gai_family = lambda: socket.AF_INET
-
-
-def matches(name, patterns):
-    return any(fnmatch.fnmatch(name, pat) for pat in patterns)
+    force_ipv4()
 
 
 api = HubApi(endpoint=args.endpoint)

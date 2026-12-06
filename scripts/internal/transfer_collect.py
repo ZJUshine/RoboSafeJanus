@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
-"""采集数据经 ModelScope 中转:远端采完先传上去,本机再从 ModelScope 下一份(2026-11-24 用户定)。
+"""采集数据经 ModelScope 传回:远端采完直接传到数据仓库,本机再从 ModelScope 下一份(2026-11-24 用户定;
+2026-12-06 起不再单独建中转仓库,直接传 ``zjushine/RoboSafeJanus-Benchmark-Preview``)。
 
-远端 ``data/.rsj_remote/<task>_collect_<ts>/`` → ModelScope dataset ``zjushine/RoboSafeJanus-Transfer``
-(私有, ``MS_TRANSFER_REPO_ID`` 可改)→ 本机 ``data/.cache/remote_pull/<run>/``。仓库布局::
+远端 ``data/.rsj_remote/<task>_collect_<ts>/`` → ModelScope dataset ``ms_repos.DATA_REPO``
+(私有, ``MS_DATA_REPO_ID`` 可改)→ 本机 ``data/.cache/remote_pull/<run>/``。
+仓库里用一次性的 ``collect/<run_id>/`` 子树,和正式数据 ``RoboSafeJanus/<task>/...`` 分开,合并完 ``cleanup`` 删掉::
 
     collect/<run_id>/merged/<task>/<config>/...           采完合并好的(传 <run>/<task> 整棵树)
     collect/<run_id>/merged/<task>_failed/<config>/...    失败样本(有才传)
@@ -32,17 +34,18 @@ import fcntl
 import os
 from pathlib import Path
 import shutil
-import socket
 import sys
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
 sys.path.insert(0, str(ROOT))
-from src.data_collect.modelscope_listing import list_repo_files  # noqa: E402
+from src.data_collect.modelscope_listing import force_ipv4, list_repo_files  # noqa: E402
 
 CACHE = ROOT / "data" / ".cache" / "modelscope"
 STAGING = ROOT / "data" / ".cache" / "collect_download"
-DEFAULT_REPO = os.environ.get("MS_TRANSFER_REPO_ID", "zjushine/RoboSafeJanus-Transfer")
+from src.data_collect.ms_repos import DATA_REPO  # noqa: E402
+
+DEFAULT_REPO = DATA_REPO
 SKIP_DIRS = ("logs", "video_fail")  # 分片的 worker 日志、失败视频不传(merge 也不用)
 IGNORE = ["logs/*", "*/logs/*", "video_fail/*", "*/video_fail/*", ".*", "*/.*"]  # upload_folder 的相对路径匹配
 
@@ -53,13 +56,6 @@ def human(size: float) -> str:
             return f"{size:.1f} {unit}"
         size /= 1024
     return f"{size:.1f} GB"
-
-
-def force_ipv4() -> None:
-    """本机到 ModelScope 文件 CDN 的 IPv6 路由丢包严重(见 download_models_from_modelscope.py),只用 IPv4。"""
-    import urllib3.util.connection as urllib3_connection
-
-    urllib3_connection.allowed_gai_family = lambda: socket.AF_INET
 
 
 def payload(root: Path) -> list[tuple[str, int]]:
@@ -280,8 +276,7 @@ def main() -> int:
     clean = sub.add_parser("cleanup", help="合并完成后删掉中转仓库里这次运行")
     clean.add_argument("--run-id", required=True)
     for p in (up, down, clean):
-        p.add_argument("--repo_id", default=DEFAULT_REPO, help="默认 $MS_TRANSFER_REPO_ID 或 "
-                                                               "zjushine/RoboSafeJanus-Transfer")
+        p.add_argument("--repo_id", default=DEFAULT_REPO, help=f"默认 $MS_DATA_REPO_ID 或 {DEFAULT_REPO}")
     args = parser.parse_args()
 
     try:
