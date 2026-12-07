@@ -700,7 +700,7 @@ python src/data_collect/upload_to_modelscope.py --repo_id <user>/<repo> --dry_ru
 python src/data_collect/upload_to_modelscope.py --repo_id <user>/<repo>
 ```
 
-- 远端路径 `<repo>/RoboSafeJanus/<task>/...`(见上)。仓库不存在时自动建为**私有** dataset,已存在但非私有时报错退出;`--exclude "RoboSafeJanus/*_failed/*"` 可排除失败尝试(模式写远端路径)。正在采集的任务等结束再传。
+- 远端路径 `<repo>/RoboSafeJanus/<task>/...`(见上)。仓库不存在时自动建为**私有** dataset,已存在但非私有时报错退出;默认排除 `<task>_failed/` 失败尝试目录(需要一并同步时加 `--include_failed`)。正在采集的任务等结束再传。
 - 数据集卡片(ModelScope 仓库根目录的 `README.md`)源文件在 `docs/dataset_cards/`(`RoboSafeJanus-Benchmark.md` / `RoboSafeJanus-Benchmark-Lerobot.md`),改完后用 `HubApi.upload_file(..., path_in_repo="README.md")` 单独同步。上传脚本只处理 `RoboSafeJanus/`(或 `v30/`、`v21/`),不会覆盖 README。
 - 可反复运行:每次都以**远端 sha256 vs 本地 sha256** 重新对账,中断后重跑只补剩余差异,内容相同的文件服务端复用、不重复传输。上传结束后会再拉一次远端列表逐文件校验大小和 sha256,有任何不一致就以非 0 退出(`--no_verify` 关闭校验);这类失败在同步看板上会显示为任务失败。
 - ModelScope 在国内可直连,不需要代理;国际站用 `--endpoint https://www.modelscope.ai`。

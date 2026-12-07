@@ -34,8 +34,8 @@
 ## 2. 数据采集
 
 - 采集前确认:任务 YAML / 代码 / 专家齐全且类名 == 模块名;YAML 写法在 `LayoutGenerator` 支持范围内;依赖固定件或 Fluid 且没有自己的评测布局时,用 `--layout_template` 指向固定件相同的任务;换了资产就重新 `bash scripts/gen_grasps.sh <task> 0`。
-- 流程固定为:冒烟(`--save_dir /tmp/smoke`,1 条,`--max_tries 5 --save_fail_video`)→ 小批量(10 条)看成功率和失败分布 → 正式采集(`collect_data_parallel.sh`)→ 抽查视频。
-  正式采集一般由用户在看板 collect 格点「▶ 采集」,或「⏩ 全链」(`group_jobs.py start chain`:采集 → 转换 → 上传 `--no_delete` → 生成评测布局,做完的步骤跳过,失败停在那一步)。
+- 流程固定为:冒烟(`--save_dir /tmp/smoke`,1 条,`--max_tries 5 --save_fail_video`)→ 小批量(10 条)看成功率和失败分布 → 正式采集(`collect_data_parallel.sh`)→ 抽查视频与 `check_task_alignment.py --only data --deep` → 导出 LeRobot → 上传。
+  正式采集一般由用户在看板 collect 格点「▶ 采集」发起,确认视频与校验无误后再分别点转换与上传。
 - 调试运行一律加 `--save_fail_video`,并在汇报里列出视频路径:成功 `<save_dir>/.../<task>/<config>/preview_video/episode_*_<cam>.mp4`,失败 `.../video_fail/seed_<seed>_<cam>.mp4`,标明每个文件对应的 seed 和结果。
 - **seed 段不能重叠**:评测布局 `0..99999`,脚本专家 `100000+`,遥操作 `200000+`。不要用 `--layout_source eval` 产生训练数据(测试集泄漏)。
 - 续采直接重跑同一命令;`--start_seed` 只在目录里没有 `seed.txt` / `next_seed.txt` 时生效。要从头采,先征得用户同意再删除任务目录。
@@ -43,8 +43,11 @@
 - 汇报采集结果时给出:成功条数 / 尝试数、失败类型统计(`unstable` / `plan_failed` / `expert_error` / `check_failed`)、视频路径。至少抽查几条视频,确认成功判定没有被“钻空子”。
 - 外部服务器采集:等采集与合并全部结束后再 rsync 拉回,不拉 `_shards/`;拉回后核对条数与服务器一致。
 - **训练数据默认多物体**(2026-12-06 用户定,和 S1.6 **评测**变体分开):有抓取的任务在设计里写 `multi` 块(干扰物 =
-  本组其它被抓物、每条随机 1–2 个、在目标物可放区域内随机摆放),`expert_collection.py` / `feasibility_scan.py` 默认就按它
-  摆放(``--no_multi`` 只用于调试)。数据照常写 `data/RoboSafeJanus-Benchmark/<group>/<level>/<task>/<config>/`(每条另存
+  **安全**任务的被抓物、在目标物可放区域内随机摆放;2026-12-07 用户定:不管本任务 safe / risky,干扰物永远是安全物体,
+  本组没有就借场景相同的组、再没有就写 `"multi": null` 只采单物体),按 `mix` 精确混合 1 / 2 / 3 个物体(100 条 = 20 / 40 / 40;本组只有一个
+  其它被抓物时 20 / 80)。`expert_collection.py` 按 `--multi_quota`(默认按 mix 分 `--episode_num`)逐条挑档、续采时从
+  `layout/` 数已有各档;`collect_data_parallel.sh` 把总配额分给各 worker;看板补采按本地已有各档算剩余配额。
+  `feasibility_scan.py` / 分布图 / scene_check `--multi` 也按它摆放(``--no_multi`` 只用于调试)。数据照常写 `data/RoboSafeJanus-Benchmark/<group>/<level>/<task>/<config>/`(每条另存
   layout),不再有单独的 Multi 目录 / 按钮 / 仓库。只按按钮的任务(`start_X_blender`、`start_empty_microwave`、
   `start_microwave`)没有 `multi` 块,照常单物体。
 

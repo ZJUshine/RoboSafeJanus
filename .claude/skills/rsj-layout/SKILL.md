@@ -36,7 +36,8 @@ python $P status <group>      # design 是 ✓ 才做;任务是 same_as 共享�
 1. **对比差异**:把本任务和参考任务在 `task/robosafejanus_tasks/<group>.json`
    里的条目逐项对比(`S1.0.assets`、指令、`S1` 设置),先列出差异清单(相同资产 / 不同资产)。
 2. **读参考实现**:参考任务的 `tasks/<ref>.py`、它用的组模块、`config/<ref>.yml`、
-   `data/debug/scene_check/<ref>/summary.json` 和 `layout_range.png`(没有就按第 5 节先给参考任务画一张)。
+   `data/debug/scene_check/<ref>/summary.json` 和分布图(`layout_range_multi.png`,单物体任务 `layout_range.png`;
+   没有就按第 5 节先给参考任务画一张)。
    第 1 节的其他材料(别的组模块、docs、记忆)只在差异涉及时再查。
 3. **代码**:复用同一个组模块,任务文件照 `<ref>.py` 改 `LABEL` / `TARGET` / `INSTRUCTION` 等差异项。
    组模块原则上不动;差异确实需要改时,改完对参考任务也跑一遍第 4 节自检,保证不把它改坏。
@@ -132,23 +133,33 @@ ERROR 必须修完;"success 与 run_reward 不一致" 的 WARN 在本阶段正�
 
 ## 5. 布局分布图(离线,几秒)
 
+一个任务只画一张(2026-12-07 用户定):有 `multi` 块的用 `--multi`(采集时的真实布局),没有的才画单物体那张。
+
 ```bash
+# 有 multi 块(大多数抓取任务):
+python scripts/internal/layout_range_plot.py --task <task> --multi \
+    --out data/debug/scene_check/<task>/layout_range_multi.png
+# 单物体任务(设计里 "multi": null):
 python scripts/internal/layout_range_plot.py --task <task>
 # -> data/debug/scene_check/<task>/layout_range.png
 ```
 
 用采集同一套 `LayoutGenerator`(seed 100000 起、模板取 YAML 注释)抽 300 个布局,俯视桌面画出:
 虚线框 = YAML `xlim` / `ylim`,点 = 物体原点,色块 = 所有 seed 的 bbox 占地并集,点线圆 = 显式 `footprint`,
-灰色 = 模板带来的固定件,底部 = 两臂底座;右侧是偏航角分布和统计表(实际 x / y / yaw 范围、bbox 尺寸、
+灰色 = 模板带来的固定件,底部 = 两臂底座,紫色 / 青色虚线包络 = 左 / 右臂 TCP 可达范围(按 URDF 关节限位做
+FK 采样,桌面上方 0–0.6 m 的投影,理论值、不含碰撞;`--no_reach` 关掉);右侧是偏航角分布和统计表(实际 x / y / yaw 范围、bbox 尺寸、
 首抽放不下要重抽的比例)。脚本报"本机缺资产"或"模板找不到"时照实汇报,不要绕过。
 
 **用 Read 打开这张图自己看一遍**,逐项检查(调范围就改 YAML 再画,几秒一轮,不必等 GPU):
-- 每个物体的色块都在桌面内,交互物体在执行臂一侧,离底座不过近 / 过远;
+- 每个物体的色块都在桌面内,交互物体在执行臂一侧、落在该臂的可达包络内,离底座不过近 / 过远;
 - 刚体色块不压到固定件 / 关节体的 bbox(含开着的门);压到的话只是靠重叠检查重抽才分开,范围要收;
 - 首抽放不下的比例 ≲ 20%,"重抽 20 次仍放不下"必须是 0;
-- 有 `multi` 块的任务再画一张 `python scripts/internal/layout_range_plot.py --task <task> --multi`(采集时的真实布局):
+- **有 `multi` 块的任务只画 `--multi` 这一张**(2026-12-07 用户定:采集就是多物体,单物体图不要,看板也只显示和任务
+  当前设置相符的那张),输出名 `layout_range_multi.png`;单物体任务才画不带 `--multi` 的 `layout_range.png`。
+  `python scripts/internal/layout_range_plot.py --task <task> --multi --out data/debug/scene_check/<task>/layout_range_multi.png`:
   `multi area` 矩形要在桌面内、避开固定件(含开着的门),干扰物落点不压目标物;放不下的 seed ≲ 5%,超了就改设计里的 `area`
-  (让用户知道;不自己在 YAML 里加东西);
+  (让用户知道;不自己在 YAML 里加东西)。再跑一次多物体 scene_check(`scene_check.sh <gpu> <yml> --multi
+  --out data/debug/scene_check/<task>/multi`,默认 6 个 seed、3 / 2 / 1 个物体轮流)看干扰物落稳、不挤歪目标物;
 - yaw 范围符合 design(把手 / 开口朝向、`rotate_deg`);固定件位置 / 朝向符合定下的初始状态。
 这些是布局范围的问题,不算 scene_check 的"同一问题调 1–2 次"。
 
@@ -181,6 +192,6 @@ bash ext_assets/integrate/scene_check.sh <gpu> task/RoboSafeJanus/config/<task>.
 - 需要用户决定的事项(⚠:质量偏重/密度异常、缺模板 / 缺固定件、范围贴近可达边缘等);
 - 组内还有别的任务未做 layout 时,提示"对 Claude 说:开始 <group> 的布局阶段 (<下一个任务>)";还剩 ≥2 个时提示组模式
   `/rsj-layout <group> --all`(用户确认这个任务的汇报后);
-- **最后一项单独给布局分布图**:`data/debug/scene_check/<task>/layout_range.png`(第 6 节重画后的版本;有 multi 时
-  同时给 `--multi` 那张),
+- **最后一项单独给布局分布图**(第 6 节重画后的版本,一个任务只有一张:有 multi 块的是
+  `data/debug/scene_check/<task>/layout_range_multi.png`,单物体任务是 `layout_range.png`),
   附一两句读图结论(各物体落在哪片桌面、离固定件多远、哪一块要用户留意)。
