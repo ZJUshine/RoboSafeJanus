@@ -230,7 +230,7 @@ def _release_poses(env, spec, af_m, ee, ee_T_obj, lo, hi):
 
 def _prepare_poses(env, spec, af_m, ee, lo, hi, lift=LIFT):
     """抓住后先竖直抬到松手位姿正上方 ``lift`` 米(碗扶正、朝向和最终一致):先把"抬起 + 转正"这一下做完,
-    横移和最后一段竖直下降就只剩平动,物体相对腕部不再变(同 heat_X_microwave 的 prepare)。"""
+    横移和最后一段竖直下降就只剩平动,物体相对腕部不再变。"""
     ee_T_obj = np.linalg.inv(ee) @ common._mat(env.get_obj_pose(spec.label))
     out = []
     for r in _release_poses(env, spec, af_m, ee, ee_T_obj, lo, hi)[:8]:

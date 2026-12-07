@@ -121,6 +121,12 @@ def _obj_box(env, label, shrink=OBJ_SHRINK):
     return _box(c - h, c + h, _mat(env.get_obj_pose(label)))
 
 
+def _other_rigid_labels(env, label):
+    """场景里除 ``label`` 以外的刚体(多物体采集放的干扰物等)。"""
+    records = env.scene_manager.layout_manager.get_layout_records(0, "Rigid")
+    return [r["label"] for r in records if r.get("label") and r["label"] != label]
+
+
 def _bbox_spheres(ee_T_obj, lo, hi, r_frac=HELD_R_FRAC):
     """手中物体(包围盒 lo / hi,物体坐标系)填满包围盒的碰撞球,ee_link 坐标系:半径 = ``r_frac`` x 最短边的一半,
     沿每条比 3 个半径还长的边按半径的间距排(球面之间没有空隙)。"""
@@ -253,8 +259,7 @@ def _pick_place_direct(
     - ``held_tool(ee_T_obj)``:夹住物体后的 tool 碰撞球(手指 + 物体);
     - ``releases(ee, ee_T_obj)``:松手位姿候选 ``[ee 位姿, ...]``(``ee`` 是抓取时的 ee 位姿矩阵);
     - ``prepare(ee)``:抓住后的准备段——给抓取后的 ee 位姿,返回几个候选准备位姿,按顺序试到第一个能规划的。
-      微波炉的专家在这里"抬起 + 转成伸入姿态":物体夹在指间会随着腕部转动往下荡,先把这一下荡完(离炉口还有 30 cm),
-      伸入段就只剩平动,物体相对腕部的位置不再变。
+      空气炸锅的专家在这里先竖直抬起、把碗扶正,之后只剩平动,物体相对腕部的位置不再变。
     - ``close(grasp)``:合拢夹爪;``after_close()``:合拢后的钩子(例如按物体的新位姿重新设置障碍物);
     - ``retreat`` > 0(或几个距离的元组,按顺序试到第一个能规划的):松开后先沿接近方向退出这么远(一次规划,不带物体),
       再带着原尺寸的物体回初始位姿;``return_fallback`` 时回程规划不通再带缩小的物体("return_tight")试一次。竖放在隔板上的

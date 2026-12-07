@@ -4,11 +4,10 @@
 三步(``common._pick_place_direct``,只在夹爪开合时停):
 
 1. 抓取:GraspGenX 候选,接近方向 z 分量在 ``Spec.approach_z`` 内(偏好朝炉腔里向下倾 ``Spec.prefer_pitch``)、手指水平且垂直于炉腔朝里的方向(``FINGER_ACROSS_MIN``)、夹持宽度不超过 ``FINGER_MAX``、两指连线离物体中心不超过 ``Spec.center_tol``(设了的话);取第一个能规划到、且能接着规划到松手位姿的。
-2. 放置:先原地抬起 ``LIFT`` 并把腕部转成伸入姿态(接近方向水平朝炉腔里),再伸到转盘中心上方松手。物体是摩擦夹持,腕部
-   一转它就往下荡;转腕和伸入叠在一起时物体边进边沉,把微波炉顶走,所以转腕单独做完。手中那段按 ``CARRY_SLOW`` 放慢。
+2. 放置:抓取 -> 炉腔内转盘中心上方的松手位姿(接近方向水平朝炉腔里),一次规划,按 cuRobo 的速度执行。
 3. 退出归位:松开后沿接近方向退出炉口(直接回程的起点在炉腔里,cuRobo 规划不出来),再回初始关节。
 
-碰撞世界:微波炉(外壳减炉腔、控制面板、开着的门)和物体交给 cuRobo(``CuroboPlanner.set_obstacles``),手指和手中物体用
+碰撞世界:微波炉(外壳减炉腔、转盘、控制面板、开着的门)、物体和其余刚体(多物体采集的干扰物)交给 cuRobo(``CuroboPlanner.set_obstacles``),手指和手中物体用
 ``CuroboPlanner.set_tool_spheres`` 补上(cuRobo 的碰撞球只到腕部)。规划不到的尝试交给采集脚本丢弃,换下一个 seed。
 """
 
@@ -65,7 +64,6 @@ MICROWAVES = {
 
 FINGER_ACROSS_MIN = 0.9  # 手指方向与"垂直于炉腔朝里"方向夹角余弦的下限:转成伸入姿态时只绕手指轴转
 MAX_GRASPS = 200  # 上游按判别器分数排好,只试前面这些
-LIFT = 0.06  # 抬起量:转腕时物体不蹭桌面
 TCP_HEIGHTS = (0.06, 0.065, 0.055, 0.05, 0.07)  # 松手时 TCP 离转盘的高度(按顺序试)
 BACK_CLEAR = 0.015  # 物体最里面的点离炉腔后壁至少这么远(长物体转平后从 TCP 往里伸出很多)
 OBJ_CLEAR = 0.005  # 松手时物体离转盘 / 炉腔顶至少这么远
@@ -86,16 +84,19 @@ def _microwave(env):
 
 
 def _microwave_obstacles(geom, mwm):
-    """微波炉碰撞盒(外壳减炉腔:左壁、右侧电控区、腔底、腔顶、后壁;控制面板;开着的门),各向外扩 ``geom.inflate``。"""
+    """微波炉碰撞盒(外壳减炉腔:左壁、右侧电控区、腔底连转盘、腔顶、后壁;控制面板;开着的门),各向外扩 ``geom.inflate``。
+
+    腔底盒子一直到转盘上表面 ``plate_z``:转盘(资产 part_22,物理里有碰撞体)比腔底高 6 cm,只到腔底时 cuRobo 会让手中
+    物体贴着腔底低低地伸进炉口,物体撞上转盘被顶歪、掉出夹爪。"""
     (x0, y0, z0), (x1, y1, z1) = geom.shell
-    (cx0, cx1), (cz0, cz1) = geom.cavity
+    (cx0, cx1), (_, cz1) = geom.cavity
     back = geom.cavity_back
     boxes = [
         ((x0, y0, z0), (cx0, y1, z1)),
         ((cx1, y0, z0), (x1, y1, z1)),
-        ((cx0, y0, z0), (cx1, y1, cz0)),
+        ((cx0, y0, z0), (cx1, y1, geom.plate_z)),
         ((cx0, y0, cz1), (cx1, y1, z1)),
-        ((cx0, back, cz0), (cx1, y1, cz1)),
+        ((cx0, back, geom.plate_z), (cx1, y1, cz1)),
         *geom.panel,
         geom.door,
     ]
@@ -185,9 +186,12 @@ def _play(env, spec):
     pts_obj = common._held_points(spec, lo, hi)
     face_obj = (common.GRID * (hi - lo) + lo)[common.FACE_CENTERS]
     shrink = common.OBJ_SHRINK if spec.round else common.BOX_SHRINK
+    others = common._other_rigid_labels(env, label)
 
     def set_world(with_obj, tool):
         obstacles = dict(fixed)
+        # 干扰物按完整包围盒(不缩小)当障碍物,每次按当前位姿取:碰动超过 2 cm 的 episode 会被采集丢掉
+        obstacles.update({d: common._obj_box(env, d, 1.0) for d in others})
         if with_obj:
             obstacles[label] = common._obj_box(env, label, shrink)
         planner.set_obstacles(obstacles, root)
@@ -201,12 +205,6 @@ def _play(env, spec):
         obj = common._held_spheres(ee_T_obj, lo, hi) if spec.round else common._bbox_spheres(ee_T_obj, lo, hi)
         return common._finger_spheres(min(width, common.GRIPPER_OPEN)) + obj
 
-    def prepare(ee):
-        m = ee.copy()
-        m[:3, :3] = _insert_rot(inward, ee[:3, 1])
-        m[2, 3] += LIFT
-        return [common._pose(m)]
-
     def releases(ee, ee_T_obj):
         return _release_poses(env, geom, mwm, inward, ee[:3, 1], held_ee(ee_T_obj), held_ee(ee_T_obj, face_obj))
 
@@ -218,7 +216,7 @@ def _play(env, spec):
         open_tool=common._finger_spheres(common.GRIPPER_OPEN),
         held_tool=held_tool,
         releases=releases,
-        prepare=prepare,
+        carry_slow=1.0,
         retreat=RETREAT,
         close=lambda g: env.close_gripper(common.ARM),
     )
