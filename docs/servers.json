@@ -314,8 +314,8 @@
       "ssh": {
         "user": "root",
         "host": "hz01-ssh.gpuhome.cc",
-        "port": 30156,
-        "command": "ssh -p 30156 root@hz01-ssh.gpuhome.cc"
+        "port": 30115,
+        "command": "ssh -p 30115 root@hz01-ssh.gpuhome.cc"
       },
       "os": "Ubuntu 24.04.4 LTS",
       "cpu": {
