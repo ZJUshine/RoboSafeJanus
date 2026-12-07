@@ -22,9 +22,10 @@ HASH_CACHE_VERSION = 1
 HASH_CHUNK = 4 * 1024 * 1024
 
 
-def local_upload_files(local_dir, prefix, keep):
+def local_upload_files(local_dir, prefix, keep, include_failed=False):
     """``{远端路径: 本地文件}``,只保留 ``keep(远端路径)`` 为真的文件。"""
-    return {path: src for path, src in upload_files(local_dir, prefix).items() if keep(path)}
+    raw = upload_files(local_dir, prefix, include_failed=include_failed)
+    return {path: src for path, src in raw.items() if keep(path)}
 
 
 def unmapped_dirs(local_dir):

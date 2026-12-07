@@ -53,8 +53,12 @@ from src.data_collect.benchmark_layout import (  # noqa: E402
     LEVELS,
     REMOTE_PREFIX,
     TASKS_JSON,
+    format_quota,
     instruction_candidates,
     load_tasks,
+    multi_quota,
+    multi_spec,
+    multi_tiers,
     task_dir,
     task_groups,
 )
@@ -424,7 +428,8 @@ def check_json(report: Report, tasks: dict) -> None:
         report.error(sec, str(e))
     with open(ASSETS_JSON, encoding="utf-8") as fp:
         sources = json.load(fp)
-    # 设计写了的 S1.x 变体(非 null)要有 safety,否则评测这个变体时会报错;只有说明的变体在这里提醒补仿真设置
+    # 设计写了的 S1.x 变体(非 null)要有 scene / safety,否则评测这个变体时会报错;
+    # 本次起场景构造用 scene 函数(assets / scene / safety),不再有 description / setup / params
     for path in sorted(Path(DESIGN_DIR).glob("*.json")):
         for name, entry in (json.loads(path.read_text(encoding="utf-8")).get("tasks") or {}).items():
             # 任务条目只有 instruction / S1 / S2(共享任务只有 same_as);任务级 setup 2026-11-27 已删
@@ -434,10 +439,18 @@ def check_json(report: Report, tasks: dict) -> None:
                 report.error(sec, f"{path.name} 的任务条目多了 {', '.join(extra)}(只允许 "
                                   f"{' / '.join(sorted(TASK_KEYS))});初始状态写进任务 YAML / reset", name)
             for key, variant in ((entry or {}).get("S1") or {}).items():
-                if key.startswith("S1.") and key != "S1.0" and isinstance(variant, dict) and not variant.get("safety"):
+                if not key.startswith("S1.") or key == "S1.0" or not isinstance(variant, dict):
+                    continue
+                legacy = sorted(set(variant) & {"description", "setup", "params"})
+                if legacy:
+                    report.error(sec, f"{key} 还有旧的 {', '.join(legacy)}"
+                                      "(本次起场景构造写进 scene 函数,说明文字已删)", name)
+                if not variant.get("scene"):
+                    report.warn(sec, f"{key} 没有 scene(场景构造函数),做 /rsj-s1 时补上", name)
+                if not variant.get("safety"):
                     empty = [k for k, v in (variant.get("assets") or {}).items() if not v]
                     models = f",{', '.join(empty)} 还没选模型" if empty else ""
-                    report.warn(sec, f"{key} 还没有 safety(只有说明{models}),评测这个变体会报错;"
+                    report.warn(sec, f"{key} 还没有 safety{models},评测这个变体会报错;"
                                      "做 /rsj-s1 时补上", name)
     for name, spec in tasks.items():
         group_sources = sources.get(spec["group"], {})
@@ -452,6 +465,10 @@ def check_json(report: Report, tasks: dict) -> None:
             for msg in asset_source_errors(spec["group"], label, path, group_sources.get(label)):
                 report.error(sec, msg, name)
     for name, spec in tasks.items():
+        try:
+            multi_spec(name)
+        except ValueError as e:
+            report.error(sec, f"multi 配置错误: {e}", name)
         # 组按核心风险命名(如 heat_sealed_food_microwave、heat_metal_item_microwave),与代码里的组模块
         # (heat_X_microwave.py)无关:几个风险组可以共用一个组模块。组名只要求是小写 snake_case
         # (还没按风险改名的旧组可以保留一段大写 X)
@@ -615,11 +632,22 @@ def iter_layout_files(task: str, config_name: str):
     yield from sorted(glob.glob(str(EVAL_LAYOUT_DIR / config_name / "*" / f"{task}_[0-9]*.json")))
 
 
-def compare_layouts(report: Report, sec: str, task: str, json_assets: dict, files, where: str) -> None:
-    """逐个布局文件对照 JSON 资产,汇总后每个(label, 实际资产)报一条。"""
+def compare_layouts(
+    report: Report,
+    sec: str,
+    task: str,
+    json_assets: dict,
+    files,
+    where: str,
+    distractor_assets: dict[str, set] | None = None,
+) -> None:
+    """逐个布局文件对照 JSON 资产(采集布局另对照 multi 干扰物资产),汇总后每个(label, 实际资产)报一条。"""
     wrong: Counter = Counter()
     missing_label: Counter = Counter()
+    unexpected_rigid: Counter = Counter()
     seen_labels: set[str] = set()
+    allowed_extra = distractor_assets or {}
+    expected_map = {**json_assets, **allowed_extra}
     for path in files:
         try:
             with open(path, encoding="utf-8") as fp:
@@ -628,18 +656,27 @@ def compare_layouts(report: Report, sec: str, task: str, json_assets: dict, file
             report.error(sec, f"无法读取 {path}: {e}", task)
             continue
         seen_labels |= set(actual)
-        pairs, only_json, _ = pair_labels(json_assets, actual)
+        pairs, only_json, only_actual = pair_labels(json_assets, actual)
         for label in only_json:
             missing_label[label] += 1
         for j, a in pairs.items():
             for path_ in actual[a]:
                 if not asset_allowed(path_, json_assets[j]):
                     wrong[(j, a, format_assets([path_]))] += 1
+        for extra in only_actual:
+            if extra in allowed_extra:
+                for path_ in actual[extra]:
+                    if not asset_allowed(path_, allowed_extra[extra]):
+                        wrong[(extra, extra, format_assets([path_]))] += 1
+            elif any(p[0] == "Rigid" for p in actual[extra]):
+                unexpected_rigid[(extra, format_assets(actual[extra]))] += 1
     total = len(files)
     for (j, a, got), n in sorted(wrong.items()):
         label = j if j == a else f"{j}(布局 label {a})"
-        expected = format_assets(json_assets[j])
+        expected = format_assets(expected_map[j])
         report.error(sec, f"{where}: {n}/{total} 个 episode 的 {label} 用的是 {got},JSON 为 {expected}", task)
+    for (extra, got), n in sorted(unexpected_rigid.items()):
+        report.error(sec, f"{where}: {n}/{total} 个 episode 含未声明的 Rigid 物体 {extra!r}({got})", task)
     for label, n in sorted(missing_label.items()):
         msg = f"{where}: {n}/{total} 个 episode 中找不到 JSON label {label!r}(布局 label: {sorted(seen_labels)})"
         report.error(sec, msg, task)
@@ -763,18 +800,32 @@ def check_data(
         for path in sorted(p for p in shards.iterdir() if p.is_dir()):
             report.warn(sec, f"{path.relative_to(ROOT_DIR)}: 未合并 / 未清理的并行采集分片", path.name)
     collected = set()
+    skip_sync_files = {"next_seed.txt", "inflight_seed.txt"}
     for name, failed, tdir in task_entries(data_dir, report, sec, tasks):
         rel = str(tdir.relative_to(data_dir))
-        local_files[tdir.name] = {
-            str(path.relative_to(tdir)): path.stat().st_size for path in tdir.rglob("*") if path.is_file()
-        }
         if failed:
             continue
+        local_files[tdir.name] = {
+            str(path.relative_to(tdir)): path.stat().st_size
+            for path in tdir.rglob("*")
+            if path.is_file() and path.name not in skip_sync_files and not path.name.endswith(".tmp")
+        }
         collected.add(name)
         if name not in implemented:
             report.warn(sec, f"{rel} 有数据,但任务代码 / 配置不全", name)
+        try:
+            mspec = multi_spec(name)
+        except ValueError:
+            mspec = None
+        d_assets = {
+            d_lbl: tasks[src]["assets"][d_lbl]
+            for d_lbl, src in ((mspec or {}).get("distractors") or {}).items()
+            if src in tasks and d_lbl in tasks[src]["assets"]
+        }
         for cdir in sorted(p for p in tdir.iterdir() if p.is_dir()):
             where = f"{rel}/{cdir.name}"
+            if (cdir / "inflight_seed.txt").exists():
+                report.warn(sec, f"{where}: 残留 inflight_seed.txt(上次采集可能异常中断)", name)
             n_h5 = count_files(cdir / "data", "*.hdf5")
             counts = {"hdf5": n_h5}
             if (cdir / "seed.txt").exists():
@@ -787,7 +838,16 @@ def check_data(
                 report.warn(sec, f"{where}: 没有 hdf5", name)
             layouts = sorted(glob.glob(str(cdir / "layout" / "*.json")))
             if layouts:
-                compare_layouts(report, sec, name, tasks[name]["assets"], layouts, where)
+                compare_layouts(report, sec, name, tasks[name]["assets"], layouts, where, d_assets)
+                if mspec and len(layouts) == n_h5 and n_h5 > 0 and not cdir.name.endswith("_teleop"):
+                    tiers = multi_tiers(str(cdir / "layout"), mspec)
+                    want_q = multi_quota(mspec["mix"], n_h5)
+                    if tiers != want_q:
+                        report.warn(
+                            sec,
+                            f"{where}: 多物体档位分布 {format_quota(tiers)} 与目标配额 {format_quota(want_q)} 不一致",
+                            name,
+                        )
             if h5py is not None and n_h5:
                 check_hdf5_instruction(report, sec, name, tasks[name]["candidates"], cdir, where, h5py)
     for name in sorted(implemented - collected):
@@ -892,6 +952,8 @@ def check_remote(
         n = len(remote_tasks[name])
         if base not in tasks:
             report.error(sec, f"远端 {prefix}/{name}/({n} 个文件)不在 JSON 中(改名或删除前的旧任务?)", base)
+        elif name.endswith("_failed"):
+            report.info(sec, f"远端保留了失败样本 {prefix}/{name}/({n} 个文件;默认不同步 _failed)", base)
         else:
             report.warn(sec, f"远端 {prefix}/{name}/({n} 个文件)本地没有", base)
     for name in sorted(local_files):

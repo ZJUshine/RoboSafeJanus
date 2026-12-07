@@ -28,16 +28,17 @@ https://www.modelscope.cn/my/myaccesstoken 生成,用 ``modelscope login --token
 用法:
     python src/data_collect/upload_to_modelscope.py --repo_id <user>/<repo> --dry_run   # 按任务列出要传 / 要删的文件
     python src/data_collect/upload_to_modelscope.py --repo_id <user>/<repo>
-    python src/data_collect/upload_to_modelscope.py --repo_id <user>/<repo> --exclude "RoboSafeJanus/*_failed/*"
+    python src/data_collect/upload_to_modelscope.py --repo_id <user>/<repo> --include_failed
     python src/data_collect/upload_to_modelscope.py --repo_id <user>/<repo> --group <group> [--dry_run]
     python src/data_collect/upload_to_modelscope.py --repo_id <user>/<repo> --task <task> [--dry_run]
 
-``--group`` / ``--task``:只同步这些组的自有任务 / 这些任务(含 ``_failed``),远端的删除 / 校验也只在这些任务目录里;
-不带 ``--dry_run`` 时要求每个任务的专家脚本已写好(``task/RoboSafeJanus/experts/<task>.py``;
-2026-11-19 起没有流水线审核)。
+``--group`` / ``--task``:只同步这些组的自有任务 / 这些任务(默认排除 ``_failed``,``--include_failed`` 时包含),
+远端的删除 / 校验也只在这些目录里;不带 ``--dry_run`` 时要求每个任务的专家脚本已写好
+(``task/RoboSafeJanus/experts/<task>.py``;2026-11-19 起没有流水线审核)。
 """
 
 import argparse
+import fcntl
 import fnmatch
 import os
 import sys
@@ -74,7 +75,9 @@ parser.add_argument("--repo_type", type=str, default="dataset", choices=["datase
 parser.add_argument("--endpoint", type=str, default=None,
                     help="默认用 SDK 配置(MODELSCOPE_ENDPOINT,否则 https://www.modelscope.cn)")
 parser.add_argument("--exclude", type=str, nargs="*", default=[],
-                    help="额外排除的 fnmatch 模式(远端路径,如 'RoboSafeJanus/*_failed/*')")
+                    help="额外排除的 fnmatch 模式(远端路径)")
+parser.add_argument("--include_failed", action="store_true",
+                    help="一并同步 <task>_failed 失败样本目录(默认排除)")
 parser.add_argument("--num_workers", type=int, default=None, help="上传线程数(默认由 SDK 决定)")
 parser.add_argument("--hash_workers", type=int, default=None, help="本地 sha256 计算线程数(默认 8)")
 parser.add_argument("--no_delete", action="store_true", help="不删除远端多出来的文件")
@@ -99,7 +102,9 @@ if args.group or args.task:
         sys.exit(f"[upload_to_modelscope] groups {args.group} have no own tasks")
     if not args.dry_run:
         require_pipeline_approval(scoped, "upload_to_modelscope")
-    allow_patterns = [pat for task in scoped for pat in (f"{prefix}/{task}/*", f"{prefix}/{task}_failed/*")]
+    allow_patterns = [f"{prefix}/{task}/*" for task in scoped]
+    if args.include_failed:
+        allow_patterns += [f"{prefix}/{task}_failed/*" for task in scoped]
     scope = " ".join(f"--{k} {' '.join(v)}" for k, v in (("group", args.group), ("task", args.task)) if v)
     print(f"[upload_to_modelscope] {scope}: "
           f"{len(scoped)} tasks {scoped}")
@@ -107,6 +112,8 @@ else:
     allow_patterns = [f"{prefix}/*"]
 # upload_folder 会再追加 DEFAULT_IGNORE_PATTERNS,这里也带上,本地 / 远端文件列表才能正确对比
 ignore_patterns = [*args.exclude]
+if not args.include_failed:
+    ignore_patterns.append(f"{prefix}/*_failed/*")
 filter_ignore = [*ignore_patterns, *DEFAULT_IGNORE_PATTERNS]
 view_dir = upload_view_dir(local_dir)
 cache_dir = os.path.join(os.path.dirname(local_dir), ".cache")
@@ -124,7 +131,7 @@ def keep(path):
 
 
 api = HubApi(endpoint=args.endpoint)
-local_files = local_upload_files(local_dir, prefix, keep)
+local_files = local_upload_files(local_dir, prefix, keep, include_failed=args.include_failed)
 if not local_files:
     sys.exit(f"[upload_to_modelscope] no files under {local_dir} after filtering; refusing to sync (would wipe remote)")
 local_sizes = {path: os.path.getsize(src) for path, src in local_files.items()}
@@ -164,21 +171,24 @@ if to_upload or (stale and not args.no_delete):
 
 # 3. 只给内容不同的文件建视图并上传(有失败会抛 StorageError,不会走到删除;重跑按内容差异续传)
 if to_upload:
-    build_upload_view({path: local_files[path] for path in to_upload}, view_dir)
-    purged = purge_tracker(tracker_path, to_upload)
-    print(f"[upload_to_modelscope] uploading {len(to_upload)} changed files "
-          f"(purged {purged} tracker entries so nothing is skipped)")
-    api.upload_folder(
-        args.repo_id,
-        args.repo_type,
-        view_dir,
-        allow_patterns=allow_patterns,
-        ignore_patterns=ignore_patterns,
-        max_workers=args.num_workers,
-        use_cache=True,
-        tracker_path=tracker_path,
-        commit_message=f"Sync {prefix}/",
-    )
+    os.makedirs(cache_dir, exist_ok=True)
+    with open(os.path.join(cache_dir, ".upload_view.lock"), "w") as view_lock:
+        fcntl.flock(view_lock, fcntl.LOCK_EX)
+        build_upload_view({path: local_files[path] for path in to_upload}, view_dir)
+        purged = purge_tracker(tracker_path, to_upload)
+        print(f"[upload_to_modelscope] uploading {len(to_upload)} changed files "
+              f"(purged {purged} tracker entries so nothing is skipped)")
+        api.upload_folder(
+            args.repo_id,
+            args.repo_type,
+            view_dir,
+            allow_patterns=allow_patterns,
+            ignore_patterns=ignore_patterns,
+            max_workers=args.num_workers,
+            use_cache=True,
+            tracker_path=tracker_path,
+            commit_message=f"Sync {prefix}/",
+        )
 else:
     print("[upload_to_modelscope] remote content already matches local; nothing to upload")
 

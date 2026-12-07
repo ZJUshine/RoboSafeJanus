@@ -47,7 +47,11 @@ from src.data_collect.ms_repos import DATA_REPO  # noqa: E402
 
 DEFAULT_REPO = DATA_REPO
 SKIP_DIRS = ("logs", "video_fail")  # 分片的 worker 日志、失败视频不传(merge 也不用)
-IGNORE = ["logs/*", "*/logs/*", "video_fail/*", "*/video_fail/*", ".*", "*/.*"]  # upload_folder 的相对路径匹配
+SKIP_FILES = ("next_seed.txt", "inflight_seed.txt")
+IGNORE = [  # upload_folder 的相对路径匹配
+    "logs/*", "*/logs/*", "video_fail/*", "*/video_fail/*", ".*", "*/.*",
+    "next_seed.txt", "*/next_seed.txt", "inflight_seed.txt", "*/inflight_seed.txt",
+]
 
 
 def human(size: float) -> str:
@@ -59,13 +63,13 @@ def human(size: float) -> str:
 
 
 def payload(root: Path) -> list[tuple[str, int]]:
-    """``root`` 下要传的文件 ``[(相对路径, 大小), ...]``:跳过 ``logs/``、``video_fail/`` 和隐藏文件。"""
+    """``root`` 下要传的文件 ``[(相对路径, 大小), ...]``:跳过 ``logs/``、``video_fail/``、临时游标和隐藏文件。"""
     out = []
     for path in sorted(root.rglob("*")):
         if not path.is_file():
             continue
         parts = path.relative_to(root).parts
-        if any(part in SKIP_DIRS or part.startswith(".") for part in parts):
+        if any(part in SKIP_DIRS or part.startswith(".") for part in parts) or parts[-1] in SKIP_FILES:
             continue
         out.append((Path(*parts).as_posix(), path.stat().st_size))
     return out
@@ -221,24 +225,25 @@ def download(api, repo: str, task: str, run_id: str, dest: Path) -> int:
         return 0
 
     force_ipv4()
-    STAGING.mkdir(parents=True, exist_ok=True)
-    api.download_repo(repo, "dataset", local_dir=str(STAGING), allow_patterns=[p for p, _, _ in todo],
-                      max_workers=8)
-    missing = 0
-    for path, target, size in todo:
-        src = STAGING / path
-        if not src.is_file() or (size and src.stat().st_size != size):
-            missing += 1
-            print(f"[transfer] ✗ 没下全:{path}")
-            continue
-        target.parent.mkdir(parents=True, exist_ok=True)
-        if src.stat().st_dev == target.parent.stat().st_dev:
-            os.replace(src, target)
-        else:
-            shutil.move(src, target)
-    for path in sorted(STAGING.rglob("*"), reverse=True):  # 挪完后留下的空目录删掉(子目录先删)
-        if path.is_dir() and not any(path.iterdir()):
-            path.rmdir()
+    staging = dest / f".staging_{os.getpid()}"
+    staging.mkdir(parents=True, exist_ok=True)
+    try:
+        api.download_repo(repo, "dataset", local_dir=str(staging), allow_patterns=[p for p, _, _ in todo],
+                          max_workers=8)
+        missing = 0
+        for path, target, size in todo:
+            src = staging / path
+            if not src.is_file() or (size and src.stat().st_size != size):
+                missing += 1
+                print(f"[transfer] ✗ 没下全:{path}")
+                continue
+            target.parent.mkdir(parents=True, exist_ok=True)
+            if src.stat().st_dev == target.parent.stat().st_dev:
+                os.replace(src, target)
+            else:
+                shutil.move(src, target)
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
     if missing:
         print(f"[transfer] missing={missing}:{missing}/{len(todo)} 个文件没下全,再跑一次会续下")
         return 1

@@ -125,6 +125,7 @@ for task_link in "${source_view}"/${task_glob}; do
   v30_dir="${out_root_v30}/${group_rel}/${task_name}"
   for fmt in "${formats[@]}"; do
     if [[ "${fmt}" == "v30" ]]; then
+      rm -rf "${v30_dir}"
       mkdir -p "$(dirname "${v30_dir}")"
       echo "[export_lerobot] v30 ${task_name} -> ${v30_dir}"
       conda activate "${env_name_v30}"
@@ -141,6 +142,7 @@ for task_link in "${source_view}"/${task_glob}; do
         failed+=("v21:${task_name}")
         continue
       fi
+      rm -rf "${v21_dir}"
       mkdir -p "$(dirname "${v21_dir}")"
       echo "[export_lerobot] v21 ${task_name} <- ${v30_dir}"
       conda activate "${env_name_v21}"
