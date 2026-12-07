@@ -6,6 +6,8 @@
 ``--layout_template``)离线抽 ``--n`` 个布局,画出:
 
 - 桌面、两个机械臂底座(x<0 左臂、x>0 右臂)、模板里带过来的固定件(灰色,如 camera_stand);
+- 每个机械臂的 TCP 可达范围(俯视,``--no_reach`` 关掉):按 URDF 关节限位做 FK 随机采样,取末端(ee_link)
+  在桌面上方 0–0.6 m 的点投影到桌面,虚线包络 + 浅色填充;理论值,不含碰撞和抓取姿态限制;
 - 每个带 label 的物体:YAML ``xlim`` / ``ylim`` 采样框(虚线;``center_footprint`` 时框的是 bbox 中心)、
   各 seed 的原点散点、所有 seed 的 bbox 俯视占地并集(浅色块 = 物体可能占到的桌面范围);
 - ``--highlight`` 的 seed(默认取 ``--scene_check`` 目录 ``summary.json`` 里的 seed)画实线轮廓并标 ``#<seed-起点>``,
@@ -30,7 +32,7 @@ import matplotlib  # noqa: E402
 
 matplotlib.use("Agg")
 from matplotlib import font_manager  # noqa: E402
-from matplotlib.patches import Circle, Polygon, Rectangle  # noqa: E402
+from matplotlib.patches import Circle, Patch, Polygon, Rectangle  # noqa: E402
 import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
 from omegaconf import OmegaConf  # noqa: E402
@@ -181,7 +183,9 @@ def main():
     ap.add_argument("--highlight", type=int, nargs="*", default=None, help="实线标出的 seed;默认 scene_check 的 seed")
     ap.add_argument("--out", default=None)
     ap.add_argument("--multi", action="store_true",
-                    help="按任务的 multi 块撒采集时的真实布局(每条随机多放 1–2 个干扰物),画出摆放区域和干扰物落点")
+                    help="按任务的 multi 块撒采集时的真实布局(按 multi.mix 配额混合 1 / 2 / 3 个物体,和采集同样逐条"
+                    "挑档),画出摆放区域和干扰物落点,并按档统计放不下的 seed")
+    ap.add_argument("--no_reach", action="store_true", help="不画机械臂 TCP 可达范围(默认画)")
     args = ap.parse_args()
 
     set_cjk_font()
@@ -204,13 +208,15 @@ def main():
 
     multi = None
     if args.multi:
-        from src.data_collect.benchmark_layout import multi_spec
+        from src.data_collect.benchmark_layout import multi_next, multi_quota, multi_spec
 
         multi = multi_spec(task)
         if multi is None:
             sys.exit(f"[layout_range] {task}: 设计里没有 multi 块(只按按钮的任务不采多物体)")
         base_get = common.make_layout_getter(env_cfg, collect_cfg, task)
         multi_get, _ = common.make_multi_layout_getter(base_get, env_cfg, task, args.env_cfg_type)
+        quota = multi_quota(multi["mix"], args.n)
+        tier_ok, tier_fail = dict.fromkeys(quota, 0), dict.fromkeys(quota, 0)
 
     main_seeds = list(range(args.start_seed, args.start_seed + args.n))
     samples, first_fail, failed = {}, 0, []
@@ -222,10 +228,16 @@ def main():
                 first_fail += 1
             except OSError:
                 pass  # 下面 sample 报错
+        # 多物体:和采集一样按配额挑档(各档都满了以后的 highlight seed 按 mix 随机)
+        tier = multi_next(quota, tier_ok) if multi else None
         try:
-            samples[s] = multi_get(s) if multi else gen.sample(s)
+            samples[s] = multi_get(s, tier) if multi else gen.sample(s)
+            if tier is not None:
+                tier_ok[tier] += 1
         except UnStableError as e:  # 多物体:干扰物在这块区域里放不下(采集时记 unstable、换下一个 seed)
             failed.append((s, f"干扰物放不下:{e}"))
+            if tier is not None:
+                tier_fail[tier] += 1
         except UnsupportedLayoutError as e:
             failed.append((s, str(e)))
         except OSError as e:  # 本机缺资产(metadata.json 不在)
@@ -235,7 +247,7 @@ def main():
     for s, lay in samples.items():
         for t, cat, rec in records(lay):
             lb = rec.get("label")
-            if lb and (lb in by_label or cat in by_cat):
+            if lb and (lb in by_label or cat in by_cat or (multi and lb in multi["distractors"])):
                 per_label.setdefault(lb, {})[s] = (t, cat, rec)
     order = [lb for lb in yaml_labels if lb in per_label] + sorted(set(per_label) - set(yaml_labels))
     colors = {lb: plt.cm.tab10(i % 10) for i, lb in enumerate(order)}
@@ -272,6 +284,38 @@ def main():
             fontsize=9,
             zorder=6,
         )
+    # 机械臂活动范围:URDF FK 采样,末端落在桌面上方 0–0.6 m 的点投影到桌面(理论值,不含碰撞)
+    reach_handles = []
+    if not args.no_reach:
+        from robot_reach import footprint_mask, robot_chain
+
+        table_top = tc[2] + ts[2] / 2
+        rx = (tc[0] - ts[0] / 2 - 0.15, tc[0] + ts[0] / 2 + 0.15)
+        ry = (tc[1] - ts[1] / 2 - 0.15, tc[1] + ts[1] / 2 + 0.15)
+        for i, r in enumerate(robots):
+            name = "支撑臂" if r.get("type") == "support" else ("左臂" if r["default_root_pos"][0] < 0 else "右臂")
+            color = ("#7b1fa2", "#00838f", "#6d4c41")[i % 3]
+            try:
+                chain = robot_chain(r["robot_name"])
+            except (OSError, ValueError, KeyError) as e:
+                print(f"[layout_range] {name} 可达范围算不了({r['robot_name']}): {e}")
+                continue
+            xs, ys, mask = footprint_mask(
+                chain,
+                r["default_root_pos"],
+                r["default_root_rot"],
+                rx,
+                ry,
+                (table_top, table_top + 0.6),
+            )
+            if not mask.any():
+                continue
+            z = mask.T.astype(float)
+            ax.contourf(xs, ys, z, levels=[0.5, 1.5], colors=[color], alpha=0.05, zorder=2)
+            ax.contour(xs, ys, z, levels=[0.5], colors=[color], linewidths=1.2, linestyles="--", zorder=2)
+            reach_handles.append(
+                Patch(facecolor=color, edgecolor=color, alpha=0.18, linestyle="--", label=f"{name}可达范围(TCP)")
+            )
     # 模板带过来的固定件(不在本任务 YAML 里),取第一个布局
     first = samples[main_seeds[0]] if main_seeds[0] in samples else next(iter(samples.values()), {})
     for t, cat, rec in records(first):
@@ -356,7 +400,7 @@ def main():
         n_bad = sum(sc.get(s, {}).get(lb) is False for s in highlight)
         stats.append(
             [
-                f"{lb}({TYPE_SHORT.get(t, t)})",
+                f"{lb}({TYPE_SHORT.get(t, t) if t else '干扰物'})",
                 "桌面" if not on_support else plane.split("/")[0],
                 rng_text(xy[:, 0]),
                 rng_text(xy[:, 1]),
@@ -373,7 +417,11 @@ def main():
     ax.grid(True, ls=":", lw=0.6, alpha=0.7)
     ax.set_xlabel("世界 x (m)    ← 左臂侧 | 右臂侧 →")
     ax.set_ylabel("世界 y (m)    机械臂朝 +y")
-    ax.legend(loc="upper left", fontsize=9, markerscale=3, framealpha=0.9)
+    handles, legend_labels = ax.get_legend_handles_labels()
+    if reach_handles:
+        handles += reach_handles
+        legend_labels += [h.get_label() for h in reach_handles]
+    ax.legend(handles, legend_labels, loc="upper left", fontsize=9, markerscale=3, framealpha=0.9)
     ax.set_title(
         f"{task} 布局分布(俯视,seed {args.start_seed}~{args.start_seed + args.n - 1} 共 {args.n} 个)", fontsize=12
     )
@@ -388,6 +436,18 @@ def main():
         fontsize=9,
         color="#444",
     )
+    if reach_handles:
+        reach_names = "/".join(h.get_label().replace("可达范围(TCP)", "") for h in reach_handles)
+        ax.text(
+            0.5,
+            -0.105,
+            f"虚线包络 = {reach_names} TCP 可达范围(桌面上方 0–0.6 m,URDF FK 理论值,不含碰撞)",
+            transform=ax.transAxes,
+            ha="center",
+            va="top",
+            fontsize=9,
+            color="#444",
+        )
 
     ax_yaw.set_xlim(-180, 180)
     ax_yaw.set_xticks(range(-180, 181, 45))
@@ -418,6 +478,9 @@ def main():
         f"首抽放不下、要重抽的 seed:{first_fail}/{args.n} = {first_fail / max(args.n, 1):.0%}",
         f"重抽 20 次仍放不下:{len(failed)} 个 seed" + (f"(如 {failed[0][0]})" if failed else ""),
     ]
+    if multi:
+        notes.append("多物体各档(放下 / 放不下):" + ",".join(
+            f"{n + 1} 物体 {tier_ok[n]}/{tier_fail[n]}" for n in quota))
     ax_tab.text(0.0, 0.05, "\n".join(notes), transform=ax_tab.transAxes, fontsize=9.5, va="bottom")
 
     os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
