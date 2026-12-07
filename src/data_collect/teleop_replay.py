@@ -58,6 +58,33 @@ def load_raw(path):
     return meta, [flat[a:b] for a, b in zip(bounds[:-1], bounds[1:])]
 
 
+def _write_collect_meta(save_path, info):
+    """按 replay_info.json 中已写出 HDF5 的条目同步生成紧凑有序的 ``seed.txt`` 和 ``collect_info.json``。"""
+    written = sorted(
+        (v["episode"], int(v["seed"]), bool(v.get("success")))
+        for v in info.values()
+        if isinstance(v, dict) and v.get("episode")
+    )
+    seed_path = os.path.join(save_path, "seed.txt")
+    with open(f"{seed_path}.tmp", "w") as fp:
+        fp.write(" ".join(str(s) for _, s, _ in written))
+    os.replace(f"{seed_path}.tmp", seed_path)
+    n_fail = sum(1 for v in info.values() if isinstance(v, dict) and not v.get("success"))
+    cinfo = {
+        "success": len(written),
+        "fail_this_run": n_fail,
+        "tries_this_run": len(info),
+        "fail_types_this_run": {"replay_failed": n_fail} if n_fail else {},
+        "fail_total": n_fail,
+        "tries_total": len(info),
+        "fail_types_total": {"replay_failed": n_fail} if n_fail else {},
+    }
+    cinfo_path = os.path.join(save_path, "collect_info.json")
+    with open(f"{cinfo_path}.tmp", "w") as fp:
+        json.dump(cinfo, fp, indent=2)
+    os.replace(f"{cinfo_path}.tmp", cinfo_path)
+
+
 def main():
     task_name, cfg_name = args_cli.task_name, args_cli.env_cfg_type
     env_cfg, collect_cfg = build_env_cfg(task_name, cfg_name)
@@ -66,14 +93,18 @@ def main():
     raw_dir = os.path.join(save_path, "raw")
     raws = sorted(f for f in os.listdir(raw_dir) if f.endswith(".npz")) if os.path.isdir(raw_dir) else []
     info_path = os.path.join(save_path, "replay_info.json")
-    info = json.load(open(info_path)) if os.path.exists(info_path) else {}
+    if args_cli.redo:
+        info = {}
+    else:
+        info = json.load(open(info_path)) if os.path.exists(info_path) else {}
     # 已记录在 replay_info.json 中的 episode 之前重放过(包括失败的);同样跳过,
     # 保证分块运行(teleop_replay.sh)每次都有进展。
-    done = lambda name: name in info or os.path.exists(os.path.join(save_path, "data", name + ".hdf5"))  # noqa: E731
+    done = lambda name: name in info  # noqa: E731
     todo = [f for f in raws if args_cli.redo or not done(f[: -len(".npz")])]
-    print(f"[replay] {len(todo)}/{len(raws)} episodes to render from {raw_dir}")
+    print(f"[replay] {len(todo)}/{len(raws)} episodes to render from {raw_dir}", flush=True)
     if args_cli.max_episodes > 0:
         todo = todo[: args_cli.max_episodes]
+    next_idx = sum(1 for v in info.values() if isinstance(v, dict) and v.get("episode"))
     env = create_collect_env(env_cfg, simulation_app) if todo else None
     for fname in todo:
         name = fname[: -len(".npz")]
@@ -84,6 +115,7 @@ def main():
             raise ValueError(f"{fname} was recorded with dt={meta['dt']}, env has dt={env.dt}")
 
         env.reset_with_layout(meta["layout"], meta["seed"], record=True)
+        start_xyz = {d: env.get_obj_pose(d)[:3] for d in meta.get("distractors") or []}
         for chunk in chunks:
             env.execute(chunk)
         # 回放末态与录制末态关节角的最大偏差;正常应接近 0,偏大说明回放不确定
@@ -91,16 +123,36 @@ def main():
             float(np.abs(env.get_arm_joints(arm) - np.asarray(q)).max()) for arm, q in meta["final_arm_joints"].items()
         )
         ok = env.check_success()
-        info[name] = {"seed": meta["seed"], "success": bool(ok), "joint_drift": drift}
+        tol = float(meta.get("distractor_tol", 0.02))
+        moved = {
+            d: v
+            for d, p in start_xyz.items()
+            if np.linalg.norm((v := env.get_obj_pose(d)[:3] - p)[:2]) > tol or abs(v[2]) > tol
+        }
+        if ok and moved:
+            ok = False
+        entry = {"seed": meta["seed"], "success": bool(ok), "joint_drift": drift}
+        if moved:
+            entry["distractor_moved"] = {d: np.round(v, 3).tolist() for d, v in moved.items()}
         if ok or args_cli.keep_failed:
-            n = save_episode(env, meta["layout"], save_path, name, freq, meta["seed"], video=not args_cli.no_video)
-            print(f"\033[92m[replay] {name} written ({n} frames, success={ok}, joint drift {drift:.2e} rad)\033[0m")
-        else:
+            out_name = f"episode_{next_idx:07d}"
+            next_idx += 1
+            entry["episode"] = out_name
+            n = save_episode(env, meta["layout"], save_path, out_name, freq, meta["seed"], video=not args_cli.no_video)
             print(
-                f"\033[91m[replay] {name} failed on replay (joint drift {drift:.2e} rad): {env.failed_checks()}\033[0m"
+                f"\033[92m[replay] {name} -> {out_name} written ({n} frames, success={ok}, "
+                f"joint drift {drift:.2e} rad)\033[0m",
+                flush=True,
             )
-        with open(info_path, "w") as fp:
+        else:
+            why = f"distractor moved {list(moved)}" if moved else str(env.failed_checks())
+            print(f"\033[91m[replay] {name} failed on replay (joint drift {drift:.2e} rad): {why}\033[0m", flush=True)
+        info[name] = entry
+        os.makedirs(save_path, exist_ok=True)
+        with open(f"{info_path}.tmp", "w") as fp:
             json.dump(info, fp, indent=2)
+        os.replace(f"{info_path}.tmp", info_path)
+        _write_collect_meta(save_path, info)
 
     if env is not None:
         env.close()

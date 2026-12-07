@@ -149,26 +149,35 @@ def merge(shard_dirs, target, fail_shard_dirs, fail_path):
                         fp.write(json.dumps({**rec, "episode": name}) + "\n")
                     known_fail.add(rec["seed"])
                     n_fail += 1
-        # 汇总各分片最后一次运行的失败 / 尝试统计
+        # 汇总各分片累计(兼容旧字段 *_this_run)的失败 / 尝试统计
         info_file = os.path.join(shard, "collect_info.json")
         if os.path.exists(info_file):
             shard_info = json.load(open(info_file))
-            for key in ("fail_this_run", "tries_this_run"):
-                info[key] += shard_info.get(key, 0)
-            fail_types.update(shard_info.get("fail_types_this_run", {}))
+            info["fail_this_run"] += shard_info.get("fail_this_run", 0)
+            info["tries_this_run"] += shard_info.get("tries_this_run", 0)
+            info["fail_total"] += shard_info.get("fail_total", shard_info.get("fail_this_run", 0))
+            info["tries_total"] += shard_info.get("tries_total", shard_info.get("tries_this_run", 0))
+            fail_types.update(shard_info.get("fail_types_total") or shard_info.get("fail_types_this_run", {}))
 
-    with open(os.path.join(target, "seed.txt"), "w") as fp:
+    seed_tmp = os.path.join(target, "seed.txt.tmp")
+    with open(seed_tmp, "w") as fp:
         fp.write(" ".join(map(str, seeds)))
+    os.replace(seed_tmp, os.path.join(target, "seed.txt"))
     summary = {
         "success": len(seeds),
         "shards": len(shard_dirs),
+        "fail_total": info["fail_total"],
+        "tries_total": info["tries_total"],
+        "fail_types_total": dict(fail_types),
         "fail_last_runs": info["fail_this_run"],
         "tries_last_runs": info["tries_this_run"],
         "fail_types_last_runs": dict(fail_types),
         "failed_saved_total": n_fail,
     }
-    with open(os.path.join(target, "collect_info.json"), "w") as fp:
+    info_tmp = os.path.join(target, "collect_info.json.tmp")
+    with open(info_tmp, "w") as fp:
         json.dump(summary, fp, indent=2)
+    os.replace(info_tmp, os.path.join(target, "collect_info.json"))
     return summary
 
 
@@ -180,12 +189,15 @@ def _tree_size(path):
 def _remaining_files(shard_root, shard_dirs, fail_shard_dirs):
     """整目录删除前,查找尚未清理的数据、其他配置或无法识别的文件。"""
     metadata_dirs = {os.path.abspath(p) for p in [*shard_dirs, *fail_shard_dirs]}
-    metadata = {"seed.txt", "next_seed.txt", "collect_info.json", "fail_info.jsonl"}
+    metadata = {"seed.txt", "next_seed.txt", "inflight_seed.txt", "collect_info.json", "fail_info.jsonl"}
+    root_abs = os.path.abspath(shard_root)
     log_dir = os.path.abspath(os.path.join(shard_root, "logs"))
     remaining = []
     for root, _, files in os.walk(shard_root):
         current = os.path.abspath(root)
         for name in files:
+            if current == root_abs and name == "shard_plan.json":
+                continue
             if current in metadata_dirs and name in metadata:
                 continue
             if current == log_dir and name.startswith("w") and name.endswith(".log") and name[1:-4].isdigit():

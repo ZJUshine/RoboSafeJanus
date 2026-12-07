@@ -82,12 +82,14 @@ def _yaml_area(env_cfg, label):
 
 def make_multi_layout_getter(get_layout, env_cfg, task_name, cfg_name):
     """多物体训练数据(有 ``multi`` 块的任务,``expert_collection.py`` 默认开):在 ``get_layout(seed)`` 的布局上
-    再随机放 1–2 个干扰物(设置来自设计文件的 ``multi`` 块,见 ``benchmark_layout.multi_spec``)。
+    再放 ``n`` 个干扰物(0 个 = 单物体;设置来自设计文件的 ``multi`` 块,见 ``benchmark_layout.multi_spec``)。
 
-    干扰物记录取自 ``multi.distractors`` 里来源任务同一 seed 的随机布局(型号 / 缩放 / 姿态 / 质量随来源),
-    按 :func:`layout_generator.place_random` 放在 ``multi.area``(默认 = 目标物自己 YAML 的 ``xlim`` / ``ylim``)
-    里,和已有物体外接圆保持 ``multi.clearance``。放不下抛 ``UnStableError``(算布局不稳、换下一个 seed)。
-    返回 ``(seed -> layout, 候选干扰物 label 列表)``;``get.last`` 是这条布局实际放了哪些干扰物。"""
+    ``get(seed, n=None)``:``n`` 由采集按配额指定(``benchmark_layout.multi_next``);不给时按 ``mix`` 的比例用
+    seed 随机抽(分布图 / 可行性扫描 / scene_check 用)。干扰物种类按 seed 从 ``multi.distractors`` 里随机挑,
+    记录取自来源任务同一 seed 的随机布局(型号 / 缩放 / 姿态 / 质量随来源),按 :func:`layout_generator.place_random`
+    放在 ``multi.area``(默认 = 目标物自己 YAML 的 ``xlim`` / ``ylim``)里,和已有物体外接圆保持 ``multi.clearance``。
+    放不下抛 ``UnStableError``(算布局不稳、换下一个 seed)。
+    返回 ``(get, 候选干扰物 label 列表)``;``get.last`` 是这条布局实际放了哪些干扰物。"""
     import numpy as np
 
     from src.data_collect.benchmark_layout import multi_spec
@@ -103,14 +105,19 @@ def make_multi_layout_getter(get_layout, env_cfg, task_name, cfg_name):
         src_env_cfg, src_collect_cfg = build_env_cfg(source, cfg_name)
         sources[d_label] = make_layout_getter(src_env_cfg, src_collect_cfg, source)
     names = sorted(spec["distractors"])
+    tiers = list(spec["mix"])
+    weights = np.array([spec["mix"][n] for n in tiers], dtype=float)
 
-    def get(seed):
+    def get(seed, n=None):
         layout = get_layout(seed)
         rng = np.random.default_rng([seed, 16])
-        n = int(rng.integers(spec["count"][0], spec["count"][1] + 1))
+        drawn = int(tiers[rng.choice(len(tiers), p=weights / weights.sum())])  # 每次都抽,指定 n 时 rng 序列不变
+        n = drawn if n is None else int(n)
+        if n not in spec["mix"]:
+            raise ValueError(f"{task_name}: {n} distractors is not in multi.mix {spec['mix']}")
         labels = [names[k] for k in rng.permutation(len(names))[:n]]
         placed = [(d_label, *find_record(sources[d_label](seed), d_label)) for d_label in labels]
-        if not place_random(layout, placed, area, spec["clearance"], rng):
+        if placed and not place_random(layout, placed, area, spec["clearance"], rng):
             raise UnStableError(f"seed {seed}: distractors do not fit in the multi area {area}")
         get.last = labels
         return layout

@@ -8,6 +8,8 @@
 # start_seed + k * `ROBODOJO_SEED_STRIDE`(默认 1000)开始,写到 <save_dir>/_shards/<task>/w<k>/;
 # 全部结束后由 src/data_collect/merge_shards.py 合并到 <save_dir>/<group>/<safe_tasks|risky_tasks>/<task>/<config>/,采集和合并成功后删掉整个分片目录
 # (``<save_dir>/_shards/<task>``,含各 worker 的 episode / seed.txt / logs);加 --keep_shards 可保留分片。
+# 多物体任务(设计里有 multi 块):这次的总配额 --multi_quota n0:c0,n1:c1,...(干扰物个数:条数,和 = episode_num;
+# 默认按 multi.mix 分 episode_num)由 benchmark_layout.py --split_quota 轮流分给各 worker,每个 worker 拿到自己的 --multi_quota。
 set -euo pipefail
 
 PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -30,11 +32,14 @@ else
     per_gpu=3
   fi
 fi
+stride_explicit=${ROBODOJO_SEED_STRIDE:-}
 stride=${ROBODOJO_SEED_STRIDE:-1000}
 save_dir="data/RoboSafeJanus-Benchmark"
 start_seed=100000
 env_cfg_type="arx_x5"
 keep_shards=0
+multi_quota=""
+user_max_tries=0
 extra=()
 # --save_dir / --start_seed 由本脚本按 worker 重新分配,不透传;--keep_shards 由本脚本处理,也不透传;
 # --env_cfg_type 既要用于取 config_name,也要透传
@@ -43,41 +48,122 @@ while (( $# )); do
     --save_dir) save_dir="$2"; shift 2 ;;
     --start_seed) start_seed="$2"; shift 2 ;;
     --keep_shards) keep_shards=1; shift ;;
+    --multi_quota) multi_quota="$2"; shift 2 ;;
+    --max_tries) user_max_tries="$2"; extra+=("$1" "$2"); shift 2 ;;
     --env_cfg_type) env_cfg_type="$2"; extra+=("$1" "$2"); shift 2 ;;
     *) extra+=("$1"); shift ;;
   esac
 done
 config_name=$(awk '/^config_name:/ {print $2}' "env_cfg/${env_cfg_type}.yml")
 shard_root="${save_dir}/_shards/${task_name}"
-
-# worker 数不超过要采的条数
-workers=$(( ${#gpus[@]} * per_gpu ))
-(( workers > episode_num )) && workers=${episode_num}
-# 每个 worker 最多尝试 10 × 分到的条数(collect_data.sh 的默认值),必须落在自己的 seed 段内,否则会与下一个 worker 重叠。
-if (( 10 * ((episode_num + workers - 1) / workers) > stride )); then
-  echo "[collect_parallel] per-worker tries exceed seed ranges of ${stride}; raise ROBODOJO_SEED_STRIDE" >&2
-  exit 1
-fi
+plan_file="${shard_root}/shard_plan.json"
 log_dir="${shard_root}/logs"
 mkdir -p "${log_dir}"
-echo "[collect_parallel] ${task_name}: ${episode_num} episodes, ${workers} workers on GPUs ${gpus[*]}"
 
-pids=()
-for (( k = 0; k < workers; k++ )); do
-  # 均分 episode,余数分给前几个 worker;GPU 轮流分配
-  n=$(( episode_num / workers + (k < episode_num % workers ? 1 : 0) ))
-  gpu=${gpus[$(( k % ${#gpus[@]} ))]}
-  bash scripts/collect_data.sh "${task_name}" "${n}" "${gpu}" "${extra[@]}" \
-    --save_dir "${shard_root}/w${k}" --start_seed $(( start_seed + k * stride )) \
-    > "${log_dir}/w${k}.log" 2>&1 &
-  pids+=($!)
-  echo "[collect_parallel] worker ${k}: ${n} episodes, GPU ${gpu}, seeds from $(( start_seed + k * stride )), log ${log_dir}/w${k}.log"
+max_parallel=$(( ${#gpus[@]} * per_gpu ))
+(( max_parallel < 1 )) && max_parallel=1
+
+# 首次运行写入 shard_plan.json;续采时直接读取原分片计划,保证换 GPU 数 / per_gpu 时不重切分片、不破坏多物体配额。
+if [[ -f "${plan_file}" ]]; then
+  echo "[collect_parallel] resuming existing shard plan from ${plan_file} (max ${max_parallel} concurrent workers on GPUs ${gpus[*]})"
+else
+  workers=${max_parallel}
+  (( workers > episode_num )) && workers=${episode_num}
+  per_worker_ep=$(( (episode_num + workers - 1) / workers ))
+  per_worker_tries=$(( user_max_tries > 0 ? user_max_tries : 10 * per_worker_ep ))
+  if [[ -z "${stride_explicit}" ]] && (( per_worker_tries > stride )); then
+    stride=${per_worker_tries}
+  fi
+  if (( per_worker_tries > stride )); then
+    echo "[collect_parallel] per-worker tries (${per_worker_tries}) exceed seed ranges of ${stride}; raise ROBODOJO_SEED_STRIDE" >&2
+    exit 1
+  fi
+  python - "${plan_file}" "${task_name}" "${config_name}" "${env_cfg_type}" "${episode_num}" "${workers}" "${start_seed}" "${stride}" "${multi_quota}" <<'PY'
+import json, os, sys
+sys.path.insert(0, os.getcwd())
+from src.data_collect.benchmark_layout import format_quota, multi_quota, multi_spec, parse_quota, split_multi_quota
+
+plan_path, task, cfg_name, env_type = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
+total, workers, start_seed, stride, raw_q = int(sys.argv[5]), int(sys.argv[6]), int(sys.argv[7]), int(sys.argv[8]), sys.argv[9]
+spec = multi_spec(task)
+quotas = [""] * workers
+total_quota = ""
+if spec is not None:
+    q = parse_quota(raw_q) if raw_q else multi_quota(spec["mix"], total)
+    if sum(q.values()) != total:
+        raise SystemExit(f"[collect_parallel] --multi_quota {raw_q} sums to {sum(q.values())}, not {total}")
+    total_quota = format_quota(q)
+    quotas = [format_quota(p) for p in split_multi_quota(q, workers)]
+items = []
+for k in range(workers):
+    n = total // workers + (1 if k < total % workers else 0)
+    items.append({"id": k, "episode_num": n, "start_seed": start_seed + k * stride, "multi_quota": quotas[k]})
+plan = {
+    "task_name": task,
+    "config_name": cfg_name,
+    "env_cfg_type": env_type,
+    "episode_num": total,
+    "start_seed": start_seed,
+    "stride": stride,
+    "multi_quota": total_quota,
+    "workers": items,
+}
+tmp = plan_path + ".tmp"
+with open(tmp, "w", encoding="utf-8") as fp:
+    json.dump(plan, fp, indent=2)
+os.replace(tmp, plan_path)
+PY
+fi
+
+# 读取分片计划(每行:id episode_num start_seed saved multi_quota)
+mapfile -t plan_rows < <(python - "${plan_file}" "${shard_root}" "${task_name}" "${config_name}" <<'PY'
+import json, os, sys
+plan = json.load(open(sys.argv[1], encoding="utf-8"))
+shard_root, task, cfg = sys.argv[2], sys.argv[3], sys.argv[4]
+if plan.get("task_name") != task:
+    raise SystemExit(f"[collect_parallel] {sys.argv[1]} belongs to {plan.get('task_name')}, not {task}")
+for w in plan["workers"]:
+    k = int(w["id"])
+    seed_f = os.path.join(shard_root, f"w{k}", task, cfg, "seed.txt")
+    saved = len(open(seed_f).read().split()) if os.path.exists(seed_f) else 0
+    print(f"{k}\t{w['episode_num']}\t{w['start_seed']}\t{saved}\t{w.get('multi_quota', '')}")
+PY
+)
+
+echo "[collect_parallel] ${task_name}: ${#plan_rows[@]} shard(s), up to ${max_parallel} concurrent workers on GPUs ${gpus[*]}"
+
+status=0
+running_cnt=0
+slot_idx=0
+for row in "${plan_rows[@]}"; do
+  IFS=$'\t' read -r k n w_seed w_saved w_quota <<< "${row}"
+  if (( w_saved >= n )); then
+    echo "[collect_parallel] worker ${k}: already complete (${w_saved}/${n}), skipping"
+    continue
+  fi
+  if (( running_cnt >= max_parallel )); then
+    wait -n || status=1
+    running_cnt=$(( running_cnt - 1 ))
+  fi
+  gpu=${gpus[$(( slot_idx % ${#gpus[@]} ))]}
+  slot_idx=$(( slot_idx + 1 ))
+  quota_arg=()
+  [[ -n "${w_quota}" ]] && quota_arg=(--multi_quota "${w_quota}")
+  {
+    echo "[collect_parallel] $(date -Iseconds) start worker ${k} (${w_saved}/${n}) on GPU ${gpu}"
+    bash scripts/collect_data.sh "${task_name}" "${n}" "${gpu}" "${extra[@]}" "${quota_arg[@]}" \
+      --save_dir "${shard_root}/w${k}" --start_seed "${w_seed}"
+  } >> "${log_dir}/w${k}.log" 2>&1 &
+  running_cnt=$(( running_cnt + 1 ))
+  echo "[collect_parallel] worker ${k}: ${w_saved}/${n} episodes${w_quota:+ (multi ${w_quota})}, GPU ${gpu}, seeds from ${w_seed}, log ${log_dir}/w${k}.log"
   sleep 5  # 错开 Isaac 启动
 done
 
-# 等所有 worker 结束(任一失败则最终返回 1),然后合并分片;worker 失败时保留数据和日志供续采。
-status=0
-for pid in "${pids[@]}"; do wait "${pid}" || status=1; done
+# 等所有在途 worker 结束(任一失败则最终返回 1),然后合并分片;worker 失败时保留数据和日志供续采。
+while (( running_cnt > 0 )); do
+  wait -n || status=1
+  running_cnt=$(( running_cnt - 1 ))
+done
 merge_args=(--task_name "${task_name}" --shard_root "${shard_root}" --save_dir "${save_dir}" --config_name "${config_name}")
 if (( keep_shards || status )); then
   merge_args+=(--keep_shards)

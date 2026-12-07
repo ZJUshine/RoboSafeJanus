@@ -75,46 +75,6 @@ def _pose(m):
     return np.concatenate([m[:3, 3], t3d.quaternions.mat2quat(m[:3, :3])])
 
 
-def _reuse_live_articulations(layout_manager):
-    """让每个新布局中的关节物体复用场景里同一模型的现有对象。
-
-    关节物体只生成一次,重载场景时不会重新生成(见 SceneManager.reload_env_scene),
-    但 LayoutManager.load_saved_layout 会给它分配一个新的、指向空对象的实例名。
-    采集每个 episode 都会重载布局,所以从第二个 episode 起关节物体(如烤面包机)会停在画面外。
-    要求每个布局中该模型的 index 相同。
-    """
-    generate_paths = layout_manager._generate_object_paths
-    load_layout = layout_manager.load_saved_layout
-
-    def live_articulations(env_idx):
-        scene_manager = layout_manager.scene_manager
-        return scene_manager._articulation_objects[env_idx] if scene_manager is not None else {}
-
-    def generate_object_paths(env_idx, cat_name, model_idx, type):
-        # 关节物体:返回同模型、尚未被占用的现有 prim 路径和实例名
-        if type == "articulation":
-            taken = layout_manager.instance_type_by_env[env_idx]
-            for name, obj in live_articulations(env_idx).items():
-                if name not in taken and name.startswith(f"{cat_name}_{model_idx}_"):
-                    return obj._prim_path, name
-        return generate_paths(env_idx, cat_name, model_idx, type=type)
-
-    def load_saved_layout(env_idx):
-        # 把新布局中的位姿写回现有关节物体的默认位姿
-        env_config = load_layout(env_idx)
-        live = live_articulations(env_idx)
-        for inst_list in (env_config or {}).get("Articulation", {}).values():
-            for inst in inst_list:
-                obj = live.get(inst["inst_name"])
-                if obj is not None:
-                    obj.default_pos = inst.get("default_pos", obj.default_pos)
-                    obj.default_ori = inst.get("default_ori", obj.default_ori)
-        return env_config
-
-    layout_manager._generate_object_paths = generate_object_paths
-    layout_manager.load_saved_layout = load_saved_layout
-
-
 def create_collect_env(config, app, **kwargs):
     """按 ``config.collect_cfg["task_name"]`` 加载任务类,返回继承它的 ``CollectEnv`` 实例。"""
     task_name = config.collect_cfg["task_name"]
@@ -126,7 +86,6 @@ def create_collect_env(config, app, **kwargs):
 
         def __init__(self, config, app, **kwargs):
             super().__init__(config, app, **kwargs)
-            _reuse_live_articulations(self.scene_manager.layout_manager)
             self.collect_cfg = config.collect_cfg
             self.task_name = task_name
             self.obs_manager = ObsManager(
@@ -403,6 +362,9 @@ def create_collect_env(config, app, **kwargs):
             if not merged:
                 return
             self.robot_manager.control_manager.push([0], [merged])
+            max_frames = int(
+                self.collect_cfg.get("max_episode_steps") or max(int(getattr(self, "step_lim", 0) or 0) * 4, 2000)
+            )
             while not self.robot_manager.control_manager.control_queue[0].is_empty():
                 meta = self.robot_manager.control_manager.pop([0])
                 super().step(meta_control_list=meta)
@@ -410,6 +372,10 @@ def create_collect_env(config, app, **kwargs):
                 self._step_cnt += 1
                 if self._step_cnt % self.collect_interval == 0:
                     self._capture()
+                    self.reward_manager.step(env_idx_list=[0])
+                    if self.record and max_frames > 0 and len(self.frames) > max_frames:
+                        self.robot_manager.control_manager.control_queue[0].clear()
+                        raise RuntimeError(f"episode exceeded max_episode_steps ({max_frames} frames)")
             self.reward_manager.step(env_idx_list=[0])
 
         def _capture(self):

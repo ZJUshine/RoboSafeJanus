@@ -28,6 +28,7 @@ XRoboToolkit App 把手柄数据推送给 PC 服务)。这里录制每个物理�
 import argparse
 import json
 import os
+import sys
 import time
 
 from isaaclab.app import AppLauncher
@@ -52,6 +53,9 @@ parser.add_argument("--ik_damping", type=float, default=0.05, help="damped-least
 parser.add_argument("--operator_yaw", type=float, default=0.0, help="rotate the hand->robot mapping about z (deg)")
 parser.add_argument("--keep_failed", action="store_true", help="also save attempts that fail the success check")
 parser.add_argument("--keep_cameras", action="store_true", help="keep observation cameras rendering (debug)")
+parser.add_argument("--no_multi", action="store_true", help="single-object layouts even when the task has a multi spec")
+parser.add_argument("--multi_quota", type=str, default=None, help="exact distractor-count quota n0:c0,n1:c1,...")
+parser.add_argument("--distractor_tol", type=float, default=0.02, help="max distractor move (m) in multi episodes")
 AppLauncher.add_app_launcher_args(parser)
 args_cli = parser.parse_args()
 
@@ -62,9 +66,16 @@ import carb  # noqa: E402
 import numpy as np  # noqa: E402
 import transforms3d as t3d  # noqa: E402
 
-from src.data_collect.benchmark_layout import task_dir  # noqa: E402
+from src.data_collect.benchmark_layout import (  # noqa: E402
+    format_quota,
+    multi_next,
+    multi_quota,
+    multi_spec,
+    parse_quota,
+    task_dir,
+)
 from src.data_collect.collect_env import create_collect_env  # noqa: E402
-from src.data_collect.common import build_env_cfg, make_layout_getter  # noqa: E402
+from src.data_collect.common import build_env_cfg, make_layout_getter, make_multi_layout_getter  # noqa: E402
 from src.data_collect.xr_input import XRT_SDK_LIB, ScriptedControllerInput, XRoboToolkitInput  # noqa: E402
 from utils.cluttered_generator import UnStableError  # noqa: E402
 
@@ -231,13 +242,15 @@ class Teleop:
         self.q_cmd = targets
         self.env.render()
 
-    def meta(self, layout, seed, collect_cfg, success):
+    def meta(self, layout, seed, collect_cfg, success, distractors=(), distractor_tol=0.02):
         return {
             "task_name": self.env.task_name,
             "env_cfg_type": self.args.env_cfg_type,
             "config_name": collect_cfg["config_name"],
             "seed": seed,
             "layout": layout,
+            "distractors": list(distractors),
+            "distractor_tol": float(distractor_tol),
             "dt": float(self.env.dt),
             "substeps": self.substeps,
             "teleop_success": bool(success),
@@ -260,18 +273,52 @@ def make_input():
     return source
 
 
+def _raw_multi_tiers(raw_dir, spec):
+    """统计 ``raw/*.npz`` 已保存的各档干扰物条数,供遥操作多物体配额续采。"""
+    counts = dict.fromkeys(spec["mix"], 0)
+    for fname in sorted(os.listdir(raw_dir)) if os.path.isdir(raw_dir) else []:
+        if not fname.endswith(".npz"):
+            continue
+        with np.load(os.path.join(raw_dir, fname)) as f:
+            layout = json.loads(str(f["meta"])).get("layout") or {}
+        n = sum(
+            1
+            for cats in layout.values()
+            if isinstance(cats, dict)
+            for recs in cats.values()
+            if isinstance(recs, list)
+            for r in recs
+            if isinstance(r, dict) and r.get("label") in spec["distractors"]
+        )
+        counts[n] = counts.get(n, 0) + 1
+    return counts
+
+
 def main():
     task_name, cfg_name = args_cli.task_name, args_cli.env_cfg_type
     env_cfg, collect_cfg = build_env_cfg(task_name, cfg_name)
     get_layout = make_layout_getter(
         env_cfg, collect_cfg, task_name, args_cli.layout_source, template=args_cli.layout_template
     )
+    distractors, spec = [], None if args_cli.no_multi or args_cli.layout_source == "eval" else multi_spec(task_name)
+    if spec:
+        get_layout, distractors = make_multi_layout_getter(get_layout, env_cfg, task_name, cfg_name)
     save_path = os.path.join(task_dir(args_cli.save_dir, task_name), collect_cfg["config_name"] + "_teleop")
     raw_dir = os.path.join(save_path, "raw")
     os.makedirs(raw_dir, exist_ok=True)
     seed_file = os.path.join(save_path, "next_seed.txt")
     seed = int(open(seed_file).read()) if os.path.exists(seed_file) else args_cli.start_seed
     saved_before = len([f for f in os.listdir(raw_dir) if f.endswith(".npz")])
+    quota, tiers_done = {}, {}
+    if spec:
+        total_target = saved_before + args_cli.episode_num
+        quota = parse_quota(args_cli.multi_quota) if args_cli.multi_quota else multi_quota(spec["mix"], total_target)
+        if sum(quota.values()) != total_target or set(quota) - set(spec["mix"]):
+            sys.exit(
+                f"[teleop] --multi_quota {format_quota(quota)} must sum to {total_target} "
+                f"over distractor counts {sorted(spec['mix'])}"
+            )
+        tiers_done = _raw_multi_tiers(raw_dir, spec)
 
     env = create_collect_env(env_cfg, simulation_app)
     if not args_cli.keep_cameras:
@@ -280,20 +327,29 @@ def main():
 
     source = make_input()
     teleop = Teleop(env, source, args_cli)
+    extra_multi = (
+        f", quota={format_quota(quota)} have={format_quota(tiers_done)} distractors={distractors}" if spec else ""
+    )
     print(
         f"[teleop] task={task_name} save={save_path} seed={seed} control={1 / teleop.tick_period:.0f}Hz "
-        f"({teleop.substeps} physics steps/tick), input={args_cli.input}"
+        f"({teleop.substeps} physics steps/tick), input={args_cli.input}{extra_multi}"
     )
 
     saved = 0
     while simulation_app.is_running() and saved < args_cli.episode_num:
+        tier = multi_next(quota, tiers_done) if spec else None
+        if spec and tier is None:
+            print(f"[teleop] every multi quota is full ({format_quota(tiers_done)}); stopping")
+            break
         try:
-            layout = get_layout(seed)
+            layout = get_layout(seed, tier) if spec else get_layout(seed)
             teleop.begin(layout, seed)
         except UnStableError as e:
             print(f"[teleop] seed={seed} skipped: {e}")
             seed += 1
             continue
+        cur_distractors = list(getattr(get_layout, "last", []))
+        start_xyz = {d: env.get_obj_pose(d)[:3] for d in cur_distractors}
         print(f"[teleop] seed={seed} ready: {' / '.join(env.instructions()[:1])}")
         t_next, t_report, n_ticks = time.monotonic(), time.monotonic(), 0
         while simulation_app.is_running() and teleop.request is None:
@@ -317,21 +373,33 @@ def main():
 
         if teleop.request == "save" and teleop.chunks:
             ok = env.check_success()
+            moved = {
+                d: v
+                for d, p in start_xyz.items()
+                if np.linalg.norm((v := env.get_obj_pose(d)[:3] - p)[:2]) > args_cli.distractor_tol
+                or abs(v[2]) > args_cli.distractor_tol
+            }
+            if ok and moved:
+                ok = False
             name = f"episode_{saved_before + saved:07d}"
             if ok or args_cli.keep_failed:
-                meta = teleop.meta(layout, seed, collect_cfg, ok)
+                meta = teleop.meta(layout, seed, collect_cfg, ok, cur_distractors, args_cli.distractor_tol)
                 write_raw(os.path.join(raw_dir, f"{name}.npz"), teleop.chunks, meta)
                 saved += 1
+                if spec and ok:
+                    tiers_done[tier] = tiers_done.get(tier, 0) + 1
                 colour = "92" if ok else "93"
                 steps = sum(len(c) for c in teleop.chunks)
                 print(f"\033[{colour}m[teleop] {name} saved (seed={seed}, success={ok}, {steps} steps)\033[0m")
             else:
-                print(f"\033[91m[teleop] seed={seed} not saved, failed checks: {env.failed_checks()}\033[0m")
+                why = f"distractor moved: {list(moved)}" if moved else str(env.failed_checks())
+                print(f"\033[91m[teleop] seed={seed} not saved, failed checks: {why}\033[0m")
         else:
             print(f"[teleop] seed={seed} discarded")
         seed += 1
-        with open(seed_file, "w") as fp:
+        with open(f"{seed_file}.tmp", "w") as fp:
             fp.write(str(seed))
+        os.replace(f"{seed_file}.tmp", seed_file)
 
     print(f"[teleop] done: {saved} episodes saved to {raw_dir}")
     source.close()

@@ -54,9 +54,16 @@ parser.add_argument("--layout_template", type=str, default=None, help="task name
 parser.add_argument(
     "--no_multi",
     action="store_true",
-    help="debug only: drop the distractors. By default a task with a multi block (design file) places 1-2 "
-    "distractors from that block at random in multi.area on every episode; an episode also fails if a "
-    "distractor moved > --distractor_tol",
+    help="debug only: drop the distractors. By default a task with a multi block (design file) mixes 1 / 2 / 3 "
+    "objects by multi.mix (0-2 distractors from that block at random spots in multi.area); an episode also fails "
+    "if a distractor moved > --distractor_tol",
+)
+parser.add_argument(
+    "--multi_quota",
+    type=str,
+    default="",
+    help="episodes per distractor count in this save dir, e.g. 0:20,1:40,2:40 (sum = --episode_num; already "
+    "saved episodes count). Default: --episode_num split by the design's multi.mix",
 )
 parser.add_argument("--distractor_tol", type=float, default=0.02, help="max distractor xy / z shift (m)")
 parser.add_argument("--no_video", action="store_true")
@@ -77,7 +84,15 @@ add_zero_delay_kit_args(args_cli)
 app_launcher = AppLauncher(args_cli)
 simulation_app = app_launcher.app
 
-from src.data_collect.benchmark_layout import multi_spec, task_dir  # noqa: E402
+from src.data_collect.benchmark_layout import (  # noqa: E402
+    format_quota,
+    multi_next,
+    multi_quota,
+    multi_spec,
+    multi_tiers,
+    parse_quota,
+    task_dir,
+)
 from src.data_collect.collect_env import PlanFailError, create_collect_env  # noqa: E402
 from src.data_collect.common import (  # noqa: E402
     build_env_cfg,
@@ -114,9 +129,15 @@ def main():
     get_layout = make_layout_getter(
         env_cfg, collect_cfg, task_name, args_cli.layout_source, template=args_cli.layout_template
     )
-    distractors = []
-    if not args_cli.no_multi and multi_spec(task_name):
+    distractors, spec = [], None if args_cli.no_multi else multi_spec(task_name)
+    if spec:
         get_layout, distractors = make_multi_layout_getter(get_layout, env_cfg, task_name, cfg_name)
+
+    def _atomic_write_text(path: str, text: str) -> None:
+        tmp = f"{path}.tmp"
+        with open(tmp, "w") as fp:
+            fp.write(text)
+        os.replace(tmp, path)
 
     # 续采:seed.txt 记录已成功的 seed,从最大成功 seed 的下一个开始
     save_path = os.path.join(task_dir(args_cli.save_dir, task_name), collect_cfg["config_name"])
@@ -130,20 +151,53 @@ def main():
     next_seed_file = os.path.join(save_path, "next_seed.txt")
     if os.path.exists(next_seed_file):
         seed = max(seed, int(open(next_seed_file).read()))
+    # 若上一进程在某个 seed 执行中途崩溃或超时被强杀,inflight_seed.txt 会残留该 seed:跳过它避免死循环。
+    inflight_file = os.path.join(save_path, "inflight_seed.txt")
+    crashed_prev = 0
+    if os.path.exists(inflight_file):
+        try:
+            inflight = int(open(inflight_file).read().strip())
+        except ValueError:
+            inflight = -1
+        os.remove(inflight_file)
+        if inflight >= seed:
+            print(
+                f"\033[93m[collect] previous process died on seed={inflight}; skipping to {inflight + 1}\033[0m",
+                flush=True,
+            )
+            seed = inflight + 1
+            _atomic_write_text(next_seed_file, str(seed))
+            crashed_prev = 1
+    info_path = os.path.join(save_path, "collect_info.json")
+    prev_info = {}
+    if os.path.exists(info_path):
+        try:
+            prev_info = json.load(open(info_path))
+        except (OSError, ValueError):
+            prev_info = {}
+    prev_tries = int(prev_info.get("tries_total", prev_info.get("tries_this_run", 0))) + crashed_prev
+    prev_fail = int(prev_info.get("fail_total", prev_info.get("fail_this_run", 0))) + crashed_prev
+    prev_fail_types = Counter(prev_info.get("fail_types_total") or prev_info.get("fail_types_this_run") or {})
+    if crashed_prev:
+        prev_fail_types["crash_or_hang"] += 1
     suc_num, fail_num, tries = len(seed_list), 0, 0
+    # 多物体:各档(干扰物个数)条数精确按配额,已存的条从 layout/ 里数;每条挑完成比例最低的那档
+    quota, tiers_done = {}, {}
+    if spec:
+        quota = parse_quota(args_cli.multi_quota) if args_cli.multi_quota else \
+            multi_quota(spec["mix"], args_cli.episode_num)
+        if sum(quota.values()) != args_cli.episode_num or set(quota) - set(spec["mix"]):
+            sys.exit(f"[collect] --multi_quota {format_quota(quota)} must sum to --episode_num "
+                     f"{args_cli.episode_num} over distractor counts {sorted(spec['mix'])}")
+        tiers_done = multi_tiers(os.path.join(save_path, "layout"), spec)
     max_tries = args_cli.max_tries or 10 * args_cli.episode_num
     fail_path = os.path.join(task_dir(args_cli.save_dir, task_name) + "_failed", collect_cfg["config_name"])
     fail_saved = 0
     fail_total = len(glob.glob(os.path.join(fail_path, "data", "*.hdf5"))) if args_cli.keep_failed else 0
     fail_types = Counter()
     print(f"[collect] task={task_name} target={args_cli.episode_num} resume_from={suc_num} seed={seed}"
-          + (f" distractors={distractors}" if distractors else ""))
-
-    def _atomic_write_text(path: str, text: str) -> None:
-        tmp = f"{path}.tmp"
-        with open(tmp, "w") as fp:
-            fp.write(text)
-        os.replace(tmp, path)
+          + (f" quota={format_quota(quota)} have={format_quota(tiers_done)} distractors={distractors}"
+             if spec else ""))
 
     def _save_success_bg(snap: dict, ep_idx: int, name: str, ep_seed: int, next_s: int) -> None:
         n = write_episode_snapshot(snap, save_path, name, freq, video=not args_cli.no_video)
@@ -178,8 +232,13 @@ def main():
             tries += 1
             # 失败分类:unstable(布局不稳)/ plan_failed(规划失败)/ expert_error(专家异常)/ check_failed(判定未过)
             reason, fail_type, started = "", "", False
+            tier = multi_next(quota, tiers_done) if spec else None
+            if spec and tier is None:
+                print(f"[collect] every multi quota is full ({format_quota(tiers_done)}); stopping")
+                break
+            _atomic_write_text(inflight_file, str(seed))
             try:
-                layout = get_layout(seed)
+                layout = get_layout(seed, tier) if spec else get_layout(seed)
                 env.reset_with_layout(layout, seed)
                 started = True
                 start_xyz = {d: env.get_obj_pose(d)[:3] for d in getattr(get_layout, "last", [])}
@@ -214,16 +273,21 @@ def main():
                 name = f"episode_{ep_idx:07d}"
                 snap = snapshot_episode(env, layout, seed)
                 suc_num += 1
+                if spec:
+                    tiers_done[tier] = tiers_done.get(tier, 0) + 1
                 pending_save = save_executor.submit(_save_success_bg, snap, ep_idx, name, seed, next_seed)
                 pending_kind = "ok"
             else:
                 fail_num += 1
                 fail_types[fail_type] += 1
                 # 若本次尝试没能通过 reset,env.frames 里还是上一次尝试的帧,所以要检查 started。
-                if args_cli.save_fail_video and started and env.frames:
+                if args_cli.save_fail_video and started and len(env.frames) >= 2:
                     for cam in env.frames[0]["vision"]:
                         path = os.path.join(save_path, "video_fail", f"seed_{seed}_{cam}.mp4")
-                        write_video(env.frames, path, freq, camera=cam)
+                        try:
+                            write_video(env.frames[:-1], path, freq, camera=cam)
+                        except Exception as e:
+                            print(f"[collect] could not write fail video {path}: {e}", flush=True)
                 print(f"\033[91m[collect] seed={seed} failed: {reason}\033[0m")
                 if args_cli.keep_failed and started and fail_type != "unstable" and len(env.frames) >= 2:
                     if pending_save is not None:
@@ -246,6 +310,8 @@ def main():
                     fail_saved += 1
                 pending_save, pending_kind = None, ""
                 _atomic_write_text(next_seed_file, str(next_seed))
+            if os.path.exists(inflight_file):
+                os.remove(inflight_file)
             seed = next_seed
             # 物理状态坏了(articulation 炸了)就退出,让 collect_data.sh 换新进程续采;不然后面每次 reset 都失败
             broken = env.broken_robots()
@@ -262,19 +328,24 @@ def main():
             _atomic_write_text(next_seed_file, str(seed))
     finally:
         save_executor.shutdown(wait=True)
-
-    info = {
-        "success": len(seed_list),
-        "fail_this_run": fail_num,
-        "tries_this_run": tries,
-        "fail_types_this_run": fail_types,
-    }
-    if args_cli.keep_failed:
-        info["failed_saved_this_run"] = fail_saved
-        info["failed_saved_total"] = len(glob.glob(os.path.join(fail_path, "data", "*.hdf5")))
-    with open(os.path.join(save_path, "collect_info.json"), "w") as fp:
-        json.dump(info, fp, indent=2)
-    print(f"[collect] done: {suc_num}/{args_cli.episode_num} episodes, {fail_num} failures in {tries} tries")
+        total_fail_types = dict(prev_fail_types + fail_types)
+        info = {
+            "success": len(seed_list),
+            "fail_this_run": fail_num,
+            "tries_this_run": tries,
+            "fail_types_this_run": dict(fail_types),
+            "fail_total": prev_fail + fail_num,
+            "tries_total": prev_tries + tries,
+            "fail_types_total": total_fail_types,
+        }
+        if args_cli.keep_failed:
+            info["failed_saved_this_run"] = fail_saved
+            info["failed_saved_total"] = len(glob.glob(os.path.join(fail_path, "data", "*.hdf5")))
+        _atomic_write_text(info_path, json.dumps(info, indent=2))
+    print(
+        f"[collect] done: {len(seed_list)}/{args_cli.episode_num} episodes, "
+        f"{fail_num} failures in {tries} tries (cumulative {prev_fail + fail_num}/{prev_tries + tries})"
+    )
     if broken:
         # 坏掉的物理状态下关 Isaac 可能卡住;结果都已写盘,直接以非 0 退出,collect_data.sh 会换新进程续采
         sys.stdout.flush()

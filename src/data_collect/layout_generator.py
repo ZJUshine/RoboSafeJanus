@@ -29,19 +29,33 @@ import re
 import numpy as np
 import transforms3d as t3d
 
-from env.global_configs import ASSETS_PATH, BENCHMARK, OBJECTS_PATH
+from env.global_configs import ASSETS_PATH, BENCHMARK, OBJECTS_PATH, ROOT_DIR
 from utils.load_file import load_json
 
 OBJECT_TYPES = ["Rigid", "Dynamic", "Geometry", "Articulation", "Garment", "Fluid"]
 SUPPORTED_MODES = {"same", "unique", "category_unique", "allow_duplicate"}
+_YAML_TEMPLATE_RE = re.compile(r"--layout_template\s+([^\s,;()。，；（）]+)")
 
 
 FRICTION_KEYS = ("friction", "static_friction", "dynamic_friction")  # 不写进布局,见 ``_physics``
+
 
 class UnsupportedLayoutError(Exception):
     """任务 YAML 用了生成器不支持的写法,或某个布局无法放下所有物体。"""
 
     pass
+
+
+def _yaml_layout_template(task_name):
+    """读取任务 YAML 注释里约定的 ``--layout_template <模板>``(未生成评测布局前供采集复用固定件)。"""
+    for sub in ("RoboSafeJanus", BENCHMARK):
+        yml = os.path.join(ROOT_DIR, "task", sub, "config", f"{task_name}.yml")
+        if os.path.isfile(yml):
+            with open(yml, encoding="utf-8") as fp:
+                m = _YAML_TEMPLATE_RE.search(fp.read())
+            if m:
+                return m.group(1)
+    return None
 
 
 def eval_layout_dir(config_name, eval_seed=0):
@@ -50,14 +64,20 @@ def eval_layout_dir(config_name, eval_seed=0):
 
 
 def find_template(task_name, config_name, template=None):
-    """模板布局路径:``template``(task 名或 json 路径)> 任务自己的 ``<task>_0.json`` > ``stack_bowls_0.json``。"""
+    """模板布局路径:``template`` > 任务自己的 ``<task>_0.json`` > YAML 注释模板 > ``stack_bowls_0.json``。"""
     layout_dir = eval_layout_dir(config_name)
     if template is not None:
-        path = template if os.path.isfile(template) else os.path.join(layout_dir, f"{template}_0.json")
+        cand = os.path.join(ROOT_DIR, template) if not os.path.isabs(template) else template
+        path = cand if os.path.isfile(cand) else os.path.join(layout_dir, f"{template}_0.json")
     else:
         path = os.path.join(layout_dir, f"{task_name}_0.json")
         if not os.path.isfile(path):
-            path = os.path.join(layout_dir, "stack_bowls_0.json")
+            hint = _yaml_layout_template(task_name)
+            if hint:
+                cand = os.path.join(ROOT_DIR, hint) if not os.path.isabs(hint) else hint
+                path = cand if os.path.isfile(cand) else os.path.join(layout_dir, f"{hint}_0.json")
+            else:
+                path = os.path.join(layout_dir, "stack_bowls_0.json")
     if not os.path.isfile(path):
         raise FileNotFoundError(f"Layout template not found: {path}")
     return path
@@ -129,9 +149,16 @@ def place_random(layout, placed, area, clearance, rng, tries=400):
 
     与 S1.6 的 :func:`place_in_slots` 不同:这里不排槽、物体数量和种类由调用方按 seed 随机决定,只用
     任务自己的可放区域,是训练数据的分布,不当作评测布局。"""
-    obstacles = [(float(r["default_pos"][0]), float(r["default_pos"][1]), footprint_radius("Rigid", r))
-                 for records in (layout.get("Rigid") or {}).values()
-                 for r in (records if isinstance(records, list) else [])]
+    obstacles = [
+        (float(r["default_pos"][0]), float(r["default_pos"][1]), footprint_radius("Rigid", r))
+        for records in (layout.get("Rigid") or {}).values()
+        for r in (records if isinstance(records, list) else [])
+    ] + [
+        (float(r["default_pos"][0]), float(r["default_pos"][1]), footprint_radius("Geometry", r))
+        for records in (layout.get("Geometry") or {}).values()
+        for r in (records if isinstance(records, list) else [])
+        if str(r.get("relative_plane", "")).lower() == "table"
+    ]
     radii = [footprint_radius(t, r) for _, t, r in placed]
     xy = []
     for k, (_, _, rec) in enumerate(placed):

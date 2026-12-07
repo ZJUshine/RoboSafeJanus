@@ -11,6 +11,7 @@ set -euo pipefail
 PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "${PROJECT_ROOT}"
 export PYTHONPATH="${PROJECT_ROOT}:${PROJECT_ROOT}/XPolicyLab:${PYTHONPATH:-}"
+export OMNI_KIT_ACCEPT_EULA="${OMNI_KIT_ACCEPT_EULA:-YES}"
 
 task_name=${1:?usage: teleop_replay.sh <task_name> [gpu_id] [extra args]}
 gpu_id=${2:-0}
@@ -21,24 +22,57 @@ if ! command -v python >/dev/null 2>&1; then
   exit 1
 fi
 
+if [[ "${ROBODOJO_ALLOW_NGX_FAIL:-0}" != "1" ]]; then
+  ngx_rc=0
+  python "${PROJECT_ROOT}/scripts/internal/check_ngx.py" --quiet || ngx_rc=$?
+  if [[ "$ngx_rc" == "1" ]]; then
+    echo "[teleop_replay] NGX 不可用,已阻止本次重放(图像会糊)。修好后重跑;确认要无视设 ROBODOJO_ALLOW_NGX_FAIL=1" >&2
+    exit 125
+  fi
+fi
+
 chunk=${ROBODOJO_REPLAY_CHUNK:-10}
 chunk_timeout=${ROBODOJO_REPLAY_CHUNK_TIMEOUT:-$(( chunk * 180 + 300 ))}
+idle_timeout=${ROBODOJO_COLLECT_IDLE_TIMEOUT:-600}
+first_idle=${ROBODOJO_COLLECT_FIRST_IDLE:-1200}
+fatal_grace=${ROBODOJO_COLLECT_FATAL_GRACE:-120}
 
 # 从额外参数中解析输出目录和配置名,用于定位 <config>_teleop 目录
 save_dir="data/RoboSafeJanus-Benchmark"
 env_cfg_type="arx_x5"
+redo=0
+extra_args=()
 args=("$@")
 for (( i = 0; i < ${#args[@]}; i++ )); do
   case "${args[i]}" in
-    --save_dir) save_dir="${args[i + 1]}" ;;
-    --env_cfg_type) env_cfg_type="${args[i + 1]}" ;;
-    --redo) echo "[teleop_replay] --redo re-renders everything; run it in one process" >&2 ;;
+    --save_dir)
+      save_dir="${args[i + 1]}"
+      extra_args+=("${args[i]}" "${args[i + 1]}")
+      (( i++ ))
+      ;;
+    --env_cfg_type)
+      env_cfg_type="${args[i + 1]}"
+      extra_args+=("${args[i]}" "${args[i + 1]}")
+      (( i++ ))
+      ;;
+    --redo)
+      redo=1
+      ;;
+    *)
+      extra_args+=("${args[i]}")
+      ;;
   esac
 done
 config_name=$(awk '/^config_name:/ {print $2}' "env_cfg/${env_cfg_type}.yml")
 out_dir="$(python src/data_collect/benchmark_layout.py "${save_dir}" "${task_name}")/${config_name:-${env_cfg_type}}_teleop"
 
-# raw/ 中既没有 HDF5、也不在 replay_info.json 里的 episode 数(即待重放条数)。
+if (( redo == 1 )); then
+  echo "[teleop_replay] --redo: clearing previous replay outputs in ${out_dir} and re-rendering in chunks"
+  rm -rf "${out_dir}/data" "${out_dir}/layout" "${out_dir}/preview_video" \
+    "${out_dir}/replay_info.json" "${out_dir}/seed.txt" "${out_dir}/collect_info.json"
+fi
+
+# raw/ 中尚未记录在 replay_info.json 里的 episode 数(即待重放条数)。
 pending() {
   python - "${out_dir}" <<'PY'
 import json, os, sys
@@ -47,7 +81,7 @@ raw = os.path.join(d, "raw")
 names = [f[:-4] for f in os.listdir(raw) if f.endswith(".npz")] if os.path.isdir(raw) else []
 info_path = os.path.join(d, "replay_info.json")
 info = json.load(open(info_path)) if os.path.exists(info_path) else {}
-print(sum(1 for n in names if n not in info and not os.path.exists(os.path.join(d, "data", n + ".hdf5"))))
+print(sum(1 for n in names if n not in info))
 PY
 }
 
@@ -63,11 +97,15 @@ while :; do
   fi
   prev=${left}
   echo "[teleop_replay] ${left} episodes left; new process for up to ${chunk}"
-  PYTHONWARNINGS=ignore::UserWarning timeout --kill-after=30 "${chunk_timeout}" python -u src/data_collect/teleop_replay.py \
+  PYTHONWARNINGS=ignore::UserWarning python -u scripts/internal/proc_watchdog.py --label replay_watchdog \
+    --progress '\[replay\] ' --idle "${idle_timeout}" --first-idle "${first_idle}" \
+    --fatal-grace "${fatal_grace}" --timeout "${chunk_timeout}" \
+    --fatal-now "${ROBODOJO_COLLECT_FATAL_NOW-Failed to create NGX context}" -- \
+    python -u src/data_collect/teleop_replay.py \
     --task_name "${task_name}" \
     --enable_cameras \
     --headless \
-    "$@" \
+    "${extra_args[@]}" \
     --max_episodes "${chunk}" \
     || {
       status=$?
@@ -75,6 +113,10 @@ while :; do
       if (( status == 126 || status == 127 )); then
         echo "[teleop_replay] could not start python (status ${status}); stopping" >&2
         exit "${status}"
+      fi
+      if (( status == 125 )); then
+        echo "[teleop_replay] NGX(DLSS)失效:渲染会糊,已停止重放;修好后重跑" >&2
+        exit 125
       fi
       echo "[teleop_replay] process exited with status ${status} (timeout/crash); resuming in a fresh process"
     }

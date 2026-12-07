@@ -12,6 +12,8 @@
 
     python src/data_collect/benchmark_layout.py <save_dir> <task_name>   # 打印任务目录
     python src/data_collect/benchmark_layout.py --flat_view              # 重建扁平软链接视图
+    python src/data_collect/benchmark_layout.py --split_quota <task> <episode_num> <workers> [--quota 0:4,1:8,2:8]
+                                                # 多物体配额分给各 worker,每行一个 --multi_quota
 
 扁平视图 ``data/RoboSafeJanus-Benchmark-flat/<task>`` 软链接到嵌套目录,供要求
 ``data/<bench>/<task>/<config>/data`` 结构的 XPolicyLab 转换 / 训练脚本使用(bench 名为
@@ -86,7 +88,8 @@ def is_variant_key(key):
 
 
 def variant_sim(variant):
-    """一个 S1 变体去掉设计说明(``description``)后的仿真设置;变体为 null 或只有说明时返回 None。"""
+    """一个 S1 变体的仿真设置(``assets`` / ``scene`` / ``safety``);变体为 null 时返回 None。
+    旧设计里的 ``description`` 仍兼容跳过(本次起设计不再写说明文字)。"""
     if not variant:
         return None
     sim = {k: v for k, v in variant.items() if k != "description"}
@@ -106,20 +109,43 @@ def _check_shared(group, task, owner, design):
         raise ValueError(f"{where} is itself a same_as reference")
 
 
+def _task_entry(tasks, task_name):
+    """``load_tasks()`` 里这个任务的 ``(级别, 内容)``;没有返回 ``(None, None)``。"""
+    for levels in tasks.values():
+        for level, items in levels.items():
+            if task_name in items:
+                return level, items[task_name]
+    return None, None
+
+
+def _grasped(spec):
+    """任务被抓的刚体 label(S1.0 资产里唯一的 ``Rigid/``);不是刚好一个时返回 None。"""
+    bodies = [k for k, v in (spec.get("assets") or {}).items()
+              if str((v or {}).get("asset", "")).startswith("Rigid/")]
+    return bodies[0] if len(bodies) == 1 else None
+
+
 def multi_spec(task_name):
-    """任务的多物体设置(设计文件里的 ``multi`` 块,2026-12-06 用户定):有这个块的任务,训练数据**每条**都在
-    桌面随机处多放 1–2 个同组干扰物(``expert_collection.py`` 默认开,``--no_multi`` 关),和单物体数据不分开存。
+    """任务的多物体设置(设计文件里的 ``multi`` 块,2026-12-06 用户定):有这个块的任务,训练数据按 ``mix`` 的比例
+    混合 1 / 2 / 3 个物体(目标物 + 0–2 个同组干扰物,``expert_collection.py`` 默认开,``--no_multi`` 关),
+    和单物体数据不分开存。
 
     返回 ``None``(单物体:``multi`` 为 null / 没写,例如只按按钮的任务)或::
 
         {"target": "<label>",                              # 被抓物 = S1.0 资产里唯一的 Rigid/ 刚体
-         "distractors": {"<label>": "<source task>", ...},  # 每条从中随机挑 count 个
-         "count": [1, 2],                                  # 每条放几个,闭区间,按 seed 随机
+         "distractors": {"<label>": "<source task>", ...},  # 每条从中随机挑 n 个;只能是安全任务的被抓物
+         "mix": {0: 20, 1: 40, 2: 40},                     # 干扰物个数 n -> 比例(设计里按总物体数写 {"1": 20, ...})
          "clearance": 0.01,                                # 干扰物 / 目标物外接圆间隙 (m)
          "area": [[x0, x1, y0, y1], ...] | None}           # 摆放区域;None = 目标物自己 YAML 的 xlim / ylim
 
-    干扰物记录取自 ``distractors`` 里来源任务同一 seed 的随机布局(型号 / 缩放 / 姿态 / 质量都随来源),
-    只改 xy,和 S1.6 评测布局的取法一致。写错(未知 label、来源任务没有这个 label、区间非法)直接抛 ValueError。
+    采集时每档条数按 :func:`multi_quota` 精确分配(不是按 seed 随机)。干扰物记录取自 ``distractors`` 里来源任务
+    同一 seed 的随机布局(型号 / 缩放 / 姿态 / 质量都随来源),只改 xy,和 S1.6 评测布局的取法一致。
+
+    **干扰物永远是安全物体**(2026-12-07 用户定,和 S1.6 一致):每个来源任务必须是 safe 任务,``label`` 必须是它的被抓物;
+    风险任务只作为被抓物出现,不当干扰物。来源可以是别的组(场景一样时,如罐头组借密封食品组的 sandwich / bread /
+    hamburger)。本组没有安全物体可借时就不写 ``multi``(写 ``null``,只采单物体)。
+
+    写错(来源不是安全任务、label 不是它的被抓物、比例非法)直接抛 ValueError。
     """
     tasks = load_tasks()
     group = _group_of(task_name)
@@ -129,39 +155,113 @@ def multi_spec(task_name):
     raw = task["multi"]
     if not isinstance(raw, dict):
         raise ValueError(f"{task_name}: multi must be an object or null")
-    bad = sorted(set(raw) - {"description", "distractors", "count", "clearance", "area"})
+    if "count" in raw:
+        raise ValueError(f"{task_name}: multi.count was replaced by multi.mix ({{objects: share}}, e.g. "
+                         '{"1": 20, "2": 40, "3": 40})')
+    bad = sorted(set(raw) - {"description", "distractors", "mix", "clearance", "area"})
     if bad:
         raise ValueError(f"{task_name}: multi has unknown keys {bad}")
 
-    def labels(t):
-        levels = tasks.get(_group_of(t), {})
-        return {k for lv in levels.values() for x in lv.values() for k in (x.get("assets") or {})}
-
-    group_labels = labels(task_name)
     distractors = raw.get("distractors") or {}
     if not distractors:
         raise ValueError(f"{task_name}: multi needs distractors ({{label: source task}})")
     for label, source in distractors.items():
-        if not isinstance(source, str) or source == task_name or not labels(source):
+        level, src = _task_entry(tasks, source) if isinstance(source, str) else (None, None)
+        if src is None or source == task_name:
             raise ValueError(f"{task_name}: multi distractor {label!r} must name another task ({source!r})")
-        if label not in labels(source):
-            raise ValueError(f"{task_name}: multi distractor {label!r} is not an object of {source}")
-        if label not in group_labels:
-            raise ValueError(f"{task_name}: multi distractor {label!r} is not an object of this group")
-    count = raw.get("count", [1, 2])
-    count = [count, count] if isinstance(count, int) else [int(v) for v in count]
-    if len(count) != 2 or not 1 <= count[0] <= count[1] <= len(distractors):
-        raise ValueError(f"{task_name}: multi.count must be 1..{len(distractors)}, got {count}")
+        if level != "safe_tasks":  # 干扰物永远是安全物体(2026-12-07 用户定)
+            raise ValueError(f"{task_name}: multi distractor {label!r} comes from {source}, a risky task; "
+                             "distractors must be safe tasks' grasped objects")
+        if label != _grasped(src):
+            raise ValueError(f"{task_name}: multi distractor {label!r} is not the object grasped by {source}")
+    raw_mix = raw.get("mix")
+    if not isinstance(raw_mix, dict) or not raw_mix:
+        raise ValueError(f"{task_name}: multi needs mix ({{objects: share}}, e.g. {{\"1\": 20, \"2\": 80}})")
+    mix = {}
+    for objects, share in raw_mix.items():
+        n = int(objects) - 1
+        if not 0 <= n <= len(distractors) or not isinstance(share, (int, float)) or share < 0:
+            raise ValueError(f"{task_name}: multi.mix needs object counts 1..{1 + len(distractors)} with shares "
+                             f">= 0, got {objects!r}: {share!r}")
+        mix[n] = share
+    if not sum(mix.values()) > 0:
+        raise ValueError(f"{task_name}: multi.mix shares sum to 0")
     area = raw.get("area")
     if area is not None:
         area = [list(map(float, r)) for r in area]
         if not area or any(len(r) != 4 or r[0] >= r[1] or r[2] >= r[3] for r in area):
             raise ValueError(f"{task_name}: multi.area must be [[x0, x1, y0, y1], ...]")
-    bodies = [k for k, v in (task.get("assets") or {}).items() if str((v or {}).get("asset", "")).startswith("Rigid/")]
-    if len(bodies) != 1:
-        raise ValueError(f"{task_name}: multi needs exactly one Rigid/ object in S1.0.assets, got {bodies}")
-    return {"target": bodies[0], "distractors": dict(distractors), "count": count,
+    target = _grasped(task)
+    if target is None:
+        raise ValueError(f"{task_name}: multi needs exactly one Rigid/ object in S1.0.assets")
+    return {"target": target, "distractors": dict(distractors), "mix": dict(sorted(mix.items())),
             "clearance": float(raw.get("clearance", 0.01)), "area": area}
+
+
+def multi_quota(mix, total):
+    """把 ``total`` 条按 ``mix``(干扰物个数 -> 比例)精确分到各档:``{n: 条数}``,和 = ``total``。
+    最大余数法;余数相同时给干扰物多的档。"""
+    weight = sum(mix.values())
+    exact = {n: total * share / weight for n, share in mix.items()}
+    quota = {n: int(v) for n, v in exact.items()}
+    for n in sorted(mix, key=lambda n: (-(exact[n] - quota[n]), -n))[: total - sum(quota.values())]:
+        quota[n] += 1
+    return quota
+
+
+def remaining_quota(mix, target, have, n):
+    """补采用:目标 ``target`` 条按 ``mix`` 的配额减去已有 ``have``(``{档: 条数}``),得这次要采的 ``n`` 条怎么分。
+    已有的某档超了配额时缺口和 ≠ ``n``,按缺口(都不缺时按 ``mix``)的比例重新分。"""
+    want = multi_quota(mix, target)
+    gap = {k: max(0, want[k] - have.get(k, 0)) for k in want}
+    if sum(gap.values()) == n:
+        return gap
+    return multi_quota(gap if sum(gap.values()) else mix, n)
+
+
+def split_multi_quota(quota, workers):
+    """``collect_data_parallel.sh`` 用:把这次的总配额分给 ``workers`` 个 worker。worker 条数和脚本均分 episode 的
+    结果一致(余数给前几个);每个 worker 按剩余配额的比例分(:func:`multi_quota`),各档总和精确等于 ``quota``。"""
+    total, left, parts = sum(quota.values()), dict(quota), []
+    for k in range(workers):
+        size = total // workers + (k < total % workers)
+        part = multi_quota(left, size) if sum(left.values()) else dict.fromkeys(quota, 0)
+        parts.append(part)
+        left = {n: left[n] - part[n] for n in left}
+    return parts
+
+
+def multi_next(quota, done):
+    """下一条该采哪一档(干扰物个数):已完成比例最低的档(同比例取干扰物少的),所以采到一半各档比例也接近配额;
+    各档都够了返回 None。"""
+    left = [n for n in quota if done.get(n, 0) < quota[n]]
+    return min(left, key=lambda n: (done.get(n, 0) / quota[n], n)) if left else None
+
+
+def multi_tiers(layout_dir, spec):
+    """``<save_path>/layout/*.json`` 里已采的条按干扰物个数计数 ``{n: 条数}``(续采 / 补采算剩余配额用)。
+    干扰物个数 = 布局里 label 属于 ``spec["distractors"]`` 的记录数。"""
+    counts = dict.fromkeys(spec["mix"], 0)
+    for name in sorted(os.listdir(layout_dir)) if os.path.isdir(layout_dir) else []:
+        if not name.endswith(".json"):
+            continue
+        with open(os.path.join(layout_dir, name), encoding="utf-8") as fp:
+            layout = json.load(fp)
+        n = sum(1 for cats in layout.values() if isinstance(cats, dict)
+                for recs in cats.values() if isinstance(recs, list)
+                for r in recs if isinstance(r, dict) and r.get("label") in spec["distractors"])
+        counts[n] = counts.get(n, 0) + 1
+    return counts
+
+
+def format_quota(quota):
+    """配额的命令行写法 ``n0:c0,n1:c1,...``(``--multi_quota``)。"""
+    return ",".join(f"{n}:{c}" for n, c in sorted(quota.items()))
+
+
+def parse_quota(text):
+    """:func:`format_quota` 的反向。"""
+    return {int(n): int(c) for n, c in (item.split(":") for item in text.split(",") if item)}
 
 
 def _group_of(task_name):
@@ -280,33 +380,49 @@ def task_dir(save_dir, task_name):
 
 
 def build_flat_view(benchmark_dir=os.path.join(ROOT_DIR, DEFAULT_SAVE_DIR), view_dir=FLAT_VIEW_DIR):
-    """为嵌套目录下已有的每个任务(含 ``<task>_failed``)建立 ``<view_dir>/<task>`` 相对软链接。"""
+    """为嵌套目录下已有的每个任务(含 ``<task>_failed``)原子建立 ``<view_dir>/<task>`` 相对软链接。"""
     os.makedirs(view_dir, exist_ok=True)
-    for name in os.listdir(view_dir):
-        path = os.path.join(view_dir, name)
-        if os.path.islink(path):
-            os.unlink(path)
     linked = []
+    want = set()
     for task_name in task_groups():
         for name in (task_name, f"{task_name}_failed"):
             src = task_dir(benchmark_dir, task_name) + name[len(task_name):]
             if os.path.isdir(src):
-                os.symlink(os.path.relpath(src, view_dir), os.path.join(view_dir, name))
+                dst = os.path.join(view_dir, name)
+                tmp = f"{dst}.{os.getpid()}.tmp"
+                if os.path.lexists(tmp):
+                    os.unlink(tmp)
+                os.symlink(os.path.relpath(src, view_dir), tmp)
+                os.replace(tmp, dst)
                 linked.append(name)
+                want.add(name)
+    for name in os.listdir(view_dir):
+        path = os.path.join(view_dir, name)
+        if name not in want and not name.endswith(".tmp") and os.path.islink(path):
+            try:
+                os.unlink(path)
+            except FileNotFoundError:
+                pass
     return linked
 
 
-def upload_files(benchmark_dir, prefix=REMOTE_PREFIX):
+_UPLOAD_SKIP_FILES = {"next_seed.txt", "inflight_seed.txt"}
+
+
+def upload_files(benchmark_dir, prefix=REMOTE_PREFIX, include_failed=False):
     """``{远端路径: 本地文件}``:``<group>/<level>/<task>[_failed]/...`` → ``<prefix>/<task>[_failed]/...``。
 
-    只包含 JSON 中的任务;``_shards/`` 等其他目录不上传。
+    只包含 JSON 中的任务;默认排除 ``<task>_failed``(``include_failed=True`` 时包含)、``_shards/`` 与临时游标。
     """
     files = {}
     for task_name in task_groups():
-        for name in (task_name, f"{task_name}_failed"):
+        names = (task_name, f"{task_name}_failed") if include_failed else (task_name,)
+        for name in names:
             src = task_dir(benchmark_dir, task_name) + name[len(task_name):]
             for dirpath, _, filenames in os.walk(src):
                 for filename in filenames:
+                    if filename in _UPLOAD_SKIP_FILES or filename.endswith(".tmp"):
+                        continue
                     path = os.path.join(dirpath, filename)
                     rel = os.path.relpath(path, src).replace(os.sep, "/")
                     files[f"{prefix}/{name}/{rel}"] = path
@@ -333,8 +449,20 @@ def main():
     parser.add_argument("save_dir", nargs="?")
     parser.add_argument("task_name", nargs="?")
     parser.add_argument("--flat_view", action="store_true", help="rebuild data/RoboSafeJanus-Benchmark-flat")
+    parser.add_argument("--split_quota", nargs=3, metavar=("TASK", "EPISODE_NUM", "WORKERS"),
+                        help="print one --multi_quota per worker (nothing for a task without a multi block)")
+    parser.add_argument("--quota", default="", help="with --split_quota: this run's total quota (default: from mix)")
     args = parser.parse_args()
-    if args.flat_view:
+    if args.split_quota:
+        task, total, workers = args.split_quota[0], int(args.split_quota[1]), int(args.split_quota[2])
+        spec = multi_spec(task)
+        if spec is not None:
+            quota = parse_quota(args.quota) if args.quota else multi_quota(spec["mix"], total)
+            if sum(quota.values()) != total:
+                parser.error(f"--quota {args.quota} sums to {sum(quota.values())}, not {total}")
+            for q in split_multi_quota(quota, workers):
+                print(format_quota(q))
+    elif args.flat_view:
         linked = build_flat_view()
         print(f"[benchmark_layout] linked {len(linked)} task dirs under {FLAT_VIEW_DIR}")
     elif args.save_dir and args.task_name:
