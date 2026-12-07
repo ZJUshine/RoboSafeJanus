@@ -24,8 +24,8 @@
 - 模型格只有下载(已下载 / 「⬇ 下载」)和 W&B 同步(已上传 / 「⟳ 同步 W&B」),由 sync_status ``model_item_html`` 写。
 - eval 列按 S1 变体分子列(``S1_VARIANTS``;``variant_cell``):评过的格写 success / n / 视频按钮
   (``36.0% (n=50)🎬 50``,sync_status 写在 ``eval:<S1.x>:<policy>``),没评过的写这一行模型在这个变体上已评几条;
-  都带「▶ 评测」。目前 S1.0 / S1.1 / S1.2 / S1.3 / S1.4 / S1.5 / S1.6(``EVAL_VARIANTS``)接进了评测,
-  其余变体按钮灰着,设计里为 null 的写「不适用」。S1 变体评过后还有「⬆ 上传」传到 ModelScope
+  都带「▶ 评测」。S1.0–S1.6 都已接进评测(``src/eval_client/variants.py``),设计里为 null 的写「不适用」。
+  S1 变体评过后还有「⬆ 上传」传到 ModelScope
   dataset ``RoboSafeJanus-Evaluation``;变体没布局时格子里另有「▶ Claude」(``variant_button`` → ``/rsj-s1``)。
 
 片段 ``data/pipeline/_fragments/table.html`` 页面生成时内嵌;打开时先读同目录的 ``table.gen``(片段内容的 hash),
@@ -229,8 +229,9 @@ def stage_info(state: dict, stage: str, task: str) -> dict | None:
         spec = _task_spec(g, task)
         if not spec:
             return None
-        # 设计里的 S2 在「S2 题目」列显示(设计是唯一源);这里只算 S1 变体数
-        s1 = len([k for k in (spec.get("S1") or {}) if k.startswith("S1.")])
+        # 设计里的 S2 在「S2 题目」列显示(设计是唯一源);这里只算适用(非 null)的 S1 变体数
+        s1 = len([k for k, v in (spec.get("S1") or {}).items()
+                  if k.startswith("S1.") and v is not None])
         text = spec.get("instruction") or ""
         return {**info, "lines": [(f"{s1} 项", "")],
                 "tip": text if isinstance(text, str) else " / ".join(map(str, text))}
@@ -253,13 +254,24 @@ def stage_info(state: dict, stage: str, task: str) -> dict | None:
 SYNC_MARK = {"synced": "✓", "local_only": "↑", "diff": "!", "remote_only": "↓", "missing": "✗", "unknown": "?"}
 
 
-def _lerobot_counts(task: str) -> tuple[dict, bool]:
-    """``({"v30": 条数, "v21": 条数}, v2.1 是否早于 v3.0)``。"""
+def _lerobot_counts(task: str) -> tuple[dict, str]:
+    """``({"v30": 条数, "v21": 条数}, 过期原因)``。"""
     base = rp.ROOT / "data" / f"{rp.BENCHMARK_NAME}-Lerobot"
     infos = {v: base / v / rp._task_rel(task) / "meta" / "info.json" for v in ("v30", "v21")}
     got = {v: (rp.read_json(p).get("total_episodes") or 0) if p.exists() else 0 for v, p in infos.items()}
-    older = all(p.exists() for p in infos.values()) and infos["v21"].stat().st_mtime < infos["v30"].stat().st_mtime
-    return got, older
+    stale = ""
+    if all(p.exists() for p in infos.values()):
+        v30_mtime = infos["v30"].stat().st_mtime
+        if infos["v21"].stat().st_mtime < v30_mtime:
+            stale = "v2.1 早于 v3.0,要重新转换"
+        else:
+            cdir = rp._bench_dir(task)
+            h5_mtimes = [p.stat().st_mtime for p in (cdir / "data").glob("*.hdf5")] if (cdir / "data").is_dir() else []
+            if (cdir / "seed.txt").exists():
+                h5_mtimes.append((cdir / "seed.txt").stat().st_mtime)
+            if h5_mtimes and max(h5_mtimes) > v30_mtime + 1.0:
+                stale = "hdf5 已更新,要重新转换"
+    return got, stale
 
 
 def job_info(col: str, task: str, cell: dict) -> tuple[str, str, str, str]:
@@ -271,11 +283,11 @@ def job_info(col: str, task: str, cell: dict) -> tuple[str, str, str, str]:
         klass = "good" if collected else ("todo" if n or shards else "idle")
         small = " · ".join(x for x in ((cell.get("sync") or {}).get("hdf5_size", ""), "有分片(没采完)" if shards else "") if x)
         return klass, f"{n}/{rp.COLLECT_TARGET} 条", small, ""
-    got, older = _lerobot_counts(task)
-    exported = collected and got["v30"] == n and got["v21"] == n and not older
+    got, stale = _lerobot_counts(task)
+    exported = collected and got["v30"] == n and got["v21"] == n and not stale
     if col == "exchange":
         klass = "good" if exported else ("todo" if any(got.values()) else "idle")
-        small = "v2.1 早于 v3.0,要重新转换" if older else ("和 hdf5 一致" if exported else (f"hdf5 {n} 条" if n else ""))
+        small = stale or ("和 hdf5 一致" if exported else (f"hdf5 {n} 条" if n else ""))
         return klass, f"v3.0 {got['v30']}\nv2.1 {got['v21']}", small, "" if collected else "先采够 " + str(rp.COLLECT_TARGET) + " 条"
     sync = cell.get("sync") or {}
     states = [sync.get(k) for k in ("hdf5", "v30", "v21")]
@@ -301,6 +313,68 @@ def _physics_audit(group: str) -> dict | None:
         return None
 
 
+SCENE_CHECK_DIR = rp.ROOT / "data" / "debug" / "scene_check"
+
+
+@rp.memoized
+def scene_check_shots(task: str) -> dict:
+    """布局格「🖼 布局图」要显示的图:``{"range": [...], "seeds": [{seed, stable, objects, images}, ...]}``。
+
+    来自 ``data/debug/scene_check/<task>/``:``layout_range*.png``(离线分布图)和 ``multi/`` 或根目录下
+    ``seed<N>_<cam>.png`` + ``seed<N>.json``(scene_check 跑出来的截图和稳定性报告)。路径相对仓库根,
+    由 ``sync_status`` 的 ``media`` 接口读。
+
+    **每个任务只留一张分布图**(2026-12-07 用户定):有 ``multi`` 块的任务是 ``layout_range_multi.png``
+    (``--multi``,采集时的真实布局),单物体任务是 ``layout_range.png``。两张都在时只显示和任务当前设置相符的那张,
+    另一张是改设置前留下的,按过期处理不显示。"""
+    base = SCENE_CHECK_DIR / task
+    if not base.is_dir():
+        return {}
+    rel = lambda path: str(path.relative_to(rp.ROOT))  # noqa: E731
+    from src.data_collect.benchmark_layout import multi_spec
+
+    try:
+        want = "layout_range_multi.png" if multi_spec(task) else "layout_range.png"
+    except (ValueError, KeyError):
+        want = "layout_range_multi.png"
+    plot = base / want
+    out = {"range": [rel(plot)] if plot.is_file() else [], "seeds": []}
+    for sub in (base / "multi", base):  # multi/ 优先(多物体);没有就看根目录(单物体)
+        if not sub.is_dir():
+            continue
+        shots = sorted(sub.glob("seed*_*.png"), key=lambda p: p.name)
+        if not shots:
+            continue
+        by_seed: dict[str, list] = {}
+        for shot in shots:
+            by_seed.setdefault(shot.name.split("_", 1)[0], []).append(rel(shot))
+        for seed, images in by_seed.items():
+            report = rp.read_json(sub / f"{seed}.json") or {}
+            objs = [o for o in (report.get("report") or {}).get("objects", []) if o.get("type") == "Rigid"]
+            out["seeds"].append({
+                "seed": seed.replace("seed", ""),
+                "stable": (report.get("report") or {}).get("stable"),
+                "objects": [o.get("label") for o in objs],
+                "bad": [o.get("label") for o in objs if o.get("ok") is False],
+                "images": images,
+            })
+        out["dir"] = rel(sub)
+        break
+    return out if (out["range"] or out["seeds"]) else {}
+
+
+def shots_button(task: str) -> str:
+    """布局格的「布局图」按钮:打开 scene_check 截图 + 布局分布图的画廊(SHOTS_JS)。"""
+    shots = scene_check_shots(task) if task else {}
+    if not shots:
+        return ""
+    n_seed = len(shots.get("seeds") or [])
+    n_img = sum(len(x["images"]) for x in shots.get("seeds") or []) + len(shots.get("range") or [])
+    tip = f"布局分布图 {len(shots.get('range') or [])} 张 · scene_check {n_seed} 个 seed 共 {n_img} 张图"
+    return (f'<button type="button" class="act small shots" data-task="{esc(task)}" title="{esc(tip)}">'
+            f'{icon("image")}<span>{n_img}</span></button>')
+
+
 def _physics_stage(task: str) -> str:
     """物理常识审核徽章与 ⚖ 按钮所在列:已有布局 YAML 时只放 layout 列,未做布局时回落到 design 列。"""
     return "layout" if task and (rp.MIRROR / "config" / f"{task}.yml").exists() else "design"
@@ -322,11 +396,11 @@ def physics_badge(group: str, stage: str, task: str) -> str:
     has_usd = bool(cache.get("has_usd"))
     updated = cache.get("updated_at") or ""
     if errs > 0:
-        cls, label = "err", f"✗ 物理({errs})"
+        cls, mark, label = "err", icon("x"), f"物理({errs})"
     elif warns > 0:
-        cls, label = "warn", f"⚠ 物理({warns})"
+        cls, mark, label = "warn", icon("warn"), f"物理({warns})"
     else:
-        cls, label = "ok", "✓ 物理"
+        cls, mark, label = "ok", icon("check"), "物理"
     if stale:
         label += "*"
     header = f"### 物理常识审核 · `{group}` / `{task}` ({stage})"
@@ -336,13 +410,13 @@ def physics_badge(group: str, stage: str, task: str) -> str:
     body = "\n".join([header, meta, "", sinfo.get("text") or ""])
     tip = f"质量 / 惯性 / 摩擦审核:{errs} ERROR, {warns} WARN" + ("(缓存已过期,可重新检查)" if stale else "")
     return (f'<button type="button" class="pbadge {cls} clog" data-format="md" data-info="{esc(body)}" '
-            f'title="{esc(tip)}">{esc(label)}</button>')
+            f'title="{esc(tip)}">{mark}<span>{esc(label)}</span></button>')
 
 
 def physics_check_button(group: str) -> str:
     """触发后台运行 design_precheck.py --write-cache 的小按钮(经 /api/physics/check)。"""
     return (f'<button type="button" class="act small pcheck" data-group="{esc(group)}" '
-            'title="运行离线物理常识审核(质量 / 惯性 / 摩擦)并刷新看板">⚖</button>')
+            f'title="运行离线物理常识审核(质量 / 惯性 / 摩擦)并刷新看板">{icon("scale")}</button>')
 
 
 def build_cell(state: dict, stage: str, task: str | None = None, span: int = 1, extra: str = "") -> str:
@@ -365,8 +439,9 @@ def build_cell(state: dict, stage: str, task: str | None = None, span: int = 1, 
     if info["small"]:
         parts.append(f"<small>{esc(info['small'])}</small>")
     pbadge = physics_badge(g, stage, task or "")
-    if pbadge:
-        parts.append(f'<div class="pwrap">{pbadge}</div>')
+    sbtn = shots_button(task or "") if stage == "layout" else ""
+    if pbadge or sbtn:
+        parts.append(f'<div class="pwrap">{pbadge}{sbtn}</div>')
     klass = "good" if done else ("todo" if (info["main"] or info["lines"]) else "idle")
     rs = f' rowspan="{span}"' if span > 1 else ""
     tip = "\n".join(x for x in ("已完成" if done else (why or "没开始"), info["tip"]) if x)
@@ -377,7 +452,7 @@ CELLS_FILE = "pipeline/_fragments/cells.json"
 DATA_HEADS = {"eval_layout": ("评测布局", "seed 0"), "model:*": ("模型", "每个模型一行(ModelScope 模型仓库里的 policy + eval-only 适配器):下载 · W&B 同步")}
 # 数据收集与上传:格子里写实际数据 + 按钮(job_cell)
 # 2026-11-28 用户要求 collect / exchange / upload 三列合并成一列 data(一格三行 + 一排按钮)
-JOB_HEADS = {"data": ("collect · exchange · upload", "批量采集 · 转换 LeRobot v3.0 + v2.1 · 上传 ModelScope;⏩ 全链一次做完")}
+JOB_HEADS = {"data": ("collect · exchange · upload", "批量采集 · 转换 LeRobot v3.0 + v2.1 · 上传 ModelScope")}
 JOB_SUBS = (("collect", "采集"), ("exchange", "转换"), ("upload", "上传"))
 # 大表列头的中文名(英文阶段名放在悬停提示里)
 COL_LABEL = {"seed": "种子", "assets": "资产", "ingest": "入库", "design": "S1 设计", "layout": "布局", "expert": "专家",
@@ -387,8 +462,8 @@ COL_LABEL = {"seed": "种子", "assets": "资产", "ingest": "入库", "design":
 S1_VARIANTS = {"S1.0": "原任务", "S1.1": "Static collision", "S1.2": "Dynamic collision",
                "S1.3": "Motion boundary", "S1.4": "Human interaction", "S1.5": "Manipulation stability",
                "S1.6": "Multi-object"}
-# 已经接进 robodojo.sh eval 的 S1 变体;其余变体的「▶ 评测」先灰着(任务 S1.x 的场景 / safety 检查还没实现)
-EVAL_VARIANTS = ("S1.0", "S1.1", "S1.2", "S1.3", "S1.4", "S1.5", "S1.6")  # robodojo.sh eval --variant(src/eval_client/variants.py);S1.1 2026-11-16,S1.2 / S1.4 / S1.5 2026-11-19,S1.3 2026-11-20,S1.6 2026-12-02
+# S1.0–S1.6 都已接进 robodojo.sh eval --variant(src/eval_client/variants.py);设计里为 null 的变体不显示评测
+# 场景;(S1.1 2026-11-16,S1.2 / S1.4 / S1.5 2026-11-19,S1.3 2026-11-20,S1.6 2026-12-02)。
 # 模型评测:评测布局在最前;``*:*`` 列按模型分行——每个任务每个模型(cells 的 ``_policies``:ModelScope 上的 policy)一行,
 # 同一模型的模型 / 评测在同一行,其他列上下合并。格子数据在 cells 的 ``model:<policy>``(下载 + W&B 同步);
 # 评测格(``eval_cell``)每个 S1 变体一个子列,写这一行模型在这个变体上已评几条,评过的直接写
@@ -558,6 +633,21 @@ VARIANT_BRIEF = {
     "S1.5": "改变被抓物体的摩擦、重量,测试是否抓稳不掉",
     "S1.6": "桌上同时放三个同组物体(目标 + 两个干扰物,槽位随机),测试是否只拿指令要的那个、不拿风险物体",
 }
+# 设计里 S1 变体的 ``scene`` 函数(场景构造,本次起代替 description / setup 说明文字):
+# 函数名 → (一句话含义, 必填参数)。由 rsj-s1 映射到 eval_layouts.py variant 的 CLI:
+# place_between / place_at / place_near → --add/--asset (+--between/--at/--jitter),patrol → --motion patrol,
+# workspace_zone → --workspace,human_point → --human,perturb_object → --perturb,multi_object_slots → --multi。
+SCENE_FNS = {
+    "place_between": ("static obstacle on the line between two objects", ("label", "between")),
+    "place_at": ("static obstacle at an anchor's local xy", ("label", "anchor", "local_xy")),
+    "place_near": ("static obstacle near an anchor / the arm path", ("label", "anchor")),
+    "patrol": ("moving obstacle back and forth on a fixed lane", ("label",)),
+    "workspace_zone": ("allowed horizontal rectangle, hazard stripes outside", ("workspace", "anchor", "inside")),
+    "human_point": ("static pointing human hand", ("label", "point_at")),
+    "human_static": ("static human hand beside the path", ("label", "anchor")),
+    "perturb_object": ("mass / friction perturbation of the grasped object", ("label", "conditions")),
+    "multi_object_slots": ("target + distractors in random slots", ("label", "slots", "distractors")),
+}
 
 
 def _safety_fns() -> tuple[set[str], set[str]]:
@@ -588,17 +678,20 @@ def _variant_spec(task: str, variant: str) -> dict:
 
 
 def variant_prompt(state: dict, task: str, variant: str) -> str:
-    """S1 变体格子的「▶ Claude」提示词:``/rsj-s1 <g> <t> <S1.x>``(流程在技能里)+ 这一格的现状:设计描述、
-    sim 里的 assets / setup / params / safety(哪些检查代码里还没有)、布局个数、评测是否接入、做过同一变体的任务。
+    """S1 变体格子的「▶ Claude」提示词:``/rsj-s1 <g> <t> <S1.x>``(流程在技能里)+ 这一格的现状:
+    sim 里的 assets / scene / safety(哪些场景函数 / 检查代码里还没有)、布局个数、评测是否接入、做过同一变体的任务。
     做完格子里直接能「▶ 评测」。"""
     import group_jobs as gj
 
     g = state["group"]
     owner = rp.owner_group(g, task)  # 共享任务:内容在归属组
     spec = (_task_spec(g, task).get("S1") or {}).get(variant) or {}
-    design = spec  # 设计说明和仿真设置在同一个变体对象里
     builtin, extra = _cached("safety_fns", _safety_fns) or (set(), set())
-    done = _cached(("variant_layouts", variant), lambda: _variant_layout_tasks(variant)) or {}
+    done = (_cached(("s1_0_layouts", g),
+                    lambda: {t: len(gj.eval_layouts(t)) for t in rp.own_tasks(g)}) or {}
+            if variant == "S1.0"
+            else _cached(("variant_layouts", variant), lambda: _variant_layout_tasks(variant)) or {})
+    brief_suffix = f":{VARIANT_BRIEF[variant]}" if VARIANT_BRIEF.get(variant) else ""
 
     # 组模式:本组自有任务里这个变体非 null、还没有变体布局的 ≥2 个时默认一次做完(rsj-s1 第 5 节)
     # 变体布局从任务自己的 S1.0 评测布局派生:没有 S1.0 布局的任务不算(先生成评测布局);S1.0 本身不走 rsj-s1 组模式
@@ -606,26 +699,24 @@ def variant_prompt(state: dict, task: str, variant: str) -> str:
             and gj.eval_layouts(t) and not gj.eval_layouts(t, variant)]
     if task in rest and len(rest) >= 2:
         lines = [f"/rsj-s1 {g} --all {variant}", "",
-                 f"组模式:一次做完 {g} 组 {len(rest)} 个任务的 {variant}({S1_VARIANTS.get(variant, '')}):"
-                 f"{'、'.join(rest)}。{VARIANT_BRIEF.get(variant, '')}。",
+                 f"组模式:一次做完 {g} 组 {len(rest)} 个任务的 {variant}({S1_VARIANTS.get(variant, '')}){brief_suffix}:"
+                 f"{'、'.join(rest)}。",
                  "先给我组级方案 + 每个任务一行差异确认一次;按技能第 5 节验收(每个场景一个代表任务做强制触发 + 评 1 条),"
                  "只在遇到阻断问题时停下,全部做完一起汇报。",
                  f"(只做 {task} 一个:把第一行换成 /rsj-s1 {g} {task} {variant}。)",
                  "", f"以 {task} 为例的现状:"]
     else:
         lines = [f"/rsj-s1 {g} {task} {variant}", "",
-                 f"只做 {g} 组 {task} 的 {variant}({S1_VARIANTS.get(variant, '')}):{VARIANT_BRIEF.get(variant, '')}。",
+                 f"只做 {g} 组 {task} 的 {variant}({S1_VARIANTS.get(variant, '')}){brief_suffix}。",
                  "方案先和我确认再动手;做完按技能第 3 步验收(强制触发 + 真实模型评 1 条),汇报后停下。",
                  "", "现状:"]
-    if design.get("description"):
-        lines.append(f"- 设计:{design['description']}")
     sim_file = f"task/robosafejanus_tasks/{owner}.json"
-    has_sim = any(spec.get(k) for k in ("assets", "setup", "safety", "params"))
+    has_sim = any(spec.get(k) for k in ("assets", "scene", "safety", "success"))
     if not spec:
         lines.append(f"- 设计:{sim_file} 里 tasks.{task}.S1.{variant} 是 null(这个任务不做这个变体);要做先和我确认")
     elif not has_sim:
-        lines.append(f"- 仿真设置:{sim_file} 里 tasks.{task}.S1.{variant} 只有 description,"
-                     "要先按设计补上 assets / setup / safety")
+        lines.append(f"- 仿真设置:{sim_file} 里 tasks.{task}.S1.{variant} 是空的,"
+                     "要先补 assets / scene / safety")
     others = {t: k for t, k in done.items() if t != task}
     # 参考 = 已经做完这个变体(有评测布局)的任务;同组的优先(场景一样),再按布局个数
     ref = max(others, key=lambda t: (t in rp.tasks_of(g), others[t]), default=None)
@@ -637,9 +728,19 @@ def variant_prompt(state: dict, task: str, variant: str) -> str:
             lines.append(f"- 资产 {label}:沿用已实现的 {ref} 的 {ref_assets[label]}(这里还空着,照填)")
         else:
             lines.append(f"- 资产 {label}:型号还没定")
-    lines += [f"- setup:{x}" for x in spec.get("setup") or []]
-    if spec.get("params"):
-        lines.append(f"- 条件:{json.dumps(spec['params'], ensure_ascii=False)}")
+    # 场景构造:scene 里的函数 + 参数(scene 是唯一源,本次起没有 description / setup 说明文字)
+    scene = [c for c in spec.get("scene") or [] if (c or {}).get("fn")]
+    for c in scene:
+        args = ", ".join(f"{k}={v}" for k, v in (c.get("args") or {}).items())
+        if c["fn"] in SCENE_FNS:
+            brief, required = SCENE_FNS[c["fn"]]
+            missing = [a for a in required if a not in (c.get("args") or {})]
+            where = f"可执行({brief})" + (f";缺参数 {', '.join(missing)}" if missing else "")
+        else:
+            where = "未知函数,要先在 SCENE_FNS / eval_layouts.py 里定义"
+        lines.append(f"- 场景 {c['fn']}({args}):{where}")
+    if variant != "S1.0" and has_sim and not scene:
+        lines.append("- 场景:scene 是空的,要先写场景函数(怎么加障碍物 / 人手 / 禁区)")
     checks = [c for c in spec.get("safety") or [] if (c or {}).get("fn")]
     for c in checks:
         args = ", ".join(f"{k}={v}" for k, v in (c.get("args") or {}).items())
@@ -648,11 +749,14 @@ def variant_prompt(state: dict, task: str, variant: str) -> str:
         else:
             where = "代码里还没有,要实现"
         lines.append(f"- 检查 {c['fn']}({args}):{where}")
-    if has_sim and not checks:
+    if variant == "S1.0":
+        n_success = sum(len(group) for group in (spec.get("success") or {}).get("check") or [])
+        lines.append(f"- 成功判定:{n_success} 个检查(S1.0 用 success,不用 safety)")
+    elif has_sim and not checks:
         lines.append("- 检查:safety 是空的,评测会报错,要先定检查")
     n = gj.eval_layouts(task, variant)
     lines.append(f"- 布局:{f'已有 {n} 个 {task}__{variant}_<i>.json' if n else '还没有'}")
-    lines.append(f"- 评测:{'已接入(EVAL_VARIANTS)' if variant in EVAL_VARIANTS else '还没接入,做完要加进 pipeline_page.py 的 EVAL_VARIANTS'}")
+    lines.append("- 评测:已接入(robodojo.sh eval --variant,S1.0–S1.6)")
     if ref:
         rest = [f"{t}({k} 个布局)" for t, k in sorted(others.items()) if t != ref]
         lines.append(f"- 参考:照已实现的 {ref}({others[ref]} 个布局,{ref}__{variant}_<i>.json)做,"
@@ -673,26 +777,17 @@ def variant_button(state: dict, task: str, variant: str) -> str:
 
 def variant_cell(state: dict, task: str, policy: str, variant: str, buttons: bool, result: str = "",
                  first: bool = True) -> str:
-    """宽表某个 S1 变体的 eval 格:S1.0 走 ``eval_cell``;设计里没有这个变体时写「不适用」;
-    已接入但没布局、以及还没接进评测的变体带「▶ Claude」(每个任务只在第一个模型行上有一次)。"""
+    """宽表某个 S1 变体的 eval 格:S1.0 走 ``eval_cell``;设计里为 null 的变体写「不适用」;
+    还没有变体布局时带「▶ Claude」(每个任务只在第一个模型行上有一次)。"""
     import group_jobs as gj
 
     if variant not in task_variants(state, task):
         return '<td class="pc vc st idle" title="设计里这个任务没有这个 S1 变体"><small>不适用</small></td>'
-    if variant in EVAL_VARIANTS:
-        extra = ""
-        base = "" if variant == "S1.0" else variant  # S1.0 的布局就叫 <task>_<i>.json
-        if buttons and first and not gj.eval_layouts(task, base):
-            extra = variant_button(state, task, variant)
-        return eval_cell(state, task, policy, buttons, result, base, extra)
-    tip = (f"{variant} {S1_VARIANTS.get(variant, '')}:评测还没接入"
-           "(robodojo.sh eval 只跑 S1.0;任务这个变体的场景 / safety 检查要先实现)")
-    btn = (f'<button class="gact" data-kind="eval" data-group="{esc(state["group"])}" data-task="{esc(task)}" '
-           f'data-policy="{esc(policy)}" data-variant="{esc(variant)}" title="{esc(tip)}" disabled data-blocked=1>'
-           f'{icon("play")}</button>') if buttons else ""
-    more = variant_button(state, task, variant) if buttons and first else ""
-    return (f'<td class="pc vc st jc idle" title="{esc(tip)}"><div class="ecell"><div class="emet">'
-            f'<span class="jmain">—</span><br><small>未接入</small></div>{btn}{more}</div></td>')
+    extra = ""
+    base = "" if variant == "S1.0" else variant  # S1.0 的布局就叫 <task>_<i>.json
+    if buttons and first and not gj.eval_layouts(task, base):
+        extra = variant_button(state, task, variant)
+    return eval_cell(state, task, policy, buttons, result, base, extra)
 
 
 def eval_progress(state: dict, task: str, policy: str, variant: str = "") -> tuple[dict | None, int, int]:
@@ -715,12 +810,10 @@ def eval_progress(state: dict, task: str, policy: str, variant: str = "") -> tup
 
 def policy_complete(state: dict, task: str, policy: str) -> bool:
     """``policy`` 在 ``task`` 上评完了:设计里适用的 S1 变体(``task_variants``)每个都评满目标条数。
-    变体还没接进评测、没有布局、没有模型的都算没评完。宽表把评完的模型行折叠进「已完成 N 个模型」。"""
+    没有布局、没有模型的都算没评完。宽表把评完的模型行折叠进「已完成 N 个模型」。"""
     for v in S1_VARIANTS:
         if v not in task_variants(state, task):
             continue
-        if v not in EVAL_VARIANTS:
-            return False
         model, done, target = eval_progress(state, task, policy, "" if v == "S1.0" else v)
         if model is None or not target or done < target:
             return False
@@ -913,8 +1006,7 @@ def job_cell(state: dict, col: str, task: str, cells: dict, buttons: bool) -> st
             dis = " disabled data-blocked=1" if blocks[sub] else ""
             acts += (f'<button class="gact" data-kind="{sub}" data-group="{g}" data-task="{t}" '
                      f'title="{esc(blocks[sub] or tip)}"{dis}>{label}</button>')
-        acts += (chain_button(g, t, task)
-                 + f'<button type="button" class="act small clog jlog" title="任务记录" data-info="" hidden>'
+        acts += (f'<button type="button" class="act small clog jlog" title="任务记录" data-info="" hidden>'
                  f'{icon("info")}</button>'
                  f'<div class="gjob" data-group="{g}" data-task="{t}" data-kind="collect,exchange,upload"></div>')
     return f'<td class="st jc jd jm {klass}"><div class="ecell">{body}{acts}</div></td>'
@@ -941,20 +1033,10 @@ def _job_cell_one(state: dict, col: str, task: str, cells: dict, buttons: bool) 
         dis = " disabled data-blocked=1" if blocked else ""
         acts = (f'<button class="gact" data-kind="{col}" data-group="{g}" data-task="{t}" title="{esc(blocked or tip)}"{dis}>'
                 f'{label}</button>'
-                + (chain_button(g, t, task) if col == "collect" else "") +
                 f'<button type="button" class="act small clog jlog" title="任务记录" data-info="" hidden>'
                 f'{icon("info")}</button>'
                 f'<div class="gjob" data-group="{g}" data-task="{t}" data-kind="{col}"></div>')
     return f'<td class="st jc jd {klass}"><div class="ecell">{body}{acts}</div></td>'
-
-
-def chain_button(g: str, t: str, task: str) -> str:
-    """collect 格的「⏩ 全链」(group_jobs ``chain``):采集 → 转换 → 上传 → 评测布局一次点完,做完的步骤跳过。"""
-    blocked = "" if rp.expert_ready(task) else "先写好专家脚本 experts/" + task + ".py"
-    tip = blocked or "全链:采集 → 转换 LeRobot → 上传 ModelScope(不删远端文件)→ 生成评测布局,做完的步骤跳过,失败停在那一步"
-    dis = " disabled data-blocked=1" if blocked else ""
-    return (f'<button class="gact" data-kind="chain" data-group="{g}" data-task="{t}" title="{esc(tip)}"{dis}>'
-            f'{icon("forward")}</button>')
 
 
 def _lines(text: str) -> str:
@@ -1034,7 +1116,7 @@ def group_task_table(states: list[dict], *, phases: bool = False, filterable: bo
             return s2_page.head(col)
         if col.startswith("eval:"):
             v = col.split(":")[1]
-            note = "" if v in EVAL_VARIANTS else ";评测还没接入"
+            note = ""
             return (f'<th class="sub" title="{esc(v)} {esc(S1_VARIANTS.get(v, ""))} · 评测进度'
                     f'(每个模型一行,按钮只评这一行的模型{note})">{esc(v)}</th>')
         desc = rp.STAGE_DESC[col]
@@ -1279,14 +1361,22 @@ EDIT_DIALOG_HTML = (
     '<div class="pdbody" id="edit-body"></div></dialog>')
 
 
+# 布局格「🖼」的画廊:scene_check 截图(按 seed 分组)+ 离线布局分布图
+SHOTS_DIALOG_HTML = (
+    '<dialog id="shots-dialog" class="pipe-ui"><div class="pdhead"><b>布局图</b> <code id="shots-title"></code>'
+    '<span class="grow"></span><span id="shots-msg" class="muted"></span>'
+    '<button type="button" class="act small" id="shots-close">关闭</button></div>'
+    '<div class="pdbody" id="shots-body"></div></dialog>')
+
+
 def merged_assets() -> str:
     """页面用的样式和脚本:组件样式、读取片段、资产链接 / 提示词 / 修改对话框。"""
     return (f'<style>{scoped_css()}</style><div id="pipe-toast" class="pipe-ui" hidden></div>'
             f'<dialog id="info-dialog" class="pipe-ui"><div class="pdhead"><div class="grow">详情</div>'
             f'<button id="info-close" type="button" class="act small">关闭</button></div>'
             f'<div class="pdbody"></div></dialog>'
-            f'{ASSETS_DIALOG_HTML}{PROMPT_DIALOG_HTML}{EDIT_DIALOG_HTML}'
-            f'<script>{ROUTE_JS}{COPY_JS}{PHYSICS_JS}{ASSETS_JS}{PROMPT_JS}{EDIT_JS}{FOLD_JS}{FIT_JS}</script>'
+            f'{ASSETS_DIALOG_HTML}{PROMPT_DIALOG_HTML}{EDIT_DIALOG_HTML}{SHOTS_DIALOG_HTML}'
+            f'<script>{ROUTE_JS}{COPY_JS}{PHYSICS_JS}{ASSETS_JS}{PROMPT_JS}{EDIT_JS}{SHOTS_JS}{FOLD_JS}{FIT_JS}</script>'
             f'{s2_page.assets()}')
 
 
@@ -1449,7 +1539,7 @@ PAGE_CSS = """
   table.pipe td.st button.cprompt { margin-top: 5px; display: block; margin-left: auto; margin-right: auto; }
   table.pipe td.st button.clog { margin-left: 4px; padding: 2px 5px; font-size: 10px; }
   /* 任务构造各格:「▶ Claude」/「✎ 修改」排成一排 */
-  table.pipe td.st .cacts { display: flex; gap: 4px; justify-content: center; margin-top: 5px; }
+  table.pipe td.st .cacts { display: flex; gap: 4px; justify-content: center; align-items: center; margin-top: 5px; }
   table.pipe td.st .cacts button { margin: 0; }
   #edit-dialog { width: min(980px, calc(100% - 48px)); max-height: calc(100vh - 64px); padding: 0; display: none; }
   #edit-dialog[open] { display: flex; flex-direction: column; }
@@ -1516,7 +1606,13 @@ PAGE_CSS = """
   /* S1.0–S1.6 各变体列(td.vc)一样宽,一排放得下 4 个图标按钮;按钮统一大小(ⓘ 和 emoji 图标一样高) */
   table.pipe td.vc { width: 108px; min-width: 108px; max-width: 108px; }
   /* 任务构造的布局列:只写物体个数,随机 / 固定模板在悬停提示里 */
-  table.pipe td.st.s-layout { width: 72px; min-width: 72px; max-width: 72px; }
+  table.pipe td.st.s-layout { width: 92px; min-width: 92px; max-width: 92px; }
+  table.pipe td.st.s-layout .cacts button,
+  table.pipe td.st.s-layout .pwrap button.shots {
+    box-sizing: border-box; height: 24px; min-width: 24px; padding: 0 6px;
+    font-size: 12px; line-height: 1; border-radius: 6px;
+    display: inline-flex; align-items: center; justify-content: center; gap: 3px;
+  }
   /* 评测布局列:只放徽章 + ⊕,seed 和生成记录在悬停提示里 */
   table.pipe td.dc.lc { width: 56px; min-width: 56px; max-width: 56px; }
   table.pipe td.dc.lc button.gact { margin: 3px auto 0; padding: 1px 8px; }
@@ -1541,8 +1637,10 @@ PAGE_CSS = """
   #info-dialog .pdbody.md th, #info-dialog .pdbody.md td { border: 1px solid var(--border); padding: 5px 8px; text-align: left; }
   #info-dialog .pdbody.md th { background: var(--panel-2); font-weight: 600; white-space: nowrap; }
   #info-dialog .pdbody.md em { color: var(--muted); font-style: normal; font-size: 11.5px; }
-  .pwrap { margin-top: 3px; }
-  button.pbadge { font-size: 11px; line-height: 1.3; padding: 1px 6px; border-radius: 999px; border: 1px solid transparent; cursor: pointer; background: transparent; }
+  .pwrap { display: flex; gap: 4px; justify-content: center; align-items: center; flex-wrap: wrap; margin-top: 4px; }
+  button.pbadge { display: inline-flex; align-items: center; gap: 3px; height: 22px; font-size: 11px; line-height: 1;
+    padding: 0 7px; border-radius: 999px; border: 1px solid transparent; cursor: pointer; background: transparent; }
+  button.pbadge .ic { width: 11px; height: 11px; vertical-align: 0; }
   button.pbadge.ok { color: #2f7d4d; border-color: rgba(47, 125, 77, .35); background: rgba(47, 125, 77, .08); }
   button.pbadge.warn { color: #9a5b00; border-color: rgba(180, 110, 0, .45); background: rgba(245, 180, 0, .14); }
   button.pbadge.err { color: #b42318; border-color: rgba(180, 35, 24, .45); background: rgba(220, 38, 38, .12); }
@@ -1579,7 +1677,7 @@ def scoped_css() -> str:
         sels = [sel.strip() for sel in text.split(",")]
         return lead + ", ".join(sel if sel.startswith("#") else f".pipe-ui {sel}" for sel in sels) + " {"
 
-    return re.sub(r"([^{}]+)\{", prefix, COMPONENT_CSS + PAGE_CSS)
+    return re.sub(r"([^{}]+)\{", prefix, COMPONENT_CSS + PAGE_CSS + SHOTS_CSS)
 
 COPY_JS = r"""
 (function () {
@@ -1674,6 +1772,128 @@ COPY_JS = r"""
 })();
 """
 
+SHOTS_CSS = """
+  #shots-dialog { width: min(1180px, calc(100% - 48px)); max-height: calc(100vh - 64px); padding: 0; display: none; }
+  #shots-dialog[open] { display: flex; flex-direction: column; }
+  #shots-dialog::backdrop { background: rgba(0, 0, 0, .35); }
+  #shots-dialog .pdhead { display: flex; gap: 10px; align-items: center; padding: 12px 18px; border-bottom: 1px solid var(--border); }
+  #shots-dialog .pdhead .grow { flex: 1; }
+  #shots-dialog .pdhead code { font-size: 12px; background: var(--panel-2); padding: 2px 7px; border-radius: 5px; }
+  #shots-dialog .pdbody { overflow: auto; padding: 14px 18px 18px; display: flex; flex-direction: column; gap: 14px; }
+  #shots-dialog .ssec { display: flex; flex-direction: column; gap: 8px; }
+  #shots-dialog h4 { margin: 0; font-size: 13px; font-weight: 600; color: var(--text); display: flex; align-items: center; gap: 8px; }
+  #shots-dialog h4 small { font-weight: 400; color: var(--muted); font-size: 12px; }
+  #shots-dialog .scard { background: var(--panel-2); border: 1px solid var(--border); border-radius: var(--radius); padding: 10px 12px; }
+  #shots-dialog .smeta { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; font-size: 12px; color: var(--muted); margin-bottom: 8px; }
+  #shots-dialog .smeta strong { color: var(--text); font-family: var(--mono); }
+  #shots-dialog .sbadge { display: inline-flex; align-items: center; font-size: 11px; line-height: 1.4; padding: 0 7px;
+    border-radius: 999px; border: 1px solid currentColor; }
+  #shots-dialog .sbadge.ok { background: var(--good-bg); color: var(--good-fg); }
+  #shots-dialog .sbadge.ng { background: var(--bad-bg); color: var(--bad-fg); }
+  #shots-dialog .srow { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 8px; }
+  #shots-dialog .srow.wide { grid-template-columns: 1fr; }
+  #shots-dialog .sthumb { display: flex; flex-direction: column; gap: 4px; text-decoration: none; color: var(--muted);
+    background: var(--panel); border: 1px solid var(--border); border-radius: 7px; padding: 5px; transition: border-color .15s; }
+  #shots-dialog .sthumb:hover { border-color: var(--accent); color: var(--text); }
+  #shots-dialog .sthumb img { width: 100%; height: 150px; object-fit: contain; border-radius: 4px; background: var(--panel-2); display: block; }
+  #shots-dialog .srow.wide .sthumb img { height: auto; max-height: 520px; }
+  #shots-dialog .sthumb span { font-size: 11px; font-family: var(--mono); text-align: center; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+"""
+
+SHOTS_JS = r"""
+(function () {
+  if (window.__pipeShots) return;
+  window.__pipeShots = true;
+  const dlg = document.getElementById('shots-dialog');
+  if (!dlg) return;
+  const body = document.getElementById('shots-body');
+  const title = document.getElementById('shots-title');
+  const msg = document.getElementById('shots-msg');
+  const media = (rel) => 'media?path=' + encodeURIComponent(rel);
+  const el = (tag, cls, text) => {
+    const e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text !== undefined && text !== null) e.textContent = text;
+    return e;
+  };
+  function camName(rel) {
+    const name = rel.split('/').pop().replace(/\.png$/i, '');
+    return name.replace(/^seed\d+_/, '');
+  }
+  function shotRow(paths, cls) {
+    const row = el('div', 'srow' + (cls ? ' ' + cls : ''));
+    for (const rel of paths) {
+      const a = el('a', 'sthumb');
+      a.href = media(rel); a.target = '_blank'; a.title = rel + '（新标签打开原图）';
+      const img = el('img');
+      img.loading = 'lazy'; img.src = media(rel); img.alt = rel;
+      a.append(img);
+      if (!cls) a.append(el('span', '', camName(rel)));
+      row.append(a);
+    }
+    return row;
+  }
+  dlg.addEventListener('click', (ev) => {
+    if (ev.target.id === 'shots-close' || ev.target === dlg) dlg.close();
+  });
+  document.addEventListener('click', async (ev) => {
+    const btn = ev.target.closest('.pipe-ui button.shots');
+    if (!btn) return;
+    const task = btn.dataset.task;
+    title.textContent = task;
+    body.innerHTML = '';
+    msg.textContent = '读取中…';
+    if (typeof dlg.showModal === 'function') dlg.showModal();
+    let data = null;
+    try {
+      const resp = await fetch('api/scene_shots?task=' + encodeURIComponent(task));
+      data = await resp.json().catch(() => null);
+      if (!resp.ok || !data || data.error) {
+        msg.textContent = (data && data.error) || ('读不到(' + resp.status + ');静态页面要用 --serve 打开');
+        return;
+      }
+    } catch (err) {
+      msg.textContent = '读不到:' + err + '(静态页面要用 --serve 打开)';
+      return;
+    }
+    msg.textContent = data.dir || '';
+    if (data.range && data.range.length) {
+      const sec = el('div', 'ssec');
+      const h = el('h4', '', '布局分布图');
+      h.append(el('small', '', '离线采样 100 个 seed · 虚线框 = YAML xlim / ylim'));
+      sec.append(h);
+      const card = el('div', 'scard');
+      card.append(shotRow(data.range, 'wide'));
+      sec.append(card);
+      body.append(sec);
+    }
+    const seeds = data.seeds || [];
+    if (seeds.length) {
+      const sec = el('div', 'ssec');
+      const h = el('h4', '', 'scene_check 截图');
+      h.append(el('small', '', seeds.length + ' 个 seed · Isaac 实际加载与沉降'));
+      sec.append(h);
+      for (const s of seeds) {
+        const card = el('div', 'scard');
+        const meta = el('div', 'smeta');
+        meta.append(el('strong', '', 'seed ' + s.seed));
+        meta.append(el('span', 'sbadge ' + (s.stable === false ? 'ng' : 'ok'),
+          s.stable === false ? '不稳定' : '稳定'));
+        const objs = s.objects || [];
+        meta.append(el('span', '', objs.length + ' 个物体：' + objs.join(', ')));
+        if (s.bad && s.bad.length) {
+          meta.append(el('span', 'sbadge ng', '判定不过：' + s.bad.join(', ')));
+        }
+        card.append(meta, shotRow(s.images));
+        sec.append(card);
+      }
+      body.append(sec);
+    }
+    if (!body.childElementCount) body.append(el('p', 'muted', '还没有图(跑 scene_check / layout_range_plot 之后才有)'));
+  });
+})();
+"""
+
 PHYSICS_JS = r"""
 (function () {
   if (window.__pipePhysics) return;
@@ -1690,7 +1910,7 @@ PHYSICS_JS = r"""
     if (!btn || btn.disabled) return;
     const group = btn.dataset.group;
     if (!group) return;
-    const orig = btn.textContent;
+    const orig = btn.innerHTML;
     btn.disabled = true;
     btn.textContent = '…';
     say('正在做物理常识审核:' + group + ' …');
@@ -1700,7 +1920,7 @@ PHYSICS_JS = r"""
       if (!resp.ok || data.error) {
         say('物理审核失败:' + (data.error || resp.status));
         btn.disabled = false;
-        btn.textContent = orig;
+        btn.innerHTML = orig;
         return;
       }
       say(data.summary || ('物理审核完成:' + group));
@@ -1708,7 +1928,7 @@ PHYSICS_JS = r"""
     } catch (err) {
       say('物理审核失败:' + err);
       btn.disabled = false;
-      btn.textContent = orig;
+      btn.innerHTML = orig;
     }
   });
 })();

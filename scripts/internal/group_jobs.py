@@ -45,8 +45,8 @@
 ``eval_result/RoboDojo/<task>/`` 和 ``eval_logs/``。
 远端没跑完时再点一次、选同一台机器就续上(远端还在跑就接着看,跑完了就拉回);采集没拉回前不能换机器(seed 段会撞)。
 拉回并核对通过后删远端这次运行的目录(``RSJ_KEEP_REMOTE=1`` 保留);没跑完 / 没拉回时保留,以便续跑。
-模型不自动同步(缺的在计划里列出来)。评测前会把布局 / 任务 YAML 用到、远端缺的资产(含它们
-引用到的原件)自动同步过去,并把写死的本机绝对路径改成远端仓库路径;采集仍然只在计划里列出来。
+模型不自动同步(缺的在计划里列出来)。采集 / 评测前会把布局 / 任务 YAML(含多物体干扰物来源)用到、
+远端缺的资产(含它们引用到的原件)自动同步过去,并把写死的本机绝对路径改成远端仓库路径。
 
 采集 / 转换 / 上传(2026-11-13 起)和评测(2026-11-15 起)做完不提交;只要求该任务的专家脚本已写好。
 命令行(看板调用的就是这些函数)::
@@ -86,7 +86,13 @@ import rsj_pipeline as rp  # noqa: E402
 import servers as sv  # noqa: E402
 
 from src.data_collect import ms_repos  # noqa: E402
-from src.data_collect.benchmark_layout import multi_spec  # noqa: E402
+from src.data_collect.benchmark_layout import (  # noqa: E402
+    format_quota,
+    multi_spec,
+    multi_tiers,
+    parse_quota,
+    remaining_quota,
+)
 
 ROOT = rp.ROOT
 JOB_DIR = rp.STATE_DIR / "_jobs"
@@ -101,13 +107,9 @@ FREE_GPU_MIB = 2000  # 显存占用低于这个值算空闲卡
 TEMPLATE_RE = re.compile(r"--layout_template\s+([^\s,;()。，；（）]+)")
 KIND_LABEL = {"ingest": "下载资产", "collect": "采集", "export": "转换 LeRobot", "upload": "上传 ModelScope",
               "eval": "评测", "upload_eval": "上传评测数据", "layouts": "生成布局", "claude": "Claude",
-              "s2": "S2 评测", "chain": "全链"}  # s2:S2 评测格的「▶ 评测」,计划 / 启动 / 运行在 s2_jobs.py
+              "s2": "S2 评测"}  # s2:S2 评测格的「▶ 评测」,计划 / 启动 / 运行在 s2_jobs.py
 DATA_BUTTONS = ("collect", "exchange", "upload")  # 专家脚本写好后直接做
-BUTTONS = ("ingest", *DATA_BUTTONS, "chain", "eval", "upload_eval", "layouts")
-# collect 格的「⏩ 全链」(2026-11-28 用户定):一个后台进程依次做 采集 → 转换 → 上传(--no_delete)→ 生成评测布局,
-# 已经做完的步骤跳过,哪一步失败就停在那一步(再点一次从那一步续上)。跑到哪一步,任务记录的 kind 就改成那一步
-# (进度、排队、GPU 占用、格子里的显示都照单步任务的逻辑走),``chain`` 字段记着整条链。
-CHAIN_STEPS = ("collect", "export", "upload", "layouts")
+BUTTONS = ("ingest", *DATA_BUTTONS, "eval", "upload_eval", "layouts")
 # 评测(docs/model_evaluation.md 的固定协议)
 EVAL_POLICIES = ("Pi_0", "Pi_05")  # 只决定排序(这两个在前);要评哪些模型看 eval_policies():ModelScope 上有的都评
 # eval-only 适配器:没有模型权重 / checkpoint(动作由适配器在评测时产生)。看板模型列写"无 ckpt",
@@ -187,7 +189,7 @@ GROUP_TASK = "__group__"  # 按组的任务(ingest)的任务名
 PXRENV = "ext_assets/integrate/pxrenv.sh"
 HF_ENDPOINT = os.environ.get("HF_ENDPOINT", "https://hf-mirror.com")
 NAME_RE = re.compile(r"[A-Za-z0-9_]+")
-MACHINE_KINDS = ("collect", "eval", "chain")  # 这几种先选机器(docs/servers.json);chain 的机器只用于采集
+MACHINE_KINDS = ("collect", "eval")  # 这几种先选机器(docs/servers.json)
 REMOTE_DIR = "data/.rsj_remote"  # 远端仓库下每次运行的目录
 # 拉回并核对通过后删远端这次运行的目录(采集的分片 / 评测的日志);排查时 RSJ_KEEP_REMOTE=1 保留
 KEEP_REMOTE = os.environ.get("RSJ_KEEP_REMOTE", "") not in ("", "0", "false", "False")
@@ -301,8 +303,6 @@ def job_label(job: dict) -> str:
         label = f"{label}@{job['machine']}"
     if job.get("traj"):
         label = f"{label}(存轨迹)"
-    if job.get("chain"):  # 全链:当前这一步 + 第几步
-        label = f"全链 {job.get('chain_at') or ''} {label}".replace("  ", " ")
     who = " ".join(x for x in (job.get("policy"), job.get("variant")) if x)
     return f"{who} {label}" if who else label
 
@@ -849,7 +849,8 @@ def task_asset_dirs(task: str) -> list[str]:
     for section, items in cfg.items():
         for item in items if isinstance(items, list) else []:
             for cat in (item.get("category") or []) if isinstance(item, dict) else []:
-                for idx in cat.get("index") or []:
+                indices = cat.get("index") if cat.get("index") is not None else [0]
+                for idx in indices:
                     rel = f"{ASSET_ROOT}/{section}/{cat.get('name')}/{int(idx):05d}"
                     if (ROOT / rel).exists():
                         out.append(rel)
@@ -902,30 +903,38 @@ def _nested_asset_dirs(cfg) -> set[str]:
     return out
 
 
+def _cfg_asset_dirs(cfg: dict, skip_sections: tuple[str, ...] = ()) -> set[str]:
+    out: set[str] = set()
+    for section in LAYOUT_ASSET_SECTIONS:
+        if section in skip_sections:
+            continue
+        cats = cfg.get(section)
+        if not isinstance(cats, dict):
+            continue
+        for cat, insts in cats.items():
+            for inst in insts or []:
+                if not isinstance(inst, dict) or inst.get("category_idx") is None:
+                    continue
+                root = "Clutter" if inst.get("type") == "cluttered" else section
+                rel = f"{ASSET_ROOT}/{root}/{cat}/{int(inst['category_idx']):05d}"
+                if (ROOT / rel).exists():
+                    out.add(rel)
+    for asset in _nested_asset_dirs(cfg):
+        rel = f"{ASSET_ROOT}/{asset}"
+        if (ROOT / rel).exists():
+            out.add(rel)
+    return out
+
+
 def layout_asset_dirs(task: str, variant: str = "") -> list[str]:
     """评测布局里用到的物体资产目录(本地存在的;和 ``load_saved_layout`` 的路径规则一致)。"""
-    out = set()
+    out: set[str] = set()
     for path in eval_layout_files(task, variant):
         try:
             cfg = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             continue
-        for section in LAYOUT_ASSET_SECTIONS:
-            cats = cfg.get(section)
-            if not isinstance(cats, dict):
-                continue
-            for cat, insts in cats.items():
-                for inst in insts or []:
-                    if not isinstance(inst, dict) or inst.get("category_idx") is None:
-                        continue
-                    root = "Clutter" if inst.get("type") == "cluttered" else section
-                    rel = f"{ASSET_ROOT}/{root}/{cat}/{int(inst['category_idx']):05d}"
-                    if (ROOT / rel).exists():
-                        out.add(rel)
-        for asset in _nested_asset_dirs(cfg):
-            rel = f"{ASSET_ROOT}/{asset}"
-            if (ROOT / rel).exists():
-                out.add(rel)
+        out |= _cfg_asset_dirs(cfg)
     return sorted(out)
 
 
@@ -1014,9 +1023,8 @@ def _asset_deps(rel: str) -> list[str]:
     return sorted(out)
 
 
-def asset_sync_plan(task: str, variant: str = "") -> list[str]:
-    """评测该任务 / 变体要的资产目录:布局 + 任务 YAML + 它们引用到的原件目录(递归去重)。"""
-    todo = list(layout_asset_dirs(task, variant)) + task_asset_dirs(task)
+def _expand_asset_deps(seeds: list[str], task: str) -> list[str]:
+    todo = list(seeds)
     seen: set[str] = set()
     while todo:
         rel = todo.pop(0)
@@ -1029,21 +1037,72 @@ def asset_sync_plan(task: str, variant: str = "") -> list[str]:
     return sorted(seen)
 
 
+def asset_sync_plan(task: str, variant: str = "") -> list[str]:
+    """评测该任务 / 变体要的资产目录:布局 + 任务 YAML + 它们引用到的原件目录(递归去重)。"""
+    return _expand_asset_deps(list(layout_asset_dirs(task, variant)) + task_asset_dirs(task), task)
+
+
+def _task_template_paths(task: str, prefer_hint: bool) -> list[Path]:
+    """任务随机布局可能用到的模板布局文件(本机存在的)。"""
+    out: list[Path] = []
+    hint = layout_template(task)
+    hint_path: Path | None = None
+    if hint:
+        cand = Path(hint) if os.path.isabs(hint) else (ROOT / hint)
+        hint_path = cand if cand.is_file() else (EVAL_LAYOUT / f"{hint}_0.json")
+    own_path = EVAL_LAYOUT / f"{task}_0.json"
+    fallback = EVAL_LAYOUT / "stack_bowls_0.json"
+    if prefer_hint and hint_path and hint_path.is_file():
+        out.append(hint_path)
+    elif own_path.is_file():
+        out.append(own_path)
+    elif hint_path and hint_path.is_file():
+        out.append(hint_path)
+    elif fallback.is_file():
+        out.append(fallback)
+    return out
+
+
+def collect_asset_sync_plan(task: str) -> tuple[list[str], list[str]]:
+    """远端采集该任务要的 ``(资产目录列表, 模板布局文件列表)``(含多物体干扰物来源任务与模板固定件)。"""
+    spec = multi_spec(task)
+    sources = sorted(set((spec or {}).get("distractors", {}).values()))
+    seeds: set[str] = set(task_asset_dirs(task))
+    for src_task in sources:
+        seeds.update(task_asset_dirs(src_task))
+    tpl_files: set[str] = set()
+    for tn, prefer_hint in [(task, True), *((s, False) for s in sources)]:
+        for tpath in _task_template_paths(tn, prefer_hint):
+            rel = _local_to_rel(tpath)
+            if rel:
+                tpl_files.add(_normalize_asset_rel(rel))
+            try:
+                cfg = json.loads(tpath.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            seeds |= _cfg_asset_dirs(cfg, skip_sections=("Rigid",))
+    return _expand_asset_deps(sorted(seeds), task), sorted(tpl_files)
+
+
 def asset_label(rel: str) -> str:
     """资产目录 → 短名字(``.../SimReady_hazelnut_s300/00000`` → ``SimReady_hazelnut_s300``)。"""
     path = Path(rel)
     return path.parent.name if path.name.isdigit() else path.name
 
 
-def _asset_probes(task: str, variant: str = "") -> dict[str, str]:
-    """``{要在远端查的路径: 资产目录}``:目录里本地有的 metadata.json / object.usd(z),都没有时查目录本身。"""
+def _dir_probes(dirs: list[str]) -> dict[str, str]:
     probes: dict[str, str] = {}
-    for rel in asset_sync_plan(task, variant):
+    for rel in dirs:
         files = [f"{rel}/{name}" for name in ("metadata.json", "object.usd", "object.usdz")
                  if (ROOT / rel / name).exists()]
         for probe in files or [rel]:
             probes[probe] = rel
     return probes
+
+
+def _asset_probes(task: str, variant: str = "") -> dict[str, str]:
+    """``{要在远端查的路径: 资产目录}``:目录里本地有的 metadata.json / object.usd(z),都没有时查目录本身。"""
+    return _dir_probes(asset_sync_plan(task, variant))
 
 
 def missing_asset_dirs(m: dict, task: str, variant: str = "", absent: set[str] | None = None) -> list[str]:
@@ -1052,6 +1111,17 @@ def missing_asset_dirs(m: dict, task: str, variant: str = "", absent: set[str] |
     probes = _asset_probes(task, variant)
     missing = [p for p in probes if p in absent] if absent is not None else sv.missing_paths(m, list(probes))
     return sorted({probes.get(path, path) for path in missing})
+
+
+def missing_collect_assets(m: dict, task: str) -> tuple[list[str], list[str]]:
+    """远端采集缺的 ``(资产目录列表, 模板布局文件列表)``(一次 SSH 查完)。"""
+    dirs, tpls = collect_asset_sync_plan(task)
+    probes = _dir_probes(dirs)
+    tpl_set = set(tpls)
+    missing = set(sv.missing_paths(m, [*probes, *tpls]))
+    miss_dirs = sorted({probes[p] for p in missing if p in probes})
+    miss_tpls = sorted(p for p in missing if p in tpl_set)
+    return miss_dirs, miss_tpls
 
 
 def _rewrite_asset_paths(m: dict, dirs: list[str]) -> None:
@@ -1074,11 +1144,11 @@ def _rewrite_asset_paths(m: dict, dirs: list[str]) -> None:
         raise PlanError(f"改写 {m['key']} 上资产的绝对路径失败:{(proc.stderr or proc.stdout).strip()[-300:]}")
 
 
-def sync_assets(m: dict, dirs: list[str]) -> None:
-    """把本地 ``dirs``(仓库相对)同步到远端,并改写写死的本机绝对路径。"""
-    if not dirs:
+def sync_assets(m: dict, dirs: list[str], files: list[str] | tuple[str, ...] = ()) -> None:
+    """把本地 ``dirs``(资产目录)与 ``files``(单个模板文件)同步到远端,并改写资产里的本机绝对路径。"""
+    if not dirs and not files:
         return
-    parents = sorted({str(Path(d).parent) for d in dirs})
+    parents = sorted({str(Path(d).parent) for d in [*dirs, *files]})
     proc = sv.run(m, "mkdir -p " + " ".join(shlex.quote(p) for p in parents), timeout=120)
     if proc.returncode != 0:
         raise PlanError(f"在 {m['key']} 上建资产目录失败:{(proc.stderr or proc.stdout).strip()[-300:]}")
@@ -1089,7 +1159,14 @@ def sync_assets(m: dict, dirs: list[str]) -> None:
             raise PlanError(f"本地缺资产 {rel},没法同步到 {m['key']}")
         if _rsync(m, "-L", f"{src}/", f"{dest}{rel}/") != 0:
             raise PlanError(f"同步资产 {rel} 到 {m['key']} 失败")
-    _rewrite_asset_paths(m, dirs)
+    for rel in files:
+        src = ROOT / rel
+        if not src.is_file():
+            raise PlanError(f"本地缺模板文件 {rel},没法同步到 {m['key']}")
+        if _rsync(m, "-L", str(src), f"{dest}{rel}") != 0:
+            raise PlanError(f"同步模板文件 {rel} 到 {m['key']} 失败")
+    if dirs:
+        _rewrite_asset_paths(m, dirs)
 
 
 def _problems(head: str, problems: list[str]) -> PlanError:
@@ -1113,8 +1190,16 @@ def layout_template(task: str) -> str | None:
     return None
 
 
+def _shard_plan(task: str) -> dict:
+    path = SHARDS / task / "shard_plan.json"
+    return rp.read_json(path) if path.is_file() else {}
+
+
 def resume_target(task: str) -> int | None:
-    """残留分片的原条数:各 worker 日志里第一个 ``target=<n>`` 之和。"""
+    """残留分片的原条数:优先读 ``shard_plan.json``,兼容旧分片回退读各 worker 日志第一个 ``target=<n>`` 之和。"""
+    ep = _shard_plan(task).get("episode_num")
+    if isinstance(ep, int) and ep > 0:
+        return ep
     total, found = 0, False
     for log in sorted((SHARDS / task / "logs").glob("w*.log")):
         m = re.search(r"\] task=\S+ target=(\d+)", log.read_text(encoding="utf-8", errors="replace"))
@@ -1124,20 +1209,46 @@ def resume_target(task: str) -> int | None:
     return total if found else None
 
 
+def resume_quota(task: str) -> str:
+    """残留分片的原多物体配额:优先读 ``shard_plan.json``,回退读各 worker 日志第一个 ``quota=<n:c,...>`` 之和。"""
+    q = _shard_plan(task).get("multi_quota")
+    if isinstance(q, str) and q:
+        return q
+    total = {}
+    for log in sorted((SHARDS / task / "logs").glob("w*.log")):
+        m = re.search(r"\] task=\S+ target=\d+ .*?quota=(\S+)", log.read_text(encoding="utf-8", errors="replace"))
+        for k, c in (parse_quota(m.group(1)) if m else {}).items():
+            total[k] = total.get(k, 0) + c
+    return format_quota(total) if total else ""
+
+
+def multi_have(task: str) -> dict:
+    """本地已采的条按干扰物个数计数(非多物体任务为空)。"""
+    spec = multi_spec(task)
+    return multi_tiers(str(rp._bench_dir(task) / "layout"), spec) if spec else {}
+
+
 def task_collect_plan(task: str) -> dict:
     n = rp._hdf5_count(task)
     cdir = rp._bench_dir(task)
     item = {"task": task, "have": n, "target": rp.COLLECT_TARGET, "episode_num": 0, "start_seed": None,
-            "template": layout_template(task), "resume": False}
+            "template": layout_template(task), "resume": False, "multi_quota": ""}
+    spec = multi_spec(task)
     if (SHARDS / task).exists():
         num = resume_target(task)
         if num is None:
             raise PlanError(f"有残留分片 _shards/{task},但从日志里读不出原条数,请让 Claude 处理")
-        item.update(episode_num=num, resume=True)
+        quota = resume_quota(task)
+        if spec and not quota:
+            raise PlanError(f"有残留分片 _shards/{task},但从日志里读不出原多物体配额(quota=),请让 Claude 处理")
+        item.update(episode_num=num, resume=True, multi_quota=quota)
         return item
     if n >= rp.COLLECT_TARGET:
         return item
     item["episode_num"] = rp.COLLECT_TARGET - n
+    if spec:  # 多物体:这次要采的条按「目标配额 - 本地已有各档」分(2026-12-06 用户定精确配额)
+        item["multi_quota"] = format_quota(remaining_quota(spec["mix"], rp.COLLECT_TARGET, multi_have(task),
+                                                           item["episode_num"]))
     used = _seeds(cdir / "seed.txt") + _seeds(cdir / "next_seed.txt")
     if used:  # 新分片的 seed 段放到已有 seed 之后,合并时不会撞
         item["start_seed"] = START_SEED + max(0, -(-(max(used) + 1 - START_SEED) // SEED_STRIDE)) * SEED_STRIDE
@@ -1202,17 +1313,22 @@ def _busy(group: str, task: str, kind: str = "", policy: str = "", variant: str 
             raise PlanError(f"{task} 已有任务在运行:{job_label(job)}(开始于 {job.get('started_at')})")
 
 
-def distractor_line(task: str) -> str:
-    """采集计划里的一行:有 ``multi`` 块的任务每条都多放 1–2 个同组干扰物(2026-12-06 用户定,训练数据全是多物体)。"""
+def distractor_line(task: str, quota: str = "") -> str:
+    """采集计划里的一行:有 ``multi`` 块的任务按 ``mix`` 精确混合 1 / 2 / 3 个物体(2026-12-06 用户定)。"""
     try:
         spec = multi_spec(task)
     except ValueError as error:
         raise PlanError(f"{task} 的设计 multi 块写错了:{error}") from error
     if spec is None:
         return "单物体(设计里没有 multi 块)"
-    lo, hi = spec["count"]
-    return (f"多物体:每条随机多放 {lo}–{hi} 个干扰物({', '.join(sorted(spec['distractors']))}),"
-            f"被抓物 {spec['target']}")
+    share = sum(spec["mix"].values())
+    mix = " / ".join(f"{n + 1} 物体 {100 * v / share:.0f}%" for n, v in spec["mix"].items())
+    have = multi_have(task)
+    line = (f"多物体:{mix}(干扰物 {', '.join(sorted(spec['distractors']))},被抓物 {spec['target']});"
+            f"本地已有 " + " / ".join(f"{n + 1} 物体 {have.get(n, 0)}" for n in spec["mix"]))
+    if quota:
+        line += ";这次采 " + " / ".join(f"{n + 1} 物体 {c}" for n, c in parse_quota(quota).items())
+    return line
 
 
 def pending_remote_collect(group: str, task: str) -> dict | None:
@@ -1234,7 +1350,7 @@ def collect_plan(group: str, task: str, machine: str = "") -> dict:
         return remote_collect_plan(group, task, m, pending)
     t = task_collect_plan(task)
     jid = job_id(group, task)
-    busy = busy_gpus(("collect",), jid, m["key"])
+    busy = busy_gpus(("collect", "eval", "layouts"), jid, m["key"])
     gpus = gpu_usage()
     free = [g["index"] for g in gpus if g["used"] < FREE_GPU_MIB and g["index"] not in busy]
     if t["resume"]:
@@ -1245,7 +1361,7 @@ def collect_plan(group: str, task: str, machine: str = "") -> dict:
         what = "已够,不用采"
     tpl = f",模板 {t['template']}" if t["template"] else ""
     lines = [f"{task}:在 {m['key']}(本机)上采到 {rp.COLLECT_TARGET} 条", f"已有 {t['have']} 条 → {what}{tpl}",
-             distractor_line(task)]
+             distractor_line(task, t["multi_quota"] if t["episode_num"] else "")]
     lines += gpu_lines(gpus, busy, m)
     if t["episode_num"]:
         lines += ["", "用下面填的所有卡,每卡跑「每卡 worker 数」个(一个约 9–12 GB)。中断后再点一次就续采。",
@@ -1262,7 +1378,7 @@ def remote_collect_plan(group: str, task: str, m: dict, pending: dict | None) ->
     if pending:
         t = {"task": task, "have": rp._hdf5_count(task), "target": rp.COLLECT_TARGET,
              "episode_num": pending["episode_num"], "start_seed": pending["start_seed"],
-             "template": pending.get("template"), "resume": True}
+             "template": pending.get("template"), "resume": True, "multi_quota": pending.get("multi_quota", "")}
         what = (f"续上次 {pending.get('started_at', '')} 在 {m['key']} 上的采集({pending['episode_num']} 条,"
                 f"远端 {pending['dir']}):还在跑就接着看,跑完了就拉回合并,没跑完就续采")
     else:
@@ -1273,24 +1389,27 @@ def remote_collect_plan(group: str, task: str, m: dict, pending: dict | None) ->
                 else "已够,不用采")
     tpl = f",模板 {t['template']}" if t["template"] else ""
     lines = [f"{task}:在 {m['key']}(远端 {sv.target(m)}:{m['repo_path']})上采到 {rp.COLLECT_TARGET} 条",
-             f"本地已有 {t['have']} 条 → {what}{tpl}"]
+             f"本地已有 {t['have']} 条 → {what}{tpl}",
+             distractor_line(task, t["multi_quota"] if t["episode_num"] else "")]
     if not t["episode_num"]:
         return {"group": group, "task": task, "kind": "collect", "plan": t, **_machine_fields(m),
                 "need_gpus": False, "nothing": True, "text": "\n".join(lines)}
     try:
-        missing = sv.missing_paths(m, task_asset_dirs(task))
+        miss_dirs, miss_tpls = missing_collect_assets(m, task)
     except sv.ServerError as error:
         raise PlanError(str(error)) from None
-    if missing:
-        raise PlanError(f"{m['key']} 上缺这个任务的资产(资产文件里有本机绝对路径,不自动同步;按 "
-                        "docs/data_collection.md 8.6 节传过去或在远端从 ModelScope 拉):\n"
-                        + "\n".join(f"  - {p}" for p in missing))
-    busy = busy_gpus(("collect", "eval"), jid, m["key"])
+    if miss_dirs:
+        names = "、".join(asset_label(p) for p in miss_dirs[:6]) + (" 等" if len(miss_dirs) > 6 else "")
+        lines.append(f"  📦 {m['key']} 上缺 {len(miss_dirs)} 个资产目录,采集前会自动同步:{names}")
+    if miss_tpls:
+        tnames = "、".join(Path(p).name for p in miss_tpls[:4]) + (" 等" if len(miss_tpls) > 4 else "")
+        lines.append(f"  📦 {m['key']} 上缺 {len(miss_tpls)} 个模板布局,采集前会自动同步:{tnames}")
+    busy = busy_gpus(("collect", "eval", "layouts"), jid, m["key"])
     gpus = machine_gpus(m)
     free = [g["index"] for g in gpus if g["used"] < FREE_GPU_MIB and g["index"] not in busy]
     lines += gpu_lines(gpus, busy, m)
     lines += ["", "步骤(后台自动做,关掉页面也继续):",
-              f"  1. 同步代码 {' '.join(sv.CODE_DIRS)} + data/grasp_pose 到远端(rsync,不加 --delete)",
+              f"  1. 同步代码 {' '.join(sv.CODE_DIRS)} + data/grasp_pose(及缺失资产 / 模板布局)到远端",
               f"  2. 远端 collect_data_parallel.sh 采 {t['episode_num']} 条(用下面填的卡,每卡「每卡 worker 数」个)",
               "  3. 采完在远端把数据传到 ModelScope 中转仓库、本机再从 ModelScope 下一份(远端传不了时退回 rsync),"
               "核对 seed 后 merge_shards.py 接到本地数据之后(编号接续,seed 去重)",
@@ -1301,15 +1420,30 @@ def remote_collect_plan(group: str, task: str, m: dict, pending: dict | None) ->
             "need_gpus": True, "nothing": False, "text": "\n".join(lines)}
 
 
+def _latest_hdf5_mtime(task: str) -> float:
+    cdir = rp._bench_dir(task)
+    latest = (cdir / "seed.txt").stat().st_mtime if (cdir / "seed.txt").exists() else 0.0
+    data_dir = cdir / "data"
+    if data_dir.is_dir():
+        with os.scandir(data_dir) as it:
+            for entry in it:
+                if entry.name.endswith(".hdf5"):
+                    latest = max(latest, entry.stat().st_mtime)
+    return latest
+
+
 def export_needed(task: str) -> str | None:
-    """需要导出的原因;None 表示 v3.0 / v2.1 都和 hdf5 条数一致且 v2.1 不早于 v3.0。"""
+    """需要导出的原因;None 表示 v3.0 / v2.1 都和 hdf5 条数一致、不早于 hdf5 且 v2.1 不早于 v3.0。"""
     n = rp._hdf5_count(task)
     infos = {v: LEROBOT / v / rp._task_rel(task) / "meta" / "info.json" for v in ("v30", "v21")}
     got = {v: rp.read_json(p).get("total_episodes") if p.exists() else None for v, p in infos.items()}
     if got["v30"] != n or got["v21"] != n:
         return f"hdf5 {n} 条,v30 {got['v30']},v21 {got['v21']}"
-    if infos["v21"].stat().st_mtime < infos["v30"].stat().st_mtime:
+    v30_mtime = infos["v30"].stat().st_mtime
+    if infos["v21"].stat().st_mtime < v30_mtime:
         return "v21 早于 v30"
+    if _latest_hdf5_mtime(task) > v30_mtime + 1.0:
+        return "hdf5 晚于 v30(数据或指令已更新)"
     return None
 
 
@@ -1466,7 +1600,11 @@ def remote_upload_ready(m: dict) -> str:
 
 def sync_transfer_code(m: dict) -> None:
     """只同步采集中转要用的脚本到远端(比 sync_code 整个代码目录快)。"""
-    files = ["scripts/internal/transfer_collect.py", "src/data_collect/modelscope_listing.py"]
+    files = [
+        "scripts/internal/transfer_collect.py",
+        "src/data_collect/modelscope_listing.py",
+        "src/data_collect/ms_repos.py",
+    ]
     if _rsync(m, "-R", *files, f"{sv.target(m)}:{m['repo_path']}/") != 0:
         raise PlanError(f"同步中转脚本到 {m['key']} 失败")
 
@@ -2512,95 +2650,6 @@ def run_layouts(group: str, task: str, gpus: str) -> int:
     return 0
 
 
-def chain_plan(group: str, task: str, machine: str = "") -> dict:
-    """collect 格的「⏩ 全链」:采集 → 转换 → 上传 → 生成评测布局,已做完的步骤跳过(``CHAIN_STEPS``)。
-
-    采集在选的机器上(远端照常经 ModelScope 中转拉回);转换、上传、生成布局都在本机。上传固定 ``--no_delete``
-    (不删远端文件,所以不用先给用户看 dry-run 清单;要删远端文件仍走 upload 格的单步「上传」)。"""
-    _check_owner(group, task)
-    _expert_ok(task, "跑全链")
-    m = machine_cfg(machine)
-    c = collect_plan(group, task, m["key"])
-    steps = []
-    if not c["nothing"]:
-        steps.append("collect")
-    if not c["nothing"] or export_needed(task):
-        steps.append("export")
-    steps.append("upload")  # 远端和本地一致时只做一次逐文件核对
-    lay_note = ""
-    if eval_layouts(task) >= EVAL_NUM:
-        lay_note = f"已有 {eval_layouts(task)} 个评测布局,跳过"
-    elif layouts_blocked(task):
-        lay_note = f"跳过:{layouts_blocked(task)}"
-    else:
-        steps.append("layouts")
-        try:
-            lp = layouts_plan(group, task)
-            lay_note = "一起生成:" + "、".join(lp["tasks"])
-        except PlanError as error:  # 例:同组正在生成,到这一步时再查一次
-            lay_note = f"到这一步时再检查({str(error).splitlines()[0]})"
-    local = sv.is_local(m)
-    names = [KIND_LABEL[s] for s in steps]
-    lines = [f"{task}:全链 " + " → ".join(names), "",
-             f"1. 采集:{c['text'].splitlines()[1] if not c['nothing'] else '已够,跳过'}",
-             f"2. 转换 LeRobot v3.0 + v2.1:{'要做' if 'export' in steps else '已转换,跳过'}",
-             "3. 上传 HDF5 + LeRobot 到 ModelScope(--no_delete,不删远端文件),传完逐文件核对",
-             f"4. 生成评测布局(本机):{lay_note}", ""]
-    if not c["nothing"]:
-        lines += ["── 采集计划 ──", *c["text"].splitlines(), ""]
-    lines += ["转换 / 上传和单步按钮一样排队(同一时间各只做一个)。哪一步失败就停在那一步,修好后再点「全链」,",
-              "做完的步骤会跳过。采完请照常抽查采集视频(全链不会替你看)。"]
-    layout_free: list[int] = []
-    need_layout_gpus = "layouts" in steps and not local
-    if need_layout_gpus:
-        busy = busy_gpus(("collect", "eval", "layouts"), job_id(group, task), sv.default_key())
-        for g in gpu_usage():
-            if g["used"] < FREE_GPU_MIB and g["index"] not in busy:
-                layout_free.extend([g["index"]] * (2 if g.get("total", 0) >= 44000 else 1))
-    return {"group": group, "task": task, "kind": "chain", "steps": steps,
-            "free_gpus": c.get("free_gpus", []), "per_gpu": c.get("per_gpu"), "collect": "collect" in steps,
-            "need_gpus": "collect" in steps or ("layouts" in steps and local),
-            "need_layout_gpus": need_layout_gpus, "layout_free_gpus": layout_free,
-            **_machine_fields(m), "nothing": False, "text": "\n".join(lines)}
-
-
-def run_chain(group: str, task: str, gpus: str, machine: str, per_gpu: int | None, layout_gpus: str) -> int:
-    """后台跑全链:每一步前把记录的 ``kind`` 改成这一步(进度 / 排队 / 占卡都按它算),失败就停。"""
-    steps = (read_job(job_id(group, task)) or {}).get("chain") or list(CHAIN_STEPS)
-    local = sv.is_local(machine_cfg(machine))
-    for i, kind in enumerate(steps, 1):
-        fields: dict = {"kind": kind, "chain_at": f"{i}/{len(steps)}"}
-        if kind == "layouts":  # 生成布局只在本机,用本机的卡
-            lgpus = gpus if local else layout_gpus
-            fields.update(machine=sv.default_key(), gpus=[int(x) for x in lgpus.split(",") if x.strip()])
-        if kind in QUEUED_KINDS:
-            fields["waiting"] = True
-        update_job(group, task, **fields)
-        _step(group, task, f"全链 {i}/{len(steps)}:{KIND_LABEL[kind]}")
-        lock = _wait_turn(group, task, kind) if kind in QUEUED_KINDS else None
-        try:
-            if kind == "collect":
-                code = run_collect(group, task, gpus, machine, per_gpu)
-            elif kind == "export":
-                code = run_export(group, task)
-            elif kind == "upload":
-                code = run_upload(group, task, delete=False)
-            elif eval_layouts(task) >= EVAL_NUM:  # 同组别的任务的全链刚把它一起生成了
-                code = 0
-            else:
-                update_job(group, task, tasks=layouts_plan(group, task)["tasks"])
-                code = run_layouts(group, task, gpus if local else layout_gpus)
-        finally:
-            if lock:
-                lock.close()
-        if code != 0:
-            _step(group, task, f"全链停在第 {i}/{len(steps)} 步「{KIND_LABEL[kind]}」(exit {code}),"
-                               "修好后再点「⏩ 全链」从这一步续上")
-            return code
-    _step(group, task, "全链完成:" + " → ".join(KIND_LABEL[k] for k in steps))
-    return 0
-
-
 def plan(button: str, group: str, task: str, dry_run: bool = True, policy: str = "", machine: str = "",
          variant: str = "") -> dict:
     if button == "ingest":
@@ -2615,8 +2664,6 @@ def plan(button: str, group: str, task: str, dry_run: bool = True, policy: str =
         return collect_plan(group, task, machine)
     if button == "exchange":
         return export_plan(group, task)
-    if button == "chain":
-        return chain_plan(group, task, machine)
     return upload_plan(group, task, dry_run=dry_run)
 
 
@@ -2636,8 +2683,7 @@ def _gpu_list(gpus: str) -> list[int]:
 
 
 def start(button: str, group: str, task: str, gpus: str = "", delete: bool = False, policy: str = "",
-          machine: str = "", per_gpu: int | None = None, variant: str = "",
-          layout_gpus: str = "") -> dict:
+          machine: str = "", per_gpu: int | None = None, variant: str = "") -> dict:
     """重新算一遍计划,通过后在新会话里后台运行 ``run``;返回任务记录。``policy`` 只用于 eval(只评这个模型);
     ``machine`` 只用于 collect / eval(``docs/servers.json`` 的键,空 = 默认机器);``per_gpu`` 只用于 collect;
     S1.0–S1.5 的 eval 一律存轨迹(``--save-traj``:每条另存 data/episode_*.hdf5,和采集数据同格式;S1 变体 2026-11-21
@@ -2655,11 +2701,9 @@ def start(button: str, group: str, task: str, gpus: str = "", delete: bool = Fal
     kind = p["kind"]
     args = [kind, group, task]
     gpu_list: list[int] = []
-    if kind in ("collect", "eval", "layouts", "chain") and p["need_gpus"]:
+    if kind in ("collect", "eval", "layouts") and p["need_gpus"]:
         gpu_list = _gpu_list(gpus)
         args += ["--gpus", ",".join(map(str, gpu_list))]
-    if kind == "chain" and p.get("need_layout_gpus"):  # 远端采集 + 本机生成布局:本机另填卡
-        args += ["--layout_gpus", ",".join(map(str, _gpu_list(layout_gpus)))]
     if kind == "upload" and delete:
         args.append("--delete")
     if policy:
@@ -2680,8 +2724,6 @@ def start(button: str, group: str, task: str, gpus: str = "", delete: bool = Fal
            "tasks": p.get("tasks") or [task],
            "finished_at": None, "returncode": None, "step": "启动中", "gpus": gpu_list, "delete": bool(delete),
            "policy": policy, "variant": variant, "traj": traj, "machine": machine, "args": args}
-    if kind == "chain":
-        job["chain"] = p["steps"]
     if kind in QUEUED_KINDS:
         job.update(waiting=True, step="排队中")
     old = read_job(job_id(group, task)) or {}
@@ -2775,6 +2817,8 @@ def run_collect(group: str, task: str, gpus: str, machine: str = "", per_gpu: in
         cmd += ["--start_seed", str(t["start_seed"])]
     if t["template"]:
         cmd += ["--layout_template", t["template"]]
+    if t["multi_quota"]:
+        cmd += ["--multi_quota", t["multi_quota"]]
     code = _sh(cmd)
     n = rp._hdf5_count(task)
     if code != 0 or _collected(task):
@@ -3265,7 +3309,7 @@ def run_collect_remote(group: str, task: str, gpus: str, m: dict, per_gpu: int |
     old = pending_remote_collect(group, task)
     r = dict(old) if old else {"machine": m["key"], "dir": f"{REMOTE_DIR}/{task}_collect_{datetime.now():%Y%m%d_%H%M%S}",
                                "episode_num": t["episode_num"], "start_seed": t["start_seed"] or START_SEED,
-                               "template": t["template"], "started_at": now()}
+                               "template": t["template"], "multi_quota": t["multi_quota"], "started_at": now()}
     rdir = r["dir"]
     update_job(group, task, remote=r)
     # 已合并的(<rdir>/<task>/<config>/data)和分片里的取大的:采到一半只有分片,采完两边都有(--keep_shards)
@@ -3281,12 +3325,20 @@ def run_collect_remote(group: str, task: str, gpus: str, m: dict, per_gpu: int |
     else:
         _step(group, task, f"同步代码到 {m['key']}")
         sync_code(m)
+        miss_dirs, miss_tpls = missing_collect_assets(m, task)
+        if miss_dirs or miss_tpls:
+            _step(group, task, f"同步缺失资产({len(miss_dirs)} 个目录,{len(miss_tpls)} 个模板)到 {m['key']}")
+            sync_assets(m, miss_dirs, miss_tpls)
         n = per_gpu or sv.per_gpu_default(m)
-        # --keep_shards:采完远端合并后分片不删,本地才能边采边拉、按分片合并
+        # 走 rsync 时加 --keep_shards 供本地边采边拉;走 ModelScope 中转时合并成功后即删分片,省一倍远端磁盘
         cmd = ["bash", "scripts/collect_data_parallel.sh", task, str(r["episode_num"]), gpus,
-               "--save_dir", rdir, "--start_seed", str(r["start_seed"]), "--keep_shards"]
+               "--save_dir", rdir, "--start_seed", str(r["start_seed"])]
+        if not direct:
+            cmd.append("--keep_shards")
         if r.get("template"):
             cmd += ["--layout_template", r["template"]]
+        if r.get("multi_quota"):
+            cmd += ["--multi_quota", r["multi_quota"]]
         inner = f"export ROBODOJO_PER_GPU={n} && " + " ".join(shlex.quote(c) for c in cmd)
         _step(group, task, f"{m['key']} 上采集 {r['episode_num']} 条(GPU {gpus},每卡 {n} 个 worker)")
         print(f"$ [{m['key']}] {inner}", flush=True)
@@ -3617,7 +3669,7 @@ def run_eval_remote(group: str, task: str, gpus: str, policy: str, m: dict, vari
 
 def run(kind: str, group: str, task: str, gpus: str = "", delete: bool = False, policy: str = "",
         machine: str = "", per_gpu: int | None = None, variant: str = "", traj: bool = False,
-        models: str = "", layout_gpus: str = "") -> int:
+        models: str = "") -> int:
     global _RUN_POLICY, _RUN_VARIANT, _RUN_KIND
     _RUN_KIND = kind
     _RUN_POLICY = policy if kind in ("eval", "upload_eval") else ""
@@ -3639,8 +3691,6 @@ def run(kind: str, group: str, task: str, gpus: str = "", delete: bool = False, 
             code = run_eval_upload(group, task, policy, _RUN_VARIANT)
         elif kind == "layouts":
             code = run_layouts(group, task, gpus)
-        elif kind == "chain":
-            code = run_chain(group, task, gpus, machine, per_gpu, layout_gpus)
         elif kind == "s2":
             import s2_jobs
 
@@ -3652,7 +3702,7 @@ def run(kind: str, group: str, task: str, gpus: str = "", delete: bool = False, 
         update_job(group, task, step=str(error).splitlines()[0][:200])
     finally:
         job = read_job(run_job_id(group, task)) or {}
-        keep_step = kind in ("ingest", "eval", "upload_eval", "layouts", "s2", "chain")
+        keep_step = kind in ("ingest", "eval", "upload_eval", "layouts", "s2")
         if not job.get("stopped"):
             update_job(group, task, returncode=code, finished_at=now(),
                        step=((job.get("step") if keep_step else "完成") if code == 0
@@ -3673,15 +3723,15 @@ def main() -> int:
                                                     "upload_eval 时传这个模型")
         s.add_argument("--variant", default="", help="eval 时评这个 S1 变体(S1.1 …);默认 S1.0(原任务);"
                                                      "upload_eval 时传这个变体")
-        s.add_argument("--machine", default="", help="collect / eval 在哪台机器上跑(docs/servers.json 的键;默认 default_machine)")
+        s.add_argument(
+            "--machine", default="", help="collect / eval 在哪台机器上跑(docs/servers.json 的键;默认 default_machine)"
+        )
         if name == "start":
             s.add_argument("--gpus", default="")
             s.add_argument("--delete", action="store_true", help="上传时删除远端多余文件(默认保留)")
             s.add_argument("--per_gpu", type=int, default=None, help="collect:每卡几个 worker")
-            s.add_argument("--layout_gpus", default="", help="chain:远端采集时本机生成布局用的卡")
     s = sub.add_parser("run", help="内部用:后台会话里执行")
-    s.add_argument("kind", choices=("ingest", "collect", "export", "upload", "eval", "upload_eval", "layouts", "s2",
-                                    "chain"))
+    s.add_argument("kind", choices=("ingest", "collect", "export", "upload", "eval", "upload_eval", "layouts", "s2"))
     s.add_argument("group")
     s.add_argument("task")
     s.add_argument("--gpus", default="")
@@ -3692,7 +3742,6 @@ def main() -> int:
     s.add_argument("--per_gpu", type=int, default=None)
     s.add_argument("--traj", action="store_true")
     s.add_argument("--models", default="", help="s2:逗号分隔的 API 模型(s2_jobs.py)")
-    s.add_argument("--layout_gpus", default="", help="chain:本机生成布局用的卡")
     sub.add_parser("status")
     s = sub.add_parser("stop")
     s.add_argument("group")
@@ -3705,12 +3754,11 @@ def main() -> int:
         if a.cmd == "plan":
             print(plan(a.button, a.group, a.task, policy=a.policy, machine=a.machine, variant=a.variant)["text"])
         elif a.cmd == "start":
-            job = start(a.button, a.group, a.task, a.gpus, a.delete, a.policy, a.machine, a.per_gpu, a.variant,
-                        a.layout_gpus)
+            job = start(a.button, a.group, a.task, a.gpus, a.delete, a.policy, a.machine, a.per_gpu, a.variant)
             print(f"已启动 {job_label(job)} {a.group}/{a.task}:pid {job['pid']},日志 {job['log']}")
         elif a.cmd == "run":
             return run(a.kind, a.group, a.task, a.gpus, a.delete, a.policy, a.machine, a.per_gpu, a.variant, a.traj,
-                       a.models, a.layout_gpus)
+                       a.models)
         elif a.cmd == "status":
             for jid, j in all_jobs(tail=False).items():
                 where = f" @{j['machine']}" if j.get("machine") else ""

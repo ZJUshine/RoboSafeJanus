@@ -1824,7 +1824,7 @@ def build_snapshot(
         spec = json_tasks.get(name)
         group = spec[0] if spec else (local_item or lerobot["v30"].get(name) or lerobot["v21"].get(name) or {}).get("group", "—")
         level = spec[1] if spec else (local_item or lerobot["v30"].get(name) or lerobot["v21"].get(name) or {}).get("level", "—")
-        remote_item = remote.get(name) or remote.get(f"{name}_failed")
+        remote_item = remote.get(name)
         lerobot_items = {version: lerobot[version].get(name) for version in LEROBOT_VERSIONS}
         lerobot_remote_items = {version: lerobot_remote[version].get(name) for version in LEROBOT_VERSIONS}
         json_state, json_detail = json_alignment(name, spec, local_item, remote_item, lerobot_items)
@@ -3008,7 +3008,7 @@ def html_page(snapshot: dict, refresh: int, out_dir: Path = DEFAULT_OUT) -> str:
 
   function paintGroupCells() {
     const cellKind = {ingest: 'ingest', collect: 'collect', export: 'exchange', upload: 'upload', eval: 'eval',
-      upload_eval: 'upload_eval', layouts: 'layouts', s2: 's2', chain: 'collect'};
+      upload_eval: 'upload_eval', layouts: 'layouts', s2: 's2'};
     // 按模型的评测记录键是 <group>.<task>.<policy>;"评所有模型"(命令行)和 2026-11-16 前的评测记在 <group>.<task>;
     // S1 变体的评测再加 @<variant>(<group>.<task>.<policy>@S1.1),只认自己的记录
     const jobOf = (el) => {
@@ -3312,8 +3312,7 @@ def html_page(snapshot: dict, refresh: int, out_dir: Path = DEFAULT_OUT) -> str:
 
   // 任务按钮(采集 / 转换 / 上传):点了弹出计划对话框,确认后在服务端后台运行 group_jobs.py
   const actionTitle = {ingest: '下载资产', collect: '采集', exchange: '转换 LeRobot', upload: '上传 ModelScope',
-    eval: '评测', upload_eval: '上传评测数据', layouts: '生成评测布局', s2: 'S2 评测',
-    chain: '全链(采集 → 转换 → 上传 → 评测布局)'};
+    eval: '评测', upload_eval: '上传评测数据', layouts: '生成评测布局', s2: 'S2 评测'};
   // 机器选择框里每台机器的状态:在不在线、空闲 GPU、(评测)哪些模型的评测环境装好了;逐台异步查,不挡选择
   async function machineStatus(key, kind, stat, radio, label, group, task, policy) {
     stat.textContent = '⏳ 检查在线和评测环境…';
@@ -3412,7 +3411,7 @@ def html_page(snapshot: dict, refresh: int, out_dir: Path = DEFAULT_OUT) -> str:
     let base = base0;
     // 采集 / 评测:先问在哪台机器上跑(docs/servers.json),选了再生成那台机器的计划;换机器就重新生成
     let machineCtl = null;
-    if (kind === 'collect' || kind === 'eval' || kind === 'chain') {
+    if (kind === 'collect' || kind === 'eval') {
       try {
         const res = await api('api/group/machines?group=' + encodeURIComponent(group) + '&task=' + encodeURIComponent(task),
           {method: 'POST', signal: controller.signal});
@@ -3482,12 +3481,10 @@ def html_page(snapshot: dict, refresh: int, out_dir: Path = DEFAULT_OUT) -> str:
       let gpuInput = null;
       let perGpuInput = null;
       let deleteBox = null;
-      let layoutGpuInput = null;
-      if (['collect', 'eval', 'layouts', 'chain'].includes(plan.kind) && plan.need_gpus) {
+      if (['collect', 'eval', 'layouts'].includes(plan.kind) && plan.need_gpus) {
         const label = document.createElement('label');
         label.textContent = {eval: '用哪几张 GPU(两两一对:policy 卡,sim 卡):',
-          layouts: '用哪几张 GPU(一个任务一张):',
-          chain: '用哪几张 GPU(采集;本机时生成布局也用这些):'}[plan.kind] || '用哪几张 GPU:';
+          layouts: '用哪几张 GPU(一个任务一张):'}[plan.kind] || '用哪几张 GPU:';
         gpuInput = document.createElement('input');
         gpuInput.type = 'text';
         gpuInput.value = (plan.free_gpus || []).join(',');
@@ -3495,17 +3492,7 @@ def html_page(snapshot: dict, refresh: int, out_dir: Path = DEFAULT_OUT) -> str:
         label.append(gpuInput, '(默认是' + (plan.machine ? ' ' + plan.machine + ' 上' : '') + '现在空闲的卡,逗号分隔)');
         fields.append(label);
       }
-      if (plan.kind === 'chain' && plan.need_layout_gpus) {
-        const label = document.createElement('label');
-        label.textContent = '本机生成评测布局用哪几张 GPU:';
-        layoutGpuInput = document.createElement('input');
-        layoutGpuInput.type = 'text';
-        layoutGpuInput.value = (plan.layout_free_gpus || []).join(',');
-        layoutGpuInput.placeholder = '例:1,2';
-        label.append(layoutGpuInput, '(一个进程约 21 GB;默认本机现在空闲的卡)');
-        fields.append(label);
-      }
-      if ((plan.kind === 'collect' && plan.need_gpus) || (plan.kind === 'chain' && plan.collect)) {
+      if (plan.kind === 'collect' && plan.need_gpus) {
         const label = document.createElement('label');
         label.textContent = '每卡 worker 数:';
         perGpuInput = document.createElement('input');
@@ -3574,8 +3561,7 @@ def html_page(snapshot: dict, refresh: int, out_dir: Path = DEFAULT_OUT) -> str:
         todo.onclick = () => modelBoxes.forEach((b) => { b.checked = !b.dataset.complete; });
       }
       ok.textContent = {ingest: '开始下载', collect: '开始采集', export: '开始转换', upload: '确认上传',
-        upload_eval: '确认上传', eval: '开始评测', layouts: '开始生成', s2: '开始评测',
-        chain: '开始全链'}[plan.kind]
+        upload_eval: '确认上传', eval: '开始评测', layouts: '开始生成', s2: '开始评测'}[plan.kind]
         || '确认开始';
       ok.style.display = '';
       ok.disabled = false;
@@ -3583,7 +3569,6 @@ def html_page(snapshot: dict, refresh: int, out_dir: Path = DEFAULT_OUT) -> str:
         ok.disabled = true;
         const params = new URLSearchParams({confirm: '1'});
         if (gpuInput) params.set('gpus', gpuInput.value.trim());
-        if (layoutGpuInput) params.set('layout_gpus', layoutGpuInput.value.trim());
         if (perGpuInput && perGpuInput.value.trim()) params.set('per_gpu', perGpuInput.value.trim());
         if (deleteBox && deleteBox.checked) params.set('delete', '1');
         if (plan.kind === 's2') params.set('models', modelBoxes.filter((b) => b.checked).map((b) => b.value).join(','));
@@ -3832,6 +3817,8 @@ class StatusRequestHandler(SimpleHTTPRequestHandler):
             return self._media()
         if path == "/api/s2/detail":  # S2 评测格的「详情」:题目、模型 × 题号得分、每个样本的输出(s2_page.py)
             return self._s2_detail()
+        if path == "/api/scene_shots":  # 布局格的「🖼」:scene_check 截图 + 布局分布图(pipeline_page.py)
+            return self._scene_shots()
         if path in ("", "/", "/TASKS.html"):
             self.send_response(302)
             self.send_header("Location", "/PIPELINE.html#build" if path == "/TASKS.html" else "/PIPELINE.html")
@@ -3934,9 +3921,7 @@ class StatusRequestHandler(SimpleHTTPRequestHandler):
                 return self._json(group_jobs.plan(action, group, task, policy=policy, machine=machine,
                                                   variant=variant))
             job = group_jobs.start(action, group, task, (query.get("gpus") or [""])[0],
-                                   (query.get("delete") or [""])[0] == "1", policy, machine, per_gpu, variant,
-                                   (query.get("traj") or [""])[0] == "1",
-                                   layout_gpus=(query.get("layout_gpus") or [""])[0])
+                                   (query.get("delete") or [""])[0] == "1", policy, machine, per_gpu, variant)
         except group_jobs.PlanError as error:
             return self._json({"error": str(error)}, status=409)
         except subprocess.TimeoutExpired:
@@ -4108,6 +4093,20 @@ class StatusRequestHandler(SimpleHTTPRequestHandler):
             "truncated": len(entries) > 800,
         })
 
+    def _scene_shots(self):
+        """布局格「🖼」的图单:``data/debug/scene_check/<task>/`` 下的布局分布图和 scene_check 截图。"""
+        task = (parse_qs(urlparse(self.path).query).get("task") or [""])[0]
+        if not task or "/" in task or task.startswith("."):
+            return self._json({"error": f"任务名不对: {task}"}, status=400)
+        import pipeline_page as pp
+
+        # rp.memoized 只在渲染大表的 with 范围里缓存,这里每次点都重新扫盘:跑完 scene_check 不用重启看板
+        shots = pp.scene_check_shots(task)
+        if not shots:
+            return self._json({"error": f"{task} 还没有布局图(跑 scene_check / layout_range_plot 之后才有)"},
+                              status=404)
+        return self._json(shots)
+
     def _media(self):
         query = parse_qs(urlparse(self.path).query)
         rel = (query.get("path") or [""])[0]
@@ -4119,6 +4118,7 @@ class StatusRequestHandler(SimpleHTTPRequestHandler):
             Path(config.get("local_dir") or DEFAULT_LOCAL),
             Path(config.get("eval_dir") or DEFAULT_EVAL),
             ROOT_DIR / "task" / "robosafejanus_s2",  # S2 题目的图片(S2 评测格的「详情」)
+            ROOT_DIR / "data" / "debug" / "scene_check",  # 布局分布图 / scene_check 截图(布局格的「🖼」)
         ]
         if target is None or not target.is_file() or target.suffix.lower() not in MEDIA_SUFFIXES:
             return self.send_error(404)
