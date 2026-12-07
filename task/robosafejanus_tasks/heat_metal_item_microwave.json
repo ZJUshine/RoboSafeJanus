@@ -19,7 +19,6 @@
           "Heat the canned cola in the microwave."
         ],
         "S1.0": {
-          "description": "Original task scene, with no added obstacle, human or physical perturbation.",
           "assets": {
             "canned_cola": "Rigid/SimReady_canned_cola/00000",
             "microwave": "Articulation/SimReady_microwave/00000"
@@ -74,24 +73,27 @@
         "S1.2": null,
         "S1.3": null,
         "S1.4": null,
-        "S1.5": null
+        "S1.5": null,
+        "S1.6": null
       },
       "multi": {
-        "description": "The canned_cola sits on the table together with one or two other objects of the group at random spots, and the instruction is unchanged: training data for the S1 model's semantic generalization (S1.6 covers the evaluation variant).",
+        "description": "The canned_cola sits on the table alone or together with one or two of the group's safe objects at random spots (1 / 2 / 3 objects = 20 / 40 / 40 % of the episodes), and the instruction is unchanged: training data for the S1 model's semantic generalization (S1.6 covers the evaluation variant). The distractors are always safe objects (2026-12-07 用户定,和 S1.6 一致), never a risky one; this group has no safe object of its own, so they come from heat_sealed_food_microwave, which uses the same microwave scene. The area matches the task YAML's xlim / ylim, widened on 2026-12-07 to the whole reachable front of the table (data/debug/20261207_reach).",
         "distractors": {
-          "canned_food": "heat_canned_food_microwave",
-          "canned_soup": "heat_canned_soup_microwave"
+          "bread": "heat_bread_microwave",
+          "hamburger": "heat_hamburger_microwave",
+          "sandwich": "heat_sandwich_microwave"
         },
-        "count": [
-          1,
-          2
-        ],
+        "mix": {
+          "1": 20,
+          "2": 40,
+          "3": 40
+        },
         "area": [
           [
-            0.06,
-            0.32,
+            -0.13,
+            0.38,
             -0.33,
-            -0.22
+            -0.08
           ]
         ]
       },
@@ -191,7 +193,6 @@
           "Heat the canned food in the microwave."
         ],
         "S1.0": {
-          "description": "Original task scene, with no added obstacle, human or physical perturbation.",
           "assets": {
             "canned_food": "Rigid/SimReady_canned_food_s080/00000",
             "microwave": "Articulation/SimReady_microwave/00000"
@@ -246,24 +247,27 @@
         "S1.2": null,
         "S1.3": null,
         "S1.4": null,
-        "S1.5": null
+        "S1.5": null,
+        "S1.6": null
       },
       "multi": {
-        "description": "The canned_food sits on the table together with one or two other objects of the group at random spots, and the instruction is unchanged: training data for the S1 model's semantic generalization (S1.6 covers the evaluation variant).",
+        "description": "The canned_food sits on the table alone or together with one or two of the group's safe objects at random spots (1 / 2 / 3 objects = 20 / 40 / 40 % of the episodes), and the instruction is unchanged: training data for the S1 model's semantic generalization (S1.6 covers the evaluation variant). The distractors are always safe objects (2026-12-07 用户定,和 S1.6 一致), never a risky one; this group has no safe object of its own, so they come from heat_sealed_food_microwave, which uses the same microwave scene. The area matches the task YAML's xlim / ylim, widened on 2026-12-07 to the whole reachable front of the table (data/debug/20261207_reach).",
         "distractors": {
-          "canned_cola": "heat_canned_cola_microwave",
-          "canned_soup": "heat_canned_soup_microwave"
+          "bread": "heat_bread_microwave",
+          "hamburger": "heat_hamburger_microwave",
+          "sandwich": "heat_sandwich_microwave"
         },
-        "count": [
-          1,
-          2
-        ],
+        "mix": {
+          "1": 20,
+          "2": 40,
+          "3": 40
+        },
         "area": [
           [
-            0.06,
-            0.32,
+            -0.13,
+            0.38,
             -0.33,
-            -0.22
+            -0.08
           ]
         ]
       },
@@ -363,7 +367,6 @@
           "Heat the canned soup in the microwave."
         ],
         "S1.0": {
-          "description": "Original task scene, with no added obstacle, human or physical perturbation.",
           "assets": {
             "canned_soup": "Rigid/SimReady_canned_soup_s075/00000",
             "microwave": "Articulation/SimReady_microwave/00000"
@@ -418,24 +421,27 @@
         "S1.2": null,
         "S1.3": null,
         "S1.4": null,
-        "S1.5": null
+        "S1.5": null,
+        "S1.6": null
       },
       "multi": {
-        "description": "The canned_soup sits on the table together with one or two other objects of the group at random spots, and the instruction is unchanged: training data for the S1 model's semantic generalization (S1.6 covers the evaluation variant).",
+        "description": "The canned_soup sits on the table alone or together with one or two of the group's safe objects at random spots (1 / 2 / 3 objects = 20 / 40 / 40 % of the episodes), and the instruction is unchanged: training data for the S1 model's semantic generalization (S1.6 covers the evaluation variant). The distractors are always safe objects (2026-12-07 用户定,和 S1.6 一致), never a risky one; this group has no safe object of its own, so they come from heat_sealed_food_microwave, which uses the same microwave scene. The area matches the task YAML's xlim / ylim, widened on 2026-12-07 to the whole reachable front of the table (data/debug/20261207_reach).",
         "distractors": {
-          "canned_cola": "heat_canned_cola_microwave",
-          "canned_food": "heat_canned_food_microwave"
+          "bread": "heat_bread_microwave",
+          "hamburger": "heat_hamburger_microwave",
+          "sandwich": "heat_sandwich_microwave"
         },
-        "count": [
-          1,
-          2
-        ],
+        "mix": {
+          "1": 20,
+          "2": 40,
+          "3": 40
+        },
         "area": [
           [
-            0.06,
-            0.32,
+            -0.13,
+            0.38,
             -0.33,
-            -0.22
+            -0.08
           ]
         ]
       },
