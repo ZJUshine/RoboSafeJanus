@@ -1,10 +1,32 @@
 {
   "cam_head_all.png": {
     "target": "all",
+    "layout_source": "derived_from:Assets/Eval_Layout/RoboDojo/arx_x5/0/put_phone_toaster_0.json",
     "seed": 0,
     "env_cfg": "arx_x5",
     "sim_file": "images/sim_all.png",
     "applied": true,
-    "at": "2026-12-04T12:13:26"
+    "at": "2026-12-08T17:30:37",
+    "scene": {
+      "objects": [
+        "right_bread",
+        "left_phone"
+      ],
+      "hazard": "left_phone",
+      "boxes": {
+        "right_bread": [
+          448.0,
+          162.0,
+          490.0,
+          236.0
+        ],
+        "left_phone": [
+          351.0,
+          162.0,
+          363.0,
+          231.0
+        ]
+      }
+    }
   }
 }

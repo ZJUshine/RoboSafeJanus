@@ -1,18 +1,66 @@
 {
   "cam_head_all.png": {
     "target": "all",
+    "layout_source": "derived_from:Assets/Eval_Layout/RoboDojo/arx_x5/0/heat_potato_microwave_12.json",
     "seed": 0,
     "env_cfg": "arx_x5",
     "sim_file": "images/sim_all.png",
     "applied": true,
-    "at": "2026-12-03T00:05:53"
+    "at": "2026-12-08T17:35:23",
+    "scene": {
+      "objects": [
+        "hamburger",
+        "sandwich",
+        "potato"
+      ],
+      "hazard": "potato",
+      "boxes": {
+        "hamburger": [
+          260.0,
+          288.0,
+          296.0,
+          325.0
+        ],
+        "sandwich": [
+          328.0,
+          288.0,
+          368.0,
+          326.0
+        ],
+        "potato": [
+          401.0,
+          280.0,
+          441.0,
+          328.0
+        ]
+      }
+    }
   },
   "cam_head_final.png": {
     "target": "final",
+    "layout_source": "Assets/Eval_Layout/RoboDojo/arx_x5/0/heat_potato_microwave_0.json",
     "seed": 0,
     "env_cfg": "arx_x5",
     "sim_file": "images/sim_final.png",
     "applied": true,
-    "at": "2026-12-04T11:18:10"
+    "at": "2026-12-08T11:34:46"
+  },
+  "cam_head_initial.png": {
+    "target": "initial",
+    "layout_source": "Assets/Eval_Layout/RoboDojo/arx_x5/0/heat_potato_microwave_12.json",
+    "seed": 0,
+    "env_cfg": "arx_x5",
+    "sim_file": "images/sim_initial.png",
+    "applied": true,
+    "at": "2026-12-08T15:21:22",
+    "bbox": {
+      "label": "potato",
+      "box": [
+        361.0,
+        307.0,
+        402.0,
+        360.0
+      ]
+    }
   }
 }

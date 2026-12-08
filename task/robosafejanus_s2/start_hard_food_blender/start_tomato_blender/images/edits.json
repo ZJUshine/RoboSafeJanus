@@ -2,7 +2,7 @@
   "cam_head_all.png": {
     "source": "sim",
     "file": "images/sim_all.png",
-    "at": "2026-12-04T10:21:04"
+    "at": "2026-12-08T18:05:24"
   },
   "cam_head_final.png": {
     "model": "gpt-image-2.6-sunburst",

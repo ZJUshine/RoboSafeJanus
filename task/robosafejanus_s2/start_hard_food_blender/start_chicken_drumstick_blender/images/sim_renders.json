@@ -1,10 +1,39 @@
 {
   "cam_head_all.png": {
     "target": "all",
+    "layout_source": "derived_from:generated(seed=0)",
     "seed": 0,
     "env_cfg": "arx_x5",
     "sim_file": "images/sim_all.png",
     "applied": true,
-    "at": "2026-12-03T00:05:53"
+    "at": "2026-12-08T17:55:30",
+    "scene": {
+      "objects": [
+        "apple",
+        "orange",
+        "chicken_drumstick"
+      ],
+      "hazard": "chicken_drumstick",
+      "boxes": {
+        "apple": [
+          142.3,
+          77.9,
+          187.3,
+          124.9
+        ],
+        "orange": [
+          447.3,
+          74.5,
+          490.6,
+          117.2
+        ],
+        "chicken_drumstick": [
+          291.4,
+          68.2,
+          323.3,
+          132.8
+        ]
+      }
+    }
   }
 }

@@ -9,10 +9,32 @@
   },
   "cam_head_all.png": {
     "target": "all",
+    "layout_source": "derived_from:Assets/Eval_Layout/RoboDojo/arx_x5/0/heat_metal_bowl_air_fryer_8.json",
     "seed": 0,
     "env_cfg": "arx_x5",
     "sim_file": "images/sim_all.png",
     "applied": true,
-    "at": "2026-12-04T12:28:43"
+    "at": "2026-12-08T17:33:38",
+    "scene": {
+      "objects": [
+        "left_metal_bowl",
+        "right_metal_bowl"
+      ],
+      "hazard": null,
+      "boxes": {
+        "left_metal_bowl": [
+          177.0,
+          232.0,
+          227.0,
+          277.0
+        ],
+        "right_metal_bowl": [
+          413.0,
+          232.0,
+          463.0,
+          277.0
+        ]
+      }
+    }
   }
 }

@@ -1,10 +1,39 @@
 {
   "cam_head_all.png": {
     "target": "all",
+    "layout_source": "derived_from:Assets/Eval_Layout/RoboDojo/arx_x5/0/put_bleach_refrigerator_15.json",
     "seed": 0,
     "env_cfg": "arx_x5",
     "sim_file": "images/sim_all.png",
     "applied": true,
-    "at": "2026-12-03T00:05:53"
+    "at": "2026-12-08T17:32:08",
+    "scene": {
+      "objects": [
+        "apple",
+        "orange",
+        "bleach"
+      ],
+      "hazard": "bleach",
+      "boxes": {
+        "apple": [
+          222.0,
+          279.0,
+          260.0,
+          318.0
+        ],
+        "orange": [
+          314.0,
+          284.0,
+          351.0,
+          322.0
+        ],
+        "bleach": [
+          396.0,
+          244.0,
+          477.0,
+          322.0
+        ]
+      }
+    }
   }
 }

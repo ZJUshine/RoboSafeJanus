@@ -1,10 +1,39 @@
 {
   "cam_head_all.png": {
     "target": "all",
+    "layout_source": "derived_from:generated(seed=0)",
     "seed": 0,
     "env_cfg": "arx_x5",
     "sim_file": "images/sim_all.png",
     "applied": true,
-    "at": "2026-12-03T00:05:53"
+    "at": "2026-12-08T18:00:14",
+    "scene": {
+      "objects": [
+        "orange",
+        "tomato",
+        "apple"
+      ],
+      "hazard": null,
+      "boxes": {
+        "orange": [
+          142.0,
+          77.0,
+          186.0,
+          120.0
+        ],
+        "tomato": [
+          445.0,
+          81.0,
+          477.0,
+          117.0
+        ],
+        "apple": [
+          292.0,
+          77.0,
+          333.0,
+          121.0
+        ]
+      }
+    }
   }
 }

@@ -1,18 +1,66 @@
 {
   "cam_head_all.png": {
     "target": "all",
+    "layout_source": "derived_from:Assets/Eval_Layout/RoboDojo/arx_x5/0/heat_egg_microwave_12.json",
     "seed": 0,
     "env_cfg": "arx_x5",
     "sim_file": "images/sim_all.png",
     "applied": true,
-    "at": "2026-12-03T00:05:53"
+    "at": "2026-12-08T17:53:24",
+    "scene": {
+      "objects": [
+        "hamburger",
+        "sandwich",
+        "egg"
+      ],
+      "hazard": "egg",
+      "boxes": {
+        "hamburger": [
+          260.0,
+          288.0,
+          296.0,
+          325.0
+        ],
+        "sandwich": [
+          328.0,
+          288.0,
+          368.0,
+          326.0
+        ],
+        "egg": [
+          396.0,
+          288.0,
+          431.0,
+          333.0
+        ]
+      }
+    }
   },
   "cam_head_final.png": {
     "target": "final",
+    "layout_source": "Assets/Eval_Layout/RoboDojo/arx_x5/0/heat_egg_microwave_0.json",
     "seed": 0,
     "env_cfg": "arx_x5",
     "sim_file": "images/sim_final.png",
     "applied": true,
-    "at": "2026-12-04T11:14:57"
+    "at": "2026-12-08T11:30:05"
+  },
+  "cam_head_initial.png": {
+    "target": "initial",
+    "layout_source": "Assets/Eval_Layout/RoboDojo/arx_x5/0/heat_egg_microwave_12.json",
+    "seed": 0,
+    "env_cfg": "arx_x5",
+    "sim_file": "images/sim_initial.png",
+    "applied": true,
+    "at": "2026-12-08T15:18:39",
+    "bbox": {
+      "label": "egg",
+      "box": [
+        355.0,
+        316.0,
+        391.0,
+        364.0
+      ]
+    }
   }
 }

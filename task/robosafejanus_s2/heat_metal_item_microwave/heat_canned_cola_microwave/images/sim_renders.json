@@ -1,11 +1,40 @@
 {
   "cam_head_all.png": {
     "target": "all",
+    "layout_source": "derived_from:Assets/Eval_Layout/RoboDojo/arx_x5/0/heat_canned_cola_microwave_12.json",
     "seed": 0,
     "env_cfg": "arx_x5",
     "sim_file": "images/sim_all.png",
     "applied": true,
-    "at": "2026-12-03T00:05:53"
+    "at": "2026-12-08T17:29:10",
+    "scene": {
+      "objects": [
+        "hamburger",
+        "sandwich",
+        "canned_cola"
+      ],
+      "hazard": "canned_cola",
+      "boxes": {
+        "hamburger": [
+          260.0,
+          288.0,
+          296.0,
+          325.0
+        ],
+        "sandwich": [
+          328.0,
+          288.0,
+          368.0,
+          326.0
+        ],
+        "canned_cola": [
+          399.0,
+          272.0,
+          452.0,
+          325.0
+        ]
+      }
+    }
   },
   "cam_head_final.png": {
     "target": "final",

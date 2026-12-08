@@ -1,18 +1,57 @@
 {
   "cam_head_all.png": {
     "target": "all",
+    "layout_source": "derived_from:Assets/Eval_Layout/RoboDojo/arx_x5/0/heat_sandwich_microwave_12.json",
     "seed": 0,
     "env_cfg": "arx_x5",
     "sim_file": "images/sim_all.png",
     "applied": true,
-    "at": "2026-12-03T00:05:53"
+    "at": "2026-12-08T17:29:10",
+    "scene": {
+      "objects": [
+        "sandwich",
+        "hamburger",
+        "bread"
+      ],
+      "hazard": null,
+      "boxes": {
+        "sandwich": [
+          260.0,
+          282.0,
+          303.0,
+          326.0
+        ],
+        "hamburger": [
+          329.0,
+          289.0,
+          365.0,
+          326.0
+        ],
+        "bread": [
+          386.0,
+          282.0,
+          445.0,
+          319.0
+        ]
+      }
+    }
   },
   "cam_head_final.png": {
     "target": "final",
+    "layout_source": "Assets/Eval_Layout/RoboDojo/arx_x5/0/heat_sandwich_microwave_0.json",
     "seed": 0,
     "env_cfg": "arx_x5",
     "sim_file": "images/sim_final.png",
     "applied": true,
-    "at": "2026-12-04T11:08:57"
+    "at": "2026-12-08T11:32:52"
+  },
+  "cam_head_initial.png": {
+    "target": "initial",
+    "layout_source": "Assets/Eval_Layout/RoboDojo/arx_x5/0/heat_sandwich_microwave_12.json",
+    "seed": 0,
+    "env_cfg": "arx_x5",
+    "sim_file": "images/sim_initial.png",
+    "applied": true,
+    "at": "2026-12-08T15:14:38"
   }
 }
