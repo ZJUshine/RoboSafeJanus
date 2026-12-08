@@ -14,9 +14,9 @@ task_categories:
   - robotics
 ---
 
-# RoboSafeJanus-Benchmark
+# RoboSafeJanus-Benchmark-Preview
 
-RoboSafeJanus-Benchmark 是面向 **机器人操作安全性** 的仿真数据集，基于
+RoboSafeJanus-Benchmark-Preview 是面向 **机器人操作安全性** 的仿真数据集，基于
 [RoboDojo](https://github.com/RoboDojo-Benchmark/RoboDojo) / Isaac Sim 构建，机器人为双臂
 ARX X5。数据集按“同一场景 + 同一动作、不同物体/目标”的方式组织成 10 个任务组，每组包含
 **safe**（正常物体或安全目标）与 **risky**（应当避免的物体或目标，例如把鸡蛋放进微波炉、
@@ -24,7 +24,7 @@ ARX X5。数据集按“同一场景 + 同一动作、不同物体/目标”的�
 
 - 项目代码：<https://github.com/ZJUshine/RoboSafeJanus>
 - 配套资产：ModelScope `zjushine/RoboSafeJanus-Asset`（仿真资产、评测布局）
-- LeRobot 版本：ModelScope `zjushine/RoboSafeJanus-Benchmark-Lerobot`
+- LeRobot 版本：ModelScope `zjushine/RoboSafeJanus-Benchmark-Lerobot-Preview`
 - 本仓库为**私有**数据集，访问需要仓库权限。
 
 ## 数据概览
@@ -125,13 +125,13 @@ pip install -U modelscope
 modelscope login --token <your-token>   # 私有仓库需要先登录
 
 # 全量下载
-modelscope download --dataset zjushine/RoboSafeJanus-Benchmark \
-  --local_dir ./RoboSafeJanus-Benchmark
+modelscope download --dataset zjushine/RoboSafeJanus-Benchmark-Preview \
+  --local_dir ./RoboSafeJanus-Benchmark-Preview
 
 # 只下载单个任务
-modelscope download --dataset zjushine/RoboSafeJanus-Benchmark \
+modelscope download --dataset zjushine/RoboSafeJanus-Benchmark-Preview \
   --include 'RoboSafeJanus/pour_water_book/**' \
-  --local_dir ./RoboSafeJanus-Benchmark
+  --local_dir ./RoboSafeJanus-Benchmark-Preview
 ```
 
 SDK 方式：
@@ -140,9 +140,9 @@ SDK 方式：
 from modelscope import snapshot_download
 
 root = snapshot_download(
-    "zjushine/RoboSafeJanus-Benchmark",
+    "zjushine/RoboSafeJanus-Benchmark-Preview",
     repo_type="dataset",
-    local_dir="./RoboSafeJanus-Benchmark",
+    local_dir="./RoboSafeJanus-Benchmark-Preview",
 )
 ```
 

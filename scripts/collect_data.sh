@@ -46,7 +46,7 @@ first_idle=${ROBODOJO_COLLECT_FIRST_IDLE:-1200}
 fatal_grace=${ROBODOJO_COLLECT_FATAL_GRACE:-120}
 
 # 从额外参数中解析出输出目录、配置名、起始 seed 和总尝试上限,用于定位 seed.txt / next_seed.txt 和控制循环
-save_dir="data/RoboSafeJanus-Benchmark"
+save_dir="data/RoboSafeJanus-Benchmark-Preview"
 env_cfg_type="arx_x5"
 start_seed=100000
 max_tries=$(( episode_num * 10 ))

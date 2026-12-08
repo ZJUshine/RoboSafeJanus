@@ -1,6 +1,6 @@
-"""把采集数据目录(默认 ``data/RoboSafeJanus-Benchmark``)同步到 ModelScope 私有 dataset 仓库。
+"""把采集数据目录(默认 ``data/RoboSafeJanus-Benchmark-Preview``)同步到 ModelScope 私有 dataset 仓库。
 
-远端沿用扁平布局:``data/RoboSafeJanus-Benchmark/<group>/<level>/<task>[_failed]/<config>/...``
+远端沿用扁平布局:``data/RoboSafeJanus-Benchmark-Preview/<group>/<level>/<task>[_failed]/<config>/...``
 → ``<repo>/RoboSafeJanus/<task>[_failed]/<config>/...``(``--prefix`` 可改顶层目录名)。只上传
 任务定义(``task/robosafejanus_tasks``)中的任务;映射见 ``benchmark_layout.upload_files``。
 
@@ -69,7 +69,7 @@ except ImportError:
 parser = argparse.ArgumentParser()
 parser.add_argument("--repo_id", type=str, default=os.environ.get("MS_DATA_REPO_ID"),
                     help="<user or org>/<repo>; 也可用环境变量 MS_DATA_REPO_ID")
-parser.add_argument("--local_dir", type=str, default="data/RoboSafeJanus-Benchmark")
+parser.add_argument("--local_dir", type=str, default="data/RoboSafeJanus-Benchmark-Preview")
 parser.add_argument("--prefix", type=str, default=REMOTE_PREFIX, help="远端顶层目录,布局为 <prefix>/<task>/...")
 parser.add_argument("--repo_type", type=str, default="dataset", choices=["dataset", "model"])
 parser.add_argument("--endpoint", type=str, default=None,

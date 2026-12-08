@@ -2,7 +2,7 @@
 
 本地布局(``scripts/export_lerobot.sh`` 的输出)::
 
-    data/RoboSafeJanus-Benchmark-Lerobot/<v30|v21>/<group>/<level>/<task>/{meta,data,videos}
+    data/RoboSafeJanus-Benchmark-Lerobot-Preview/<v30|v21>/<group>/<level>/<task>/{meta,data,videos}
 
 远端沿用同样的镜像布局,即 ``<repo>/<v30|v21>/<group>/<level>/<task>/...``。这样 v3.0 与
 v2.1 不会混在一起,也不会覆盖仓库里旧的 ``RoboSafeJanus-<task>-<robot>-<action>/`` 平铺数据集。
@@ -38,7 +38,7 @@ import time
 
 ROOT_DIR = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT_DIR))
-from src.data_collect.benchmark_layout import task_groups  # noqa: E402
+from src.data_collect.benchmark_layout import LEROBOT_NAME, task_groups  # noqa: E402
 from src.data_collect.upload_common import (  # noqa: E402
     local_sha256_map,
     plan_sync,
@@ -56,7 +56,7 @@ except ImportError:
     sys.exit('[upload_lerobot] modelscope_hub not found; run: pip install -U "modelscope>=1.40"')
 
 VERSIONS = ("v30", "v21")
-DEFAULT_LOCAL = ROOT_DIR / "data" / "RoboSafeJanus-Benchmark-Lerobot"
+DEFAULT_LOCAL = ROOT_DIR / "data" / LEROBOT_NAME
 
 
 def human_bytes(value: float) -> str:

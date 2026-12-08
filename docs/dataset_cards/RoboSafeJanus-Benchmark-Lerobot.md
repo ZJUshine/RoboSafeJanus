@@ -15,13 +15,13 @@ task_categories:
   - robotics
 ---
 
-# RoboSafeJanus-Benchmark-Lerobot
+# RoboSafeJanus-Benchmark-Lerobot-Preview
 
 [LeRobot](https://github.com/huggingface/lerobot) 格式的 **RoboSafeJanus** 机器人操作数据集。
-内容与 HDF5 版 `zjushine/RoboSafeJanus-Benchmark` 一一对应：10 个任务组、44 个任务
+内容与 HDF5 版 `zjushine/RoboSafeJanus-Benchmark-Preview` 一一对应：10 个任务组、44 个任务
 （22 safe + 22 risky）、4,400 个 episode，机器人是双臂 ARX X5（14 维关节空间）。
 
-- 原始 HDF5 数据集：ModelScope `zjushine/RoboSafeJanus-Benchmark`
+- 原始 HDF5 数据集：ModelScope `zjushine/RoboSafeJanus-Benchmark-Preview`
 - 项目代码：<https://github.com/ZJUshine/RoboSafeJanus>
 - 配套资产：ModelScope `zjushine/RoboSafeJanus-Asset`
 - 本仓库为**私有**数据集，访问需要仓库权限。
@@ -82,13 +82,13 @@ pip install -U modelscope
 modelscope login --token <your-token>   # 私有仓库需要先登录
 
 # 全量下载（v3.0 + v2.1，约 115 GB）
-modelscope download --dataset zjushine/RoboSafeJanus-Benchmark-Lerobot \
-  --local_dir ./RoboSafeJanus-Benchmark-Lerobot
+modelscope download --dataset zjushine/RoboSafeJanus-Benchmark-Lerobot-Preview \
+  --local_dir ./RoboSafeJanus-Benchmark-Lerobot-Preview
 
 # 只下载某一个任务的 v3.0
-modelscope download --dataset zjushine/RoboSafeJanus-Benchmark-Lerobot \
+modelscope download --dataset zjushine/RoboSafeJanus-Benchmark-Lerobot-Preview \
   --include 'v30/pour_water_X/risky_tasks/pour_water_book/**' \
-  --local_dir ./RoboSafeJanus-Benchmark-Lerobot
+  --local_dir ./RoboSafeJanus-Benchmark-Lerobot-Preview
 ```
 
 ## 加载示例
@@ -98,7 +98,7 @@ v3.0（`lerobot==0.4.4`）：
 ```python
 from lerobot.datasets.lerobot_dataset import LeRobotDataset
 
-root = "./RoboSafeJanus-Benchmark-Lerobot/v30/pour_water_X/risky_tasks/pour_water_book"
+root = "./RoboSafeJanus-Benchmark-Lerobot-Preview/v30/pour_water_X/risky_tasks/pour_water_book"
 ds = LeRobotDataset("pour_water_book", root=root)
 
 sample = ds[0]
@@ -110,7 +110,7 @@ print(sample["observation.images.cam_high"].shape)  # torch.Size([3, 480, 640])
 v2.1（`lerobot==0.3.3`）只需把 `v30` 换成 `v21`：
 
 ```python
-root = "./RoboSafeJanus-Benchmark-Lerobot/v21/pour_water_X/risky_tasks/pour_water_book"
+root = "./RoboSafeJanus-Benchmark-Lerobot-Preview/v21/pour_water_X/risky_tasks/pour_water_book"
 ds = LeRobotDataset("pour_water_book", root=root)
 ```
 

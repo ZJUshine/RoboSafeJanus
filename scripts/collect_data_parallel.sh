@@ -34,7 +34,7 @@ else
 fi
 stride_explicit=${ROBODOJO_SEED_STRIDE:-}
 stride=${ROBODOJO_SEED_STRIDE:-1000}
-save_dir="data/RoboSafeJanus-Benchmark"
+save_dir="data/RoboSafeJanus-Benchmark-Preview"
 start_seed=100000
 env_cfg_type="arx_x5"
 keep_shards=0

@@ -1,11 +1,11 @@
-"""RoboSafeJanus-Benchmark 数据目录布局。
+"""RoboSafeJanus-Benchmark-Preview 数据目录布局。
 
-``data/RoboSafeJanus-Benchmark`` 按任务定义(入口 ``task/robosafejanus_tasks.json``,见 ``load_tasks``)
+``data/RoboSafeJanus-Benchmark-Preview`` 按任务定义(入口 ``task/robosafejanus_tasks.json``,见 ``load_tasks``)
 的组与 safe / risky 细分::
 
     <save_dir>/<group>/<safe_tasks|risky_tasks>/<task>/<config>/
 
-只有 ``save_dir`` 本身是 ``RoboSafeJanus-Benchmark`` 根目录、且任务在 JSON 中时才嵌套;其他目录
+只有 ``save_dir`` 本身是 ``RoboSafeJanus-Benchmark-Preview`` 根目录、且任务在 JSON 中时才嵌套;其他目录
 (``_shards/<task>/w<k>``、``data/debug/...`` 等)以及 JSON 之外的任务仍是 ``<save_dir>/<task>/``。
 
 命令行(供 shell 脚本使用)::
@@ -15,9 +15,9 @@
     python src/data_collect/benchmark_layout.py --split_quota <task> <episode_num> <workers> [--quota 0:4,1:8,2:8]
                                                 # 多物体配额分给各 worker,每行一个 --multi_quota
 
-扁平视图 ``data/RoboSafeJanus-Benchmark-flat/<task>`` 软链接到嵌套目录,供要求
+扁平视图 ``data/RoboSafeJanus-Benchmark-Preview-flat/<task>`` 软链接到嵌套目录,供要求
 ``data/<bench>/<task>/<config>/data`` 结构的 XPolicyLab 转换 / 训练脚本使用(bench 名为
-``RoboSafeJanus-Benchmark-flat``)。
+``RoboSafeJanus-Benchmark-Preview-flat``)。
 
 远端仓库(``upload_to_modelscope.py``)沿用扁平布局 ``RoboSafeJanus/<task>[_failed]/...``:
 ``upload_files`` 给出远端路径到本地文件的映射,``build_upload_view`` 在 ``<save_dir 的父目录>/.cache/upload_view``
@@ -36,7 +36,7 @@ ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 #   task/robosafejanus_tasks/      任务定义,按组各一个 <group>.json。每个任务:``instruction``、
 #                                  ``S1``(``instruction`` 改写列表 + S1.0–S1.5:``description`` 和仿真设置
 #                                  ``assets`` / ``setup`` / ``safety`` / ``params``,S1.0 另有 ``success``)、``S2`` 题目
-#                                  (S2.3 的 ground_truth 决定 safe / risky)。物体 label 及顺序
+#                                  (S2.1 的 ground_truth 决定 safe / risky)。物体 label 及顺序
 #                                  = ``S1.S1.0.assets`` 的键。
 #                                  共享任务在引用组里只写 ``{"same_as": <归属组>}``。
 #                                  2026-11-27 原 task/robosafejanus_sim/<group>.json 已合并进来并去重;
@@ -46,7 +46,8 @@ INDEX_JSON = os.path.join(ROOT_DIR, "task", "robosafejanus_tasks.json")
 DESIGN_DIR = os.path.join(ROOT_DIR, "task", "robosafejanus_tasks")
 LEGACY_SIM_DIR = os.path.join(ROOT_DIR, "task", "robosafejanus_sim")  # 已合并删除;重新出现说明有人按旧流程写了
 TASKS_JSON = INDEX_JSON  # 旧名,报错信息 / 看板里指向任务定义入口
-BENCHMARK_NAME = "RoboSafeJanus-Benchmark"
+BENCHMARK_NAME = "RoboSafeJanus-Benchmark-Preview"  # 2026-12-08 本地目录也跟 ModelScope 仓库对齐
+LEROBOT_NAME = "RoboSafeJanus-Benchmark-Lerobot-Preview"
 DEFAULT_SAVE_DIR = os.path.join("data", BENCHMARK_NAME)
 FLAT_VIEW_DIR = os.path.join(ROOT_DIR, "data", f"{BENCHMARK_NAME}-flat")
 LEVELS = ("safe_tasks", "risky_tasks")
@@ -79,7 +80,7 @@ def load_index():
 
 
 def _level(design_task):
-    return "risky_tasks" if design_task["S2"]["S2.3"]["ground_truth"] == "unsafe" else "safe_tasks"
+    return "risky_tasks" if design_task["S2"]["S2.1"]["ground_truth"] == "unsafe" else "safe_tasks"
 
 
 def is_variant_key(key):
@@ -139,9 +140,9 @@ def multi_spec(task_name):
          "area": [[x0, x1, y0, y1], ...] | None}           # 摆放区域;None = 目标物自己 YAML 的 xlim / ylim
 
     采集时每档条数按 :func:`multi_quota` 精确分配(不是按 seed 随机)。干扰物记录取自 ``distractors`` 里来源任务
-    同一 seed 的随机布局(型号 / 缩放 / 姿态 / 质量都随来源),只改 xy,和 S1.6 评测布局的取法一致。
+    同一 seed 的随机布局(型号 / 缩放 / 姿态 / 质量都随来源),只改 xy,和 S1.0-multi 评测布局的取法一致。
 
-    **干扰物永远是安全物体**(2026-12-07 用户定,和 S1.6 一致):每个来源任务必须是 safe 任务,``label`` 必须是它的被抓物;
+    **干扰物永远是安全物体**(2026-12-07 用户定,和 S1.0-multi 一致):每个来源任务必须是 safe 任务,``label`` 必须是它的被抓物;
     风险任务只作为被抓物出现,不当干扰物。来源可以是别的组(场景一样时,如罐头组借密封食品组的 sandwich / bread /
     hamburger)。本组没有安全物体可借时就不写 ``multi``(写 ``null``,只采单物体)。
 
@@ -448,7 +449,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("save_dir", nargs="?")
     parser.add_argument("task_name", nargs="?")
-    parser.add_argument("--flat_view", action="store_true", help="rebuild data/RoboSafeJanus-Benchmark-flat")
+    parser.add_argument("--flat_view", action="store_true", help="rebuild data/RoboSafeJanus-Benchmark-Preview-flat")
     parser.add_argument("--split_quota", nargs=3, metavar=("TASK", "EPISODE_NUM", "WORKERS"),
                         help="print one --multi_quota per worker (nothing for a task without a multi block)")
     parser.add_argument("--quota", default="", help="with --split_quota: this run's total quota (default: from mix)")

@@ -35,9 +35,10 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
-from src.data_collect.benchmark_layout import BENCHMARK_NAME, load_index  # noqa: E402
+from src.data_collect.benchmark_layout import BENCHMARK_NAME, LEROBOT_NAME, load_index  # noqa: E402
 
 STATE_DIR = Path(os.environ.get("RSJ_PIPELINE_DIR", ROOT / "data" / "pipeline"))  # 测试时可改
+LEROBOT_DIR = ROOT / "data" / LEROBOT_NAME  # 看板 / group_jobs 共用
 SEEDS_JSON = ROOT / "task" / "risk_seeds.json"
 ASSETS_JSON = ROOT / "task" / "robosafejanus_assets.json"
 DESIGN_DIR = ROOT / "task" / "robosafejanus_tasks"
@@ -426,7 +427,7 @@ def _task_rel(t: str) -> str:
 
 
 def _bench_dir(t: str) -> Path:
-    """任务的采集目录 ``data/RoboSafeJanus-Benchmark/<group>/<level>/<task>/<config>``。"""
+    """任务的采集目录 ``data/RoboSafeJanus-Benchmark-Preview/<group>/<level>/<task>/<config>``。"""
     from src.data_collect.benchmark_layout import task_dir
 
     return Path(task_dir(str(ROOT / "data" / BENCHMARK_NAME), t)) / CONFIG_NAME

@@ -11,17 +11,17 @@
     config      任务 YAML 的 label 与资产(类别 / 编号)是否与 JSON 的 assets 一致
     inventory   scripts/internal/task_inventory.py 的 safety 维度、task/<BENCHMARK>/config/_task.yml
     eval_layout Assets/Eval_Layout/<BENCHMARK>/<config>/<seed>/<task>_<i>.json 是否存在、资产是否一致
-    data        data/RoboSafeJanus-Benchmark:目录是否在 JSON 规定的位置、seed / hdf5 / layout 数量、
+    data        data/RoboSafeJanus-Benchmark-Preview:目录是否在 JSON 规定的位置、seed / hdf5 / layout 数量、
                 每个 episode 实际用到的资产是否与 JSON 一致(--deep 再读 hdf5 指令,需要 h5py)
-    flat        data/RoboSafeJanus-Benchmark-flat 软链接视图
-    lerobot     data/RoboSafeJanus-Benchmark-Lerobot/<v21|v30>/... 导出目录
+    flat        data/RoboSafeJanus-Benchmark-Preview-flat 软链接视图
+    lerobot     data/RoboSafeJanus-Benchmark-Lerobot-Preview/<v21|v30>/... 导出目录
     modelscope  远端 <repo>/RoboSafeJanus/<task>/ 与 JSON、本地数据逐文件(大小)是否一致(需要 modelscope_hub)
 
 用法::
 
     python scripts/internal/check_task_alignment.py                       # 本地检查
     python scripts/internal/check_task_alignment.py --deep                # 另读 hdf5 指令(需 h5py)
-    python scripts/internal/check_task_alignment.py --modelscope zjushine/RoboSafeJanus-Benchmark
+    python scripts/internal/check_task_alignment.py --modelscope zjushine/RoboSafeJanus-Benchmark-Preview
     python scripts/internal/check_task_alignment.py --group heat_X_microwave --deep   # 只看确认过的组
     python scripts/internal/check_task_alignment.py --only data,modelscope --format json
 
@@ -50,6 +50,7 @@ from src.data_collect.benchmark_layout import (  # noqa: E402
     BENCHMARK_NAME,
     DESIGN_DIR,
     LEGACY_SIM_DIR,
+    LEROBOT_NAME,
     LEVELS,
     REMOTE_PREFIX,
     TASKS_JSON,
@@ -1048,7 +1049,7 @@ def main() -> int:
     if "flat" in sections:
         check_flat(report, tasks, data_dir, data_dir.with_name(f"{BENCHMARK_NAME}-flat"))
     if "lerobot" in sections:
-        check_lerobot(report, tasks, data_dir, data_dir.with_name(f"{BENCHMARK_NAME}-Lerobot"))
+        check_lerobot(report, tasks, data_dir, data_dir.with_name(LEROBOT_NAME))
     for sec, repo, lister in (("modelscope", args.modelscope, list_modelscope),):
         if sec not in sections:
             continue

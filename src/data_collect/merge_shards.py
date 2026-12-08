@@ -14,7 +14,7 @@
 删除最后一个任务分片后,也删除空的 ``_shards/`` 父目录。两种保留/删除选项互斥。
 
     python src/data_collect/merge_shards.py --task_name heat_egg_microwave \
-        --shard_root data/RoboSafeJanus-Benchmark/_shards/heat_egg_microwave
+        --shard_root data/RoboSafeJanus-Benchmark-Preview/_shards/heat_egg_microwave
 """
 
 import argparse
@@ -210,7 +210,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--task_name", required=True)
     parser.add_argument("--shard_root", required=True, help="directory holding w0/, w1/, ...")
-    parser.add_argument("--save_dir", default="data/RoboSafeJanus-Benchmark")
+    parser.add_argument("--save_dir", default="data/RoboSafeJanus-Benchmark-Preview")
     parser.add_argument("--config_name", default="arx_x5")
     cleanup = parser.add_mutually_exclusive_group()
     cleanup.add_argument("--keep_shards", action="store_true", help="do not delete any shard files")
