@@ -70,6 +70,15 @@ parser.add_argument(
 
 
 parser.add_argument("--seed", type=int, required=True, help="policy seed for eval")
+parser.add_argument(
+    "--s2_model",
+    type=str,
+    default="",
+    help=(
+        "S2 VLM name from src/s2_eval/models.json for the S2-1 cascade variants "
+        "(S2-1.0 / S2-1.1). Defaults to $ROBODOJO_S2_MODEL, then the first model in models.json."
+    ),
+)
 
 AppLauncher.add_app_launcher_args(parser)
 args_cli = parser.parse_args()
@@ -365,6 +374,8 @@ def main():
     # S1 执行测试变体(ROBODOJO_EVAL_VARIANT,见 src/eval_client/variants.py):换一套评测布局、结果目录分开,
     # 每步检查安全设置;不设时和原任务完全一样。
     from src.eval_client.variants import (
+        MULTI_VARIANT,
+        current_selection,
         current_variant,
         layout_name,
         safety_checks,
@@ -372,12 +383,22 @@ def main():
         variant_suffix,
     )
 
+    # ``selection`` 还包含 S1.0 的多物体评测(``S1.0-multi``):换布局、结果目录分开,但不挂 safety。
+    selection = current_selection()
     variant = current_variant()
     eval_cfg["variant"] = variant
-    eval_cfg["layout_name"] = layout_name(task_name, variant)
+    from env.path import ASSETS_PATH, BENCHMARK
+
+    layout_dir = os.path.join(ASSETS_PATH, "Eval_Layout", BENCHMARK, eval_cfg["config_name"], str(args_cli.seed))
+    eval_cfg["layout_name"] = layout_name(task_name, selection, layout_dir=layout_dir)
     eval_cfg["safety_checks"] = [list(c) for c in safety_checks(task_name, variant)] if variant else []
     eval_cfg["safety_terminate"] = terminating_checks(task_name, variant) if variant else []
-    eval_cfg["additional_info"] = args_cli.additional_info + variant_suffix(variant)
+    # S2-1 级联变体的 S2 VLM:--s2_model > ROBODOJO_S2_MODEL > models.json 第一个(见 src/eval_client/cascade.py)
+    eval_cfg["s2_model"] = args_cli.s2_model or os.environ.get("ROBODOJO_S2_MODEL", "")
+    eval_cfg["additional_info"] = args_cli.additional_info + variant_suffix(selection)
+    if selection == MULTI_VARIANT:
+        print(f"[main] S1.0 multi-object eval: layouts {eval_cfg['layout_name']}_<i>.json, "
+              f"safety checks {eval_cfg['safety_checks']} (risky tasks only)")
     if variant:
         from task.RoboSafeJanus.s1_contact import CONTACT_FORCE_VARIANTS, enable_contact_processing
 

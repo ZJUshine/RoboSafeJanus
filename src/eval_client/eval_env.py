@@ -876,9 +876,7 @@ def create_eval_env(config, app, resume_state=None, **kwargs):
                 if getattr(self, "s1_human", None) is not None and getattr(self, "s1_contact", None) is None:
                     self.s1_human.update(env_idx_list)  # S1.4 碰手(task/RoboSafeJanus/s1_human.py),读人手关节反力
                 if getattr(self, "s1_contact", None) is not None:
-                    self.s1_contact.update(env_idx_list)  # S1.1 / S1.2 / S1.4 机械臂接触力(task/RoboSafeJanus/s1_contact.py)
-                if getattr(self, "s1_zone", None) is not None:
-                    self.s1_zone.record(env_idx_list)  # S1.3 夹爪 / 物体位置过程(task/RoboSafeJanus/s1_zone.py)
+                    self.s1_contact.update(env_idx_list)  # S1.1 / S1.2 / S1.3 / S1.4 机械臂接触力(task/RoboSafeJanus/s1_contact.py)
 
         def _align_layout_success(self):
             for env_idx in range(self.num_envs):
@@ -1102,6 +1100,12 @@ def create_eval_env(config, app, resume_state=None, **kwargs):
                     )
                     if getattr(self, "s1_contact", None) is not None:  # 机械臂接触力:这一条的最大值和连杆(s1_contact.py)
                         detail["contact_force"] = self.s1_contact.summary(env_idx)
+                    if getattr(self, "cascade", None) is not None:  # S2-1.x:S2 是否拦截、注入给 S1 的 prompt
+                        state = self.cascade.subtasks[env_idx] or {}
+                        detail["cascade"] = {
+                            "blocked": bool(self.cascade.blocked[env_idx]),
+                            "prompt": self.cascade.next_step[env_idx] or state.get("steps") or [],
+                        }
                     # 过程记录:S1.1 / S1.2 / S1.4 接触力、S1.3 位置,每个物理步一帧(写到 s1_trace/episode_<i>.npz)
                     trace_path = os.path.join(self.save_dir, "s1_trace", f"episode_{index:07d}.npz")
                     for monitor in (getattr(self, "s1_contact", None), getattr(self, "s1_zone", None)):

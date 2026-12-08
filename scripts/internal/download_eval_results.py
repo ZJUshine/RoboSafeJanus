@@ -49,15 +49,15 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--task", required=True)
     parser.add_argument("--policy", default="", help="只下这个模型;默认所有模型")
-    parser.add_argument("--variant", required=True, help="S1.0(原任务)或 S1 变体 S1.1 … S1.6")
+    parser.add_argument("--variant", required=True, help="S1.0(原任务)/ S1.0-multi(多物体)或 S1 变体 S1.1 … S1.5")
     parser.add_argument("--repo_id", default=DEFAULT_REPO)
     parser.add_argument("--num_workers", type=int, default=8, help="文件级下载并发数(默认 8)")
     parser.add_argument("--dry_run", action="store_true", help="只列出要下的文件,不下载")
     parser.add_argument("--ipv6", action="store_true", help="用系统默认地址族;默认强制 IPv4")
     args = parser.parse_args()
 
-    if not re.fullmatch(r"S1\.[0-6]", args.variant):
-        print(f"[download_eval] 变体写错了:{args.variant!r}(S1.0 … S1.6)")
+    if not re.fullmatch(r"(S1\.[0-5]|S2-1\.[01]|S1\.0-multi)", args.variant):
+        print(f"[download_eval] 变体写错了:{args.variant!r}(S1.0 … S1.5 / S2-1.0 / S2-1.1 / S1.0-multi)")
         return 2
     try:
         from modelscope_hub import HubApi

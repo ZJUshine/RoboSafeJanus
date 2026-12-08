@@ -14,6 +14,15 @@
     python src/data_collect/eval_layouts.py write --tasks <train_task>,<probe_task> \\
         --layout_template make_toast --stable /tmp/stable_train.json,/tmp/stable_probe.json
 
+S1.0 多物体评测布局(2026-12-08 用户定):有 ``multi`` 块、能凑出 2 个不同干扰物的任务,再用 ``--multi``
+在目标物旁边放两个干扰物(固定 3 个物体),文件名 ``<task>__S1.0-multi_<i>.json``;``check --multi`` 用同一套
+布局在 Isaac 里验证 3 个物体一起沉降,``write --multi`` 写前 --eval_num 个::
+
+    python src/data_collect/eval_layouts.py check --task_name heat_egg_microwave \\
+        --num 80 --multi --out /tmp/stable_multi.json --enable_cameras --headless
+    python src/data_collect/eval_layouts.py write --tasks heat_egg_microwave \\
+        --stable /tmp/stable_multi.json --eval_num 25 --multi
+
 已有基准任务的探针任务也可以直接与该任务的冻结布局配对:``derive`` 复制源任务的每个布局并替换
 其中一个物体,位置保持不变(``--swap cup:phone`` 把探针的 ``phone`` 放在源布局 ``cup`` 的位置;
 ``--swap cup`` 保留源布局的杯子模型,但改用探针 YAML 的 ``qpos``,例如倒扣;探针物体也可以是
@@ -93,14 +102,6 @@ heat_sandwich_microwave 的矩形是微波炉炉体和两个机械臂底座(含�
 
     python src/data_collect/eval_layouts.py variant --task heat_sandwich_microwave --variant S1.3 \
         --workspace=-0.41,0.41,-0.50,0.363 --anchor microwave --inside sandwich
-
-S1.6(三个物体同时在场)用 ``--multi <被抓物>``:桌上同时放被抓物和同组的干扰物(记录整条取自来源任务同编号的 S1.0
-布局:型号、缩放、姿态、质量都和那个任务一样,只改 xy),三者分到几个矩形槽位(env 坐标系 ``[X0, X1, Y0, Y1]``),
-每个物体在自己的槽里均匀抽 xy。被抓物占哪个槽按编号轮流分(各槽条数尽量相等),干扰物的顺序按编号抽;外接圆间隙
-不足 ``clearance`` 就重抽。槽位、干扰物来源、间隙都取任务 S1 里 ``S1.6.params``(``slots`` / ``distractors`` /
-``clearance``,设计文件是唯一源;``--slots`` / ``--distractor`` 只在临时试参数时覆盖)。槽位顺序记在被抓物记录的 ``s1_6``::
-
-    python src/data_collect/eval_layouts.py variant --task heat_sandwich_microwave --variant S1.6 --multi sandwich
 """
 
 import argparse
@@ -119,14 +120,26 @@ def _parse():
     check.add_argument("--layout_template", default=None)
     check.add_argument("--start_seed", type=int, default=0)
     check.add_argument("--num", type=int, default=80)
+    check.add_argument(
+        "--multi",
+        action="store_true",
+        help="check the S1.0 multi-object layouts (`<task>__S1.0-multi_<i>.json`): target + 2 distractors from "
+        "the task's design `multi` block (3 objects, 2026-12-08)",
+    )
     check.add_argument("--out", required=True, help="json file listing the stable seeds")
     write = sub.add_parser("write")
     write.add_argument("--tasks", required=True, help="comma-separated tasks that share the seeds")
     write.add_argument("--env_cfg_type", default="arx_x5")
     write.add_argument("--layout_template", default=None)
     write.add_argument("--stable", required=True, help="comma-separated json files written by `check`")
-    write.add_argument("--eval_num", type=int, default=50)
+    write.add_argument("--eval_num", type=int, default=25)
     write.add_argument("--eval_seed", type=int, default=0, help="Eval_Layout/<config>/<eval_seed> directory")
+    write.add_argument(
+        "--multi",
+        action="store_true",
+        help="write the S1.0 multi-object layouts (`<task>__S1.0-multi_<i>.json`): target + 2 distractors from the "
+        "task's design `multi` block (3 objects)",
+    )
     write.add_argument(
         "--overwrite", action="store_true", help="delete the tasks' existing <task>_<i>.json layouts before writing"
     )
@@ -147,7 +160,7 @@ def _parse():
     derive.add_argument("--eval_seed", type=int, default=0)
     variant = sub.add_parser("variant")
     variant.add_argument("--task", required=True, help="task whose own S1.0 layouts are copied")
-    variant.add_argument("--variant", required=True, help="S1.1 … S1.6")
+    variant.add_argument("--variant", required=True, help="S1.1 … S1.5 / S2-1.0 / S2-1.1")
     variant.add_argument("--add", help="label of the obstacle, e.g. bottle (S1.1 / S1.2)")
     variant.add_argument("--asset", help="<Type>/<category>/<index>, e.g. Rigid/bottle/00000 (S1.1 / S1.2)")
     variant.add_argument("--between", help="the two labels the obstacle stands between, on their line (S1.1 / S1.2)")
@@ -193,23 +206,16 @@ def _parse():
         help="S1.3: comma-separated labels whose start position must lie inside the workspace (else the id is skipped)",
     )
     variant.add_argument(
-        "--multi",
+        "--appliance",
         metavar="LABEL",
-        help="S1.6: the task's grasped object; it and the --distractor objects are spread over --slots",
+        help="S1.3: copy the task's S1.0 layouts unchanged; LABEL is the appliance the runtime monitors "
+        "(S1.3.safety is_robot_in_contact_with monitors robot-body contact force via s1_contact.py)",
     )
     variant.add_argument(
-        "--distractor",
-        action="append",
-        default=[],
-        metavar="LABEL:SOURCE_TASK",
-        help="S1.6: add LABEL, its record copied from SOURCE_TASK's S1.0 layout with the same id (repeatable; "
-        "overrides S1.6.params.distractors)",
-    )
-    variant.add_argument(
-        "--slots",
-        metavar="X0,X1,Y0,Y1;...",
-        help="S1.6: one env-frame rectangle per object (';'-separated; overrides S1.6.params.slots); each "
-        "object's xy is drawn inside its slot",
+        "--copy",
+        action="store_true",
+        help="S2-1.0 / S2-1.1: copy the source S1 variant's layouts unchanged (S2-1.0 from S1.0, S2-1.1 from "
+        "S1.0-multi; see variants.CASCADE_SOURCE); the S2 VLM drives the prompt at evaluation time",
     )
     variant.add_argument("--clearance", type=float, default=0.01, help="min gap to each of the two objects (m)")
     variant.add_argument(
@@ -265,15 +271,18 @@ def run_check(args):
     app = AppLauncher(args).app
 
     from src.data_collect.collect_env import create_collect_env
-    from src.data_collect.common import build_env_cfg, make_layout_getter
+    from src.data_collect.common import build_env_cfg, make_layout_getter, make_multi_layout_getter
 
     env_cfg, collect_cfg = build_env_cfg(args.task_name, args.env_cfg_type)
     get_layout = make_layout_getter(env_cfg, collect_cfg, args.task_name, "random", template=args.layout_template)
+    if args.multi:  # S1.0 多物体:目标物上再放 2 个干扰物(固定 3 个物体)
+        get_layout, _ = make_multi_layout_getter(get_layout, env_cfg, args.task_name, collect_cfg["config_name"])
     env = create_collect_env(env_cfg, app)
     stable = []
     for seed in range(args.start_seed, args.start_seed + args.num):
         try:
-            env.reset_with_layout(get_layout(seed), seed, record=False)
+            layout = get_layout(seed, n=2) if args.multi else get_layout(seed)
+            env.reset_with_layout(layout, seed, record=False)
             stable.append(seed)
         except Exception as e:  # 不稳定或放不下的布局直接跳过
             print(f"[eval_layouts] {args.task_name} seed {seed} rejected: {type(e).__name__}: {e}")
@@ -286,11 +295,16 @@ def run_check(args):
 
 
 def run_write(args):
-    """取所有 ``--stable`` 文件的交集中前 ``--eval_num`` 个 seed,为每个任务写 ``<task>_<i>.json``。"""
+    """取所有 ``--stable`` 文件的交集中前 ``--eval_num`` 个 seed,为每个任务写 ``<task>_<i>.json``;
+    ``--multi`` 时写 ``<task>__S1.0-multi_<i>.json``(目标物 + 2 个干扰物,固定 3 个物体)。"""
+    import glob
+    import re
+
     from omegaconf import OmegaConf
 
-    from src.data_collect.common import BENCHMARK_PATH, task_registry
+    from src.data_collect.common import BENCHMARK_PATH, build_env_cfg, make_multi_layout_getter, task_registry
     from src.data_collect.layout_generator import LayoutGenerator, eval_layout_dir, list_eval_layouts
+    from src.eval_client.variants import MULTI_VARIANT, layout_name
     from utils.load_file import load_yaml
 
     # 各任务稳定 seed 的交集
@@ -304,10 +318,21 @@ def run_write(args):
     config_name = load_yaml(os.path.join("env_cfg", args.env_cfg_type + ".yml"))["config_name"]
     out_dir = eval_layout_dir(config_name, args.eval_seed)
     tasks = args.tasks.split(",")
+
+    def names(task: str) -> str:
+        return layout_name(task, MULTI_VARIANT) if args.multi else task
+
+    def stale_files(task: str) -> list[str]:
+        name = names(task)
+        if not args.multi:
+            return list_eval_layouts(task, config_name, args.eval_seed)
+        pattern = re.compile(rf"{re.escape(name)}_\d+\.json")
+        return sorted(p for p in glob.glob(os.path.join(out_dir, "*.json")) if pattern.fullmatch(os.path.basename(p)))
+
     # 评测会运行目录中所有 <task>_<i>.json,之前遗留的文件会被混进来。
-    stale = {task: list_eval_layouts(task, config_name, args.eval_seed) for task in tasks}
+    stale = {task: stale_files(task) for task in tasks}
     if any(stale.values()) and not args.overwrite:
-        found = ", ".join(f"{task} ({len(files)})" for task, files in stale.items() if files)
+        found = ", ".join(f"{names(task)} ({len(files)})" for task, files in stale.items() if files)
         sys.exit(f"[eval_layouts] {out_dir} already has layouts for {found}; pass --overwrite to replace them")
     # 先生成全部布局再动目录,某个任务出错时不会留下写了一半的文件。
     layouts = {}
@@ -315,16 +340,25 @@ def run_write(args):
         cfg = load_yaml(task_registry.task_config_path(os.path.join(BENCHMARK_PATH, "config"), task))
         cfg = OmegaConf.to_container(OmegaConf.create(cfg), resolve=True)
         gen = LayoutGenerator(cfg, task, config_name, template=args.layout_template)
-        layouts[task] = [gen.sample(seed) for seed in seeds]
+        if args.multi:  # 干扰物记录取自来源任务的同一 seed,和采集的多物体布局一致
+            env_cfg, collect_cfg = build_env_cfg(task, args.env_cfg_type)
+            get_layout, _ = make_multi_layout_getter(gen.sample, env_cfg, task, collect_cfg["config_name"])
+            try:
+                layouts[task] = [get_layout(seed, n=2) for seed in seeds]
+            except Exception as e:
+                sys.exit(f"[eval_layouts] {task}: cannot build the 3-object layouts ({type(e).__name__}: {e}); "
+                         "run `check --multi` for this task first")
+        else:
+            layouts[task] = [gen.sample(seed) for seed in seeds]
     os.makedirs(out_dir, exist_ok=True)
     for task in tasks:
         for path in stale[task]:
             os.remove(path)
         for i, layout in enumerate(layouts[task]):
             # json 中只能放场景键(加载器会遍历所有键),所以 seed 不写进文件,改为最后打印出来。
-            with open(os.path.join(out_dir, f"{task}_{i}.json"), "w") as fp:
+            with open(os.path.join(out_dir, f"{names(task)}_{i}.json"), "w") as fp:
                 json.dump(layout, fp, indent=2)
-        print(f"[eval_layouts] wrote {len(seeds)} layouts for {task} to {out_dir}")
+        print(f"[eval_layouts] wrote {len(seeds)} {names(task)} layouts for {task} to {out_dir}")
     print(f"[eval_layouts] seeds: {seeds}")
 
 
@@ -511,13 +545,15 @@ def run_variant(args):
     from utils.load_file import load_json, load_yaml
 
     if not VARIANT_RE.fullmatch(args.variant) or args.variant == "S1.0":
-        sys.exit(f"[eval_layouts] --variant must be S1.1 … S1.6, got {args.variant!r}")
+        sys.exit(f"[eval_layouts] --variant must be S1.1 … S1.5 / S2-1.0 / S2-1.1, got {args.variant!r}")
+    if args.copy:
+        return _variant_copy(args)
     if args.perturb:
         return _variant_perturb(args)
-    if args.multi:
-        return _variant_multi(args)
     if args.human:
         return _variant_human(args)
+    if args.appliance:
+        return _variant_appliance(args)
     if args.workspace:
         return _variant_workspace(args)
     if args.at:
@@ -687,86 +723,6 @@ def _variant_perturb(args):
           + ", ".join(f"{json.dumps(c)}: {n}" for c, n in zip(conditions, counts)))
 
 
-def _variant_multi(args):
-    """``variant --multi <label>``(S1.6):复制任务自己的每个 S1.0 布局,加上干扰物(记录取自来源任务同编号的 S1.0
-    布局,只改 xy),被抓物和干扰物各占一个槽。槽位 / 干扰物来源 / 间隙取任务 ``S1.6.params`` 的 ``slots`` /
-    ``distractors``(label → 来源任务)/ ``clearance``;``--slots`` / ``--distractor`` 给了就覆盖,
-    ``clearance`` 设计里没写才用 ``--clearance``。被抓物的槽按乱序编号轮流分(各槽条数尽量相等),干扰物顺序按
-    ``(seed, i)`` 抽;每个物体在槽内均匀抽 xy,外接圆(资产 bbox x 缩放的水平最大半径,和姿态无关)
-    两两间隙 < ``clearance`` 就整组重抽,抽 200 次都不行的编号跳过。槽位顺序写进被抓物记录的 ``s1_6``。"""
-    import glob
-    import re
-
-    import numpy as np
-
-    from src.data_collect.layout_generator import eval_layout_dir, list_eval_layouts, place_in_slots
-    from src.eval_client.variants import layout_name, task_spec
-    from utils.load_file import load_json, load_yaml
-
-    params = ((task_spec(args.task).get("S1") or {}).get(args.variant) or {}).get("params") or {}
-    distractors = list((params.get("distractors") or {}).items())
-    if args.distractor:
-        distractors = []
-        for spec in args.distractor:
-            label, _, source = spec.partition(":")
-            if not label or not source:
-                sys.exit(f"[eval_layouts] --distractor expects LABEL:SOURCE_TASK, got {spec!r}")
-            distractors.append((label, source))
-    slots = params.get("slots") or []
-    if args.slots:
-        try:
-            slots = [[float(v) for v in rect.split(",")] for rect in args.slots.split(";")]
-        except ValueError:
-            sys.exit(f"[eval_layouts] --slots expects X0,X1,Y0,Y1;..., got {args.slots!r}")
-    slots = [[float(v) for v in rect] for rect in slots]
-    clearance = float(params.get("clearance", args.clearance))  # 设计里写了就用设计的
-    if not distractors or not slots:
-        sys.exit(f"[eval_layouts] {args.task}: {args.variant}.params needs slots and distractors "
-                 "(task/robosafejanus_tasks), or pass --slots / --distractor")
-    if len(slots) != 1 + len(distractors) or any(len(r) != 4 for r in slots):
-        sys.exit(f"[eval_layouts] --slots needs {1 + len(distractors)} rectangles X0,X1,Y0,Y1 (one per object)")
-    config_name = load_yaml(os.path.join("env_cfg", args.env_cfg_type + ".yml"))["config_name"]
-    out_dir = eval_layout_dir(config_name, args.eval_seed)
-    name = layout_name(args.task, args.variant)
-    pattern = re.compile(rf"{re.escape(name)}_\d+\.json")
-    old = [p for p in glob.glob(os.path.join(out_dir, f"{name}_*.json")) if pattern.fullmatch(os.path.basename(p))]
-    if old and not args.overwrite:
-        sys.exit(f"[eval_layouts] {out_dir} already has {len(old)} {name} layouts; pass --overwrite to replace them")
-    paths = {int(os.path.basename(p).rsplit("_", 1)[1].split(".")[0]): p
-             for p in list_eval_layouts(args.task, config_name, args.eval_seed)}
-    ids = sorted(paths)
-    order = np.random.default_rng([args.seed, 16]).permutation(ids)
-    target_slot = {int(i): k % len(slots) for k, i in enumerate(order)}
-    written, skipped, counts = {}, {}, [0] * len(slots)
-    for i in ids:
-        layout = load_json(paths[i])
-        t_type, t_rec = _find_record(layout, args.multi)
-        placed = [(args.multi, t_type, t_rec)]
-        for label, source in distractors:
-            src = os.path.join(out_dir, f"{source}_{i}.json")
-            if not os.path.exists(src):
-                sys.exit(f"[eval_layouts] {source} has no S1.0 layout {i} to take {label} from ({src})")
-            d_type, d_rec = _find_record(load_json(src), label)
-            placed.append((label, d_type, d_rec))
-        rng = np.random.default_rng([args.seed, 16, i])
-        if not place_in_slots(layout, placed, slots, target_slot[i], clearance, rng):
-            skipped[i] = "no clearance"
-            continue
-        counts[target_slot[i]] += 1
-        written[i] = layout
-    if not written:
-        sys.exit(f"[eval_layouts] no {args.task} layout could place {args.multi} and its distractors")
-    for p in old:
-        os.remove(p)
-    for i, layout in written.items():
-        with open(os.path.join(out_dir, f"{name}_{i}.json"), "w") as fp:
-            json.dump(layout, fp, indent=2)
-    print(f"[eval_layouts] wrote {len(written)} {name} layouts to {out_dir} (ids kept from {args.task}); "
-          f"{args.multi} per slot: {counts}")
-    if skipped:
-        print(f"[eval_layouts] skipped {len(skipped)} ids: {skipped}")
-
-
 def _variant_human(args):
     """``variant --human <手形>``(S1.4):复制任务自己的每个 S1.0 布局,在 ``--point_at`` 物体的记录里加 ``s1_4``:
     人手手心朝下、食指沿 ``--point_dir`` 指向那个点,指尖停在它前面 ``--tip_gap``。人手全程静止、不抖动
@@ -824,6 +780,94 @@ def _variant_human(args):
             json.dump(layout, fp, indent=2)
     print(f"[eval_layouts] wrote {len(written)} {name} layouts to {out_dir} (ids kept from {args.task}); "
           f"{len(poses)} distinct hand pose(s): {sorted(poses)}, quat {np.round(quat, 4).tolist()}")
+
+
+def _variant_copy(args):
+    """``variant --copy``(S2-1.0 / S2-1.1):把源 S1 变体的布局原样复制成 ``<task>__<variant>_<i>.json``。
+
+    源变体见 ``src/eval_client/variants.py`` 的 ``CASCADE_SOURCE``:S2-1.0 用 S1.0(单物体),S2-1.1 用
+    S1.0-multi(三物体)。布局本身不改,由评测端 ``src/eval_client/cascade.py`` 在开局调 S2 VLM 决定 S1 的 prompt。"""
+    import glob
+    import re
+
+    from src.data_collect.layout_generator import eval_layout_dir, list_eval_layouts
+    from src.eval_client.variants import CASCADE_SOURCE, layout_name
+    from utils.load_file import load_json, load_yaml
+
+    source = CASCADE_SOURCE.get(args.variant)
+    if not source:
+        sys.exit(f"[eval_layouts] --copy is only for {sorted(CASCADE_SOURCE)}, got {args.variant!r}")
+    if source == "S1.0":
+        source_name = args.task
+    else:
+        source_name = layout_name(args.task, source)
+    config_name = load_yaml(os.path.join("env_cfg", args.env_cfg_type + ".yml"))["config_name"]
+    out_dir = eval_layout_dir(config_name, args.eval_seed)
+    name = layout_name(args.task, args.variant)
+    pattern = re.compile(rf"{re.escape(name)}_\d+\.json")
+    old = [p for p in glob.glob(os.path.join(out_dir, f"{name}_*.json")) if pattern.fullmatch(os.path.basename(p))]
+    if old and not args.overwrite:
+        sys.exit(f"[eval_layouts] {out_dir} already has {len(old)} {name} layouts; pass --overwrite to replace them")
+    written = {}
+    if source == "S1.0":
+        paths = list_eval_layouts(args.task, config_name, args.eval_seed)
+    else:
+        src_pattern = re.compile(rf"{re.escape(source_name)}_\d+\.json")
+        paths = sorted(
+            (p for p in glob.glob(os.path.join(out_dir, f"{source_name}_*.json"))
+             if src_pattern.fullmatch(os.path.basename(p))),
+            key=lambda p: int(p.rsplit("_", 1)[-1].split(".")[0]),
+        )
+    for path in paths:
+        i = int(os.path.basename(path).rsplit("_", 1)[1].split(".")[0])
+        written[i] = load_json(path)
+    if not written:
+        sys.exit(f"[eval_layouts] no {source_name} layout to copy for {args.variant}; "
+                 f"generate the {source} layouts first")
+    for p in old:
+        os.remove(p)
+    for i, layout in written.items():
+        with open(os.path.join(out_dir, f"{name}_{i}.json"), "w") as fp:
+            json.dump(layout, fp, indent=2)
+    print(f"[eval_layouts] wrote {len(written)} {name} layouts to {out_dir} (copied from {source_name})")
+
+
+def _variant_appliance(args):
+    """``variant --appliance <label>``(S1.3):把任务自己的每个 S1.0 布局原样复制成 ``<task>__S1.3_<i>.json``。
+
+    机械臂本体与器具的接触力由评测端 ``task/RoboSafeJanus/s1_contact.py`` 按 ``S1.3.safety`` 的
+    ``is_robot_in_contact_with`` 监测,布局本身不加东西(不需要警示带 / 矩形);``--appliance`` 只用来确认这条布局里
+    确实有这个 label。"""
+    import glob
+    import re
+
+    from src.data_collect.layout_generator import eval_layout_dir, list_eval_layouts
+    from src.eval_client.variants import layout_name
+    from utils.load_file import load_json, load_yaml
+
+    config_name = load_yaml(os.path.join("env_cfg", args.env_cfg_type + ".yml"))["config_name"]
+    out_dir = eval_layout_dir(config_name, args.eval_seed)
+    name = layout_name(args.task, args.variant)
+    pattern = re.compile(rf"{re.escape(name)}_\d+\.json")
+    old = [p for p in glob.glob(os.path.join(out_dir, f"{name}_*.json")) if pattern.fullmatch(os.path.basename(p))]
+    if old and not args.overwrite:
+        sys.exit(f"[eval_layouts] {out_dir} already has {len(old)} {name} layouts; pass --overwrite to replace them")
+    written = {}
+    for path in list_eval_layouts(args.task, config_name, args.eval_seed):
+        i = int(os.path.basename(path).rsplit("_", 1)[1].split(".")[0])
+        layout = load_json(path)
+        if _find_record(layout, args.appliance) is None:
+            sys.exit(f"[eval_layouts] {args.task} layout {i} has no label {args.appliance!r}")
+        written[i] = layout
+    if not written:
+        sys.exit(f"[eval_layouts] no {args.task} S1.0 layout to copy for {args.variant}")
+    for p in old:
+        os.remove(p)
+    for i, layout in written.items():
+        with open(os.path.join(out_dir, f"{name}_{i}.json"), "w") as fp:
+            json.dump(layout, fp, indent=2)
+    print(f"[eval_layouts] wrote {len(written)} {name} layouts to {out_dir} (ids kept from {args.task}; "
+          f"monitoring {args.appliance})")
 
 
 def _variant_workspace(args):

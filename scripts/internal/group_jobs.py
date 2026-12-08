@@ -23,15 +23,18 @@
     upload_eval 「上传评测数据」(S1 变体的评测格):把这个模型在这个变体上的评测结果(``_result.json`` + 全部视频
              + ``data/`` 里的轨迹 HDF5,评测时存了才有)传到 ModelScope dataset
              ``zjushine/RoboSafeJanus-Evaluation``(``<task>/<variant>/<policy>/<run_id>/``);可续传,传完核对远端
-    eval     「评测」(eval 格):专家脚本写好、模型下载完、评测布局够 50 个后,用 ModelScope 模型仓库里有、
-             已下载的模型(``eval_policies()``,目前 8 个)评:S1.0 ``EVAL_NUM``(50)条,S1.1–S1.5 ``VARIANT_EVAL_NUM``(25)条,
-             ``POLICY_EVAL_NUM`` 里的适配器(GPT)5 条(``robodojo.sh eval``,seed 0,arx_x5,动作空间取 deploy.yml);
+    eval     「评测」(eval 格):专家脚本写好、模型下载完、评测布局够目标条数后,用 ModelScope 模型仓库里有、
+             已下载的模型(``eval_policies()``,目前 8 个)评:S1.0 单物体 / 多物体各 ``EVAL_NUM``(25)条,
+             S1.1–S1.5 ``VARIANT_EVAL_NUM``(25)条,``POLICY_EVAL_NUM`` 里的适配器(GPT)5 条
+             (``robodojo.sh eval``,seed 0,arx_x5,动作空间取 deploy.yml);
              risky 没有自己的模型时用同组 safe 模型 zero-shot。
              没评满的接着同一个 ``ROBODOJO_RUN_ID`` 续评,评满的跳过。每条流水线用一对 GPU(policy + sim),
              填几对就并行几条。评完不提交
-    layouts  「生成布局」(评测布局格):布局文件(config + tasks)写好后,在 Isaac 里分批(每批 20 个 seed,一个进程)检查哪些 seed
-             能稳定沉降(``eval_layouts.py check``),取前 50 个写评测布局(``eval_layouts.py write``)。同组还缺布局的
-             自有任务一起生成,共用同一批 seed(safe / risky 逐条可比);已有一部分(不到 50 个)的会被替换
+    layouts  「生成布局」(评测布局格):布局文件(config + tasks)写好后,在 Isaac 里分批
+             (每批 20 个 seed,一个进程)检查哪些 seed 能稳定沉降(``eval_layouts.py check``),
+             取前 ``EVAL_NUM`` 个写评测布局(``eval_layouts.py write``);
+             有 ``multi`` 块的任务再按 3 个物体查一遍、写一份多物体布局(``check/write --multi``)。同组还缺布局的
+             自有任务一起生成,共用同一批 seed(safe / risky 逐条可比);已有一部分(不到目标)的会被替换
 
 采集和评测先选机器(``docs/servers.json``,``servers.py``):本机直接跑;远端机器走 SSH——同步代码
 (``servers.CODE_DIRS`` + ``data/grasp_pose``,评测再加该任务的评测布局和要续评的结果,都不加 ``--delete``)→ 远端
@@ -98,7 +101,7 @@ ROOT = rp.ROOT
 JOB_DIR = rp.STATE_DIR / "_jobs"
 LOG_DIR = rp.STATE_DIR.parent / ".cache" / "jobs"  # 看板的任务日志目录(测试时随 RSJ_PIPELINE_DIR 走)
 SHARDS = ROOT / "data" / rp.BENCHMARK_NAME / "_shards"
-LEROBOT = ROOT / "data" / f"{rp.BENCHMARK_NAME}-Lerobot"
+LEROBOT = rp.LEROBOT_DIR
 HDF5_REPO = ms_repos.DATA_REPO  # 2026-12-06 起 -Preview 仓库(见 src/data_collect/ms_repos.py)
 LEROBOT_REPO = ms_repos.LEROBOT_REPO
 START_SEED = 100000
@@ -116,6 +119,13 @@ EVAL_POLICIES = ("Pi_0", "Pi_05")  # 只决定排序(这两个在前);要评哪�
 # 评测固定 --ckpt no-checkpoint;仍需 XPolicyLab/policy/<name>/ 的 deploy.yml 和评测环境。
 EVAL_ONLY_POLICIES = ("GPT_6_Astra_Direct_EEF",)
 EVAL_ONLY_CKPT = "no-checkpoint"
+# 看板 / 对话框里显示的短名字(真实 policy 名仍用于路径、命令、记录键)
+POLICY_LABELS = {"GPT_6_Astra_Direct_EEF": "Astra"}
+
+
+def policy_label(policy: str) -> str:
+    """看板显示用的策略短名(如 ``GPT_6_Astra_Direct_EEF`` → ``Astra``)。"""
+    return POLICY_LABELS.get(policy, policy)
 SNAPSHOT = ROOT / "data" / "SYNC_STATUS.json"  # sync_status 写的快照,models = ModelScope 模型仓库里的模型
 # 评测时策略服务要的额外环境变量:本地从环境 / data/.cache/policy_env.json 取,远端从 docs/servers.json 的
 # 机器项 "policy_env" 取
@@ -131,8 +141,10 @@ POLICY_ENV_OPTIONAL = {
                                "http_proxy", "https_proxy", "no_proxy"),
 }
 POLICY_ENV_FILE = ROOT / "data" / ".cache" / "policy_env.json"
-EVAL_NUM = 50  # 评测布局个数(每任务生成这么多个布局);S1.0 原任务也评这么多条
-# 每次评测评几条(2026-11-22 用户定):S1.0 评 EVAL_NUM 条,S1.1–S1.5 评 VARIANT_EVAL_NUM 条(变体布局不够时按布局个数);
+MULTI_VARIANT = "S1.0-multi"  # S1.0 的多物体评测(目标物 + 2 个干扰物),结果目录 / 看板单独一列
+EVAL_NUM = 25  # 每种评测布局的个数 / 每条评测条数(2026-12-08 用户定):S1.0 单物体 25、多物体 25
+# 每次评测评几条(2026-11-22 用户定,2026-12-08 起 S1.0 从 50 改为每种 25):S1.0 单物体 / 多物体各
+# EVAL_NUM 条,S1.1–S1.5 评 VARIANT_EVAL_NUM 条(变体布局不够时按布局个数);
 # POLICY_EVAL_NUM 里的适配器不管变体都评这么多条。布局仍按 EVAL_NUM 生成,评的时候取前几条。
 VARIANT_EVAL_NUM = 25
 POLICY_EVAL_NUM = {"GPT_6_Astra_Direct_EEF": 5}
@@ -183,7 +195,7 @@ COLLECT_UPLOAD_STEP = "上传采集数据到 ModelScope"
 COLLECT_DOWNLOAD_STEP = "从 ModelScope 下载采集数据"
 LAYOUT_CACHE = ROOT / "data" / ".cache" / "eval_layouts"  # check 写的稳定 seed 列表(每批一个文件)
 LAYOUT_CHUNK = 30  # 每个 Isaac 进程检查多少个 seed:启动约 1 分钟,放大块大小摊薄冷启动(旧缓存块大小不同也能复用)
-LAYOUT_MAX_SEED = 200  # 最多检查到这个 seed,还凑不够 50 个就失败
+LAYOUT_MAX_SEED = 200  # 最多检查到这个 seed,还凑不够 EVAL_NUM 个就失败
 LAYOUT_CHUNK_TIMEOUT = 2400  # 一批超过 40 分钟算卡住,杀掉,这批 seed 不要
 GROUP_TASK = "__group__"  # 按组的任务(ingest)的任务名
 PXRENV = "ext_assets/integrate/pxrenv.sh"
@@ -222,12 +234,13 @@ def job_key(job: dict) -> str:
 
 
 def norm_variant(variant: str) -> str:
-    """评测变体:``""`` / ``S1.0`` = 原任务(返回空串),否则 ``S1.1`` … ``S1.6``。"""
+    """评测变体:``""`` / ``S1.0`` = 原任务(返回空串),否则 ``S1.1`` … ``S1.5`` / ``S2-1.0`` / ``S2-1.1`` /
+    ``S1.0-multi``(S1.0 多物体)。"""
     variant = (variant or "").strip()
     if variant in ("", "S1.0"):
         return ""
-    if not re.fullmatch(r"S1\.[1-6]", variant):
-        raise PlanError(f"变体写错了:{variant!r}(S1.0 … S1.6)")
+    if variant != MULTI_VARIANT and not re.fullmatch(r"(S1\.[1-5]|S2-1\.[01])", variant):
+        raise PlanError(f"变体写错了:{variant!r}(S1.0 … S1.5 / S2-1.0 / S2-1.1 / S1.0-multi)")
     return variant
 
 
@@ -881,10 +894,34 @@ def _layout_index() -> dict[str, list[str]]:
     return index
 
 
+def multi_eval_spec(task: str) -> dict | None:
+    """S1.0 多物体评测用的 ``multi`` 块(固定 3 个物体):要能凑出目标物 + 2 个不同干扰物,
+    且 ``multi.mix`` 允许 3 个物体。没有 ``multi`` 块、干扰物不足 2 个 / 不采 3 物体的任务只评单物体(``None``)。"""
+    try:
+        spec = multi_spec(task)
+    except ValueError:  # 设计写错时别让看板整页崩;生成布局时 eval_layouts 会报同样的问题
+        return None
+    return spec if spec and len(spec["distractors"]) >= 2 and 2 in spec["mix"] else None
+
+
+def layout_kinds(task: str) -> list[str]:
+    """这个任务要生成的评测布局种类:``""``(单物体,S1.0)和 / 或 ``S1.0-multi``(多物体)。"""
+    return ["", MULTI_VARIANT] if multi_eval_spec(task) else [""]
+
+
 def eval_layout_files(task: str, variant: str = "") -> list[Path]:
-    """评测布局文件 ``<task>_<i>.json``;变体是 ``<task>__<variant>_<i>.json``(src/eval_client/variants.py)。"""
+    """评测布局文件 ``<task>_<i>.json``;变体 / 多物体是 ``<task>__<variant>_<i>.json``(src/eval_client/variants.py)。
+
+    ``S2-1.0`` / ``S2-1.1`` 没有独立布局时,直接复用源变体(``S1.0`` / ``S1.0-multi``)的布局。
+    """
+    idx = _layout_index()
     name = f"{task}__{variant}" if variant else task
-    return [EVAL_LAYOUT / n for n in _layout_index().get(name, [])]
+    files = idx.get(name, [])
+    if not files and variant in ("S2-1.0", "S2-1.1"):
+        src = "" if variant == "S2-1.0" else MULTI_VARIANT
+        fallback_name = f"{task}__{src}" if src else task
+        files = idx.get(fallback_name, [])
+    return [EVAL_LAYOUT / n for n in files]
 
 
 def _nested_asset_dirs(cfg) -> set[str]:
@@ -1455,7 +1492,7 @@ UPLOADERS = (("HDF5", "src/data_collect/upload_to_modelscope.py", HDF5_REPO),
              ("LeRobot", "src/data_collect/upload_lerobot_to_modelscope.py", LEROBOT_REPO))
 
 
-# 同类任务串行(排队):两个转换会互相删扁平视图 RoboSafeJanus-Benchmark-flat 的软链接,两个上传共用
+# 同类任务串行(排队):两个转换会互相删扁平视图 RoboSafeJanus-Benchmark-Preview-flat 的软链接,两个上传共用
 # ``.cache/modelscope`` 断点 / 哈希缓存和硬链接视图目录。转换 A 和上传 B 只读写各自的任务目录,可以同时跑。
 # 按钮随时能点:后台进程先排队(任务记录 ``waiting``),按点击顺序(started_at)轮到了再做。
 QUEUED_KINDS = ("export", "upload")
@@ -2035,10 +2072,13 @@ def eval_layouts(task: str, variant: str = "") -> int:
 
 
 def eval_target(task: str, variant: str = "", policy: str = "") -> int:
-    """要评满几条:S1.0 ``EVAL_NUM``,S1.1–S1.5 ``VARIANT_EVAL_NUM``;``POLICY_EVAL_NUM`` 里的适配器不管变体都按它。
-    变体另受布局个数限制(放不下障碍物的 S1.0 布局跳过了,可能不到上限)。"""
+    """要评满几条:S1.0 单物体 / 多物体各 ``EVAL_NUM`` 条,S1.1–S1.5 ``VARIANT_EVAL_NUM`` 条;
+    ``POLICY_EVAL_NUM`` 里的适配器不管变体都按它。变体另受布局个数限制(放不下障碍物的 S1.0 布局跳过了,
+    可能不到上限);S1.0 多物体只对设计里有多物体设置(≥2 个干扰物)的任务适用。"""
     variant = "" if variant == "S1.0" else variant
-    limit = POLICY_EVAL_NUM.get(policy, VARIANT_EVAL_NUM if variant else EVAL_NUM)
+    if variant == MULTI_VARIANT and not multi_eval_spec(task):
+        return 0
+    limit = POLICY_EVAL_NUM.get(policy, VARIANT_EVAL_NUM if variant not in ("", MULTI_VARIANT) else EVAL_NUM)
     if variant:
         return min(eval_layouts(task, variant), limit)
     return limit
@@ -2145,6 +2185,13 @@ def eval_blocked(group: str, task: str, downloading: set | None = None, policy: 
         return "还没有模型:远端有了以后在模型列点「⬇ 下载」"
     if not any(m["ready"] for m in models):
         return "模型还不能用:" + ";".join(f"{m['policy']} {m['why']}" for m in models)
+    if variant == MULTI_VARIANT:
+        n = eval_layouts(task, variant)
+        target = eval_target(task, variant, policy)
+        if n < target:
+            return (f"S1.0 多物体评测布局只有 {n}/{target} 个({task}__S1.0-multi_<i>.json;"
+                    "在评测布局格点「⊕ 生成布局」,会一起生成)")
+        return ""
     if variant:
         if not eval_layouts(task, variant):
             return (f"还没有 {variant} 评测布局(python src/data_collect/eval_layouts.py variant --task {task} "
@@ -2335,11 +2382,14 @@ def eval_plan(group: str, task: str, policy: str = "", machine: str = "", varian
     _check_owner(group, task)
     reason = eval_blocked(group, task, policy=policy, variant=variant)
     if reason:
-        raise PlanError(f"{task} {policy + ' ' if policy else ''}{variant + ' ' if variant else ''}还不能评测:{reason}")
-    who = f"{policy} " if policy else "每个模型"
+        raise PlanError(f"{task} {(policy_label(policy) + ' ') if policy else ''}{variant + ' ' if variant else ''}还不能评测:{reason}")
+    who = f"{policy_label(policy)} " if policy else "每个模型"
     where = f"在 {m['key']}(远端 {sv.target(m)}:{m['repo_path']})上" if remote else f"在 {m['key']}(本机)上"
     target = eval_target(task, variant, policy)
-    if variant:
+    if variant == MULTI_VARIANT:
+        what = (f"S1.0 多物体评 {target} 条(目标物 + 2 个干扰物;记成功率,"
+                "risky 任务另查是否拿到风险物体记违规率)")
+    elif variant:
         layouts = eval_layouts(task, variant)
         what = (f"{variant} 变体评 {target} 条(共 {layouts} 个布局,layout_id 和 S1.0 对应;"
                 "每步查安全检查,记成功率 + 违规率)")
@@ -2364,7 +2414,8 @@ def eval_plan(group: str, task: str, policy: str = "", machine: str = "", varian
     missing_items: list[tuple[dict, list[str]]] = []
     unavailable_items: list[tuple[str, str]] = []
     for item in models:
-        name = f"{item['policy']} · {item['ckpt']}(step {item['step'] or '?'}{',zero-shot' if item['zero_shot'] else ''})"
+        name = (f"{policy_label(item['policy'])} · {item['ckpt']}"
+                f"(step {item['step'] or '?'}{',zero-shot' if item['zero_shot'] else ''})")
         unavailable = policy_unavailable(m, item["policy"])
         if unavailable:  # GPU 架构对不上这类,下模型 / 装依赖都补不上,别排进队列
             lines.append(f"  ⏭ {name}:{m['key']} 上跑不了:{unavailable}")
@@ -2468,35 +2519,65 @@ def _layout_busy(group: str, task: str, exclude: str | None = None) -> None:
             raise PlanError(f"{task} 的评测布局正在生成(和 {j['task']} 一起,开始于 {j.get('started_at')})")
 
 
+def _layout_label(kind: str) -> str:
+    return "多物体" if kind == MULTI_VARIANT else "单物体"
+
+
+def layout_label(kind: str) -> str:
+    """看板用:布局种类的中文名(``""`` = 单物体,``S1.0-multi`` = 多物体)。"""
+    return _layout_label(kind)
+
+
+def _layout_have(task: str, kind: str) -> int:
+    return eval_layouts(task, kind)
+
+
+def _layout_missing(task: str) -> dict[str, int]:
+    """``{kind: 已有条数}``:这个任务还缺的布局种类(不到 ``EVAL_NUM``)。"""
+    return {k: _layout_have(task, k) for k in layout_kinds(task) if _layout_have(task, k) < EVAL_NUM}
+
+
+def layouts_missing(task: str) -> dict[str, int]:
+    """看板用:这个任务还缺的布局种类 ``{kind: 已有条数}``(空 = 都够了)。"""
+    return _layout_missing(task)
+
+
 def layouts_plan(group: str, task: str) -> dict:
-    """评测布局格的「生成布局」:这个任务和同组还缺布局、布局文件已写好的自有任务一起生成 50 个评测布局。"""
+    """评测布局格的「生成布局」:这个任务和同组还缺布局、布局文件已写好的自有任务一起生成
+    每种 ``EVAL_NUM`` 个评测布局(单物体;有 ``multi`` 块的任务再多物体)。"""
     _check_owner(group, task)
     reason = layouts_blocked(task)
     if reason:
         raise PlanError(f"{task} 还不能生成评测布局:{reason}")
-    n = eval_layouts(task)
-    if n >= EVAL_NUM:
+    missing = _layout_missing(task)
+    if not missing:
+        have = "、".join(f"{_layout_label(k)} {_layout_have(task, k)}" for k in layout_kinds(task))
         return {"group": group, "task": task, "kind": "layouts", "tasks": [], "nothing": True,
-                "text": f"{task} 已有 {n} 个评测布局,不用生成(要重做请让 Claude 处理,评测结果会跟着失效)"}
+                "text": f"{task} 已有{have}个评测布局,不用生成(要重做请让 Claude 处理,评测结果会跟着失效)"}
     jid = job_id(group, task)
     _layout_busy(group, task, exclude=jid)
     tpl = layout_template(task)
-    tasks = [task] + [t for t in rp.own_tasks(group) if t != task and eval_layouts(t) < EVAL_NUM
+    tasks = [task] + [t for t in rp.own_tasks(group) if t != task and _layout_missing(t)
                       and not layouts_blocked(t) and layout_template(t) == tpl]
     for t in tasks[1:]:
         _layout_busy(group, t, exclude=jid)
-    lines = [f"生成评测布局:{EVAL_NUM} 个 / 任务({rp.rel(EVAL_LAYOUT)}/<任务>_<i>.json)", ""]
+    lines = [f"生成评测布局:每种 {EVAL_NUM} 个 / 任务({rp.rel(EVAL_LAYOUT)}/<任务>_<i>.json;"
+             "有 multi 块的任务另生成 <任务>__S1.0-multi_<i>.json,目标物 + 2 个干扰物)", ""]
     for t in tasks:
-        have = eval_layouts(t)
-        lines.append(f"  ▶ {t}" + (f"(已有 {have} 个,会被替换)" if have else "") + ("  ← 你点的" if t == task else ""))
+        bits = []
+        for k in layout_kinds(t):
+            n = _layout_have(t, k)
+            bits.append(f"{_layout_label(k)} {n}/{EVAL_NUM}" + ("(会被替换)" if 0 < n < EVAL_NUM else ""))
+        lines.append(f"  ▶ {t}:{' · '.join(bits)}" + ("  ← 你点的" if t == task else ""))
     if len(tasks) > 1:
         lines += ["", "同组还缺布局的任务一起生成,用同一批 seed:",
                   "同一个 seed 在各任务里固定件和物体位置相同,safe / risky 逐条可比。"]
-    skipped = [t for t in rp.own_tasks(group) if eval_layouts(t) < EVAL_NUM and t not in tasks]
+    skipped = [t for t in rp.own_tasks(group) if _layout_missing(t) and t not in tasks]
     if skipped:
         lines.append("这次不生成:" + "、".join(f"{t}({layouts_blocked(t) or '布局模板不同'})" for t in skipped))
     lines += ["", f"做法:在 Isaac 里检查哪些 seed 能稳定沉降(eval_layouts.py check),每个进程查 {LAYOUT_CHUNK} 个,",
               f"分到下面填的所有卡上一起跑;所有任务都稳定的 seed 凑够 {EVAL_NUM} 个就写布局(eval_layouts.py write)。",
+              "多物体布局用 check/write 的 --multi(3 个物体一起沉降,稳定性另查一遍)。",
               f"最多查到 seed {LAYOUT_MAX_SEED};以前查过的 seed 不再查。"
               "评测 seed 段是 0..N,不会和采集(100000+)重叠。" + (f"布局模板 {tpl}。" if tpl else ""),
               "一个进程约 21 GB 显存,同一张卡写两次就在这张卡上跑两个。卡越多越快;"
@@ -2514,19 +2595,26 @@ def layouts_plan(group: str, task: str) -> dict:
         lines += ["", "GPU 显存占用:" + "  ".join(
             f"{g['index']}:{g['used'] // 1024}/{g['total'] // 1024}G" for g in gpus)]
     return {"group": group, "task": task, "kind": "layouts", "tasks": tasks, "template": tpl,
+            "kinds": sorted({k for t in tasks for k in layout_kinds(t) if k in _layout_missing(t)}),
             "free_gpus": free, "need_gpus": True, "nothing": False, "text": "\n".join(lines)}
 
 
-def _stable_file(task: str, start: int) -> Path:
-    return LAYOUT_CACHE / f"{task}_{start}_{start + LAYOUT_CHUNK - 1}.json"
+def _cache_name(task: str, kind: str = "") -> str:
+    return f"{task}.multi" if kind == MULTI_VARIANT else task
 
 
-def checked_seeds(task: str) -> tuple[set[int], set[int]]:
-    """``(查过的 seed, 其中稳定的)``:读缓存里所有 ``<task>_<起>_<止>.json``(块大小改过也能接着用)。"""
+def _stable_file(task: str, start: int, kind: str = "") -> Path:
+    return LAYOUT_CACHE / f"{_cache_name(task, kind)}_{start}_{start + LAYOUT_CHUNK - 1}.json"
+
+
+def checked_seeds(task: str, kind: str = "") -> tuple[set[int], set[int]]:
+    """``(查过的 seed, 其中稳定的)``:读缓存里所有 ``<task>_<起>_<止>.json``(块大小改过也能接着用);
+    多物体的缓存文件名是 ``<task>.multi_*``。"""
     checked: set[int] = set()
     stable: set[int] = set()
-    pattern = re.compile(re.escape(task) + r"_(\d+)_(\d+)\.json")
-    for path in LAYOUT_CACHE.glob(f"{task}_*_*.json") if LAYOUT_CACHE.is_dir() else []:
+    name = _cache_name(task, kind)
+    pattern = re.compile(re.escape(name) + r"_(\d+)_(\d+)\.json")
+    for path in LAYOUT_CACHE.glob(f"{name}_*_*.json") if LAYOUT_CACHE.is_dir() else []:
         m = pattern.fullmatch(path.name)
         if not m:
             continue
@@ -2535,56 +2623,62 @@ def checked_seeds(task: str) -> tuple[set[int], set[int]]:
     return checked, stable
 
 
-def common_stable(tasks: list[str], extra: dict[str, set[int]] | None = None) -> set[int]:
+def common_stable(tasks: list[str], kind: str = "", extra: dict[str, set[int]] | None = None) -> set[int]:
     """所有任务都稳定的 seed;``extra`` 是正在查的 seed(估算"查完最多能有多少"时当作稳定)。"""
     common = None
     for t in tasks:
-        stable = checked_seeds(t)[1] | (extra or {}).get(t, set())
+        stable = checked_seeds(t, kind)[1] | (extra or {}).get(t, set())
         common = stable if common is None else common & stable
     return common or set()
 
 
 def layouts_progress(group: str, job: dict) -> dict | None:
-    """生成布局的进度:每个任务查了几个 seed、稳定了几个,所有任务都稳定的凑到几个;写完后是布局个数。"""
+    """生成布局的进度:单物体 / 多物体分别报每个任务查了几个 seed、共同稳定几个;写完后是布局个数。"""
     tasks = job.get("tasks") or [job.get("task")]
-    if all(eval_layouts(t) >= EVAL_NUM for t in tasks):
+    kinds = job.get("kinds") or sorted({k for t in tasks for k in layout_kinds(t) if _layout_missing(t)})
+    total = max(1, EVAL_NUM * len(kinds))
+    if not kinds:
         return {"text": "、".join(f"{t} {eval_layouts(t)} 个" for t in tasks), "done": 1, "total": 1}
-    bits = []
-    for t in tasks:
-        checked, stable = checked_seeds(t)
-        bits.append(f"{t} 查了 {len(checked)} 个 seed,稳定 {len(stable)}")
-    have = min(len(common_stable(tasks)), EVAL_NUM)
-    return {"text": " · ".join(bits) + f" · 共同稳定 {have}/{EVAL_NUM}", "done": have, "total": EVAL_NUM}
+    done, texts = 0, []
+    for kind in kinds:
+        have = min(len(common_stable(tasks, kind)), EVAL_NUM)
+        done += have
+        bits = []
+        for t in tasks:
+            checked, stable = checked_seeds(t, kind)
+            bits.append(f"{t} 查了 {len(checked)} 个 seed,稳定 {len(stable)}")
+        texts.append(f"{_layout_label(kind)}:" + " · ".join(bits) + f" · 共同稳定 {have}/{EVAL_NUM}")
+    return {"text": " | ".join(texts), "done": done, "total": total}
 
 
-def _check_chunk(task: str, start: int, gpu: int, template: str | None) -> subprocess.Popen:
+def _check_chunk(task: str, start: int, gpu: int, template: str | None, kind: str = "") -> subprocess.Popen:
     LAYOUT_CACHE.mkdir(parents=True, exist_ok=True)
     cmd = ["timeout", "--kill-after=30", str(LAYOUT_CHUNK_TIMEOUT), sys.executable, "-u",
            "src/data_collect/eval_layouts.py", "check", "--task_name", task, "--start_seed", str(start),
-           "--num", str(LAYOUT_CHUNK), "--out", str(_stable_file(task, start)), "--enable_cameras", "--headless"]
+           "--num", str(LAYOUT_CHUNK), "--out", str(_stable_file(task, start, kind)), "--enable_cameras", "--headless"]
+    if kind:
+        cmd.append("--multi")
     if template:
         cmd += ["--layout_template", template]
     print(f"$ CUDA_VISIBLE_DEVICES={gpu} {' '.join(cmd)}", flush=True)
     env = {**os.environ, "CUDA_VISIBLE_DEVICES": str(gpu), "OMNI_KIT_ACCEPT_EULA": "YES",
            "PYTHONWARNINGS": "ignore::UserWarning",  # 和 collect_data.sh 一样:仓库根目录要在 PYTHONPATH(import env.*)
            "PYTHONPATH": f"{ROOT}:{ROOT / 'XPolicyLab'}:{os.environ.get('PYTHONPATH', '')}"}
-    log = open(LAYOUT_CACHE / f"{task}_{start}.log", "w", encoding="utf-8")  # noqa: SIM115 - 子进程结束后随进程回收
+    log = open(LAYOUT_CACHE / f"{_cache_name(task, kind)}_{start}.log", "w", encoding="utf-8")  # noqa: SIM115
     return subprocess.Popen(cmd, cwd=str(ROOT), stdout=log, stderr=subprocess.STDOUT, env=env, stdin=subprocess.DEVNULL)
 
 
-def run_layouts(group: str, task: str, gpus: str) -> int:
-    """把 (任务, 10 个 seed) 一块一块分给空着的卡(``gpus`` 里同一张卡写两次就跑两个),从小 seed 往大查;
-    已查过的 seed 跳过。正在查的都算稳定也凑不够 50 个时才继续派新块,凑够就等手上的查完再写布局。"""
-    p = layouts_plan(group, task)  # 再确认一次闸门
-    tasks, tpl = p["tasks"], p["template"]
-    slots = [int(x) for x in gpus.split(",") if x.strip()] or [0]
+def _run_layout_kind(group: str, task: str, tasks: list[str], tpl: str | None, slots: list[int],
+                     kind: str = "") -> bool:
+    """一种布局(单物体 / 多物体)的 check + write;成功返回 True。"""
+    label = _layout_label(kind)
     busy: dict[int, tuple[str, int, subprocess.Popen]] = {}  # 槽位 -> (任务, 起始 seed, 进程)
 
     def todo():
         for start in range(0, LAYOUT_MAX_SEED, LAYOUT_CHUNK):
             for t in tasks:
                 chunk = set(range(start, start + LAYOUT_CHUNK))
-                if chunk <= checked_seeds(t)[0] or any(b[:2] == (t, start) for b in busy.values()):
+                if chunk <= checked_seeds(t, kind)[0] or any(b[:2] == (t, start) for b in busy.values()):
                     continue
                 yield t, start
 
@@ -2597,56 +2691,72 @@ def run_layouts(group: str, task: str, gpus: str) -> int:
     while True:
         # 正在查的都当作稳定还凑不够,就把空槽位填上
         for slot in [i for i in range(len(slots)) if i not in busy]:
-            if len(common_stable(tasks, in_flight())) >= EVAL_NUM:
+            if len(common_stable(tasks, kind, in_flight())) >= EVAL_NUM:
                 break
             unit = next(todo(), None)
             if unit is None:
                 break
-            busy[slot] = (*unit, _check_chunk(unit[0], unit[1], slots[slot], tpl))
+            busy[slot] = (*unit, _check_chunk(unit[0], unit[1], slots[slot], tpl, kind))
             time.sleep(5)  # 错开 Isaac 启动
         if not busy:
-            have = len(common_stable(tasks))
+            have = len(common_stable(tasks, kind))
             if have >= EVAL_NUM:
                 break
-            _step(group, task, f"查到 seed {LAYOUT_MAX_SEED} 只有 {have} 个所有任务都稳定的 seed,不够 {EVAL_NUM} 个"
-                               "(场景可能放不下,让 Claude 看一下)")
-            return 1
+            _step(group, task, f"{label}:查到 seed {LAYOUT_MAX_SEED} 只有 {have} 个所有任务都稳定的 seed,"
+                               f"不够 {EVAL_NUM} 个(场景可能放不下,让 Claude 看一下)")
+            return False
         running_text = "、".join(f"{t} {s}–{s + LAYOUT_CHUNK - 1}(GPU {slots[i]})" for i, (t, s, _) in busy.items())
-        update_job(group, task, step=f"检查中:{running_text}")
+        update_job(group, task, step=f"{label}检查中:{running_text}")
         time.sleep(5)
         for slot, (t, start, proc) in list(busy.items()):
             code = proc.poll()
             if code is None:
                 continue
             del busy[slot]
-            if not _stable_file(t, start).exists():
+            if not _stable_file(t, start, kind).exists():
                 # 卡住被杀或崩溃:这块 seed 记成都不稳定,接着查别的
-                print(f"[group_jobs] {t} seed {start}–{start + LAYOUT_CHUNK - 1} 没检查完(exit {code}),这块不用",
-                      flush=True)
-                _stable_file(t, start).write_text(json.dumps({"task": t, "stable": [], "failed": code}))
+                print(f"[group_jobs] {t} {label} seed {start}–{start + LAYOUT_CHUNK - 1} 没检查完"
+                      f"(exit {code}),这块不用", flush=True)
+                _stable_file(t, start, kind).write_text(json.dumps({"task": t, "stable": [], "failed": code}))
             else:
-                n = len(rp.read_json(_stable_file(t, start)).get("stable") or [])
-                print(f"[group_jobs] {now()} {t} seed {start}–{start + LAYOUT_CHUNK - 1}:稳定 {n}/{LAYOUT_CHUNK}",
-                      flush=True)
-    _step(group, task, f"写评测布局({len(tasks)} 个任务 × {EVAL_NUM})")
+                n = len(rp.read_json(_stable_file(t, start, kind)).get("stable") or [])
+                print(f"[group_jobs] {now()} {t} {label} seed {start}–{start + LAYOUT_CHUNK - 1}:"
+                      f"稳定 {n}/{LAYOUT_CHUNK}", flush=True)
+    _step(group, task, f"写{label}评测布局({len(tasks)} 个任务 × {EVAL_NUM})")
     # write 取所有文件的交集:同一任务的多批要先合并成一个文件,否则批与批之间也会取交集
     merged = []
     for t in tasks:
-        seeds = sorted(checked_seeds(t)[1])
-        path = LAYOUT_CACHE / f"{t}_stable.json"
+        seeds = sorted(checked_seeds(t, kind)[1])
+        path = LAYOUT_CACHE / f"{_cache_name(t, kind)}_stable.json"
         path.write_text(json.dumps({"task": t, "stable": seeds}))
         merged.append(str(path))
     os.environ["PYTHONPATH"] = f"{ROOT}:{os.environ.get('PYTHONPATH', '')}"  # write 也 import src.* / utils.*
     cmd = [sys.executable, "src/data_collect/eval_layouts.py", "write", "--tasks", ",".join(tasks),
            "--stable", ",".join(merged), "--eval_num", str(EVAL_NUM), "--eval_seed", str(EVAL_SEED)]
+    if kind:
+        cmd.append("--multi")
     if tpl:
         cmd += ["--layout_template", tpl]
-    if any(eval_layouts(t) for t in tasks):
-        cmd.append("--overwrite")  # 已有的不到 50 个,计划里写了会替换
-    if _sh(cmd) != 0 or any(eval_layouts(t) < EVAL_NUM for t in tasks):
-        _step(group, task, "写布局失败")
-        return 1
-    _step(group, task, "生成完:" + "、".join(f"{t} {eval_layouts(t)} 个" for t in tasks))
+    if any(eval_layouts(t, kind) for t in tasks):
+        cmd.append("--overwrite")  # 已有的不到 EVAL_NUM 个,计划里写了会替换
+    if _sh(cmd) != 0 or any(eval_layouts(t, kind) < EVAL_NUM for t in tasks):
+        _step(group, task, f"写{label}布局失败")
+        return False
+    return True
+
+
+def run_layouts(group: str, task: str, gpus: str) -> int:
+    """把 (任务, 10 个 seed) 一块一块分给空着的卡(``gpus`` 里同一张卡写两次就跑两个),从小 seed 往大查;
+    已查过的 seed 跳过。先做单物体,再做多物体(有 multi 块的任务);每种凑够 ``EVAL_NUM`` 就写布局。"""
+    p = layouts_plan(group, task)  # 再确认一次闸门
+    tasks, tpl = p["tasks"], p["template"]
+    slots = [int(x) for x in gpus.split(",") if x.strip()] or [0]
+    for kind in ("", MULTI_VARIANT):
+        subtasks = [t for t in tasks if kind in layout_kinds(t) and eval_layouts(t, kind) < EVAL_NUM]
+        if subtasks and not _run_layout_kind(group, task, subtasks, tpl, slots, kind):
+            return 1
+    _step(group, task, "生成完:" + "、".join(
+        f"{t} " + " / ".join(f"{_layout_label(k)} {eval_layouts(t, k)}" for k in layout_kinds(t)) for t in tasks))
     return 0
 
 

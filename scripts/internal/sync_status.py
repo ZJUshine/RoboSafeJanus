@@ -73,6 +73,7 @@ from ui_icons import icon  # noqa: E402  看板格子里的线性图标
 
 from src.data_collect.benchmark_layout import (  # noqa: E402
     DEFAULT_SAVE_DIR,
+    LEROBOT_NAME,
     LEVELS,
     REMOTE_PREFIX,
     TASKS_JSON,
@@ -80,7 +81,7 @@ from src.data_collect.benchmark_layout import (  # noqa: E402
 )
 
 DEFAULT_LOCAL = ROOT_DIR / DEFAULT_SAVE_DIR
-DEFAULT_LEROBOT = ROOT_DIR / "data" / "RoboSafeJanus-Benchmark-Lerobot"
+DEFAULT_LEROBOT = ROOT_DIR / "data" / LEROBOT_NAME
 DEFAULT_MODEL = ROOT_DIR / "data" / "RoboSafeJanus-Model"
 DEFAULT_WANDB = ROOT_DIR / "data" / "RoboSafeJanus-Wandb"
 # 上传到 W&B 官方要走本机 clash 的混合端口;WANDB_PROXY="" 表示不走代理。
@@ -128,6 +129,20 @@ CAM_ORDER = ("cam_head", "cam_left_wrist", "cam_right_wrist")
 VIDEO_RE = re.compile(r"^episode_(\d+)_(cam_[a-z0-9_]+?)(?:_(success|fail))?\.mp4$")
 MEDIA_SUFFIXES = {".mp4", ".webm", ".m4v", ".jpg", ".jpeg", ".png"}
 LAYOUT_RE = re.compile(r"^(.+?)_(\d+)\.json$")
+MULTI_LAYOUT_SUFFIX = "__S1.0-multi"  # S1.0 多物体布局 <task>__S1.0-multi_<i>.json
+
+
+def is_safety_variant(variant: str | None) -> bool:
+    """``S1.1`` … ``S1.5`` / ``S2-1.x`` 才有违规率;``S1.0`` 和 ``S1.0-multi`` 默认只看成功率。"""
+    return bool(variant) and variant not in ("", "S1.0", "S1.0-multi")
+
+
+def shows_violation(result: dict) -> bool:
+    """这个结果要不要显示违规率:安全检查变体都显示;``S1.0-multi`` 只在 risky 任务上显示。"""
+    variant = result.get("variant")
+    if variant == "S1.0-multi":
+        return result.get("level") == "risky_tasks"
+    return is_safety_variant(variant)
 
 
 def resolve_under(base: Path, rel: str) -> Path | None:
@@ -991,7 +1006,8 @@ def collect_eval_results(eval_dir: Path, json_tasks: dict[str, tuple[str, str]])
         if len(parts) < 6:
             continue
         task, policy, config, seed_dir = parts[0], parts[1], parts[2], parts[3]
-        match = re.match(r"^(\d+)_ckpt_name=(.+),action_type=([^,]+)(?:,variant=(S1\.\d))?$", seed_dir)
+        match = re.match(r"^(\d+)_ckpt_name=(.+),action_type=([^,]+)(?:,variant=(S1\.[1-5]|S2-1\.[01]|S1\.0-multi))?$",
+                         seed_dir)
         if not match:
             continue
         try:
@@ -1045,14 +1061,16 @@ def collect_eval_layouts(
 ) -> tuple[dict[str, dict], dict[str, dict[str, int]]]:
     """统计 ``Assets/Eval_Layout/<benchmark>/<config>/<seed>/<task>_<i>.json``。
 
-    返回 ``(每个任务的布局信息, {seed: {task: 条数}})``。
-    """
-    by_seed: dict[str, dict[str, int]] = {}
+    返回 ``(每个任务的布局信息, {seed: {task: 条数}})``。``<task>__S1.0-multi_<i>.json`` 是 S1.0 多物体布局,
+    单独统计在 ``multi_count``;``count`` 仍然是单物体。"""
+    by_seed: dict[str, dict[str, int]] = {}  # 单物体布局 {seed: {task: 条数}}
+    multi_by_seed: dict[str, dict[str, int]] = {}  # S1.0 多物体布局
     if layout_dir.is_dir():
         for seed_dir in sorted(layout_dir.iterdir()):
             if not seed_dir.is_dir() or not seed_dir.name.isdigit():
                 continue
             counts: Counter[str] = Counter()
+            multi_counts: Counter[str] = Counter()
             try:
                 files = list(seed_dir.iterdir())
             except OSError:
@@ -1060,25 +1078,35 @@ def collect_eval_layouts(
             for file in files:
                 match = LAYOUT_RE.match(file.name)
                 if match and file.is_file():
-                    counts[match.group(1)] += 1
+                    name = match.group(1)
+                    if name.endswith(MULTI_LAYOUT_SUFFIX):
+                        multi_counts[name[: -len(MULTI_LAYOUT_SUFFIX)]] += 1
+                    else:
+                        counts[name] += 1
             by_seed[seed_dir.name] = dict(counts)
+            multi_by_seed[seed_dir.name] = dict(multi_counts)
     current = by_seed.get(str(seed), {})
+    current_multi = multi_by_seed.get(str(seed), {})
     layouts: dict[str, dict] = {}
-    for name in sorted(set(json_tasks) | set(current)):
+    for name in sorted(set(json_tasks) | set(current) | set(current_multi)):
         layouts[name] = {
             "name": name,
             "count": current.get(name, 0),
+            "multi_count": current_multi.get(name, 0),
             "in_json": name in json_tasks,
             "group": json_tasks.get(name, (None, None))[0],
             "level": json_tasks.get(name, (None, None))[1],
             "seeds": {key: values.get(name, 0) for key, values in by_seed.items()},
+            "multi_seeds": {key: values.get(name, 0) for key, values in multi_by_seed.items()},
         }
     return layouts, by_seed
 
 
 def eval_model_name(result: dict) -> str:
-    """评测用的模型名：``<policy>/<模型目录>``（不再是"自训"/"组模型"）。"""
-    return f"{result.get('policy') or '?'}/{ckpt_model_key(result['ckpt'])}"
+    """评测用的模型名：``<policy>/<模型目录>``（策略名用看板短名,如 Astra）。"""
+    from group_jobs import policy_label
+
+    return f"{policy_label(result.get('policy') or '?')}/{ckpt_model_key(result['ckpt'])}"
 
 
 def eval_label(result: dict, row: dict, json_tasks: dict[str, tuple[str, str]]) -> str:
@@ -1413,9 +1441,12 @@ def model_item_html(model: dict, task: str, group: bool, wandb: list[dict] | Non
     「⟳ 同步 W&B」见 ``wandb_item_html``。模型目录、step、组模型 / 自训放在悬停提示里
     (policy 名由 pipeline_page 写在格子顶上)。"""
     policy, key = model["policy"], model["key"]
+    from group_jobs import policy_label
+
+    shown = policy_label(policy)
     latest = model.get("latest_step") or "—"
     local = model.get("local_steps") or []
-    tip = f"{'组模型' if group else '自训模型'} {policy}/{key} · 远端最新 step {latest}"
+    tip = f"{'组模型' if group else '自训模型'} {shown}/{key} · 远端最新 step {latest}"
     if model.get("borrowed_from"):
         tip += f" · 借 {model['borrowed_from']} 的 safe 组模型(zero-shot;本组没有自己的模型)"
     wb = wandb_item_html(model, wandb or [])
@@ -1433,7 +1464,7 @@ def model_item_html(model: dict, task: str, group: bool, wandb: list[dict] | Non
         pct = f" {min(99, 100 * got // model['size'])}%" if model.get("size") else ""
         return f'<div class="mdl" title="{html.escape(tip)}"><small>{icon("download")} 下载中{pct}</small>{wb}</div>'
     size = human_bytes(model.get("size") or 0)
-    label = f"{policy}/{key}"
+    label = f"{shown}/{key}"
     if AUTO_DOWNLOAD_POLL > 0:
         tip += f" · 看板会自动下载(远端 step 连续两次检查没变就排队,每 {AUTO_DOWNLOAD_POLL // 60} 分钟查一次)"
     button = (
@@ -1488,6 +1519,9 @@ def wandb_item_html(model: dict, wandb: list[dict]) -> str:
     例外:这个 run 被同一模型下更晚的完整 run 取代(训练被杀后用新 run id 从头重训,没续跑旧 id)时,
     旧 run 永远不会变完整,算"中断"、计入已上传,不打警告。"""
     policy, key = model["policy"], model["key"]
+    from group_jobs import policy_label
+
+    shown = policy_label(policy)
     items = [r for r in wandb if r.get("policy") == policy and r.get("key") == key]
     runs = [r for r in items if r.get("has_wandb")]
     if not runs:
@@ -1535,7 +1569,7 @@ def wandb_item_html(model: dict, wandb: list[dict]) -> str:
         body = (icon("check") + " " if not part else icon("warn") + " ") + text
         body = f'<a target="_blank" rel="noopener" href="{html.escape(url)}">{body} ↗</a>' if url else body
         return f'<small class="wb" title="{html.escape(tip)}">{body}</small>'
-    label = f"{policy}/{key}"
+    label = f"{shown}/{key}"
     button = (f'<button class="sync-wandb-btn mdl-btn" type="button" data-policy="{html.escape(policy)}"'
               f' data-task="{html.escape(key)}" data-label="{html.escape(label)}"'
               f' title="先下载缺失的 wandb 目录,再按时间顺序上传到 W&amp;B 官方(点了先列计划,确认后后台运行)">'
@@ -1752,7 +1786,7 @@ def build_snapshot(
     eval_dir: Path | None = None,
     layout_dir: Path | None = None,
     layout_seed: int = 0,
-    eval_num: int = 50,
+    eval_num: int = 25,
     wandb_dir: Path | None = None,
 ) -> dict:
     # 三个 ModelScope 仓库各要列几秒,先在后台一起列,同时扫本地
@@ -1959,14 +1993,30 @@ def build_snapshot(
     layout_counts = {
         name: (eval_layouts.get(name) or {}).get("count", 0) for name in json_tasks
     }
+    multi_counts = {
+        name: (eval_layouts.get(name) or {}).get("multi_count", 0) for name in json_tasks
+    }
+    import group_jobs  # 多物体布局是否适用(有 multi 块且能凑出 2 个干扰物)
+
+    multi_tasks = {name for name in json_tasks if group_jobs.multi_eval_spec(name)}
+
+    def layout_ready(name: str) -> bool:
+        return layout_counts[name] >= eval_num and (
+            multi_counts[name] >= eval_num if name in multi_tasks else True)
+
+    def layout_any(name: str) -> bool:
+        return bool(layout_counts[name] or multi_counts[name])
+
     summary["eval_layouts"] = {
         "seed": layout_seed,
         "eval_num": eval_num,
         "total": len(json_tasks),
-        "ready": sum(1 for count in layout_counts.values() if count >= eval_num),
-        "partial": sum(1 for count in layout_counts.values() if 0 < count < eval_num),
-        "missing": sum(1 for count in layout_counts.values() if count == 0),
+        "multi_total": len(multi_tasks),
+        "ready": sum(1 for name in json_tasks if layout_ready(name)),
+        "partial": sum(1 for name in json_tasks if not layout_ready(name) and layout_any(name)),
+        "missing": sum(1 for name in json_tasks if not layout_any(name)),
         "files": sum(layout_counts.values()),
+        "multi_files": sum(multi_counts.values()),
         "seeds": {seed: len(values) for seed, values in layouts_by_seed.items()},
     }
     json_code = [code_readiness(name, catalog) for name in json_tasks]
@@ -2049,6 +2099,8 @@ def build_snapshot(
 
 
 def markdown(snapshot: dict, refresh: int) -> str:
+    from group_jobs import policy_label
+
     json_tasks = task_groups()
     lines = [
         "# RoboSafeJanus 数据同步状态",
@@ -2230,10 +2282,10 @@ def markdown(snapshot: dict, refresh: int) -> str:
         model_parts = []
         for model in row["models"]:
             steps = ", ".join(model["steps"]) or "—"
-            model_parts.append(f"✅ {model['policy']} / {steps}")
+            model_parts.append(f"✅ {policy_label(model['policy'])} / {steps}")
         for model in row["group_models"]:
             steps = ", ".join(model["steps"]) or "—"
-            model_parts.append(f"组模型 {model['policy']} / {steps}")
+            model_parts.append(f"组模型 {policy_label(model['policy'])} / {steps}")
         model_text = "；".join(model_parts) if model_parts else "—"
         eval_parts = []
         for result in row["evals"]:
@@ -2264,21 +2316,31 @@ def markdown(snapshot: dict, refresh: int) -> str:
         "> LeRobot 列前半是本地导出，后半是 ModelScope 上的 LeRobot 数据集：`本地 ❌ 无` 未导出、`远端 ⬆️ 待上传` 未上传、`远端 ✅ 同步` 远端有这个任务文件夹。",
         "> `JSON 外`：本地有数据但不在任务合集（`task/robosafejanus_tasks.json`）中，上传脚本会跳过。",
         "> `✅ 就绪`：`task/RoboSafeJanus/{tasks,config,experts}/<task>` 三件齐全；`put_*` / `place_*` 别名视为同一任务。",
-        "> LeRobot 路径：`data/RoboSafeJanus-Benchmark-Lerobot/<v30|v21>/<group>/<level>/<task>`。",
+        "> LeRobot 路径：`data/RoboSafeJanus-Benchmark-Lerobot-Preview/<v30|v21>/<group>/<level>/<task>`。",
         "> `视频`：`<task>/<config>/preview_video/episode_*_<cam>.mp4` 的头部相机条数；用 `--serve` 打开看板可点 🎬 播放（缩略图缓存在 `<out_dir>/video_thumbs/`）。",
-        f"> `评测布局`：`{snapshot['eval_layout_dir']}/{snapshot['eval_seed']}/<task>_<i>.json` 的条数（目标 {layout_stats['eval_num']}）；`❌ 无` 表示还没冻结评测布局，用 `python src/data_collect/eval_layouts.py check` + `write`（或 `derive`）生成，见 `docs/data_collection.md` 第 8 节。",
+        f"> `评测布局`：`{snapshot['eval_layout_dir']}/{snapshot['eval_seed']}/<task>_<i>.json` 的条数（目标 {layout_stats['eval_num']}）；有 `multi` 块的任务另有 `<task>__S1.0-multi_<i>.json`（目标同样是 {layout_stats['eval_num']}）。`❌ 无` 表示还没冻结评测布局，用 `python src/data_collect/eval_layouts.py check` + `write`（多物体加 `--multi`）生成，见 `docs/data_collection.md` 第 8 节。",
         "",
     ]
+    import group_jobs  # 多物体布局是否适用(有 multi 块且能凑出 2 个干扰物)
+
+    def layout_short(row: dict) -> bool:
+        layout = row.get("eval_layouts") or {}
+        if layout.get("count", 0) < layout_stats["eval_num"]:
+            return True
+        return group_jobs.multi_eval_spec(row["name"]) and layout.get("multi_count", 0) < layout_stats["eval_num"]
+
     pending = [
         row for row in snapshot["tasks"]
-        if row["json"]["state"] != "extra"
-        and ((row.get("eval_layouts") or {}).get("count", 0) < layout_stats["eval_num"])
+        if row["json"]["state"] != "extra" and layout_short(row)
     ]
     lines += ["## 缺评测布局", ""]
     if pending:
         for row in pending:
-            count = (row.get("eval_layouts") or {}).get("count", 0)
+            layout = row.get("eval_layouts") or {}
+            count = layout.get("count", 0)
             state = f"⚠️ {count} 条" if count else "❌ 无"
+            if group_jobs.multi_eval_spec(row["name"]):
+                state += f" · 多物体 {layout.get('multi_count', 0)} 条"
             lines.append(f"- `{row['name']}`（{row['group']} / {row['level']}）：{state}")
     else:
         lines.append(f"无，全部 {layout_stats['total']} 个任务都有 ≥{layout_stats['eval_num']} 条。")
@@ -2299,7 +2361,7 @@ def markdown(snapshot: dict, refresh: int) -> str:
             local_steps = ", ".join(model["local_steps"]) or "—"
             display_key = model["target"].replace("/", "_") if model.get("alias_task") else model["key"]
             lines.append(
-                f"| `{model['policy']}` | `{display_key}` | {kind_labels.get(model['kind'], model['kind'])} | "
+                f"| `{policy_label(model['policy'])}` | `{display_key}` | {kind_labels.get(model['kind'], model['kind'])} | "
                 f"`{model['target']}` | {steps} | {human_bytes(model['size'])} | {local_steps} | `{model['path']}` |"
             )
         lines += [
@@ -2591,23 +2653,24 @@ def html_page(snapshot: dict, refresh: int, out_dir: Path = DEFAULT_OUT) -> str:
                 f'<button class="video-btn eval-video-btn" type="button" data-scope="eval"'
                 f' data-run="{html.escape(run_dir)}" data-label="{html.escape(row["name"] + " · " + label)}"'
                 f' title="看这次评测的视频(成功 / 失败'
-                f'{" · 安全 / 违规" if result.get("variant") not in (None, "", "S1.0") else ""};{n_video} 条)">'
+                f'{" · 安全 / 违规" if shows_violation(result) else ""};{n_video} 条)">'
                 f'{icon("film")}</button>'
                 if n_video else ""
             )
             # 结果直接写进评测的 S1 子列(`eval:<S1.x>:<policy>`,由 pipeline_page.eval_cell 显示):只留成功率
             # (S1 变体再加违规率)、ⓘ 详情按钮(条数等)和视频按钮,模型名已经在同一行的模型列里
             variant = result.get("variant") or "S1.0"
-            if variant != "S1.0":
+            if shows_violation(result):
                 bad = (result.get("violation_rate") or 0) * 100
                 tip = f"{kind} · {variant}:成功 {rate:.1f}% · 违规 {bad:.1f}%"
                 bad_cls = "ng" if bad else ""
                 body = f'<strong>{rate:.1f}%</strong> / <strong class="{bad_cls}">{bad:.1f}%</strong>'
             else:
-                tip, body = kind, f"<strong>{rate:.1f}%</strong>"
+                tip = f"{kind} · {variant}" if variant != "S1.0" else kind
+                body = f"<strong>{rate:.1f}%</strong>"
             # ⓘ 详情(pipeline_page 的 #info-dialog 弹窗)
             log_info = f"{kind}\n{variant}\n成功率: {rate:.1f}%\n记录条数: {n_text}\n"
-            if variant != "S1.0":
+            if shows_violation(result):
                 log_info += f"违规率: {bad:.1f}%\n"
             log_btn = (f'<button type="button" class="act small clog" title="详情" '
                        f'data-info="{html.escape(log_info)}">{icon("info")}</button>')
@@ -2617,20 +2680,34 @@ def html_page(snapshot: dict, refresh: int, out_dir: Path = DEFAULT_OUT) -> str:
         layout_stats = summary["eval_layouts"]
         layout = row.get("eval_layouts") or {}
         layout_count = layout.get("count", 0)
+        multi_count = layout.get("multi_count", 0)
+        multi_applicable = bool(group_jobs.multi_eval_spec(row["name"]))
         other_seeds = {
             key: value for key, value in (layout.get("seeds") or {}).items()
             if key != str(layout_stats["seed"]) and value
         }
-        # seed 写进悬停提示(表头已写 seed 0),格子里只留徽章,评测布局列可以很窄
-        layout_tip = html.escape(
-            f'seed {layout_stats["seed"]}:{layout_count}/{layout_stats["eval_num"]} 个布局'
-            + (f' · 其他 seed {", ".join(f"{k}:{v}" for k, v in other_seeds.items())}' if other_seeds else ""))
-        if layout_count >= layout_stats["eval_num"]:
-            layout_cell = f'<span class="badge good" title="{layout_tip}">{icon("check")} {layout_count}</span>'
-        elif layout_count:
-            layout_cell = f'<span class="badge warn" title="{layout_tip}">{icon("warn")} {layout_count}</span>'
-        else:
-            layout_cell = f'<span class="badge bad" title="{layout_tip}">{icon("x")} 无</span>'
+        # seed 写进悬停提示(表头已写 seed 0),格子里只留徽章:单物体 / 多物体各一个,图标区分
+        target_n = layout_stats["eval_num"]
+        multi_other_seeds = {
+            key: value for key, value in (layout.get("multi_seeds") or {}).items()
+            if key != str(layout_stats["seed"]) and value
+        }
+
+        def _layout_badge(ic: str, count: int, tip: str) -> str:
+            klass = "good" if count >= target_n else ("warn" if count else "bad")
+            text = str(count) if count else "无"
+            return f'<span class="badge {klass}" title="{html.escape(tip)}">{icon(ic)} {text}</span>'
+
+        single_tip = (f'seed {layout_stats["seed"]}:单物体布局 {layout_count}/{target_n}'
+                      + (f' · 其他 seed {", ".join(f"{k}:{v}" for k, v in other_seeds.items())}'
+                         if other_seeds else ""))
+        badges = [_layout_badge("object", layout_count, single_tip)]
+        if multi_applicable:
+            multi_tip = (f'seed {layout_stats["seed"]}:多物体布局 {multi_count}/{target_n}'
+                         + (f' · 其他 seed {", ".join(f"{k}:{v}" for k, v in multi_other_seeds.items())}'
+                            if multi_other_seeds else ""))
+            badges.append(_layout_badge("objects", multi_count, multi_tip))
+        layout_cell = f'<div class="lbadges">{"".join(badges)}</div>'
         videos = (local or {}).get("videos") or {}
         head_count = videos.get("cams", {}).get("cam_head", 0)
         if head_count:
@@ -2649,7 +2726,7 @@ def html_page(snapshot: dict, refresh: int, out_dir: Path = DEFAULT_OUT) -> str:
             if policy in eval_only and policy not in model_parts:  # eval-only:没有下载 / W&B
                 task_cells[row["name"]][f"model:{policy}"] = (
                     '<div class="mdl" title="eval-only:评测时由适配器产生动作,没有 checkpoint">'
-                    '<small class="muted">eval-only · 无 ckpt</small></div>')
+                    '<small class="muted">无 ckpt</small></div>')
                 continue
             task_cells[row["name"]][f"model:{policy}"] = "".join(model_parts.get(policy, [])) or "—"
         for (variant, policy), parts in eval_parts.items():  # 没评过的格子不写,让 eval_cell 显示已评几条
@@ -4412,8 +4489,8 @@ def main() -> int:
                         help="frozen eval layouts dir <benchmark>/<config>; default Assets/Eval_Layout/RoboDojo/arx_x5")
     parser.add_argument("--eval_seed", type=int, default=0,
                         help="eval layout seed subdirectory (default: 0)")
-    parser.add_argument("--eval_num", type=int, default=50,
-                        help="layouts required per task (default: 50)")
+    parser.add_argument("--eval_num", type=int, default=25,
+                        help="layouts required per task and layout kind (default: 25)")
     parser.add_argument("--repo_type", default="dataset", choices=("dataset", "model"))
     parser.add_argument("--prefix", default=REMOTE_PREFIX)
     parser.add_argument("--no_remote", action="store_true", help="skip ModelScope")

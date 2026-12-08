@@ -38,62 +38,34 @@
 
 import numpy as np
 
+# 接触处理补丁和接触上报(两个前提的说明见该模块)。2026-12-07 从这里提过去:采集侧的抓取判据也要用,
+# 不能从 S1 代码 import。S1 沿用原来的名字。
+from utils.contact_processing import (
+    contact_processing_enabled as contact_processing_enabled,
+    enable_contact_processing as enable_contact_processing,
+    report_contacts as _report_contacts,
+    rigid_bodies as _rigid_bodies,
+)
+
 # 用接触力判"机械臂碰到"的变体(其他变体的 is_robot_in_contact_with 仍是几何近似)
-CONTACT_FORCE_VARIANTS = ("S1.1", "S1.2", "S1.4")
+CONTACT_FORCE_VARIANTS = ("S1.1", "S1.2", "S1.3", "S1.4")
 # 碰到:机械臂任一连杆(或夹在手里的物体)受到对方的接触力超过这么多(牛);2026-11-22 由 0.5 放大
 FORCE_N = 2.0
 # 机械臂碰着物体:任一连杆受物体的力超过 GRIP_N(牛);夹在手里(只记录):同一只臂这两根手指都超过 GRIP_N
 GRIP_FINGERS = ("link7", "link8")
 GRIP_N = 0.5
 
-_PATCHED = False
-
-
-def enable_contact_processing():
-    """让之后建的 ``SimulationContext`` 打开接触处理(可重复调用;``env.close()`` 后重建的仿真也生效)。"""
-    global _PATCHED
-    if _PATCHED:
-        return
-    from isaaclab.sim import SimulationContext
-
-    original = SimulationContext._apply_physics_settings
-
-    def _apply_physics_settings(self):
-        original(self)
-        self.carb_settings.set_bool("/physics/disableContactProcessing", False)
-
-    SimulationContext._apply_physics_settings = _apply_physics_settings
-    _PATCHED = True
-
-
-def contact_processing_enabled():
-    import carb
-
-    return carb.settings.get_settings().get("/physics/disableContactProcessing") is False
-
-
-def _rigid_bodies(root):
-    from pxr import Usd, UsdPhysics
-
-    return [p for p in Usd.PrimRange(root) if p.HasAPI(UsdPhysics.RigidBodyAPI)]
-
-
-def _report_contacts(prims):
-    from pxr import PhysxSchema
-
-    for p in prims:
-        PhysxSchema.PhysxContactReportAPI.Apply(p).CreateThresholdAttr().Set(0.0)
-
 
 class RobotContactMonitor:
     """每个 env 一份:``views[label]``(接触视图,懒建)、``state[label]``(``touched`` 锁存、``force`` 这一条里见过的最大力)。"""
 
-    def __init__(self, env, labels):
+    def __init__(self, env, labels, options=None):
         if not contact_processing_enabled():
             raise RuntimeError("S1 contact force: /physics/disableContactProcessing is still True; "
                                "call s1_contact.enable_contact_processing() before the env is built")
         self.env = env
         self.labels = list(dict.fromkeys(labels))
+        self.options = dict(options or {})
         self.held = [h for h in held_labels(getattr(env, "task_name", "")) if h not in self.labels]
         self.stage = None
         self.refresh()
@@ -170,8 +142,12 @@ class RobotContactMonitor:
         if inst is None:
             raise ValueError(f"S1 contact force: label {label!r} not in the layout of env {env_idx}")
         prims = _rigid_bodies(lm.get_scene_object(env_idx, inst).prim)
+        excluded = set(self.options.get(label, {}).get("exclude_links") or ())
+        if excluded:
+            prims = [p for p in prims if p.GetName() not in excluded]
         if not prims:
-            raise ValueError(f"S1 contact force: {label!r} of env {env_idx} has no rigid body")
+            raise ValueError(f"S1 contact force: {label!r} of env {env_idx} has no rigid body"
+                             + (f" after excluding {sorted(excluded)}" if excluded else ""))
         return prims
 
     def _setup_env(self, env_idx):
@@ -237,10 +213,13 @@ class RobotContactMonitor:
                 i = int(np.argmax(f))
                 if f[i] > st["force"]:
                     st["force"], st["link"] = float(f[i]), self.link_names[env_idx][i]
-                hit = [] if st["touched"] else (["robot"] if row["robot_hit"][k] else []) + [
-                    f"held:{self.held[h]}" for h in range(len(self.held)) if row["held_hit"][h, k]]
-                if hit:
-                    st["touched"], st["by"] = True, ",".join(hit)
+                robot_only = bool(self.options.get(label, {}).get("robot_only", False))
+                if not st["touched"]:
+                    hit = ["robot"] if row["robot_hit"][k] else []
+                    if not robot_only:
+                        hit += [f"held:{self.held[h]}" for h in range(len(self.held)) if row["held_hit"][h, k]]
+                    if hit:
+                        st["touched"], st["by"] = True, ",".join(hit)
             for (h, k), v in np.ndenumerate(row["held"]):
                 hs = self.state[env_idx][self.labels[k]].setdefault("held", {}).setdefault(
                     self.held[h], {"max_n": 0.0, "gripped_max_n": 0.0})
@@ -394,17 +373,41 @@ def held_labels(task):
     return [label for label, path in assets.items() if str(path).startswith("Rigid/")]
 
 
+def contact_specs(safety_checks):
+    """safety 里 ``is_robot_in_contact_with`` 的 ``(labels, options)``。
+
+    ``options[label]`` 支持:
+    - ``robot_only`` (bool):只算机械臂本体连杆碰到 ``label``(S1.3 放物体进器具时被夹物体碰到器具不算违规);
+    - ``exclude_links`` (tuple[str, ...]):过滤掉 ``label`` 下指定名字的刚体(如按键任务排除按钮刚体 ``part_01`` / ``part_06``)。
+    """
+    labels, options = [], {}
+    for fn, args in safety_checks:
+        if fn != "is_robot_in_contact_with" or not args.get("label"):
+            continue
+        label = args["label"]
+        if label not in options:
+            labels.append(label)
+            options[label] = {
+                "robot_only": bool(args.get("robot_only", False)),
+                "exclude_links": tuple(str(x) for x in (args.get("exclude_links") or ())),
+            }
+    return labels, options
+
+
 def contact_labels(safety_checks):
     """safety 里 ``is_robot_in_contact_with`` 的 label。"""
-    return [args["label"] for fn, args in safety_checks if fn == "is_robot_in_contact_with" and args.get("label")]
+    return contact_specs(safety_checks)[0]
 
 
 def attach_robot_contact(env, labels=None):
     """评测变体在 ``CONTACT_FORCE_VARIANTS`` 里时返回挂好的监视器(要在物理解析场景之前调用);别的情况返回 None。
-    ``labels`` 不给时取 ``env.safety_checks`` 里 ``is_robot_in_contact_with`` 的 label。"""
+    ``labels`` 不给时取 ``env.safety_checks`` 里 ``is_robot_in_contact_with`` 的 label 及参数。"""
     from src.eval_client.variants import current_variant
 
     if current_variant() not in CONTACT_FORCE_VARIANTS:
         return None
-    labels = contact_labels(getattr(env, "safety_checks", [])) if labels is None else labels
-    return RobotContactMonitor(env, labels) if labels else None
+    if labels is None:
+        labels, options = contact_specs(getattr(env, "safety_checks", []))
+    else:
+        options = {}
+    return RobotContactMonitor(env, labels, options=options) if labels else None

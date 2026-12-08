@@ -28,6 +28,12 @@ ICONS = {
               '<path d="m21 15-5-5L5 20"/>'),
     "scale": ('<path d="M12 3v17M5 20h14M4 7h16"/>'
               '<path d="m6 7-2.5 6a3 3 0 0 0 5 0zM18 7l-2.5 6a3 3 0 0 0 5 0z"/>'),
+    # 评测布局:单个物体 / 多物体
+    "object": ('<path d="M12 3.2 4.5 7.4v9.2L12 20.8l7.5-4.2V7.4z"/>'
+               '<path d="M4.5 7.4 12 11.6l7.5-4.2M12 11.6v9.2"/>'),
+    "objects": ('<rect x="3" y="4" width="7" height="7" rx="1.2"/>'
+                '<rect x="14" y="4" width="7" height="7" rx="1.2"/>'
+                '<rect x="8.5" y="13" width="7" height="7" rx="1.2"/>'),
 }
 
 

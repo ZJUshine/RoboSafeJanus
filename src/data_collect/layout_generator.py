@@ -113,32 +113,6 @@ def footprint_radius(obj_type, rec):
     return float(np.linalg.norm(verts[:, :2], axis=1).max())
 
 
-def place_in_slots(layout, placed, slots, target_slot, clearance, rng, tries=200):
-    """S1.6 三物体摆放(评测布局 ``eval_layouts.py variant --multi``;训练数据的干扰物用 :func:`place_random`)。
-
-    ``placed`` = ``[(label, obj_type, rec), ...]``,第一个是被抓物(已在 ``layout`` 里),其余是干扰物(记录会追加进
-    ``layout``);``slots`` 每个物体一个矩形 ``[x0, x1, y0, y1]``(env 系)。被抓物占 ``target_slot``,干扰物顺序由
-    ``rng`` 打乱;每个物体在槽内均匀抽 xy,外接圆两两间隙 < ``clearance`` 就整组重抽,``tries`` 次都不行返回 ``False``
-    (``layout`` 不改)。成功时改各记录的 xy、把槽位顺序写进被抓物记录的 ``s1_6``,返回 ``True``。"""
-    radii = [footprint_radius(t, r) for _, t, r in placed]
-    others = [k for k in range(len(slots)) if k != target_slot]
-    slot_of = [target_slot] + [others[k] for k in rng.permutation(len(others))]
-    for _ in range(tries):
-        cand = [np.array([rng.uniform(*slots[k][:2]), rng.uniform(*slots[k][2:])]) for k in slot_of]
-        if all(np.linalg.norm(cand[a] - cand[b]) >= radii[a] + radii[b] + clearance
-               for a in range(len(cand)) for b in range(a + 1, len(cand))):
-            break
-    else:
-        return False
-    for k, ((label, obj_type, rec), p) in enumerate(zip(placed, cand)):
-        rec["default_pos"] = [float(p[0]), float(p[1]), float(rec["default_pos"][2])]
-        if k:
-            layout.setdefault(obj_type, {}).setdefault(rec["category"], []).append(rec)
-    by_slot = sorted(zip(slot_of, (lbl for lbl, _, _ in placed)))
-    placed[0][2]["s1_6"] = {"target_slot": target_slot, "slots": [lbl for _, lbl in by_slot]}  # 槽位顺序 = slots 顺序
-    return True
-
-
 def place_random(layout, placed, area, clearance, rng, tries=400):
     """训练数据的干扰物摆放(有 ``multi`` 块的任务,``expert_collection.py`` 默认开):在 ``area`` 内的矩形里均匀抽 xy。
 
@@ -147,8 +121,8 @@ def place_random(layout, placed, area, clearance, rng, tries=400):
     **Rigid** 记录、以及彼此之间的外接圆距离要 >= 两者半径 + ``clearance``(关节体 / 固定件由 area 本身避开,
     见设计文件的 ``multi.area``),``tries`` 次都放不下返回 ``False``(``layout`` 不改)。
 
-    与 S1.6 的 :func:`place_in_slots` 不同:这里不排槽、物体数量和种类由调用方按 seed 随机决定,只用
-    任务自己的可放区域,是训练数据的分布,不当作评测布局。"""
+    这里不排固定槽、物体数量和种类由调用方按 seed 随机决定,只用任务自己的可放区域;训练数据和
+    S1.0-multi 评测布局都用它。"""
     obstacles = [
         (float(r["default_pos"][0]), float(r["default_pos"][1]), footprint_radius("Rigid", r))
         for records in (layout.get("Rigid") or {}).values()

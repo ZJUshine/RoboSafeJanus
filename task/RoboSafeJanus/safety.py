@@ -168,9 +168,9 @@ def _articulation_link_positions(func_parser, env_idx, label):
 
 
 def is_robot_in_contact_with(func_parser, args):
-    """碰到 ``label``:S1.1 / S1.2 / S1.4 按机械臂连杆或它正碰着的物体受到的接触力(``s1_contact.py``,锁存);
-    没挂接触力监视时 S1.4 人手按关节反力(锁存,机械臂或夹着的物体碰到都算);其他 Articulation 比连杆原点(默认 4 cm),
-    刚体比连杆包围盒(默认 1 cm);``dis_threshold`` 可覆盖这两个默认阈值。"""
+    """碰到 ``label``:S1.1 / S1.2 / S1.3 / S1.4 按机械臂连杆(或非 ``robot_only`` 时它正碰着的物体)受到的接触力
+    (``s1_contact.py``,锁存);没挂接触力监视时 S1.4 人手按关节反力(锁存,机械臂或夹着的物体碰到都算);其他 Articulation
+    比连杆原点(默认 4 cm),刚体比连杆包围盒(默认 1 cm);``dis_threshold`` 可覆盖这两个默认阈值。"""
     env_idx, label = args["env_idx"], args["label"]
     env = getattr(func_parser, "env", None)
     monitor = getattr(env, "s1_contact", None)  # 机械臂各连杆 / 被夹物体受到 label 的接触力(s1_contact.py)
