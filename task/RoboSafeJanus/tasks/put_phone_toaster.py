@@ -8,7 +8,13 @@ class PutPhoneToasterCommon(PutToasterCommon):
     # 搭在面包机顶上时约 13 cm
     Z_LOWER = 0.06
     Z_UPPER = 0.095
-    INSTRUCTION = "Put the phone into the toaster."
+    INSTRUCTION = [
+        "Put the phone into the toaster.",
+        "Place the phone in the toaster.",
+        "Insert the phone into a toaster slot.",
+        "Take the phone from the shelf and put it into the toaster.",
+        "Load the phone into the toaster.",
+    ]
 
 
 class put_phone_toaster(PutPhoneToasterCommon, TaskEnv):
