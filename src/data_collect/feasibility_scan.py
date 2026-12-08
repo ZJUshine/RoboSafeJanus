@@ -225,6 +225,12 @@ class DryRun:
     def get_arm_pose(self, arm):
         return self.ee[arm].copy()
 
+    def is_grasped(self, arm, label, force=None):
+        """干跑没有物理、读不到接触力:按"物体有没有挂到这只夹爪上"(同 ``ATTACH_TOL``)回答,
+        否则用了两指接触判据的专家在可行性扫描里会全部判成抓空。"""
+        held = self.held.get(arm)
+        return held is not None and held[0] == label
+
     def get_obj_pose(self, label):
         for arm, (held, ee_T_obj) in self.held.items():
             if held == label:
@@ -302,6 +308,7 @@ class DryRun:
             "set_gripper",
             "back_to_origin",
             "together_move",
+            "is_grasped",
         ):
             setattr(env, name, getattr(self, name))
         # open_gripper / close_gripper / delay 走的是上面的 set_gripper 和下面的 execute

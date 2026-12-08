@@ -6,7 +6,7 @@
 
 输出::
 
-    <save_dir>/<task>/<config>/         (RoboSafeJanus-Benchmark 根目录下为 <group>/<safe_tasks|risky_tasks>/<task>/,
+    <save_dir>/<task>/<config>/         (本数据根目录下为 <group>/<safe_tasks|risky_tasks>/<task>/,
                                          见 src/data_collect/benchmark_layout.py)
         data/episode_0000000.hdf5
         preview_video/episode_0000000_<camera>.mp4   每路相机一个(cam_head、cam_left_wrist 等)
@@ -43,7 +43,7 @@ parser.add_argument("--env_cfg_type", type=str, default="arx_x5", help="env_cfg/
 parser.add_argument("--episode_num", type=int, default=50, help="successful episodes to collect")
 parser.add_argument("--start_seed", type=int, default=100000, help="first layout seed; kept away from eval seeds")
 parser.add_argument("--max_tries", type=int, default=0, help="stop after this many attempts (0 = 10 x episode_num)")
-parser.add_argument("--save_dir", type=str, default="data/RoboSafeJanus-Benchmark")
+parser.add_argument("--save_dir", type=str, default="data/RoboSafeJanus-Benchmark-Preview")
 parser.add_argument(
     "--layout_source",
     choices=("random", "eval"),
@@ -103,6 +103,11 @@ from src.data_collect.common import (  # noqa: E402
 )
 from src.data_collect.hdf5_writer import write_video  # noqa: E402
 from utils.cluttered_generator import UnStableError  # noqa: E402
+from utils.contact_processing import enable_contact_processing  # noqa: E402
+
+# 两指接触判据(env.is_grasped)要读 PhysX 接触力,补丁必须在建仿真之前打。2026-12-07 实测只影响接触上报,
+# 不影响动力学:同一批 seed 打 / 不打补丁的关节角与物体位姿逐帧完全一致(data/debug/20261207_mw_hazelnut/)。
+enable_contact_processing()
 
 
 def load_expert(task_name):

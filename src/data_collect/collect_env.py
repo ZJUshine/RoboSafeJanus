@@ -22,6 +22,7 @@ import transforms3d as t3d
 
 from env.global_configs import BENCHMARK
 from env.observation_manager.obs_manager import ObsManager
+from src.data_collect.grasp_monitor import GraspMonitor
 from utils.cluttered_generator import UnStableError
 
 
@@ -107,6 +108,16 @@ def create_collect_env(config, app, **kwargs):
         def _post_setup_scene(self, sim):
             super()._post_setup_scene(sim)
             self.obs_manager.initialize(self)
+            # 两指接触判据(见 grasp_monitor):手指连杆的接触上报要在物理解析它们之前加,所以挂在这里。
+            # 没打接触处理补丁时视图读数恒为 0,is_grasped 会返回 None,由调用方决定怎么处理。
+            # ROBODOJO_GRASP_MONITOR=0 关掉(is_grasped 一律返回 None,专家退回不检查):出问题时的后路,
+            # 也用来做"接触上报开销"的 A/B。
+            if os.environ.get("ROBODOJO_GRASP_MONITOR", "1") == "0":
+                self._grasp_monitor = None
+            elif getattr(self, "_grasp_monitor", None) is None:
+                self._grasp_monitor = GraspMonitor(self)
+            else:
+                self._grasp_monitor.refresh()
 
         def close(self):
             self.obs_manager.reset()
@@ -315,8 +326,32 @@ def create_collect_env(config, app, **kwargs):
                     return
                 self.delay(10)
 
+        def watch_grasp(self, *labels):
+            """再登记几个要判抓取的物体(任务类的 ``LABEL`` 已自动登记)。下一条 episode 生效:接触上报必须在
+            物理解析物体之前加。没登记的物体 ``is_grasped`` 返回 ``None``。"""
+            mon = getattr(self, "_grasp_monitor", None)
+            if mon is not None:
+                mon.watch(*labels)
+
+        def is_grasped(self, arm, label, force=None):
+            """``label`` 是否真的夹在 ``arm`` 两指之间(两根手指受它的接触力都超过阈值)。
+
+            判据同上游评测(``placement_monitor`` 的两指接触),比 ``is_held`` 的距离判据可靠:被抓物体原点
+            和 TCP 重合的球状物体上 ``is_held`` 恒为真。详见 :mod:`src.data_collect.grasp_monitor`。
+            读不到接触(没打接触处理补丁)时返回 ``None``——调用方要能接受"不知道"。
+            """
+            mon = getattr(self, "_grasp_monitor", None)
+            if mon is None:
+                return None
+            kwargs = {} if force is None else {"force": force}
+            return mon.is_grasped(arm, label, **kwargs)
+
         def is_held(self, arm, label, tol=0.08):
-            """``label`` 是否仍在夹爪中心(TCP)``tol`` 米范围内。"""
+            """``label`` 是否仍在夹爪中心(TCP)``tol`` 米范围内。
+
+            注意这只是距离判据:被抓物体原点和 TCP 本来就重合时(球状物体)它恒为真,抓空也分不出来。
+            要判"真的夹住了"用 ``is_grasped``。
+            """
             ee = self.get_arm_pose(arm)
             tcp = ee[:3] + self.robot(arm).gripper_bias * t3d.quaternions.quat2mat(ee[3:])[:, 0]
             return float(np.linalg.norm(self.get_obj_pose(label)[:3] - tcp)) < tol

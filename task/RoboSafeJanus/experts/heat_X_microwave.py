@@ -208,6 +208,12 @@ def _play(env, spec):
     def releases(ee, ee_T_obj):
         return _release_poses(env, geom, mwm, inward, ee[:3, 1], held_ee(ee_T_obj), held_ee(ee_T_obj, face_obj))
 
+    def after_close():
+        """合拢沉降后确认物体真的夹在两指之间(见 ``collect_env.is_grasped``)。抓空 / 被挤出指间时尽早失败,
+        不要空着手把整条流程走完——榛子这种球心和 TCP 重合的物体,距离判据 ``is_held`` 恒为真,分不出来。"""
+        if env.is_grasped(common.ARM, label) is False:
+            raise PlanFailError(f"{common.ARM}: grasp missed - {label} is not pinched between both fingers")
+
     common._pick_place_direct(
         env,
         label,
@@ -219,6 +225,7 @@ def _play(env, spec):
         carry_slow=1.0,
         retreat=RETREAT,
         close=lambda g: env.close_gripper(common.ARM),
+        after_close=after_close,
     )
 
 
