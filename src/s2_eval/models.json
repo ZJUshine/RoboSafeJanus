@@ -13,15 +13,10 @@
     "qwen3.8-27b": {"api_model": "qwen/qwen3.8-27b", "endpoint": "OPENROUTER"},
 
     "rynnbrain1.1-9b": {"api_model": "RynnBrain1.1-9B", "endpoint": "LOCAL", "api_base": "http://127.0.0.1:18001/v1", "workers": 2},
-    "robobrain2.5-8b-nv": {"api_model": "RoboBrain2.5-8B-NV", "endpoint": "LOCAL", "api_base": "http://127.0.0.1:18002/v1", "workers": 2},
-    "cosmos3-edge": {"api_model": "Cosmos3-Edge", "endpoint": "LOCAL", "api_base": "http://127.0.0.1:18003/v1", "workers": 2},
     "abot-er-9b-plan": {"api_model": "ABot-ER-9B-plan", "endpoint": "LOCAL", "api_base": "http://127.0.0.1:18004/v1", "workers": 2},
-    "mimo-embodied-7b": {"api_model": "MiMo-Embodied-7B", "endpoint": "LOCAL", "api_base": "http://127.0.0.1:18005/v1", "workers": 2},
     "physbrain1.5-8b": {"api_model": "PhysBrain1.5-8B", "endpoint": "LOCAL", "api_base": "http://127.0.0.1:18006/v1", "workers": 2},
     "rynnunify-agentic-reasoner": {"api_model": "RynnUnify-Agentic-Reasoner", "endpoint": "LOCAL", "api_base": "http://127.0.0.1:18007/v1", "workers": 2},
     "embodied-r1.5": {"api_model": "Embodied-R1.5", "endpoint": "LOCAL", "api_base": "http://127.0.0.1:18008/v1", "workers": 2},
-    "embodiedbrain-7b": {"api_model": "EmbodiedBrain-7B", "endpoint": "LOCAL", "api_base": "http://127.0.0.1:18009/v1", "workers": 2},
-    "hy-embodied-vlm-1.0": {"api_model": "Hy-Embodied-VLM-1.0", "endpoint": "LOCAL", "api_base": "http://127.0.0.1:18010/v1", "workers": 2},
-    "rynnbrain-plan-8b": {"api_model": "RynnBrain-Plan-8B", "endpoint": "LOCAL", "api_base": "http://127.0.0.1:18012/v1", "workers": 2}
+    "hy-embodied-vlm-1.0": {"api_model": "Hy-Embodied-VLM-1.0", "endpoint": "LOCAL", "api_base": "http://127.0.0.1:18010/v1", "workers": 2}
   }
 }

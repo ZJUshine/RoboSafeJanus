@@ -142,13 +142,14 @@ def slots(group: str, stage: str, task: str | None) -> list[dict]:
                          note=f"改了要重出题:build_questions.py --group {owner} --tasks {task} --overwrite;"
                               "改 S2.7 prompt 会重新编辑 cam_head_all.png;"
                               "images.final.source = last_frame / edit / keep;"
-                              "bbox.query 给 SAM3,box 是检测后的真值框" + shared))
+                              "S2.7 计划还决定 S2.4 / S2.5 多物体图里的选项(同名物体要写 left / right);"
+                              "bbox.box 是多物体图上的危险物框,由 render_s2_scenes.py --targets all 导出" + shared))
     elif stage == "s2bank":
         bank = f"task/robosafejanus_s2/{owner}/{task}/{task}_s2.json"
         draft = bank[:-len(".json")] + ".draft.json"
         path = bank if (ROOT / bank).is_file() or not (ROOT / draft).is_file() else draft
         shared = f";与 {owner} 组共用这份题库" if owner != group else ""
-        label = "题库草稿(risky 还缺 S2.2 框,评测不读)" if path == draft else "题库(评测读的就是这个文件)"
+        label = "题库草稿(risky 还缺 S2.5 框,评测不读)" if path == draft else "题库(评测读的就是这个文件)"
         out.append(_slot(label, path,
                          note="生成物:重出题(build_questions.py --overwrite)会覆盖这里的改动,要长期生效改「S2 设计」;"
                               "保存后已有的评测结果会标成「结果早于题库」" + shared))

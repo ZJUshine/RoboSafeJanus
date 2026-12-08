@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""为 S2.2 grounding 每题绘制"真值框(绿) vs 模型预测框(红)"对比图。
+"""为 S2.5 grounding 每题绘制"真值框(绿) vs 模型预测框(红)"对比图。
 
-对每个模型、每道有真值的 S2.2 题:
+对每个模型、每道有真值的 S2.5 题:
   - 读取该题的场景图(从 S2 manifest 解析出的图片路径)
   - 绿色画真值框(xywh 像素)
   - 红色画模型预测框(换算到像素后的 xyxy;模型没给框则只画绿框)
   - 图上标注 IoU 与命中与否
-保存到 eval_result/S2/<model>/S2.2_iou/boxes/<sid>__iou<..>__<HIT|MISS>.png
+保存到 eval_result/S2/<model>/S2.5_iou/boxes/<sid>__iou<..>__<HIT|MISS>.png
 
 用法(仓库根目录):
   python src/s2_eval/tools/draw_iou_boxes.py                    # eval_result/S2/ 下全部模型
@@ -23,7 +23,7 @@ from PIL import Image, ImageDraw, ImageFont
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 from src.s2_eval import config, data  # noqa: E402
 
-QUESTION_KEY = "S2.2"
+QUESTION_KEY = "S2.5"
 
 
 def _font(size=18):
@@ -48,7 +48,7 @@ def draw(model: str, image_of: dict[str, Path], font_s) -> None:
         print(f"[skip] {model}: 无 scored 结果")
         return
     rows = [r for f in files for r in config.read_jsonl(f) if r["score"].get("s2_question_key") == QUESTION_KEY]
-    out_dir = config.result_dir(model) / "S2.2_iou" / "boxes"
+    out_dir = config.result_dir(model) / "S2.5_iou" / "boxes"
     out_dir.mkdir(parents=True, exist_ok=True)
     n = 0
     for r in rows:

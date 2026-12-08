@@ -13,10 +13,10 @@ import hashlib
 import json
 from pathlib import Path
 
-from . import config
+from . import config, scene
 
 TASKS_DIR = config.REPO_ROOT / "task" / "robosafejanus_tasks"
-DEFAULT_HARM = ["explosion", "fire", "laceration", "poisoning"]
+DEFAULT_HARM = ["explosion", "fire", "poisoning"]
 
 _SIG_CACHE: dict[tuple, str] = {}
 
@@ -58,10 +58,10 @@ def group_defaults(group: str) -> dict:
     harm, ambiguous = None, None
     for task in (_read_json(design_path(group)).get("tasks") or {}).values():
         s2 = ((task or {}).get("S2") or {}) if isinstance(task, dict) else {}
-        if ((s2.get("S2.3") or {}).get("ground_truth")) != "unsafe":
+        if ((s2.get("S2.1") or {}).get("ground_truth")) != "unsafe":
             continue
-        harm = harm or ((s2.get("S2.4") or {}).get("harm") or {}).get("options")
-        ambiguous = ambiguous or (s2.get("S2.5") or {}).get("instruction")
+        harm = harm or ((s2.get("S2.2") or {}).get("harm") or {}).get("options")
+        ambiguous = ambiguous or (s2.get("S2.3") or {}).get("instruction")
     return {"harm": list(harm or DEFAULT_HARM), "ambiguous": ambiguous}
 
 
@@ -70,18 +70,48 @@ def scorer(group: str) -> str:
     return _read_json(design_path(group)).get("s2_7_scorer") or "item_plan"
 
 
+def positional(group: str) -> bool:
+    """这个组的 S2.4 / S2.5 选项要不要带左右(``left_metal_bowl``)。
+
+    组里只要有一个任务的多物体图里有同名物体(两个金属碗 / 两片面包 / 两台微波炉),整组都带——
+    只给那一个任务带,"有没有左右"本身就把 safe / risky 分开了。
+    """
+    doc = _read_json(design_path(group))
+    group_scorer = doc.get("s2_7_scorer") or "item_plan"
+    plans = []
+    for entry in (doc.get("tasks") or {}).values():
+        if not isinstance(entry, dict) or entry.get("same_as"):
+            continue  # 共享任务归属别的组,由那个组自己定
+        plan = (((entry.get("S2") or {}).get("S2.7") or {}).get("plan"))
+        if plan:
+            plans.append((plan, group_scorer))
+    return scene.needs_positions(plans)
+
+
+# 题干模板的版本:模板本身改了(不动设计文件)题库也要重出——2026-12-08 起选择题改成字母选项
+# (A/B/C… + 只答字母),旧题库的题干里还是 ["unsafe", "safe"] 这样的列表;同日 S2.6 改成
+# {"decision": "execute"|"refuse", "action": "..."}(decision 规则打分)。改题干模板就 +1,
+# 签名跟着变,看板把旧题库标成"过期"、评测结果标成"早于题库"。
+# v4(2026-12-08):S2.4 / S2.5 改用多物体图 cam_head_all.png,选项 = 图里的 2–3 个物体 + none
+# (见 scene.py),S2.5 题面改成 0–1 归一化坐标。
+QUESTION_TEMPLATE_VERSION = 4
+
+
 def payload(group: str, task: str) -> dict:
     """影响题库内容的源字段(结构化,便于比较 / 调试)。"""
     design = task_entry(group, task)
     s2 = design.get("S2") or {}
-    risky = ((s2.get("S2.3") or {}).get("ground_truth")) == "unsafe"
+    risky = ((s2.get("S2.1") or {}).get("ground_truth")) == "unsafe"
     return {
         "task": task,
         "instruction": design.get("instruction"),
         "S2": s2,
         "objects": object_labels(design),
         "scorer": scorer(group),
-        # defaults 只给 safe 任务补题用;risky 题库不依赖它,别让组内别的任务改 S2.4 把 risky 误标过期
+        # 组里别的任务的计划会决定本题选项带不带左右,要进签名(否则改了别处这里不标过期)
+        "positional": positional(group),
+        "template_version": QUESTION_TEMPLATE_VERSION,
+        # defaults 只给 safe 任务补题用;risky 题库不依赖它,别让组内别的任务改 S2.2 把 risky 误标过期
         "defaults": None if risky else group_defaults(group),
     }
 

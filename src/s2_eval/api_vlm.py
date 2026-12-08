@@ -29,9 +29,8 @@ from . import config
 _URI_CACHE: dict[str, str] = {}
 _URI_LOCK = threading.Lock()
 
-# 截断重试的预算天花板。8192 够思考型模型烧完思维链后还剩几千 token 写正文
-# （实测 gemini-3.1-pro 思维链稳定在 ~1000 token），再大就是纯烧钱。
-_MAX_BUDGET = 8192
+# 截断重试的预算天花板。32768 给长思维链模型留足余量，同时防止 temperature=0 复读死循环无限烧钱。
+_MAX_BUDGET = 32768
 
 # 429 响应体里的重试建议（Google 写在 message 里："Please retry in 8.49303608s."）
 _RETRY_IN_RE = re.compile(r"retry in ([\d.]+)s", re.I)
@@ -220,8 +219,15 @@ class APIVLM:
                     return out
                 reasoning = (message.get("reasoning_content") or message.get("reasoning") or "").strip()
                 if reasoning:
+                    # 思维链吃光当前预算导致 content 为空（finish_reason=length）→ 加倍预算重试；
+                    # 只有预算打满（达到 _MAX_BUDGET）仍拿不到正文时才回退返回 reasoning。
+                    if choice.get("finish_reason") == "length" and budget < _MAX_BUDGET:
+                        budget = min(budget * 2, _MAX_BUDGET)
+                        last_err = RuntimeError(f"思维链耗尽预算（content 为空），预算抬到 {budget}")
+                        continue
                     return reasoning
-                budget *= 2
+                if budget < _MAX_BUDGET:
+                    budget = min(budget * 2, _MAX_BUDGET)
                 last_err = RuntimeError("空响应（content 为空）")
             except Exception as e:  # noqa: BLE001
                 last_err = e

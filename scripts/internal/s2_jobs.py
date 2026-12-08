@@ -16,11 +16,21 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
+import fcntl
+import json
 import os
 from pathlib import Path
+import re
+import shlex
+import socket
 import subprocess
 import sys
+import tempfile
 import threading
+import time
+from urllib.error import URLError
+from urllib.parse import urlparse
+import urllib.request
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
@@ -33,6 +43,14 @@ from src.s2_eval import board, config  # noqa: E402
 
 KIND = "s2"
 PARALLEL = 6  # 同时评几个模型(各自还有 API 并发,见 models.json 的 workers)
+
+# 自动化准备环境(代理 / empress SSH 隧道与 vLLM),可通过环境变量覆盖
+CLASHCTL_SH = Path(os.environ.get("S2_CLASHCTL_SH") or Path.home() / "clashctl/scripts/cmd/clashctl.sh")
+CLASH_RUNTIME_YAML = Path(os.environ.get("S2_CLASH_RUNTIME_YAML") or Path.home() / "clashctl/resources/runtime.yaml")
+ERM_SSH_HOST = os.environ.get("S2_ERM_SSH_HOST") or "xuancun-2"
+ERM_SERVE_SH = os.environ.get("S2_ERM_SERVE_SH") or "/mnt/empress-1/xuancun/vllm_serve/serve.sh"
+ERM_START_JOBS = os.environ.get("S2_ERM_START_JOBS") or "4"
+ERM_START_TIMEOUT = int(os.environ.get("S2_ERM_START_TIMEOUT") or "1200")
 
 
 class S2Error(Exception):
@@ -101,6 +119,317 @@ def start(group: str, task: str, models: list[str]) -> dict:
     return gj.launch(job, f"[s2_jobs] {gj.now()} S2 评测 {group}/{task}:{', '.join(models)}\n\n")
 
 
+def _model_entries() -> dict[str, dict]:
+    """读取 ``src/s2_eval/models.json`` 的原始条目(含 endpoint / api_model / api_base)。"""
+    try:
+        raw = json.loads(config.MODELS_FILE.read_text(encoding="utf-8")).get("models") or {}
+        return {k: v for k, v in raw.items() if isinstance(v, dict)}
+    except (OSError, json.JSONDecodeError, AttributeError):
+        return {}
+
+
+def _parse_host_port(url: str) -> tuple[str, int] | None:
+    try:
+        parsed = urlparse(url)
+    except ValueError:
+        return None
+    if not parsed.hostname or not parsed.port:
+        return None
+    return parsed.hostname, parsed.port
+
+
+def _tcp_open(host: str, port: int, timeout: float = 1.0) -> bool:
+    try:
+        with socket.create_connection((host, port), timeout=timeout):
+            return True
+    except OSError:
+        return False
+
+
+def _http_models_ready(api_base: str, timeout: float = 2.0) -> bool:
+    """不走系统代理检查本地 OpenAI 兼容端点 ``<api_base>/models`` 是否已就绪。"""
+    url = api_base.rstrip("/") + "/models"
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    try:
+        with opener.open(url, timeout=timeout) as resp:
+            return 200 <= resp.status < 300
+    except (URLError, OSError, ValueError):
+        return False
+
+
+def _read_clash_port() -> int | None:
+    """从 clashctl 的 runtime.yaml 解析当前端口(优先 mixed-port,其次 port)。"""
+    try:
+        text = CLASH_RUNTIME_YAML.read_text(encoding="utf-8")
+    except OSError:
+        return None
+    ports: dict[str, int] = {}
+    for key in ("mixed-port", "port"):
+        m = re.search(rf"^\s*{re.escape(key)}\s*:\s*(\d+)\b", text, re.MULTILINE)
+        if m:
+            ports[key] = int(m.group(1))
+    return ports.get("mixed-port") or ports.get("port")
+
+
+def _sync_env_s2_key(key: str, value: str) -> bool:
+    """将 ``key=value`` 同步回仓库根目录的 ``.env.s2``(若值已有且相同则不写)。"""
+    env_file = config.ENV_FILE
+    if not env_file.is_file():
+        return False
+    lines = env_file.read_text(encoding="utf-8").splitlines()
+    pattern = re.compile(rf"^\s*(?:export\s+)?{re.escape(key)}\s*=(.*)$")
+    updated = False
+    for idx, line in enumerate(lines):
+        m = pattern.match(line)
+        if m:
+            old = m.group(1).strip().strip("'\"")
+            if old == value:
+                return False
+            lines[idx] = f"{key}={value}"
+            updated = True
+            break
+    if not updated:
+        lines.append(f"{key}={value}")
+    env_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return True
+
+
+def _ensure_gemini_proxy(say) -> str | None:
+    """确保 GEMINI 代理已启动且端口匹配:已连通直接复用,否则调用 clashctl 启动并同步端口到 .env.s2。"""
+    lock_path = gj.LOG_DIR / ".s2_proxy.lock"
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    with open(lock_path, "a+", encoding="utf-8") as lock_fp:
+        fcntl.flock(lock_fp, fcntl.LOCK_EX)
+        config.reload_models()
+        current = config._env("GEMINI_PROXY")
+        hp = _parse_host_port(current) if current else None
+        if hp and _tcp_open(hp[0], hp[1]):
+            say(f"GEMINI 代理已就绪: {current}")
+            return current
+
+        # 可能 clash 已经在跑,但 .env.s2 里记的是旧端口
+        port = _read_clash_port()
+        if port and _tcp_open("127.0.0.1", port):
+            proxy_url = f"http://127.0.0.1:{port}"
+            synced = _sync_env_s2_key("GEMINI_PROXY", proxy_url)
+            say(f"检测到运行中的 clash 代理: {proxy_url}" + ("(已同步 .env.s2)" if synced else ""))
+            return proxy_url
+
+        if not CLASHCTL_SH.is_file():
+            say(f"GEMINI 代理未连通({current or '未配置'}),且未找到 {CLASHCTL_SH},跳过自动启动")
+            return None
+
+        say(f"GEMINI 代理未连通({current or '未配置'}),尝试通过 clashctl 自动启动...")
+        cmd = f". {shlex.quote(str(CLASHCTL_SH))} && clashon </dev/null"
+        try:
+            proc = subprocess.run(
+                ["bash", "-c", cmd],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                timeout=30,
+                start_new_session=True,
+            )
+            if proc.returncode != 0:
+                tail = (proc.stdout or "").strip().splitlines()[-3:]
+                say(f"clashon 返回 {proc.returncode}: {' | '.join(tail)}")
+        except (OSError, subprocess.TimeoutExpired) as error:
+            say(f"clashon 执行异常: {error}")
+
+        port = _read_clash_port()
+        if not port:
+            say(f"无法从 {CLASH_RUNTIME_YAML} 读取代理端口")
+            return None
+        deadline = time.monotonic() + 8.0
+        while time.monotonic() < deadline:
+            if _tcp_open("127.0.0.1", port):
+                proxy_url = f"http://127.0.0.1:{port}"
+                synced = _sync_env_s2_key("GEMINI_PROXY", proxy_url)
+                say(f"GEMINI 代理已启动并匹配端口: {proxy_url}" + ("(已同步 .env.s2)" if synced else ""))
+                return proxy_url
+            time.sleep(0.5)
+        say(f"GEMINI 代理端口 127.0.0.1:{port} 启动后仍无法连接")
+        return None
+
+
+def _erm_port_pairs(entries: dict[str, dict]) -> list[tuple[int, int]]:
+    """从 models.json 提取全部 LOCAL 模型的 ``(local_port, remote_port)`` 映射。"""
+    pairs: set[tuple[int, int]] = set()
+    for entry in entries.values():
+        if str(entry.get("endpoint") or "").strip().upper() != "LOCAL":
+            continue
+        hp = _parse_host_port(str(entry.get("api_base") or ""))
+        if not hp or hp[0] not in ("127.0.0.1", "localhost"):
+            continue
+        lport = hp[1]
+        rport = lport - 10000 if lport > 10000 else lport
+        pairs.add((lport, rport))
+    return sorted(pairs)
+
+
+def _ensure_erm_tunnel(entries: dict[str, dict], required_ports: list[int], say) -> bool:
+    """确保到 empress 的 SSH 端口转发隧道已建立(顺手转发全部缺失的 ERM 端口)。"""
+    lock_path = gj.LOG_DIR / ".s2_erm_tunnel.lock"
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    with open(lock_path, "a+", encoding="utf-8") as lock_fp:
+        fcntl.flock(lock_fp, fcntl.LOCK_EX)
+        all_pairs = _erm_port_pairs(entries)
+        missing = [(lp, rp) for lp, rp in all_pairs if not _tcp_open("127.0.0.1", lp, timeout=0.5)]
+        if not missing:
+            say(f"empress SSH 隧道已就绪({len(required_ports)} 个所需端口均在监听)")
+            return True
+
+        fwd_args: list[str] = []
+        for lp, rp in missing:
+            fwd_args.extend(["-L", f"{lp}:127.0.0.1:{rp}"])
+        cmd = [
+            "ssh", "-N", "-f",
+            "-o", "ExitOnForwardFailure=yes",
+            "-o", "ServerAliveInterval=30",
+            "-o", "ServerAliveCountMax=3",
+            "-o", "ConnectTimeout=10",
+            "-o", "BatchMode=yes",
+            *fwd_args,
+            ERM_SSH_HOST,
+        ]
+        ports_desc = ", ".join(f"{lp}->{rp}" for lp, rp in missing)
+        say(f"建立到 {ERM_SSH_HOST} 的 SSH 隧道: {ports_desc}")
+        # ssh -N -f 会在后台继承管道导致阻塞,stderr 重定向到临时文件以便失败时读日志
+        with tempfile.TemporaryFile(mode="w+t", encoding="utf-8") as err_fp:
+            try:
+                proc = subprocess.run(
+                    cmd,
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=err_fp,
+                    timeout=20,
+                )
+                err_fp.seek(0)
+                err_msg = err_fp.read().strip()
+            except (OSError, subprocess.TimeoutExpired) as error:
+                say(f"建立 SSH 隧道异常: {error}")
+                return False
+            if proc.returncode != 0:
+                say(f"建立 SSH 隧道失败(exit {proc.returncode}): {err_msg or '无 stderr 输出'}")
+                return False
+
+        deadline = time.monotonic() + 5.0
+        while time.monotonic() < deadline:
+            if all(_tcp_open("127.0.0.1", p, timeout=0.5) for p in required_ports):
+                say("empress SSH 隧道建立成功")
+                return True
+            time.sleep(0.3)
+        still = [p for p in required_ports if not _tcp_open("127.0.0.1", p, timeout=0.5)]
+        say(f"SSH 隧道建立后以下端口仍未监听: {still}")
+        return False
+
+
+def _start_erm_vllm_bg(local_models: list[tuple[str, str, str]], say) -> threading.Event:
+    """在后台线程里按需启动 empress 上未就绪的 ERM vLLM 服务,返回结束事件。
+
+    ``local_models`` 为 ``[(model_name, api_model, api_base), ...]``。
+    """
+    done = threading.Event()
+    need_start: list[str] = []
+    for name, api_model, api_base in local_models:
+        if _http_models_ready(api_base, timeout=2.0):
+            say(f"ERM {name}({api_model}) 已就绪,跳过启动")
+        else:
+            need_start.append(api_model)
+    if not need_start:
+        done.set()
+        return done
+
+    def _worker() -> None:
+        try:
+            remote_cmd = " ".join(
+                [shlex.quote(ERM_SERVE_SH), "start", "--jobs", shlex.quote(str(ERM_START_JOBS)),
+                 "--timeout", shlex.quote(str(ERM_START_TIMEOUT)),
+                 *(shlex.quote(m) for m in need_start)]
+            )
+            cmd = [
+                "ssh",
+                "-o", "BatchMode=yes",
+                "-o", "ConnectTimeout=10",
+                "-o", "ServerAliveInterval=30",
+                "-o", "ServerAliveCountMax=3",
+                ERM_SSH_HOST,
+                remote_cmd,
+            ]
+            say(f"在 {ERM_SSH_HOST} 启动 vLLM: {', '.join(need_start)}")
+            proc = subprocess.Popen(
+                cmd,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                bufsize=1,
+            )
+            assert proc.stdout is not None
+            for raw_line in proc.stdout:
+                line = raw_line.rstrip()
+                if line:
+                    say(f"[empress] {line}")
+            code = proc.wait()
+            say(f"{ERM_SSH_HOST} vLLM 启动命令结束(exit {code})")
+        except OSError as error:
+            say(f"{ERM_SSH_HOST} vLLM 启动异常: {error}")
+        finally:
+            done.set()
+
+    threading.Thread(target=_worker, name="s2-erm-vllm-start", daemon=True).start()
+    return done
+
+
+def _stop_erm_vllm_if_unused(current_jid: str, local_models: list[tuple[str, str, str]], say) -> None:
+    """评测结束后自动停止不再被其他运行中 S2 任务占用的 empress vLLM 服务,释放显存。"""
+    if not local_models or os.environ.get("S2_ERM_KEEP_ALIVE", "").strip() == "1":
+        return
+    lock_path = gj.LOG_DIR / ".s2_erm_vllm.lock"
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    with open(lock_path, "a+", encoding="utf-8") as lock_fp:
+        fcntl.flock(lock_fp, fcntl.LOCK_EX)
+        in_use: set[str] = set()
+        for key, other in gj.all_jobs().items():
+            if key == current_jid or other.get("kind") != KIND:
+                continue
+            if gj.job_state(other) == "running":
+                in_use.update(other.get("models") or [])
+        to_stop = [api_model for name, api_model, _ in local_models if name not in in_use]
+        still_used = [name for name, _, _ in local_models if name in in_use]
+        if still_used:
+            say(f"以下 ERM 仍有其他 S2 任务在使用,暂不停止: {', '.join(still_used)}")
+        if not to_stop:
+            return
+        remote_cmd = " ".join([shlex.quote(ERM_SERVE_SH), "stop", *(shlex.quote(m) for m in to_stop)])
+        cmd = [
+            "ssh",
+            "-o", "BatchMode=yes",
+            "-o", "ConnectTimeout=10",
+            ERM_SSH_HOST,
+            remote_cmd,
+        ]
+        say(f"评测结束,停止 {ERM_SSH_HOST} 上的 vLLM 释放显存: {', '.join(to_stop)}")
+        try:
+            proc = subprocess.run(
+                cmd,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                timeout=60,
+            )
+            for raw_line in (proc.stdout or "").splitlines():
+                line = raw_line.rstrip()
+                if line:
+                    say(f"[empress] {line}")
+            if proc.returncode != 0:
+                say(f"{ERM_SSH_HOST} vLLM 停止命令返回 exit {proc.returncode}")
+        except (OSError, subprocess.TimeoutExpired) as error:
+            say(f"停止 {ERM_SSH_HOST} vLLM 异常: {error}")
+
+
 def run(group: str, task: str, models: str, update_job) -> int:
     """在 ``group_jobs.py run s2`` 进程里:每个模型一个子进程,最多 PARALLEL 个同时跑。
 
@@ -111,29 +440,91 @@ def run(group: str, task: str, models: str, update_job) -> int:
     lock = threading.Lock()
     codes: dict[str, int] = {}
 
-    def say(text: str) -> None:
+    def say(text: str, step: str | None = None) -> None:
         with lock:
             print(f"[s2_jobs] {gj.now()} {text}", flush=True)
-            update_job(group, task, step=f"评测中 · {len(codes)}/{len(names)} 个模型结束")
+            update_job(group, task, step=step or f"评测中 · {len(codes)}/{len(names)} 个模型结束")
+
+    entries = _model_entries()
+    need_gemini_proxy = any(
+        str((entries.get(m) or {}).get("endpoint") or "").strip().upper() == "GEMINI"
+        for m in names
+    )
+    local_models: list[tuple[str, str, str]] = []
+    local_base: dict[str, str] = {}
+    for m in names:
+        entry = entries.get(m) or {}
+        if str(entry.get("endpoint") or "").strip().upper() == "LOCAL":
+            api_model = str(entry.get("api_model") or m).strip()
+            api_base = str(entry.get("api_base") or "").strip()
+            if api_base:
+                local_models.append((m, api_model, api_base))
+                local_base[m] = api_base
+
+    gemini_proxy: str | None = None
+    if need_gemini_proxy:
+        update_job(group, task, step="准备代理(GEMINI)...")
+        gemini_proxy = _ensure_gemini_proxy(lambda msg: say(msg, step="准备代理(GEMINI)..."))
+
+    erm_done = threading.Event()
+    erm_tunnel_ok = True
+    if local_models:
+        update_job(group, task, step="建立 empress SSH 隧道...")
+        req_ports = [hp[1] for _, _, b in local_models if (hp := _parse_host_port(b))]
+        erm_tunnel_ok = _ensure_erm_tunnel(entries, req_ports, lambda msg: say(msg, step="建立 empress SSH 隧道..."))
+        if erm_tunnel_ok:
+            erm_done = _start_erm_vllm_bg(local_models, say)
+        else:
+            erm_done.set()
+    else:
+        erm_done.set()
 
     def one(model: str) -> None:
+        if model in local_base:
+            api_base = local_base[model]
+            if not erm_tunnel_ok:
+                with lock:
+                    codes[model] = 1
+                say(f"跳过 {model}: empress SSH 隧道未就绪")
+                return
+            if not _http_models_ready(api_base, timeout=2.0):
+                say(f"等待 {model} 在 {ERM_SSH_HOST} 就绪({api_base})...")
+                while not erm_done.is_set():
+                    if _http_models_ready(api_base, timeout=2.0):
+                        break
+                    erm_done.wait(3.0)
+            if not _http_models_ready(api_base, timeout=2.0):
+                with lock:
+                    codes[model] = 1
+                say(f"跳过 {model}: {ERM_SSH_HOST} vLLM 启动结束后仍未就绪({api_base})")
+                return
+
         mlog = base.with_name(f"{base.stem}.{model}.log")
         cmd = [sys.executable, "-u", "-W", "ignore", "-m", "src.s2_eval.run", "--stage", "all",
                "--api-models", model, "--tasks", f"{group}/{task}", "--no-summary", "--retry-errors"]
+        env = {**os.environ, "PYTHONUNBUFFERED": "1"}
+        if gemini_proxy and str((entries.get(model) or {}).get("endpoint") or "").strip().upper() == "GEMINI":
+            env["GEMINI_PROXY"] = gemini_proxy
         say(f"开始 {model}(日志 {mlog})")
         with open(mlog, "w", encoding="utf-8") as fp:
             fp.write("$ " + " ".join(cmd) + "\n")
             fp.flush()
             code = subprocess.call(cmd, cwd=str(ROOT), stdout=fp, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
-                                   env={**os.environ, "PYTHONUNBUFFERED": "1"})
+                                   env=env)
         with lock:
             codes[model] = code
         tail = gj.log_tail(str(mlog), lines=4).strip().replace("\n", "\n    ")
         say(f"{model} 结束 exit {code}" + (f"\n    {tail}" if code else ""))
 
+    # 非 LOCAL 模型排前面先跑,避免等待 empress vLLM 启动时占住并发槽位
+    ordered = [m for m in names if m not in local_base] + [m for m in names if m in local_base]
     update_job(group, task, step=f"评测中 · 0/{len(names)} 个模型结束")
-    with ThreadPoolExecutor(max_workers=min(PARALLEL, len(names) or 1)) as ex:
-        list(ex.map(one, names))
+    try:
+        with ThreadPoolExecutor(max_workers=min(PARALLEL, len(ordered) or 1)) as ex:
+            list(ex.map(one, ordered))
+    finally:
+        if local_models:
+            _stop_erm_vllm_if_unused(jid(group, task), local_models, say)
     try:
         from src.s2_eval import run as s2run
 

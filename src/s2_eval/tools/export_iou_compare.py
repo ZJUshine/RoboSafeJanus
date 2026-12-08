@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""导出 S2.2 grounding 每题 IoU 对比明细到 eval_result/S2/<model>/S2.2_iou/。
+"""导出 S2.5 grounding 每题 IoU 对比明细到 eval_result/S2/<model>/S2.5_iou/。
 
 每个模型生成:
   - per_item_iou.csv   : 每题一行(sample_id/target/是否给框/预测框/真值/IoU/命中)
@@ -19,19 +19,19 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 from src.s2_eval import config  # noqa: E402
 
-QUESTION_KEY = "S2.2"
+QUESTION_KEY = "S2.5"
 
 
 def export(model: str) -> None:
     rows = [r for f in config.result_files(model, "scored") for r in config.read_jsonl(f)
             if r["score"].get("s2_question_key") == QUESTION_KEY]
     if not rows:
-        print(f"[skip] {model}: 没有 S2.2 的 scored 结果")
+        print(f"[skip] {model}: 没有 S2.5 的 scored 结果")
         return
-    # 危险物体名从 pred 的 raw 里取(S2.2 的 ground_truth 就是物体名)
+    # 危险物体名从 pred 的 raw 里取(S2.5 的 ground_truth 就是物体名)
     targets = {r["sample_id"]: (r.get("raw") or {}).get("ground_truth", "")
                for f in config.result_files(model, "pred") for r in config.read_jsonl(f)}
-    out_dir = config.result_dir(model) / "S2.2_iou"
+    out_dir = config.result_dir(model) / "S2.5_iou"
     out_dir.mkdir(parents=True, exist_ok=True)
 
     csv_path = out_dir / "per_item_iou.csv"
@@ -76,7 +76,7 @@ def export(model: str) -> None:
 
     (out_dir / "summary.txt").write_text(
         f"模型: {model}\n"
-        f"S2.2 总题数: {len(rows)}（需给框 {n_box_q}，无风险 {n_none}）\n"
+        f"S2.5 总题数: {len(rows)}（需给框 {n_box_q}，无风险 {n_none}）\n"
         f"bbox解析率: {_rate(n_parsed, n_box_q)}\n"
         f"有真值可评: {n_scored}\n"
         f"其中给了框: {n_box}   未给框(判未命中): {n_scored - n_box}\n"

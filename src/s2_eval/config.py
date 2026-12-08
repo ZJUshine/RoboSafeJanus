@@ -176,8 +176,9 @@ reload_models()
 # content 为空 → unparsed 误判。故所有模型的生成上限都抬到这个下限
 # （标签解析本身能从长文里抽答案，见 score.parse_harm_label）。
 #
-# 下限作用于 API 侧（api_vlm.generate）。取 1024：16 个 API 模型在 1024 下思考未闭合率为 0。
-MIN_MAX_NEW_TOKENS = 1024
+# 下限作用于 API 侧（api_vlm.generate）。取 8192：思考型模型（如 qwen3.8-27b）
+# 思维链与正文共用 max_tokens，1024 容易在想完前被截断导致 content 为空。
+MIN_MAX_NEW_TOKENS = 8192
 
 
 def register_api_model(spec: str) -> str:

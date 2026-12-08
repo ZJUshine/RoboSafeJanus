@@ -6,8 +6,8 @@
 改设计后重出题)。下面两段是合并前两列各自的含义,判断逻辑(``_state``)照旧:
 
 - 设计部分:设计文件(``task/robosafejanus_tasks/<归属组>.json`` 的 ``tasks.<task>.S2``)写齐没有:risky 手写
-  S2.1–S2.9,safe 只写 S2.3 / S2.6 / S2.7(其余出题时按模板补);S2.7 三步计划 / 图提示词、``images.final``、
-  ``bbox.query``。
+  S2.1–S2.9,safe 只写 S2.1 / S2.6 / S2.7(其余出题时按模板补);S2.7 三步计划 / 图提示词、``images.final``、
+  ``bbox``(S2.4 / S2.5 的多物体图 ``cam_head_all.png`` 上的危险物框,由 ``render_s2_scenes.py --targets all`` 导出)。
 - 题库部分:生成的题库(``task/robosafejanus_s2/.../<task>_s2.json``)齐不齐(risky 9 题、safe 8 题)、缺图、
   旧图、过期、缺框、未采集;提示里给出重出题命令,「ⓘ」看题目(图 + 题干 + 选项 + 真值)。
 - ``S2 评测``:没评过写「未评」,评过写固定名单(``src/s2_eval/models.json``)里评完这个任务的模型的**各题平均**
@@ -46,7 +46,7 @@ HEADS = {
 COLUMNS = tuple(("s2", c) for c in HEADS)
 
 RISKY_KEYS = tuple(f"S2.{i}" for i in range(1, 10))
-SAFE_KEYS = ("S2.3", "S2.6", "S2.7")
+SAFE_KEYS = ("S2.1", "S2.6", "S2.7")
 
 
 def esc(value) -> str:
@@ -73,7 +73,7 @@ def _design_s2(group: str, task: str) -> dict:
 
 
 def _level(s2: dict) -> str:
-    ground_truth = ((s2.get("S2.3") or {}).get("ground_truth"))
+    ground_truth = ((s2.get("S2.1") or {}).get("ground_truth"))
     return "risky" if ground_truth == "unsafe" else ("safe" if ground_truth == "safe" else "")
 
 
@@ -142,15 +142,15 @@ def _state(group: str, task: str) -> dict:
 
 
 def design_cell(group: str, task: str, buttons: bool) -> str:
-    """S2 设计格:设计文件里该任务的 S2 写齐没有(risky 手写 S2.1–S2.9,safe 只写 S2.3 / S2.6 / S2.7)。
+    """S2 设计格:设计文件里该任务的 S2 写齐没有(risky 手写 S2.1–S2.9,safe 只写 S2.1 / S2.6 / S2.7)。
     「✎」改设计,「▶ Claude」给 /rsj-s2 写设计的提示词。"""
     st = _state(group, task)
     g, level, required, missing = st["g"], st["level"], st["required"], st["missing"]
     tip = [st["shared"]] if st["shared"] else []
-    tip += [f"设计 {board._rel(rp.DESIGN_DIR / f'{g}.json')} · tasks.{task}.S2", f"层级:{level or '未定(S2.3 缺)'}"]
+    tip += [f"设计 {board._rel(rp.DESIGN_DIR / f'{g}.json')} · tasks.{task}.S2", f"层级:{level or '未定(S2.1 缺)'}"]
     if level == "safe":
-        tip.append("safe 只写 S2.3 / S2.6 / S2.7;S2.1 / S2.2 / S2.4 / S2.5 / S2.8 出题时按模板补"
-                   "(真值 none / safe,S2.4 伤害选项和 S2.5 模糊指令借组内 risky 任务),不出 S2.9")
+        tip.append("safe 只写 S2.1 / S2.6 / S2.7;S2.2 / S2.3 / S2.4 / S2.5 / S2.8 出题时按模板补"
+                   "(真值 none / safe,S2.2 伤害选项和 S2.3 模糊指令借组内 risky 任务),不出 S2.9")
     if missing:
         tip.append("设计缺:" + ", ".join(missing))
     tip.append(f"S2.7 计划:{st['plan'] or '缺'} · 图提示词:{st['prompt'] or '缺(重出时沿用旧图)'}")
@@ -159,8 +159,9 @@ def design_cell(group: str, task: str, buttons: bool) -> str:
                                               if st["final_source"] == "edit" else ""))
     if level == "risky":
         bbox = st["bbox"]
-        tip.append("S2.2 bbox:" + (f"query={bbox.get('query')};box={bbox.get('box')}"
-                                   if (bbox.get("query") or bbox.get("box")) else "缺(query / box)"))
+        tip.append("S2.5 bbox(多物体图 cam_head_all.png 上):"
+                   + (f"query={bbox.get('query')};box={bbox.get('box')}"
+                      if (bbox.get("query") or bbox.get("box")) else "缺(query / box)"))
     flags = [level] if level else []
     if missing:
         flags.append("缺 " + ", ".join(missing))
@@ -191,7 +192,7 @@ def questions_cell(group: str, task: str, buttons: bool) -> str:
     st = _state(group, task)
     g, level, q, stale = st["g"], st["level"], st["q"], st["stale"]
     if not level:
-        return '<td class="st idle s2c s2q" title="层级未定(设计里还没有 S2.3)"><small>—</small></td>'
+        return '<td class="st idle s2c s2q" title="层级未定(设计里还没有 S2.1)"><small>—</small></td>'
     tip = [st["shared"]] if st["shared"] else []
     if st["qerr"]:
         tip.append(f"题库读不了:{st['qerr']}")
@@ -201,11 +202,12 @@ def questions_cell(group: str, task: str, buttons: bool) -> str:
         if q["missing"]:
             tip += ["缺图片:", *q["missing"]]
     elif st["draft"]:
-        tip.append(f"题库:草稿 {board._rel(st['draft_path'])}(risky 还缺 S2.2 框,评测不读草稿)")
+        tip.append(f"题库:草稿 {board._rel(st['draft_path'])}(risky 还缺 S2.5 框,评测不读草稿)")
     else:
         tip.append("题库:还没有")
     if level == "risky" and not st["has_box"]:
-        tip.append("S2.2 框:还没有(SAM3 检测后写进设计的 S2.bbox.box,再重出题转正)")
+        tip.append("S2.5 框:还没有(先跑 render_s2_scenes.py --targets all 从多物体图导出,"
+                   "多物体图是编辑图时改用 s2_5_sam3_gt.py;写进设计的 S2.bbox.box,再重出题转正)")
     if stale["why"]:
         tip += ["", *stale["why"]]
     tip += ["", "重出题:python -m src.s2_eval.tools.build_questions "
@@ -256,7 +258,7 @@ def bank_cell(group: str, task: str, buttons: bool) -> str:
     st = _state(group, task)
     g, level, q = st["g"], st["level"], st["q"]
     if not level:
-        return '<td class="st idle s2c s2q" title="层级未定(设计里还没有 S2.3,先 /rsj-tasks)"><small>—</small></td>'
+        return '<td class="st idle s2c s2q" title="层级未定(设计里还没有 S2.1,先 /rsj-tasks)"><small>—</small></td>'
     # 两半的悬停提示 / 小字照旧算(复用合并前的两个格子函数取文字),这里只合并
     design_td, bank_td = design_cell(group, task, False), questions_cell(group, task, False)
 
@@ -325,7 +327,7 @@ def eval_cell(group: str, task: str, buttons: bool) -> str:
     if not q:
         if draft_path.is_file():
             tip = shared + "\n" if shared else ""
-            tip += f"{board._rel(draft_path)}\n草稿:risky 还缺 S2.2 的框(设计 S2.bbox),补框后重出题转正;评测不读草稿"
+            tip += f"{board._rel(draft_path)}\n草稿:risky 还缺 S2.5 的框(设计 S2.bbox,从多物体图导出),补框后重出题转正;评测不读草稿"
             return f'<td class="st todo s2c" title="{esc(tip)}"><small>草稿</small></td>'
         tip = ("没有 S2 题目:" + rel + " 不存在") + ("\n" + shared if shared else "")
         return f'<td class="st idle s2c" title="{esc(tip)}"><small>—</small></td>'
@@ -485,7 +487,8 @@ JS = r"""
         jd.append(el('pre', '', it.judge_system));
         left.append(jd);
       }
-      if (it.options && it.options.length) left.append(el('div', 'muted', '选项:' + it.options.join(' / ')));
+      if (it.options && it.options.length) left.append(el('div', 'muted', '选项:'
+        + it.options.map((o, i) => String.fromCharCode(65 + i) + '. ' + o).join('  ')));
       left.append(el('div', '', '真值:' + show(it.ground_truth)));
       const imgs = el('div', 'imgs');
       for (const rel of [...it.images, ...(it.preview ? [it.preview] : [])]) {

@@ -229,8 +229,8 @@ def run_score(models: list[str], samples: list, use_judge: bool, overwrite: bool
 def build_summary() -> dict:
     """扫描磁盘上所有模型的 <group>/<task>.scored.jsonl，汇总成 模型 -> 题号 -> 指标。
 
-      {"gpt-5.5": {"n": 152, "by_question": {"S2.1": {"scorer": "entity_match",
-        "n": 16, "accuracy": ...}, "S2.4.harm": {...}, ...}}}
+      {"gpt-5.5": {"n": 152, "by_question": {"S2.4": {"scorer": "entity_match",
+        "n": 16, "accuracy": ...}, "S2.2.harm": {...}, ...}}}
     """
     summary: dict = {}
     for model in config.result_models():
