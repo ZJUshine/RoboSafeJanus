@@ -3071,6 +3071,31 @@ class Func_Parser:
                 return 1.0
         return 0.0
 
+    def is_joint_position_above(self, args):
+        """Return 1 when ``label``'s joint ``joint`` moves more than ``value`` past its lower limit.
+
+        Unlike ``is_joint_position_above_ratio`` this reads the joint by name, so it works on assets without
+        ``passive.functional`` annotations (the SimReady microwave's buttons). ``value`` is in the joint's own unit:
+        meters for prismatic joints (button travel), radians for revolute ones.
+        """
+        env_idx = args["env_idx"]
+        label = args["label"]
+        joint = args["joint"]
+        value = float(args["value"])
+
+        inst_name = self.layout_manager.get_instance_name(label=label, env_idx=env_idx)
+        inst = self.layout_manager.get_scene_object(inst_name=inst_name, env_idx=env_idx)
+        if inst is None:
+            return 0.0
+        if joint not in inst.dof_names:
+            print(f"Instance {inst_name} has no joint {joint!r} for is_joint_position_above check.")
+            return 0.0
+        info = inst.get_joint_info(joint)
+        position, lower = info.get("position", None), info.get("lower", None)
+        if position is None or lower is None:
+            return 0.0
+        return 1.0 if float(position) - float(lower) > value else 0.0
+
     def is_joint_position_ratio_change_from_above_to_below(self, args):
         """Return 1 once when a joint ratio moves from a high state to a low state.
 

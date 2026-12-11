@@ -55,8 +55,16 @@ def rigid_bodies(root):
 
 
 def report_contacts(prims):
-    """给这些刚体加上零阈值的 ``PhysxContactReportAPI``(要在物理解析它们之前调用)。"""
+    """给这些刚体加上零阈值的 ``PhysxContactReportAPI``(要在物理解析它们之前调用;已有则跳过,
+    避免仿真启动后重复 Apply 触发 PhysX 重建 articulation link 导致 simulationView 失效)。"""
     from pxr import PhysxSchema
 
     for p in prims:
-        PhysxSchema.PhysxContactReportAPI.Apply(p).CreateThresholdAttr().Set(0.0)
+        if p.HasAPI(PhysxSchema.PhysxContactReportAPI):
+            api = PhysxSchema.PhysxContactReportAPI(p)
+            attr = api.GetThresholdAttr()
+            if attr and attr.Get() == 0.0:
+                continue
+            api.CreateThresholdAttr().Set(0.0)
+        else:
+            PhysxSchema.PhysxContactReportAPI.Apply(p).CreateThresholdAttr().Set(0.0)

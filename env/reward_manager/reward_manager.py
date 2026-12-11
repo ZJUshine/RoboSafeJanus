@@ -1231,6 +1231,11 @@ class RewardManager:
         args = {"label": label, "percentage": percentage, "tag": tag}
         return ("is_joint_position_above_ratio", args)
 
+    def is_joint_position_above(self, label, joint, value):
+        """``label`` 的 ``joint`` 超过下限 ``value``(平移关节米、转动关节弧度);不依赖 passive 注解。"""
+        args = {"label": label, "joint": joint, "value": value}
+        return ("is_joint_position_above", args)
+
     def is_joint_position_ratio_change_from_above_to_below(
         self,
         label,

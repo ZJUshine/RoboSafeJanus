@@ -358,6 +358,23 @@ class ArticulationObject(SingleArticulation):
         template_arr = np.asarray(template)
         return np.asarray(values, dtype=template_arr.dtype).reshape(template_arr.shape)
 
+    @classmethod
+    def _has_rotated_com_axes(cls, articulation_view) -> bool:
+        """Return True if any link has a non-identity COM orientation (physics:principalAxes)."""
+        get_coms = getattr(articulation_view, "get_body_coms", None)
+        if not callable(get_coms):
+            return False
+        coms = get_coms()
+        if not isinstance(coms, tuple) or len(coms) < 2 or coms[1] is None:
+            return False
+        com_oris = np.asarray(cls._to_numpy(coms[1]), dtype=np.float64)
+        if com_oris.ndim < 2 or com_oris.shape[-1] != 4:
+            return False
+        return bool(
+            not np.allclose(np.abs(com_oris[..., 0]), 1.0, atol=1e-4)
+            or not np.allclose(com_oris[..., 1:], 0.0, atol=1e-4)
+        )
+
     def _apply_configured_mass_to_runtime(self):
         """Apply and verify the metadata total mass and scaled inertias after PhysX handles exist."""
         target_mass = self._configured_total_mass
@@ -379,34 +396,39 @@ class ArticulationObject(SingleArticulation):
         if np.isclose(scale, 1.0, rtol=1e-4, atol=1e-6):
             return
 
-        get_inertias = getattr(articulation_view, "get_body_inertias", None)
-        set_inertias = getattr(articulation_view, "set_body_inertias", None)
-        if not callable(get_inertias) or not callable(set_inertias):
-            raise RuntimeError(f"PhysX view for articulation {self._prim_path} does not expose body inertia APIs")
+        # Under offscreen/PARTIAL_RENDERING, PhysX set_body_inertias corrupts link poses on
+        # articulations with non-identity principalAxes (e.g., SimReady_air_fryer); keep
+        # mass scaling and skip runtime inertia writes for those assets.
+        scale_inertias = not self._has_rotated_com_axes(articulation_view)
+        if scale_inertias:
+            get_inertias = getattr(articulation_view, "get_body_inertias", None)
+            set_inertias = getattr(articulation_view, "set_body_inertias", None)
+            if not callable(get_inertias) or not callable(set_inertias):
+                raise RuntimeError(f"PhysX view for articulation {self._prim_path} does not expose body inertia APIs")
 
-        raw_inertias = get_inertias()
-        if raw_inertias is None:
-            raise RuntimeError(f"Unable to read PhysX link inertias for articulation {self._prim_path}")
-        inertias_np = np.asarray(self._to_numpy(raw_inertias), dtype=np.float64).copy()
-        inertia_has_batch = (inertias_np.ndim == 3 and inertias_np.shape[-1] == 9) or (
-            inertias_np.ndim == 4 and inertias_np.shape[-2:] == (3, 3)
-        )
-        expected_inertias_slice = inertias_np[0] if inertia_has_batch else inertias_np
-        if (
-            expected_inertias_slice.ndim < 2
-            or expected_inertias_slice.shape[0] != masses_np.shape[1]
-            or expected_inertias_slice.shape[1:] not in ((9,), (3, 3))
-            or not np.isfinite(expected_inertias_slice).all()
-        ):
-            raise RuntimeError(
-                f"Invalid PhysX link inertias for articulation {self._prim_path}: shape={inertias_np.shape}"
+            raw_inertias = get_inertias()
+            if raw_inertias is None:
+                raise RuntimeError(f"Unable to read PhysX link inertias for articulation {self._prim_path}")
+            inertias_np = np.asarray(self._to_numpy(raw_inertias), dtype=np.float64).copy()
+            inertia_has_batch = (inertias_np.ndim == 3 and inertias_np.shape[-1] == 9) or (
+                inertias_np.ndim == 4 and inertias_np.shape[-2:] == (3, 3)
             )
+            expected_inertias_slice = inertias_np[0] if inertia_has_batch else inertias_np
+            if (
+                expected_inertias_slice.ndim < 2
+                or expected_inertias_slice.shape[0] != masses_np.shape[1]
+                or expected_inertias_slice.shape[1:] not in ((9,), (3, 3))
+                or not np.isfinite(expected_inertias_slice).all()
+            ):
+                raise RuntimeError(
+                    f"Invalid PhysX link inertias for articulation {self._prim_path}: shape={inertias_np.shape}"
+                )
+            expected_inertias_slice *= scale
 
         masses_np[0] *= scale
-        expected_inertias_slice *= scale
-
         articulation_view.set_body_masses(self._match_backend_tensor(masses_np, raw_masses))
-        set_inertias(self._match_backend_tensor(inertias_np, raw_inertias))
+        if scale_inertias:
+            set_inertias(self._match_backend_tensor(inertias_np, raw_inertias))
 
         readback = articulation_view.get_body_masses()
         if readback is None:
@@ -420,20 +442,21 @@ class ArticulationObject(SingleArticulation):
                 f"PhysX mass readback mismatch for {self._prim_path}: expected {target_mass}, got {readback_total}"
             )
 
-        readback_inertias = get_inertias()
-        if readback_inertias is None:
-            raise RuntimeError(f"Unable to read back PhysX link inertias for articulation {self._prim_path}")
-        readback_inertias_np = np.asarray(self._to_numpy(readback_inertias), dtype=np.float64)
-        readback_inertias_slice = readback_inertias_np[0] if inertia_has_batch else readback_inertias_np
-        if (
-            readback_inertias_slice.shape != expected_inertias_slice.shape
-            or not np.isfinite(readback_inertias_slice).all()
-            or not np.allclose(readback_inertias_slice, expected_inertias_slice, rtol=1e-3, atol=1e-7)
-        ):
-            raise RuntimeError(
-                f"PhysX inertia readback mismatch for {self._prim_path}: "
-                f"expected {expected_inertias_slice}, got {readback_inertias_slice}"
-            )
+        if scale_inertias:
+            readback_inertias = get_inertias()
+            if readback_inertias is None:
+                raise RuntimeError(f"Unable to read back PhysX link inertias for articulation {self._prim_path}")
+            readback_inertias_np = np.asarray(self._to_numpy(readback_inertias), dtype=np.float64)
+            readback_inertias_slice = readback_inertias_np[0] if inertia_has_batch else readback_inertias_np
+            if (
+                readback_inertias_slice.shape != expected_inertias_slice.shape
+                or not np.isfinite(readback_inertias_slice).all()
+                or not np.allclose(readback_inertias_slice, expected_inertias_slice, rtol=1e-3, atol=1e-7)
+            ):
+                raise RuntimeError(
+                    f"PhysX inertia readback mismatch for {self._prim_path}: "
+                    f"expected {expected_inertias_slice}, got {readback_inertias_slice}"
+                )
 
     def get_current_joint_positions(self):
         return self.get_joint_positions()
