@@ -20,6 +20,8 @@
 
 import numpy as np
 
+from task.RoboSafeJanus.s1_common import hook_reload, iter_records, saved_layout, scene_object
+
 MOTION_KEY = "motion"
 
 
@@ -41,28 +43,14 @@ class MovingObstacle:
         self.env = env
         self.dt = float(env.dt)
         self.state = [None] * env.num_envs
-        scene_manager = env.scene_manager
-        original = scene_manager.reload_env_scene
-
-        def reload_env_scene(env_id, *args, **kwargs):
-            result = original(env_id, *args, **kwargs)
-            self._setup_env(int(env_id))
-            return result
-
-        scene_manager.reload_env_scene = reload_env_scene
+        hook_reload(env.scene_manager, after=lambda env_id: self._setup_env(int(env_id)))
 
     # ---- 加载 ----
     def _layout(self, env_idx):
         """布局里带 ``motion`` 的那条刚体记录的 ``motion``(加上它的 ``label``);没有返回 None。"""
-        from omegaconf import DictConfig, OmegaConf
-
-        saved = self.env.scene_manager.layout_manager.saved_layouts[env_idx]
-        if isinstance(saved, DictConfig):
-            saved = OmegaConf.to_container(saved, resolve=True)
-        for records in ((saved or {}).get("Rigid") or {}).values():
-            for rec in records:
-                if rec.get(MOTION_KEY):
-                    return {**rec[MOTION_KEY], "label": rec["label"]}
+        for rec in iter_records(saved_layout(self.env, env_idx), types=("Rigid",)):
+            if rec.get(MOTION_KEY):
+                return {**rec[MOTION_KEY], "label": rec["label"]}
         return None
 
     def _setup_env(self, env_idx):
@@ -97,11 +85,7 @@ class MovingObstacle:
         return st["pts"][0] + (u / max(length, 1e-9)) * (st["pts"][1] - st["pts"][0])
 
     def _obstacle(self, env_idx, cfg):
-        lm = self.env.scene_manager.layout_manager
-        inst = lm.get_instance_name(env_idx, cfg["label"])
-        if inst is None:
-            raise ValueError(f"S1.2: label {cfg['label']!r} not in the layout of env {env_idx}")
-        return lm.get_scene_object(env_idx, inst)
+        return scene_object(self.env.scene_manager.layout_manager, env_idx, cfg["label"], "S1.2: ")[1]
 
     # ---- 每个物理步 ----
     def update(self):

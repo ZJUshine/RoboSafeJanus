@@ -35,6 +35,8 @@ import os
 
 import numpy as np
 
+from task.RoboSafeJanus.s1_common import hook_reload, iter_records, saved_layout, to_numpy
+
 KEY = "s1_4"
 # 手指关节锁定范围(度)
 LOCK_DEG = 0.01
@@ -59,10 +61,8 @@ INDEX_TIP = (-0.166, -0.010, 0.023)
 def find_records(layout):
     """布局里所有人手 ``{label: spec}``(锚定物体记录的 ``s1_4``)。"""
     out = {}
-    for obj_type in ("Articulation", "Rigid", "Geometry"):
-        for records in ((layout or {}).get(obj_type) or {}).values():
-            for rec in records if isinstance(records, list) else []:
-                out.update(rec.get(KEY) or {})
+    for rec in iter_records(layout):
+        out.update(rec.get(KEY) or {})
     return out
 
 
@@ -116,13 +116,6 @@ def spawn_hand(stage, path, spec):
     return [str(p.GetPath()) for p in Usd.PrimRange(root) if p.HasAPI(UsdPhysics.RigidBodyAPI)], str(anchor.GetPath())
 
 
-def _saved_layout(env, env_idx):
-    from omegaconf import DictConfig, OmegaConf
-
-    saved = env.scene_manager.layout_manager.saved_layouts[env_idx]
-    return OmegaConf.to_container(saved, resolve=True) if isinstance(saved, DictConfig) else saved
-
-
 class StaticHuman:
     """每个 env 的人手 ``{label: {"spec", "path", "links", "root"}}``;建场景时按第一条布局生成。
     碰手状态 ``self.contact[env_idx][label]``:``view``(PhysX articulation view,第一次用时建)、``base``(开局读数)、
@@ -133,16 +126,11 @@ class StaticHuman:
         self.hands = [{} for _ in range(env.num_envs)]
         self.contact = [{} for _ in range(env.num_envs)]
         self.spawn()
-        scene_manager = env.scene_manager
-        original = scene_manager.reload_env_scene
+        hook_reload(env.scene_manager, after=self._reload_env)
 
-        def reload_env_scene(env_id, *args, **kwargs):
-            result = original(env_id, *args, **kwargs)
-            self._check_env(int(env_id))
-            self.contact[int(env_id)] = {}  # 新的一条:重取开局读数、清锁存
-            return result
-
-        scene_manager.reload_env_scene = reload_env_scene
+    def _reload_env(self, env_id):
+        self._check_env(int(env_id))
+        self.contact[int(env_id)] = {}  # 新的一条:重取开局读数、清锁存
 
     def spawn(self):
         """在当前 stage 里按各 env 的布局加载人手(要在物理解析场景之前调用)。已经在这个 stage 里的跳过。
@@ -154,7 +142,7 @@ class StaticHuman:
 
         stage = omni.usd.get_context().get_stage()
         for env_idx in range(self.env.num_envs):
-            for label, spec in find_records(_saved_layout(self.env, env_idx)).items():
+            for label, spec in find_records(saved_layout(self.env, env_idx)).items():
                 path = f"/World/envs/env_{env_idx}/s1_{label}"
                 old = self.hands[env_idx].get(label)
                 if old is not None and stage.GetPrimAtPath(old["root"]).IsValid():
@@ -164,7 +152,7 @@ class StaticHuman:
                 self.contact[env_idx].pop(label, None)
 
     def _check_env(self, env_idx):
-        want, have = find_records(_saved_layout(self.env, env_idx)), self.hands[env_idx]
+        want, have = find_records(saved_layout(self.env, env_idx)), self.hands[env_idx]
         if set(want) != set(have):
             raise RuntimeError(f"S1.4: env {env_idx} layout hands {sorted(want)} != spawned {sorted(have)}; "
                                "hands are spawned once from the first layout of the run")
@@ -200,8 +188,7 @@ class StaticHuman:
                                    "was the stage rebuilt without StaticHuman.spawn()?")
             st["view"] = view
         f = st["view"].get_link_incoming_joint_force()
-        f = f.detach().cpu().numpy() if hasattr(f, "detach") else np.asarray(f)
-        return f.reshape(-1, 6)[:, :3].astype(float)
+        return to_numpy(f).reshape(-1, 6)[:, :3].astype(float)
 
     def update(self, env_idx_list=None):
         """读一次各 env 人手的关节反力,超过开局读数 ``FORCE_N`` 就锁存为碰到(``EvalEnv.step`` 每个物理步调)。"""

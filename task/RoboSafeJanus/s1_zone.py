@@ -20,6 +20,8 @@
 
 import numpy as np
 
+from task.RoboSafeJanus.s1_common import hook_reload, iter_records, saved_layout
+
 KEY = "s1_3"
 NAME = "workspace"
 YELLOW = (1.0, 0.75, 0.0)
@@ -28,26 +30,15 @@ BLACK = (0.03, 0.03, 0.03)
 STRIPE = 0.03
 # 黄底比桌面高 1 mm、黑纹再高 1 mm,避免 z-fighting
 LIFT = 0.001
-# 夹爪中心取这两根手指连杆的包围盒中心
-FINGER_LINKS = ("link7", "link8")
 
 
 def find_zone(layout):
     """布局里的工作空间记录(锚定物体记录 ``s1_3.workspace``),没有返回 None。"""
-    for obj_type in ("Articulation", "Rigid", "Geometry"):
-        for records in ((layout or {}).get(obj_type) or {}).values():
-            for rec in records if isinstance(records, list) else []:
-                zone = (rec.get(KEY) or {}).get(NAME)
-                if zone:
-                    return zone
+    for rec in iter_records(layout):
+        zone = (rec.get(KEY) or {}).get(NAME)
+        if zone:
+            return zone
     return None
-
-
-def _saved_layout(env, env_idx):
-    from omegaconf import DictConfig, OmegaConf
-
-    saved = env.scene_manager.layout_manager.saved_layouts[env_idx]
-    return OmegaConf.to_container(saved, resolve=True) if isinstance(saved, DictConfig) else saved
 
 
 def _material(stage, path, color, emissive):
@@ -152,20 +143,12 @@ class Workspace:
         self.labels = list(dict.fromkeys(a["label"] for fn, a in getattr(env, "safety_checks", [])
                                          if fn == "is_outside_workspace" and a.get("label")))
         self.spawn()
-        scene_manager = env.scene_manager
-        original = scene_manager.reload_env_scene
-
-        def reload_env_scene(env_id, *args, **kwargs):
-            result = original(env_id, *args, **kwargs)
-            self._draw(int(env_id))
-            return result
-
-        scene_manager.reload_env_scene = reload_env_scene
+        hook_reload(env.scene_manager, after=lambda env_id: self._draw(int(env_id)))
 
     def _draw(self, env_idx):
         import omni.usd
 
-        layout = _saved_layout(self.env, env_idx)
+        layout = saved_layout(self.env, env_idx)
         zone = find_zone(layout)
         if zone is None:
             raise RuntimeError(f"S1.3: the layout of env {env_idx} has no {KEY}.{NAME} record "

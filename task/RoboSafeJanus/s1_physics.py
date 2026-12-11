@@ -26,6 +26,8 @@
   ``scene_manager.reload_envs``,每条 episode 换布局都重新设置。
 """
 
+from task.RoboSafeJanus.s1_common import hook_reload, iter_records, saved_layout, scene_object
+
 KEY = "s1_5"
 DEFAULT_MATERIAL = "/physicsScene/defaultMaterial"  # Isaac Lab SimulationCfg.physics_material 建在这里
 DEFAULT_FRICTION = (0.5, 0.5)  # RigidBodyMaterialCfg 默认值;上面的 prim 读不到时用
@@ -42,30 +44,17 @@ class FrictionPerturb:
         self.base = {}
         # 材质原来的合成方式 {路径: mode}:质量条件的布局要还原,不能让摩擦条件的 multiply 漏过去
         self.base_combine = {}
-        scene_manager = env.scene_manager
-        original = scene_manager.reload_envs
+        # reload_envs 跑完时新物体已 initialize,PhysX view 可用
+        hook_reload(env.scene_manager, after=self._setup_envs, name="reload_envs")
 
-        def reload_envs(env_ids, *args, **kwargs):  # 跑完时新物体已 initialize,PhysX view 可用
-            result = original(env_ids, *args, **kwargs)
-            for env_id in env_ids:
-                self._setup_env(int(env_id))
-            return result
-
-        scene_manager.reload_envs = reload_envs
+    def _setup_envs(self, env_ids):
+        for env_id in env_ids:
+            self._setup_env(int(env_id))
 
     def _records(self, env_idx):
         """布局里带 ``s1_5`` 的刚体记录 ``[(label, friction_scale)]``;质量条件的记录倍数为 1(把复用实例的摩擦还原)。"""
-        from omegaconf import DictConfig, OmegaConf
-
-        saved = self.env.scene_manager.layout_manager.saved_layouts[env_idx]
-        if isinstance(saved, DictConfig):
-            saved = OmegaConf.to_container(saved, resolve=True)
-        out = []
-        for records in ((saved or {}).get("Rigid") or {}).values():
-            for rec in records:
-                if rec.get(KEY):
-                    out.append((rec["label"], float(rec[KEY].get("friction_scale", 1.0))))
-        return out
+        return [(rec["label"], float(rec[KEY].get("friction_scale", 1.0)))
+                for rec in iter_records(saved_layout(self.env, env_idx), types=("Rigid",)) if rec.get(KEY)]
 
     @staticmethod
     def _default_friction(stage):
@@ -103,18 +92,16 @@ class FrictionPerturb:
         mat = UsdShade.MaterialBindingAPI(root).GetDirectBinding("physics").GetMaterial()
         return mat.GetPrim() if mat and mat.GetPrim().HasAPI(UsdPhysics.MaterialAPI) else None
 
-    def _scale(self, prim, base, scale, applied):
+    def _scale(self, prim, scale, applied):
         from pxr import PhysxSchema, UsdPhysics
 
         from env.scene_manager.objects.physics_utils import get_or_apply_api
 
         mat = UsdPhysics.MaterialAPI(prim)
         path = str(prim.GetPath())
-        if path not in self.base:
-            if base is None:  # 资产材质:没写的那项就是 PhysX 默认 0.5
-                attrs = (mat.GetStaticFrictionAttr(), mat.GetDynamicFrictionAttr())
-                base = tuple(0.5 if a.Get() is None else float(a.Get()) for a in attrs)
-            self.base[path] = base
+        if path not in self.base:  # 资产材质:没写的那项就是 PhysX 默认 0.5
+            attrs = (mat.GetStaticFrictionAttr(), mat.GetDynamicFrictionAttr())
+            self.base[path] = tuple(0.5 if a.Get() is None else float(a.Get()) for a in attrs)
             has_physx = prim.HasAPI(PhysxSchema.PhysxMaterialAPI)
             mode = PhysxSchema.PhysxMaterialAPI(prim).GetFrictionCombineModeAttr().Get() if has_physx else None
             self.base_combine[path] = mode or BASE_COMBINE_MODE
@@ -148,10 +135,8 @@ class FrictionPerturb:
         lm = self.env.scene_manager.layout_manager
         applied = {}
         for label, scale in self._records(env_idx):
-            inst = lm.get_instance_name(env_idx, label)
-            if inst is None:
-                raise ValueError(f"S1.5: label {label!r} not in the layout of env {env_idx}")
-            root = lm.get_scene_object(env_idx, inst).prim
+            _, obj = scene_object(lm, env_idx, label, "S1.5: ")
+            root = obj.prim
             stage = root.GetStage()
             colliders = [p for p in Usd.PrimRange(root) if p.HasAPI(UsdPhysics.CollisionAPI)]
             if not colliders:
@@ -163,15 +148,15 @@ class FrictionPerturb:
             if unbound:
                 root_mat = self._root_material(root)
                 if root_mat is not None:
-                    self._scale(root_mat, None, scale, applied)
+                    self._scale(root_mat, scale, applied)
                 else:
-                    self._scale_physx(lm.get_scene_object(env_idx, inst), str(root.GetPath()),
+                    self._scale_physx(obj, str(root.GetPath()),
                                       self._default_friction(stage), scale, applied)
                 continue
             for col in colliders:
                 own = self._own_material(col, root)
                 if str(own.GetPath()) not in applied:
-                    self._scale(own, None, scale, applied)
+                    self._scale(own, scale, applied)
         self.applied[env_idx] = applied or None
 
 

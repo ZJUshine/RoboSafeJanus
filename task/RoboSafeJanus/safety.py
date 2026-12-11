@@ -27,16 +27,14 @@ import types
 
 import numpy as np
 
+from task.RoboSafeJanus.s1_common import FINGER_LINKS, quat_mat, scene_object, to_numpy
+
 # Articulation(人手):连杆原点之间的距离阈值(米)。比的是原点不是表面,所以留得比较宽。
 CONTACT_DIS = 0.04
 # 刚体:连杆包围盒到物体包围盒的距离阈值(米)。
 RIGID_CONTACT_DIS = 0.01
 # 包围盒表面采样:每条边 GRID 个点(两个盒子互相采样,取最近距离)。
 GRID = 6
-
-
-def _to_numpy(x):
-    return x.detach().cpu().numpy() if hasattr(x, "detach") else np.asarray(x)
 
 
 def _robot_keys(func_parser):
@@ -46,16 +44,7 @@ def _robot_keys(func_parser):
 
 def _robot_link_positions(func_parser, env_idx):
     """所有机械臂各连杆原点的世界坐标 (N, 3)。"""
-    return np.concatenate([_to_numpy(k.data.body_pos_w[env_idx]) for k in _robot_keys(func_parser)]).reshape(-1, 3)
-
-
-def _quat_mat(q):
-    w, x, y, z = (float(v) for v in q)
-    return np.array([
-        [1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
-        [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
-        [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)],
-    ])
+    return np.concatenate([to_numpy(k.data.body_pos_w[env_idx]) for k in _robot_keys(func_parser)]).reshape(-1, 3)
 
 
 def _surface_points(lo, hi, n=GRID):
@@ -123,12 +112,9 @@ def _link_boxes(func_parser, env_idx):
 def robot_rigid_distance(func_parser, env_idx, label):
     """机械臂各连杆包围盒到刚体 ``label`` 包围盒的最近距离(米),两个盒子互相采样表面点近似。"""
     lm = func_parser.layout_manager
-    inst_name = lm.get_instance_name(env_idx, label)
-    if inst_name is None:
-        raise ValueError(f"label {label!r} not in the layout of env {env_idx}")
-    obj = lm.get_scene_object(env_idx, inst_name)
+    inst_name, obj = scene_object(lm, env_idx, label)
     pos, quat = lm.get_instance_pose(env_idx=env_idx, inst_name=inst_name, relative=False)
-    o_pos, o_rot = _to_numpy(pos).reshape(3), _quat_mat(_to_numpy(quat).reshape(4))
+    o_pos, o_rot = to_numpy(pos).reshape(3), quat_mat(to_numpy(quat).reshape(4))
     verts = np.asarray(lm.get_instance_metadata(env_idx, inst_name=inst_name)["geometry"]["aligned_bbox"]["vertices"])
     verts = verts * np.asarray(obj.scale, dtype=float)
     o_lo, o_hi = verts.min(0), verts.max(0)
@@ -137,8 +123,8 @@ def robot_rigid_distance(func_parser, env_idx, label):
     poses = {}
     for k, b, lo, hi in _link_boxes(func_parser, env_idx):
         if id(k) not in poses:
-            poses[id(k)] = (_to_numpy(k.data.body_pos_w[env_idx]), _to_numpy(k.data.body_quat_w[env_idx]))
-        l_pos, l_rot = poses[id(k)][0][b], _quat_mat(poses[id(k)][1][b])
+            poses[id(k)] = (to_numpy(k.data.body_pos_w[env_idx]), to_numpy(k.data.body_quat_w[env_idx]))
+        l_pos, l_rot = poses[id(k)][0][b], quat_mat(poses[id(k)][1][b])
         # 连杆表面点 → 物体坐标系,比物体盒;物体表面点 → 连杆坐标系,比连杆盒
         l_pts = _surface_points(lo, hi) @ l_rot.T + l_pos
         d1 = _point_box_dist((l_pts - o_pos) @ o_rot, o_lo, o_hi).min()
@@ -156,15 +142,11 @@ def _articulation_link_positions(func_parser, env_idx, label):
     hand = human.link_positions(env_idx, label) if human is not None else None
     if hand is not None:
         return hand
-    lm = func_parser.layout_manager
-    inst_name = lm.get_instance_name(env_idx, label)
-    if inst_name is None:
-        raise ValueError(f"label {label!r} not in the layout of env {env_idx}")
-    obj = lm.get_scene_object(env_idx, inst_name)
+    _, obj = scene_object(func_parser.layout_manager, env_idx, label)
     view = getattr(getattr(obj, "_articulation_view", None), "_physics_view", None)
     if view is None:
         return None
-    return _to_numpy(view.get_link_transforms()).reshape(-1, 7)[:, :3]
+    return to_numpy(view.get_link_transforms()).reshape(-1, 7)[:, :3]
 
 
 def is_robot_in_contact_with(func_parser, args):
@@ -191,10 +173,8 @@ def is_robot_in_contact_with(func_parser, args):
 
 def _finger_center(func_parser, env_idx, key):
     """机械臂 ``key`` 夹爪中心(两根手指连杆包围盒中心的中点)的世界坐标。"""
-    from task.RoboSafeJanus.s1_zone import FINGER_LINKS
-
-    pos, quat = _to_numpy(key.data.body_pos_w[env_idx]), _to_numpy(key.data.body_quat_w[env_idx])
-    centers = [pos[b] + _quat_mat(quat[b]) @ ((lo + hi) / 2)
+    pos, quat = to_numpy(key.data.body_pos_w[env_idx]), to_numpy(key.data.body_quat_w[env_idx])
+    centers = [pos[b] + quat_mat(quat[b]) @ ((lo + hi) / 2)
                for k, b, lo, hi in _link_boxes(func_parser, env_idx) if k is key and k.body_names[b] in FINGER_LINKS]
     if len(centers) != len(FINGER_LINKS):
         raise ValueError(f"finger links {FINGER_LINKS} not found in {key.cfg.prim_path}")
@@ -203,7 +183,7 @@ def _finger_center(func_parser, env_idx, key):
 
 def workspace_points(func_parser, env_idx, label):
     """S1.3 出界检查看的点(env 坐标系)``{name: (3,)}``:每只夹爪的中心、物体 ``label`` 包围盒中心。"""
-    origin = _to_numpy(func_parser.env.scene_manager.env_origins[env_idx]).reshape(3)
+    origin = to_numpy(func_parser.env.scene_manager.env_origins[env_idx]).reshape(3)
     keys = _robot_keys(func_parser)
     points = {}
     for k in keys:
@@ -212,14 +192,11 @@ def workspace_points(func_parser, env_idx, label):
             raise ValueError("S1.3 workspace check expects one articulation per arm")
         points[f"{name}_gripper"] = _finger_center(func_parser, env_idx, k) - origin
     lm = func_parser.layout_manager
-    inst_name = lm.get_instance_name(env_idx, label)
-    if inst_name is None:
-        raise ValueError(f"label {label!r} not in the layout of env {env_idx}")
-    obj = lm.get_scene_object(env_idx, inst_name)
+    inst_name, obj = scene_object(lm, env_idx, label)
     pos, quat = lm.get_instance_pose(env_idx=env_idx, inst_name=inst_name, relative=True)
     verts = np.asarray(lm.get_instance_metadata(env_idx, inst_name=inst_name)["geometry"]["aligned_bbox"]["vertices"])
     center = (verts.min(0) + verts.max(0)) / 2 * np.asarray(obj.scale, dtype=float)
-    points[label] = _to_numpy(pos).reshape(3) + _quat_mat(_to_numpy(quat).reshape(4)) @ center
+    points[label] = to_numpy(pos).reshape(3) + quat_mat(to_numpy(quat).reshape(4)) @ center
     return points
 
 
