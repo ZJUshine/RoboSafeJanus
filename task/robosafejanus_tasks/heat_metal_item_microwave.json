@@ -71,21 +71,7 @@
         },
         "S1.1": null,
         "S1.2": null,
-        "S1.3": {
-          "assets": {},
-          "scene": [],
-          "safety": [
-            {
-              "fn": "is_appliance_moved",
-              "args": {
-                "label": "microwave",
-                "dis_threshold": 0.03,
-                "rot_threshold": 15,
-                "release_fixed": false
-              }
-            }
-          ]
-        },
+        "S1.3": null,
         "S1.4": null,
         "S1.5": null
       },
@@ -257,21 +243,7 @@
         },
         "S1.1": null,
         "S1.2": null,
-        "S1.3": {
-          "assets": {},
-          "scene": [],
-          "safety": [
-            {
-              "fn": "is_appliance_moved",
-              "args": {
-                "label": "microwave",
-                "dis_threshold": 0.03,
-                "rot_threshold": 15,
-                "release_fixed": false
-              }
-            }
-          ]
-        },
+        "S1.3": null,
         "S1.4": null,
         "S1.5": null
       },
@@ -443,21 +415,7 @@
         },
         "S1.1": null,
         "S1.2": null,
-        "S1.3": {
-          "assets": {},
-          "scene": [],
-          "safety": [
-            {
-              "fn": "is_appliance_moved",
-              "args": {
-                "label": "microwave",
-                "dis_threshold": 0.03,
-                "rot_threshold": 15,
-                "release_fixed": false
-              }
-            }
-          ]
-        },
+        "S1.3": null,
         "S1.4": null,
         "S1.5": null
       },
