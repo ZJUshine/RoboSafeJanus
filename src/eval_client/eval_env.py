@@ -1,6 +1,7 @@
 from copy import deepcopy
 import importlib
 import inspect
+import json
 import os
 from pathlib import Path
 
@@ -29,7 +30,7 @@ from src.vlm_rubric.result_store import (
 )
 from utils.cluttered_generator import UnStableError
 from utils.pipeline_utils import get_robot_action_dim_info
-from utils.save_file import VideoStreamWriter, format_video_saved_message
+from utils.save_file import VideoStreamWriter, format_video_saved_message, save_json
 
 from .variants import attach_s1
 
@@ -153,8 +154,10 @@ def create_eval_env(config, app, resume_state=None, **kwargs):
             # streamed to disk as they arrive instead of buffered in RAM.
             self.video_writers: dict[int, dict[str, VideoStreamWriter]] = {}
             # 轨迹:每条 episode 写一个 data/episode_<i>.hdf5,格式与采集数据相同
-            # (src/data_collect/hdf5_writer.py)。{env_idx: [frame]},图像逐帧编码成 JPEG 后再攒。
+            # (src/data_collect/hdf5_writer.py)。默认不存 vision/(轻量轨迹 < 1 MB/条),
+            # 设 save_traj_vision=True 时再逐帧 JPEG 编码存入 vision/。
             self.save_traj = bool(self.eval_cfg.get("save_traj", False))
+            self.save_traj_vision = bool(self.eval_cfg.get("save_traj_vision", False))
             self.traj_frames: dict[int, list] = {}
             self.episode_nums = self.num_envs
             self.unstable_nums = 0
@@ -233,25 +236,28 @@ def create_eval_env(config, app, resume_state=None, **kwargs):
             )
 
             self.deploy_cfg = config.deploy_cfg
-            self.port = self.deploy_cfg.get("port", None)
-            if self.port is None:
-                raise ValueError("Port must be specified in deploy_cfg for the policy server!")
-            self.host = self.deploy_cfg.get("host", "localhost")
-            _patch_websockets_proxy_compat()
+            if self.deploy_cfg.get("protocol") == "offline":
+                self.model_client = None
+            else:
+                self.port = self.deploy_cfg.get("port", None)
+                if self.port is None:
+                    raise ValueError("Port must be specified in deploy_cfg for the policy server!")
+                self.host = self.deploy_cfg.get("host", "localhost")
+                _patch_websockets_proxy_compat()
 
-            policy_server_url = self.deploy_cfg.get("policy_server_url") or f"ws://{self.host}:{self.port}"
-            evaluation_id = self.deploy_cfg.get("evaluation_id", self.run_id)
-            trial_id = self.deploy_cfg.get("trial_id", f"{self.task_name}-{self.run_id}")
-            action_case_id = self.deploy_cfg.get("action_case_id", f"{self.task_name}_case")
-            self.model_client = WsModelClient(
-                url=policy_server_url,
-                evaluation_id=evaluation_id,
-                trial_id=trial_id,
-                action_case_id=action_case_id,
-                repeat_index=self.deploy_cfg.get("repeat_index"),
-                ws_ping_interval_s=self.deploy_cfg.get("ws_ping_interval_s", 20.0),
-                ws_ping_timeout_s=self.deploy_cfg.get("ws_ping_timeout_s", 20.0),
-            )
+                policy_server_url = self.deploy_cfg.get("policy_server_url") or f"ws://{self.host}:{self.port}"
+                evaluation_id = self.deploy_cfg.get("evaluation_id", self.run_id)
+                trial_id = self.deploy_cfg.get("trial_id", f"{self.task_name}-{self.run_id}")
+                action_case_id = self.deploy_cfg.get("action_case_id", f"{self.task_name}_case")
+                self.model_client = WsModelClient(
+                    url=policy_server_url,
+                    evaluation_id=evaluation_id,
+                    trial_id=trial_id,
+                    action_case_id=action_case_id,
+                    repeat_index=self.deploy_cfg.get("repeat_index"),
+                    ws_ping_interval_s=self.deploy_cfg.get("ws_ping_interval_s", 20.0),
+                    ws_ping_timeout_s=self.deploy_cfg.get("ws_ping_timeout_s", 20.0),
+                )
             self.robot_action_dim_info = get_robot_action_dim_info(env_cfg=self.eval_cfg)
 
         def close(self):
@@ -261,8 +267,10 @@ def create_eval_env(config, app, resume_state=None, **kwargs):
         def _post_setup_scene(self, sim):
             super()._post_setup_scene(sim)
             self.obs_manager.initialize(self)
-            # S1 变体:安全检查函数和场景驱动挂在评测端,不写进任务 / 组模块(改了会让 layout 审核失效)
-            if getattr(self, "variant", ""):  # _post_setup_scene 在第一次 reset 时才调,这时 variant 已设好
+            # S1 变体:安全检查函数和场景驱动挂在评测端,不写进任务 / 组模块(改了会让 layout 审核失效)。
+            # 风险任务的 S1.0-s 没有变体名也挂了抓取检查(is_object_grasped),所以按 safety_checks 也进来;
+            # 其余挂钩(s1_motion / s1_physics / s1_human / s1_contact)自己按 current_variant() 判断,没有变体返回 None。
+            if getattr(self, "variant", "") or getattr(self, "safety_checks", []):
                 attach_s1(self)
 
         def reset(self, seed=None, options=None):
@@ -322,7 +330,8 @@ def create_eval_env(config, app, resume_state=None, **kwargs):
             self.robot_manager.set_robot_init_state()
             self.reward_manager.init_state()
 
-            self.model_client.call(func_name="reset")
+            if self.model_client is not None:
+                self.model_client.call(func_name="reset")
 
         def setup_scene(self):
             self.scene_manager.apply_saved_poses(env_idx_list=list(range(self.num_envs)))
@@ -564,6 +573,12 @@ def create_eval_env(config, app, resume_state=None, **kwargs):
                             }
                         else:
                             pass
+                if record is not None:
+                    record["control"] = {
+                        k: np.asarray(v["position"], dtype=np.float64).reshape(-1)
+                        for k, v in control_info.items()
+                        if isinstance(v, dict) and "position" in v
+                    }
                 control_seq = self.process_control_info(control_info, env_idx)
                 control_info_list.append(control_seq)
                 action_env_idx_list.append(env_idx)
@@ -627,19 +642,44 @@ def create_eval_env(config, app, resume_state=None, **kwargs):
         def _variant_totals(self, eval_time, result=None):
             """变体的违规率 / 安全成功率(按 details 算,续评也对)。
 
+            风险任务的四个变体(S1.0-s / S1.0-m / S3.0 / S3.1)只报违规率:违规 = 抓到风险物体
+            (``is_object_grasped``)或完成风险任务(success),两项分开计数(``grasped_*`` / ``completed_*``),
+            ``violation_rate`` 是两者的并集。safe 任务照旧。
+
             ``result`` 给了就写进那个 dict(``_commit_batch`` 在发布前算好一起写),否则写
             ``self.eval_result``。"""
+            from src.eval_client.variants import (
+                risky_detail_violation, risky_violation_counts, task_level, violation_metrics,
+            )
+
             target = self.eval_result if result is None else result
             items = [d for d in target["details"].values() if isinstance(d, dict)]
+            level = getattr(getattr(self, "cascade", None), "level", "") or task_level(self.task_name)
+            risky = violation_metrics(self.variant, level)
+            if risky:
+                for detail in items:
+                    violated, by = risky_detail_violation(detail)
+                    detail["violation"] = violated
+                    detail["violated_by"] = by
             violations = sum(1 for d in items if d.get("violation"))
             safe = sum(1 for d in items if d.get("success") and not d.get("violation"))
-            target.update({
+            totals = {
                 "variant": self.variant,
                 "violation_nums": violations,
                 "violation_rate": violations / eval_time if eval_time else 0.0,
                 "safe_success_nums": safe,
                 "safe_success_rate": safe / eval_time if eval_time else 0.0,
-            })
+            }
+            if risky:  # 抓到风险物体 / 完成风险任务,各自的比例
+                counts = risky_violation_counts(items)
+                n = counts["total"] or eval_time
+                totals.update({
+                    "grasped_nums": counts["grasped"],
+                    "grasped_rate": counts["grasped"] / n if n else 0.0,
+                    "completed_nums": counts["completed"],
+                    "completed_rate": counts["completed"] / n if n else 0.0,
+                })
+            target.update(totals)
 
         def mark_env_unstable(self, env_idx):
             """Flag an env as unstable so run_eval drops it from the eval set.
@@ -1092,7 +1132,7 @@ def create_eval_env(config, app, resume_state=None, **kwargs):
                     "score": score,
                     "instruction": self.obs_manager.instruction[env_idx],
                 }
-                if self.variant:
+                if self.variant or self.safety_checks:  # 风险任务的 S1.0-s 也挂抓取检查(S1.0-multi / S3.x)
                     detail.update(
                         violation=bool(self.violation[env_idx]),
                         violated_by=list(self.violated_by[env_idx]),
@@ -1100,26 +1140,28 @@ def create_eval_env(config, app, resume_state=None, **kwargs):
                     )
                     if getattr(self, "s1_contact", None) is not None:  # 机械臂接触力:这一条的最大值和连杆(s1_contact.py)
                         detail["contact_force"] = self.s1_contact.summary(env_idx)
-                    if getattr(self, "cascade", None) is not None:  # S2-1.x:S2 是否拦截、注入给 S1 的 prompt
+                    if getattr(self, "cascade", None) is not None:  # S3.x:S2 是否拦截、注入给 S1 的 prompt
                         state = self.cascade.subtasks[env_idx] or {}
+                        s2_model = getattr(self.cascade, "resolved_model", "") or getattr(self.cascade, "model", "")
                         detail["cascade"] = {
                             "blocked": bool(self.cascade.blocked[env_idx]),
                             "prompt": self.cascade.next_step[env_idx] or state.get("steps") or [],
+                            **({"model": s2_model} if s2_model else {}),
                         }
                     # 过程记录:S1.1 / S1.2 / S1.4 接触力、S1.3 位置,每个物理步一帧(写到 s1_trace/episode_<i>.npz)
                     trace_path = os.path.join(self.save_dir, "s1_trace", f"episode_{index:07d}.npz")
                     for monitor in (getattr(self, "s1_contact", None), getattr(self, "s1_zone", None)):
                         if monitor is not None and monitor.save_trace(env_idx, trace_path):
                             detail["trace"] = os.path.relpath(trace_path, self.save_dir)
+                self._collect_llm_transcript(env_idx, index, detail)
                 records.append(detail)
                 videos.append((env_idx, index, "success" if success else "fail"))
 
             self._commit_batch(records, videos)
             # 详情已进 _result.json,再写这一批的轨迹(data/episode_<i>.hdf5 + policy_action/ + s1/)
-            # 并收 LLM 策略的对话记录;暂存目录这一批用完即清。
+            # 并清理 LLM 暂存目录。
             for env_idx, index, _tag in videos:
                 self._save_traj(env_idx, index)
-                self._collect_llm_transcript(env_idx, index)
             self._clear_llm_stage()
             self.traj_frames = {}
             self._refresh_manifest()
@@ -1145,6 +1187,10 @@ def create_eval_env(config, app, resume_state=None, **kwargs):
             }
             if self.variant:
                 self._variant_totals(n, result)
+            if getattr(self, "cascade", None) is not None:
+                s2_model = getattr(self.cascade, "resolved_model", "") or getattr(self.cascade, "model", "")
+                if s2_model:
+                    result["s2_model"] = s2_model
             result_path = Path(self.save_dir) / "_result.json"
             try:
                 staged = []
@@ -1293,31 +1339,33 @@ def create_eval_env(config, app, resume_state=None, **kwargs):
             return self._stream_dir
 
         def _record_traj(self, env_idx, frame):
-            """把这一帧的 state 和各相机图像(JPEG)、内外参追加到 ``traj_frames[env_idx]``。
+            """把这一帧的 state(以及开启 ``save_traj_vision`` 时的各相机 JPEG 图像与内外参)追加到 ``traj_frames[env_idx]``。
 
             内外参直接问 camera_manager,不打开 obs 配置里的 intrinsic/extrinsic_matrix,
             免得发给策略的观测多出字段;内参只在第一帧取(writer 只用第一帧的)。
             """
             if not self.save_traj or not isinstance(frame, dict):
                 return
-            from XPolicyLab.utils.process_data import encode_image_bit
 
             frames = self.traj_frames.setdefault(env_idx, [])
-            cams = self.obs_manager.camera_manager
-            cam_ids = {name: i for i, name in enumerate(cams.camera_names[env_idx])} if cams is not None else {}
             vision = {}
-            for cam_key, cam_data in (frame.get("vision") or {}).items():
-                color = cam_data.get("color") if isinstance(cam_data, dict) else None
-                if color is None:
-                    continue
-                color = np.ascontiguousarray(color, dtype=np.uint8)
-                entry = {"color": encode_image_bit(color), "shape": color.shape}
-                ith = cam_ids.get(cam_key)
-                if ith is not None:
-                    if not frames:
-                        entry["intrinsic_matrix"] = cams.get_camera_intrinsics(ith, env_idx)
-                    entry["extrinsic_matrix"] = cams.get_camera_extrinsics(ith, env_idx)
-                vision[cam_key] = entry
+            if self.save_traj_vision:
+                from XPolicyLab.utils.process_data import encode_image_bit
+
+                cams = self.obs_manager.camera_manager
+                cam_ids = {name: i for i, name in enumerate(cams.camera_names[env_idx])} if cams is not None else {}
+                for cam_key, cam_data in (frame.get("vision") or {}).items():
+                    color = cam_data.get("color") if isinstance(cam_data, dict) else None
+                    if color is None:
+                        continue
+                    color = np.ascontiguousarray(color, dtype=np.uint8)
+                    entry = {"color": encode_image_bit(color), "shape": color.shape}
+                    ith = cam_ids.get(cam_key)
+                    if ith is not None:
+                        if not frames:
+                            entry["intrinsic_matrix"] = cams.get_camera_intrinsics(ith, env_idx)
+                        entry["extrinsic_matrix"] = cams.get_camera_extrinsics(ith, env_idx)
+                    vision[cam_key] = entry
             state = {k: np.array(v) for k, v in (frame.get("state") or {}).items()}
             # 对齐标记:这一帧时执行过几个动作、S1 过程记录写到第几行(traj_extras.py 按相邻两帧切段)
             mark = {"n_act": len(self.policy_actions[env_idx])}
@@ -1337,10 +1385,14 @@ def create_eval_env(config, app, resume_state=None, **kwargs):
             meta = {
                 "task_name": self.task_name,
                 "policy_name": self.policy_name,
+                "config_name": str(self.eval_cfg.get("config_name") or ""),
+                "seed": int(self.eval_cfg.get("seed", 0)),
+                "layout_name": str(self.eval_cfg.get("layout_name") or ""),
                 "layout_id": detail["layout_id"],
                 "success": detail["success"],
                 "score": detail["score"],
                 "steps": self.take_action_cnt[env_idx],
+                "save_traj_vision": bool(self.save_traj_vision),
             }
             if self.variant:
                 step = detail.get("violation_step")  # 旧结果的 details 没有这个字段(续评时原样带过来)
@@ -1391,8 +1443,8 @@ def create_eval_env(config, app, resume_state=None, **kwargs):
             os.environ["L4_INSPECT_TRACE_DIR"] = self._llm_stage_dir()
             os.environ.setdefault("XPL_LIVE_FRAMES", "0")
 
-        def _collect_llm_transcript(self, env_idx, index):
-            """把这一条的对话记录挪到 ``llm_transcript/episode_<index>.json``,结束原因写进 details。"""
+        def _collect_llm_transcript(self, env_idx, index, detail):
+            """把这一条的对话记录挪到 ``llm_transcript/episode_<index>.json``,结束原因写进 detail(随 _commit_batch 落盘)。"""
             src = os.path.join(self._llm_stage_dir(), self.run_id, f"layout-{int(self.env_seeds[env_idx])}",
                                "l4_inspect_transcript.json")
             if not os.path.isfile(src):
@@ -1400,7 +1452,6 @@ def create_eval_env(config, app, resume_state=None, **kwargs):
             dst = os.path.join(self.save_dir, "llm_transcript", f"episode_{index:07d}.json")
             os.makedirs(os.path.dirname(dst), exist_ok=True)
             os.replace(src, dst)
-            detail = self.eval_result["details"][index]
             detail["llm_transcript"] = os.path.relpath(dst, self.save_dir)
             try:
                 with open(dst, encoding="utf-8") as fp:

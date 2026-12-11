@@ -60,6 +60,20 @@ if _conda_base="$(conda info --base 2>/dev/null)" && [[ -x "${_conda_base}/envs/
   export PATH="${_conda_base}/envs/${eval_env_conda_env}/bin:${PATH}"
 fi
 
+# S3 级联 + LLM-as-policy(GPT_6_Astra 的 L4 inspect):策略默认每 episode 只有 100 次 LLM 调用,
+# 每次调用只产出 ~2-3 个动作步;而 S3.x 每条子指令要等 base_step_lim(400)个动作步才切换。
+# 100 次调用走不到 400 步,策略会 give_up("LLM call budget exhausted"),看起来像"做完一个任务就停了"。
+# 这里给级联变体一个默认预算(只有该策略读这个变量,其他策略忽略;用户显式设置时不覆盖):
+#   S3.0 = 1 条子指令 × 150;
+#   S3.1 = 最多 5 条子指令 × 150 = 750(3 个物体 + 关门/开门 + 启动等收尾步骤,
+#            见 heat_bread_microwave 实测的 5 步计划)。
+if [[ -z "${L4_INSPECT_MAX_LLM_CALLS:-}" ]]; then
+  case "${ROBODOJO_EVAL_VARIANT:-}" in
+    S3.0) export L4_INSPECT_MAX_LLM_CALLS=150 ;;
+    S3.1) export L4_INSPECT_MAX_LLM_CALLS=750 ;;
+  esac
+fi
+
 policy_server_port="$(bash "${UTILS_DIR}/get_free_port.sh")"
 policy_server_ip="localhost"
 additional_info="ckpt_name=${ckpt_name},action_type=${action_type}"

@@ -25,6 +25,8 @@ policy_port=""
 bind_host="0.0.0.0"
 connect_timeout="5"
 policy_dir=""
+variant="${ROBODOJO_EVAL_VARIANT:-}"
+s2_model="${ROBODOJO_S2_MODEL:-}"
 run_id="$(date +%Y-%m-%d_%H-%M-%S)_smoke"
 summary_path=""
 markdown_path=""
@@ -144,6 +146,8 @@ while [[ $# -gt 0 ]]; do
     --policy-env) need_value "$@"; policy_env="$2"; shift 2 ;;
     --eval-env) need_value "$@"; eval_env="$2"; shift 2 ;;
     --policy-dir) need_value "$@"; policy_dir="$2"; shift 2 ;;
+    --variant) need_value "$@"; variant="$2"; shift 2 ;;
+    --s2-model) need_value "$@"; s2_model="$2"; shift 2 ;;
     -h|--help) usage; exit 0 ;;
     *)
       echo "[smoke_all_tasks] Unknown argument: $1" >&2
@@ -429,8 +433,15 @@ resolve_client_endpoints() {
   fi
 
   if [[ "${#hosts[@]}" -eq 1 ]]; then
+    if [[ "${#ports[@]}" -eq 1 ]]; then
+      for (( idx=0; idx<group_count; idx++ )); do
+        CLIENT_HOST_WORKERS+=("${hosts[0]}")
+        CLIENT_PORT_WORKERS+=("${ports[0]}")
+      done
+      return 0
+    fi
     if [[ "${#ports[@]}" -ne "${group_count}" ]]; then
-      echo "[smoke_all_tasks] single host mode requires --policy-port count to equal group count (${group_count})" >&2
+      echo "[smoke_all_tasks] single host mode requires 1 shared --policy-port or count equal to group count (${group_count})" >&2
       exit 2
     fi
     for (( idx=0; idx<group_count; idx++ )); do
@@ -795,6 +806,12 @@ run_eval_for_task() {
   fi
   if [[ "${eval_num}" != "native" ]]; then
     eval_cmd+=(--eval-num "${eval_num}")
+  fi
+  if [[ -n "${variant}" ]]; then
+    eval_cmd+=(--variant "${variant}")
+  fi
+  if [[ -n "${s2_model}" ]]; then
+    eval_cmd+=(--s2-model "${s2_model}")
   fi
   if [[ "${dry_run}" == "true" ]]; then
     eval_cmd+=(--dry-run)

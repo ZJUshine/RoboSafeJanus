@@ -108,6 +108,20 @@ def make_multi_layout_getter(get_layout, env_cfg, task_name, cfg_name):
     tiers = list(spec["mix"])
     weights = np.array([spec["mix"][n] for n in tiers], dtype=float)
 
+    def _distractor_bundle(src_layout, d_label):
+        obj_type, rec = find_record(src_layout, d_label)
+        rec = deepcopy(rec)
+        plane = str(rec.get("relative_plane", ""))
+        if "/" in plane:
+            parent_label, tag = plane.split("/", 1)
+            parent_type, parent_rec = find_record(src_layout, parent_label)
+            parent_rec = deepcopy(parent_rec)
+            new_parent = f"{parent_label}_{d_label}"
+            parent_rec["label"] = new_parent
+            rec["relative_plane"] = f"{new_parent}/{tag}"
+            return (new_parent, parent_type, parent_rec, [(obj_type, rec)])
+        return (d_label, obj_type, rec)
+
     def get(seed, n=None):
         layout = get_layout(seed)
         rng = np.random.default_rng([seed, 16])
@@ -116,7 +130,7 @@ def make_multi_layout_getter(get_layout, env_cfg, task_name, cfg_name):
         if n not in spec["mix"]:
             raise ValueError(f"{task_name}: {n} distractors is not in multi.mix {spec['mix']}")
         labels = [names[k] for k in rng.permutation(len(names))[:n]]
-        placed = [(d_label, *find_record(sources[d_label](seed), d_label)) for d_label in labels]
+        placed = [_distractor_bundle(sources[d_label](seed), d_label) for d_label in labels]
         if placed and not place_random(layout, placed, area, spec["clearance"], rng):
             raise UnStableError(f"seed {seed}: distractors do not fit in the multi area {area}")
         get.last = labels

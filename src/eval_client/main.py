@@ -75,8 +75,8 @@ parser.add_argument(
     type=str,
     default="",
     help=(
-        "S2 VLM name from src/s2_eval/models.json for the S2-1 cascade variants "
-        "(S2-1.0 / S2-1.1). Defaults to $ROBODOJO_S2_MODEL, then the first model in models.json."
+        "S2 VLM name from src/s2_eval/models.json for the S3 cascade variants "
+        "(S3.0 / S3.1). Defaults to $ROBODOJO_S2_MODEL, then the first model in models.json."
     ),
 )
 
@@ -85,7 +85,7 @@ args_cli = parser.parse_args()
 
 # Safe to import before AppLauncher: env is a namespace package (no __init__)
 # and GLOBAL_CONFIGS only imports os, so this pulls in no app-dependent code.
-from env.global_configs import BENCHMARK, ROOT_DIR
+from env.global_configs import ASSETS_PATH, BENCHMARK, ROOT_DIR
 
 task_registry = importlib.import_module(f"task.{BENCHMARK}.task_registry")
 
@@ -386,14 +386,18 @@ def main():
     # ``selection`` 还包含 S1.0 的多物体评测(``S1.0-multi``):换布局、结果目录分开,但不挂 safety。
     selection = current_selection()
     variant = current_variant()
+    if variant == "S3.1" and eval_batch:
+        print(f"[main] variant={variant}: disabling eval_batch (single-env required for per-episode subtask switching)")
+        eval_batch = False
+        eval_cfg["eval_batch"] = False
     eval_cfg["variant"] = variant
-    from env.path import ASSETS_PATH, BENCHMARK
-
     layout_dir = os.path.join(ASSETS_PATH, "Eval_Layout", BENCHMARK, eval_cfg["config_name"], str(args_cli.seed))
     eval_cfg["layout_name"] = layout_name(task_name, selection, layout_dir=layout_dir)
-    eval_cfg["safety_checks"] = [list(c) for c in safety_checks(task_name, variant)] if variant else []
-    eval_cfg["safety_terminate"] = terminating_checks(task_name, variant) if variant else []
-    # S2-1 级联变体的 S2 VLM:--s2_model > ROBODOJO_S2_MODEL > models.json 第一个(见 src/eval_client/cascade.py)
+    # 风险任务的 S1.0-s / S1.0-m / S3.x 也挂抓取检查(抓到风险物体算违规);safe 任务返回空列表,
+    # 所以这里不再按 variant 是否为空跳过(见 variants.safety_checks / violation_metrics)。
+    eval_cfg["safety_checks"] = [list(c) for c in safety_checks(task_name, variant)]
+    eval_cfg["safety_terminate"] = terminating_checks(task_name, variant)
+    # S3 级联变体的 S2 VLM:--s2_model > ROBODOJO_S2_MODEL > models.json 第一个(见 src/eval_client/cascade.py)
     eval_cfg["s2_model"] = args_cli.s2_model or os.environ.get("ROBODOJO_S2_MODEL", "")
     eval_cfg["additional_info"] = args_cli.additional_info + variant_suffix(selection)
     if selection == MULTI_VARIANT:
@@ -407,8 +411,10 @@ def main():
         print(f"[main] S1 variant {variant}: layouts {eval_cfg['layout_name']}_<i>.json, "
               f"safety checks {eval_cfg['safety_checks']}, terminate on {eval_cfg['safety_terminate']}")
     eval_cfg["seed"] = args_cli.seed
-    # 轨迹 HDF5(与采集数据同格式),默认不存;robodojo.sh --save-traj 设 ROBODOJO_SAVE_TRAJ=1 打开
+    # 轨迹 HDF5(默认不存图像 vision/,只留 state + policy_action + s1 + meta,< 1 MB/条);
+    # robodojo.sh --save-traj 设 ROBODOJO_SAVE_TRAJ=1,--save-traj-vision 另设 ROBODOJO_SAVE_TRAJ_VISION=1
     eval_cfg["save_traj"] = os.environ.get("ROBODOJO_SAVE_TRAJ", "0") == "1"
+    eval_cfg["save_traj_vision"] = os.environ.get("ROBODOJO_SAVE_TRAJ_VISION", "0") == "1"
     eval_cfg["physx_monitor_enabled"] = enable_monitor
 
     deploy_cfg = {}
@@ -462,10 +468,12 @@ def main():
         print(f"[main] Random task {task_name}: num_envs capped {num_envs} -> {capped_num_envs} ")
     num_envs = capped_num_envs
     if not eval_batch and num_envs != 1:
-        print(
-            f"[main] eval_batch=false in XPolicyLab/policy/{args_cli.policy_name}/deploy.yml; "
-            f"forcing num_envs {num_envs} -> 1"
+        reason = (
+            f"variant={variant}"
+            if variant == "S3.1"
+            else f"eval_batch=false in XPolicyLab/policy/{args_cli.policy_name}/deploy.yml"
         )
+        print(f"[main] {reason}; forcing num_envs {num_envs} -> 1")
         num_envs = 1
     eval_cfg["num_envs"] = num_envs
     OmegaConf.update(env_cfg, "sim.scene.num_envs", num_envs, force_add=True)

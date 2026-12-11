@@ -33,9 +33,13 @@ import numpy as np
 
 
 def policy_action_record(action: dict, action_type: str) -> dict:
-    """``take_action`` 收到的一个动作,转成 ``{key: float64 数组}``(``ik_ok`` 由 ee 分支之后填)。"""
-    return {"type": action_type, "action": {k: np.asarray(v, dtype=np.float64).reshape(-1) for k, v in action.items()},
-            "ik_ok": None}
+    """``take_action`` 收到的一个动作,转成 ``{key: float64 数组}``(``ik_ok`` / ``control`` 随后由执行分支填)。"""
+    return {
+        "type": action_type,
+        "action": {k: np.asarray(v, dtype=np.float64).reshape(-1) for k, v in action.items()},
+        "control": {},
+        "ik_ok": None,
+    }
 
 
 def _spans(marks, key):
@@ -77,6 +81,33 @@ def write_policy_actions(f, marks, records):
     if "ee" in types:
         g.create_dataset("ik_success", data=np.array([bool(r and r["ik_ok"] is not False) for r in last]))
 
+    # 全量逐 step 动作序列(长度 N = 总动作步数,不丢失 chunk 内中间动作,供重放使用)
+    sg = g.create_group("steps")
+    sg.attrs["action_type"] = ",".join(types)
+    for k, d in sorted(dims.items()):
+        arr = np.full((len(records), d), np.nan)
+        for i, r in enumerate(records):
+            if k in r["action"] and r["action"][k].shape[0] == d:
+                arr[i] = r["action"][k]
+        sg.create_dataset(k, data=arr)
+    if "ee" in types:
+        sg.create_dataset("ik_success", data=np.array([r["ik_ok"] is not False for r in records]))
+
+    # 全量逐 step 实际下发给关节控制器的目标位置(IK / 夹爪缩放之后;缺值填 NaN)
+    ctrl_dims = {}
+    for r in records:
+        for k, v in (r.get("control") or {}).items():
+            ctrl_dims.setdefault(k, v.shape[0])
+    if ctrl_dims:
+        cg = g.create_group("control")
+        for k, d in sorted(ctrl_dims.items()):
+            arr = np.full((len(records), d), np.nan)
+            for i, r in enumerate(records):
+                ctrl = r.get("control") or {}
+                if k in ctrl and ctrl[k].shape[0] == d:
+                    arr[i] = ctrl[k]
+            cg.create_dataset(k, data=arr)
+
 
 def write_s1(f, marks, variant, violation_steps, contact=None, zone=None, env_idx=0):
     """``violation_steps``:``{检查名: 第一次触发的动作步}``;
@@ -113,13 +144,15 @@ def write_s1(f, marks, variant, violation_steps, contact=None, zone=None, env_id
         rg.create_dataset("link_net_n", data=col("link_net"))
         rg.create_dataset("link_other_n", data=col("link_other"))
         c = g.create_group("contact")
-        c.attrs["threshold_n"] = FORCE_N
+        c.attrs["threshold_n"] = float(getattr(contact, "threshold_n", FORCE_N))
         c.attrs["grip_threshold_n"] = GRIP_N
         robot_hit = col("robot_hit") > 0  # (T-1, K)
         held_hit = col("held_hit") > 0  # (T-1, H, K)
         for k, label in enumerate(contact.labels):
             lg = c.create_group(label)
             lg.attrs["links"] = np.array(links, dtype=h5_str())
+            if hasattr(contact, "thresholds"):
+                lg.attrs["threshold_n"] = float(contact.thresholds[k])
             lg.create_dataset("link_force", data=force[:, k, :])
             lg.create_dataset("max_n", data=force[:, k, :].max(axis=-1))
             by_held = held_hit[:, :, k].any(axis=1)

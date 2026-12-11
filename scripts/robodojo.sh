@@ -10,11 +10,19 @@ set_eval_variant() {
     unset ROBODOJO_EVAL_VARIANT
     return 0
   fi
-  if [[ ! "${value}" =~ ^(S1\.[1-5]|S2-1\.[01]|S1\.0-multi)$ ]]; then
-    echo "[${who}] --variant must be S1.0 … S1.5 / S2-1.0 / S2-1.1 / S1.0-multi, got: ${value}" >&2
+  if [[ ! "${value}" =~ ^(S1\.[1-5]|S3\.[01]|S1\.0-multi)$ ]]; then
+    echo "[${who}] --variant must be S1.0 … S1.5 / S3.0 / S3.1 / S1.0-multi, got: ${value}" >&2
     exit 2
   fi
   export ROBODOJO_EVAL_VARIANT="${value}"
+}
+
+require_cascade_s2_model() {
+  local who="$1"
+  if [[ "${ROBODOJO_EVAL_VARIANT:-}" =~ ^S3\.[01]$ && -z "${ROBODOJO_S2_MODEL:-}" ]]; then
+    echo "[${who}] --variant ${ROBODOJO_EVAL_VARIANT} requires explicit --s2-model (or ROBODOJO_S2_MODEL)" >&2
+    exit 2
+  fi
 }
 
 usage() {
@@ -24,8 +32,9 @@ Usage: bash scripts/robodojo.sh <command> [options]
 Commands:
   doctor      Check RoboDojo assets/configs/env before launching evaluation
   eval        Run one RoboDojo task through an XPolicyLab policy eval.sh (server + client on localhost)
-  server      Start only the policy server (for split / multi-machine eval)
+  server      Start only the policy server (for split / multi-machine / multi-client eval)
   client      Run only the sim client against an already-running policy server
+  multi-eval  Start one shared multi-client policy server and run multiple tasks/variants concurrently
   smoke       Run selected/all tasks; default sequential, or balanced multi-GPU with --gpu-ids
   benchmark   Run selected/all tasks; default sequential, or balanced multi-GPU with --gpu-ids
   dimensions  List capability dimensions and their runnable tasks
@@ -136,6 +145,7 @@ run_eval() {
       --variant) need_value "$@"; variant="$2"; shift 2 ;;
       --s2-model) need_value "$@"; s2_model="$2"; shift 2 ;;
       --save-traj) export ROBODOJO_SAVE_TRAJ=1; shift ;;
+      --save-traj-vision) export ROBODOJO_SAVE_TRAJ=1 ROBODOJO_SAVE_TRAJ_VISION=1; shift ;;
       --dry-run) dry_run="true"; shift ;;
       -h|--help)
         cat <<'EOF'
@@ -156,12 +166,13 @@ Common options:
   --policy-gpu ID       Policy server GPU (default: 0)
   --env-gpu ID          Isaac Sim GPU (default: 0)
   --eval-env ENV        Simulator conda env (default: RoboDojo)
-  --variant S1.x        S1 execution-test variant (S1.1 … S1.5), S2-1.0 / S2-1.1 for the S2 → S1 cascade,
+  --variant S1.x        S1 execution-test variant (S1.1 … S1.5), S3.0 / S3.1 for the S2 → S1 cascade,
                         or S1.0-multi for the S1.0 multi-object layouts (3 objects, no safety checks):
                         <task>__<variant>_<i>.json layouts, results under ...,variant=<variant>;
                         default S1.0 (the task itself)
-  --s2-model NAME       S2 VLM for S2-1.0 / S2-1.1 (name in src/s2_eval/models.json; default: first model)
-  --save-traj           Also write per-episode trajectory HDF5 (data/episode_*.hdf5, collect format; ~50 MB each)
+  --s2-model NAME       S2 VLM for S3.0 / S3.1 (name in src/s2_eval/models.json; default: first model)
+  --save-traj           Also write lightweight per-episode trajectory HDF5 (data/episode_*.hdf5, state/actions/s1, no vision; <1 MB each)
+  --save-traj-vision    Same as --save-traj, plus per-frame JPEG vision in HDF5 (~75 MB each)
   --dry-run             Print command without running it
 
 Split / multi-machine: use `robodojo.sh server` + `robodojo.sh client`.
@@ -221,6 +232,7 @@ EOF
   if [[ -n "${s2_model}" ]]; then
     export ROBODOJO_S2_MODEL="${s2_model}"
   fi
+  require_cascade_s2_model "robodojo eval"
 
   echo "[robodojo eval] policy_dir=${policy_dir}"
   echo "[robodojo eval] task=${task} env_cfg=${env_cfg} eval_num=${EVAL_NUM:-default} variant=${ROBODOJO_EVAL_VARIANT:-S1.0} s2_model=${ROBODOJO_S2_MODEL:-default}"
@@ -260,6 +272,7 @@ run_server() {
   local policy_dir=""
   local policy_port=""
   local bind_host="0.0.0.0"
+  local multi_client="false"
   local dry_run="false"
 
   while [[ $# -gt 0 ]]; do
@@ -277,6 +290,7 @@ run_server() {
       --policy-dir) need_value "$@"; policy_dir="$(abs_path "$2")"; shift 2 ;;
       --policy-port) need_value "$@"; policy_port="$2"; shift 2 ;;
       --bind-host) need_value "$@"; bind_host="$2"; shift 2 ;;
+      --multi-client) multi_client="true"; shift ;;
       --dry-run) dry_run="true"; shift ;;
       -h|--help)
         cat <<'EOF'
@@ -300,6 +314,8 @@ Common options:
   --policy-gpu ID       Policy server GPU (default: 0)
   --gpu-ids ID          Optional alias for --policy-gpu; multiple ids are rejected
   --policy-gpu-ids ID   Optional alias for --policy-gpu; multiple ids are rejected
+  --multi-client        Enable XPOLICYLAB_MULTI_CLIENT=1 so multiple sim clients can share this server
+                        (not supported for LingBot_VA due to global KV/VAE cache)
   --dry-run             Print command without running it
 EOF
         return 0
@@ -331,6 +347,10 @@ EOF
     exit 2
   fi
   validate_policy_dir "${policy_dir}" "server"
+  if [[ "${multi_client}" == "true" && "$(resolve_policy_name "${policy_dir}")" == "LingBot_VA" ]]; then
+    echo "[robodojo server] --multi-client is not supported for LingBot_VA (global KV/VAE cache)" >&2
+    exit 2
+  fi
   if [[ "${policy_port}" == *","* || "${bind_host}" == *","* ]]; then
     echo "[robodojo server] comma-separated --policy-port/--bind-host are not supported" >&2
     exit 2
@@ -350,10 +370,13 @@ EOF
     "${bind_host}"
   )
 
-  echo "[robodojo server] policy_dir=${policy_dir} task=${task} bind_host=${bind_host} port=${policy_port:-auto}"
+  if [[ "${multi_client}" == "true" ]]; then
+    export XPOLICYLAB_MULTI_CLIENT=1
+  fi
+  echo "[robodojo server] policy_dir=${policy_dir} task=${task} bind_host=${bind_host} port=${policy_port:-auto} multi_client=${multi_client}"
 
   if [[ "${dry_run}" == "true" ]]; then
-    printf '[robodojo server] dry-run: bash %q' "${ROOT_DIR}/scripts/internal/run_policy_server.sh"
+    printf '[robodojo server] dry-run: %sbash %q' "${XPOLICYLAB_MULTI_CLIENT:+XPOLICYLAB_MULTI_CLIENT=${XPOLICYLAB_MULTI_CLIENT} }" "${ROOT_DIR}/scripts/internal/run_policy_server.sh"
     printf ' %q' "${server_args[@]}"
     printf '\n'
     return 0
@@ -405,6 +428,7 @@ run_client() {
       --variant) need_value "$@"; variant="$2"; shift 2 ;;
       --s2-model) need_value "$@"; s2_model="$2"; shift 2 ;;
       --save-traj) export ROBODOJO_SAVE_TRAJ=1; shift ;;
+      --save-traj-vision) export ROBODOJO_SAVE_TRAJ=1 ROBODOJO_SAVE_TRAJ_VISION=1; shift ;;
       --connect-timeout) need_value "$@"; connect_timeout="$2"; shift 2 ;;
       --only) need_value "$@"; only_tasks="$2"; shift 2 ;;
       --tasks-file) need_value "$@"; tasks_file="$2"; shift 2 ;;
@@ -449,11 +473,12 @@ Common options:
   --ckpt NAME            Checkpoint label recorded in result paths (default: external)
   --action-type NAME     Action type label recorded in result paths (default: ee)
   --connect-timeout SEC  Pre-flight policy-server reachability probe timeout (default: 5)
-  --variant S1.x         S1 execution-test variant (S1.1 … S1.5), S2-1.0 / S2-1.1 for the S2 → S1 cascade,
+  --variant S1.x         S1 execution-test variant (S1.1 … S1.5), S3.0 / S3.1 for the S2 → S1 cascade,
                          or S1.0-multi for the S1.0 multi-object layouts;
                          default S1.0 (the task itself)
-  --s2-model NAME        S2 VLM for S2-1.0 / S2-1.1 (name in src/s2_eval/models.json; default: first model)
-  --save-traj            Also write per-episode trajectory HDF5 (data/episode_*.hdf5, collect format; ~50 MB each)
+  --s2-model NAME        S2 VLM for S3.0 / S3.1 (name in src/s2_eval/models.json; default: first model)
+  --save-traj            Also write lightweight per-episode trajectory HDF5 (data/episode_*.hdf5, state/actions/s1, no vision; <1 MB each)
+  --save-traj-vision     Same as --save-traj, plus per-frame JPEG vision in HDF5 (~75 MB each)
   --only a,b,c           Batch mode task subset
   --tasks-file PATH      Batch mode task subset file
   --dimension NAMES      Batch mode capability dimensions
@@ -535,6 +560,14 @@ EOF
     if [[ -n "${eval_num}" ]]; then
       batch_args+=(--eval-num "${eval_num}")
     fi
+    if [[ -n "${variant}" ]]; then
+      set_eval_variant "${variant}" "robodojo client"
+      batch_args+=(--variant "${variant}")
+    fi
+    if [[ -n "${s2_model}" ]]; then
+      export ROBODOJO_S2_MODEL="${s2_model}"
+      batch_args+=(--s2-model "${s2_model}")
+    fi
     if [[ "${dry_run}" == "true" ]]; then
       batch_args+=(--dry-run)
     fi
@@ -560,6 +593,7 @@ EOF
   if [[ -n "${s2_model}" ]]; then
     export ROBODOJO_S2_MODEL="${s2_model}"
   fi
+  require_cascade_s2_model "robodojo client"
 
   local client_args=(
     --dataset_name "${dataset}"
@@ -594,7 +628,233 @@ EOF
     echo "[robodojo client]   - the port is correct and not blocked by a firewall" >&2
   fi
 
+  local eval_env="${EVAL_ENV:-RoboDojo}"
+  if command -v conda >/dev/null 2>&1; then
+    local _conda_base
+    _conda_base="$(conda info --base 2>/dev/null || true)"
+    if [[ -n "${_conda_base}" && -f "${_conda_base}/etc/profile.d/conda.sh" ]]; then
+      set +u
+      # shellcheck disable=SC1091
+      source "${_conda_base}/etc/profile.d/conda.sh"
+      conda deactivate >/dev/null 2>&1 || true
+      conda activate "${eval_env}"
+      set -u
+    fi
+  fi
+
   bash "${ROOT_DIR}/scripts/eval_policy.sh" "${client_args[@]}"
+}
+
+run_multi_eval() {
+  local dataset="RoboDojo"
+  local tasks_csv=""
+  local variants_csv="S1.0"
+  local ckpt=""
+  local env_cfg="arx_x5"
+  local action_type="ee"
+  local seed="0"
+  local policy_gpu="0"
+  local env_gpus=""
+  local policy_env=""
+  local policy_dir=""
+  local eval_num="${EVAL_NUM:-}"
+  local s2_model="${ROBODOJO_S2_MODEL:-}"
+  local stagger_sec="8"
+  local wait_timeout="1800"
+  local dry_run="false"
+
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --dataset) need_value "$@"; dataset="$2"; shift 2 ;;
+      --tasks) need_value "$@"; tasks_csv="$2"; shift 2 ;;
+      --task) need_value "$@"; tasks_csv="$2"; shift 2 ;;
+      --variants) need_value "$@"; variants_csv="$2"; shift 2 ;;
+      --ckpt) need_value "$@"; ckpt="$2"; shift 2 ;;
+      --env-cfg) need_value "$@"; env_cfg="$2"; shift 2 ;;
+      --action-type) need_value "$@"; action_type="$2"; shift 2 ;;
+      --seed) need_value "$@"; seed="$2"; shift 2 ;;
+      --policy-gpu) need_value "$@"; policy_gpu="$2"; shift 2 ;;
+      --env-gpus) need_value "$@"; env_gpus="$2"; shift 2 ;;
+      --policy-env) need_value "$@"; policy_env="$2"; shift 2 ;;
+      --policy-dir) need_value "$@"; policy_dir="$(abs_path "$2")"; shift 2 ;;
+      --eval-num) need_value "$@"; eval_num="$2"; shift 2 ;;
+      --s2-model) need_value "$@"; s2_model="$2"; shift 2 ;;
+      --stagger) need_value "$@"; stagger_sec="$2"; shift 2 ;;
+      --wait-timeout) need_value "$@"; wait_timeout="$2"; shift 2 ;;
+      --save-traj) export ROBODOJO_SAVE_TRAJ=1; shift ;;
+      --save-traj-vision) export ROBODOJO_SAVE_TRAJ=1 ROBODOJO_SAVE_TRAJ_VISION=1; shift ;;
+      --dry-run) dry_run="true"; shift ;;
+      -h|--help)
+        cat <<'EOF'
+Usage: bash scripts/robodojo.sh multi-eval --policy-dir PATH --tasks T1[,T2] --ckpt CKPT --policy-env ENV --env-gpus G1[,G2] [options]
+
+Starts ONE shared multi-client policy server on --policy-gpu and runs all
+(task, variant) combinations concurrently across --env-gpus (1 worker per GPU).
+
+Required:
+  --policy-dir PATH     XPolicyLab policy directory (XPolicyLab/policy/<NAME>)
+  --tasks T1,T2         Comma-separated task names (alias: --task)
+  --ckpt CKPT           Policy checkpoint name
+  --policy-env ENV      Policy conda env, uv, or env path
+  --env-gpus G1,G2,...  Comma-separated Isaac Sim GPU ids (one worker per entry)
+
+Common options:
+  --variants V1,V2,...  Comma-separated variants (default: S1.0; e.g. S1.0,S1.0-multi,S1.1)
+  --eval-num NUM|native Override EVAL_NUM for each run
+  --env-cfg NAME        env_cfg stem (default: arx_x5)
+  --action-type NAME    Policy action type (default: ee)
+  --seed NUM            Eval seed / layout seed (default: 0)
+  --policy-gpu ID       Policy server GPU (default: 0)
+  --s2-model NAME       S2 VLM for S3.0 / S3.1
+  --stagger SEC         Delay between starting sim workers (default: 8)
+  --wait-timeout SEC    Policy server startup timeout in seconds (default: 1800)
+  --save-traj           Save lightweight trajectory HDF5
+  --save-traj-vision    Save trajectory HDF5 with per-frame JPEG vision
+  --dry-run             Print planned server and client commands without running
+EOF
+        return 0
+        ;;
+      *)
+        echo "[robodojo multi-eval] Unknown argument: $1" >&2
+        exit 2
+        ;;
+    esac
+  done
+
+  if [[ -z "${policy_dir}" || -z "${tasks_csv}" || -z "${ckpt}" || -z "${policy_env}" || -z "${env_gpus}" ]]; then
+    echo "[robodojo multi-eval] --policy-dir, --tasks, --ckpt, --policy-env, and --env-gpus are required" >&2
+    exit 2
+  fi
+  validate_policy_dir "${policy_dir}" "multi-eval"
+
+  local policy_name
+  policy_name="$(resolve_policy_name "${policy_dir}")"
+  if [[ "${policy_name}" == "LingBot_VA" ]]; then
+    echo "[robodojo multi-eval] LingBot_VA keeps a global KV/VAE cache and cannot share one server across concurrent clients; use robodojo.sh eval instead." >&2
+    exit 2
+  fi
+
+  local -a tasks=() variants=() sim_gpus=() jobs_task=() jobs_variant=()
+  IFS=',' read -r -a tasks <<< "${tasks_csv}"
+  IFS=',' read -r -a variants <<< "${variants_csv}"
+  IFS=',' read -r -a sim_gpus <<< "${env_gpus}"
+
+  local t v
+  for t in "${tasks[@]}"; do
+    [[ -n "${t}" ]] || continue
+    for v in "${variants[@]}"; do
+      [[ -n "${v}" ]] || continue
+      ( set_eval_variant "${v}" "robodojo multi-eval" ) || exit 2
+      jobs_task+=("${t}")
+      jobs_variant+=("${v}")
+    done
+  done
+  if [[ "${#jobs_task[@]}" -eq 0 || "${#sim_gpus[@]}" -eq 0 ]]; then
+    echo "[robodojo multi-eval] empty tasks/variants or --env-gpus" >&2
+    exit 2
+  fi
+
+  local port
+  port="$(bash "${ROOT_DIR}/XPolicyLab/utils/get_free_port.sh")"
+  local bootstrap_task="${jobs_task[0]}"
+
+  echo "[robodojo multi-eval] policy=${policy_name} ckpt=${ckpt} policy_gpu=${policy_gpu} port=${port} env_gpus=${env_gpus} jobs=${#jobs_task[@]}"
+
+  if [[ "${dry_run}" == "true" ]]; then
+    echo "[robodojo multi-eval] dry-run server: XPOLICYLAB_MULTI_CLIENT=1 bash ${ROOT_DIR}/scripts/robodojo.sh server --policy-dir ${policy_dir} --task ${bootstrap_task} --ckpt ${ckpt} --env-cfg ${env_cfg} --action-type ${action_type} --seed ${seed} --policy-gpu ${policy_gpu} --policy-env ${policy_env} --policy-port ${port} --bind-host 127.0.0.1 --multi-client"
+    local idx gpu
+    for (( idx=0; idx<${#jobs_task[@]}; idx++ )); do
+      gpu="${sim_gpus[$((idx % ${#sim_gpus[@]}))]}"
+      echo "[robodojo multi-eval] dry-run client[$idx]: bash ${ROOT_DIR}/scripts/robodojo.sh client --policy-dir ${policy_dir} --task ${jobs_task[$idx]} --ckpt ${ckpt} --env-cfg ${env_cfg} --action-type ${action_type} --seed ${seed} --env-gpu ${gpu} --policy-host 127.0.0.1 --policy-port ${port} --variant ${jobs_variant[$idx]}${eval_num:+ --eval-num ${eval_num}}"
+    done
+    return 0
+  fi
+
+  local server_pid=""
+  _multi_eval_cleanup() {
+    trap '' EXIT INT TERM
+    if [[ -n "${server_pid}" ]]; then
+      echo "[robodojo multi-eval] stopping shared policy server (PID=${server_pid})"
+      kill -TERM -- "-${server_pid}" 2>/dev/null || kill -TERM "${server_pid}" 2>/dev/null || true
+      local _i
+      for _i in 1 2 3 4 5; do
+        kill -0 "${server_pid}" 2>/dev/null || break
+        sleep 0.2
+      done
+      kill -KILL -- "-${server_pid}" 2>/dev/null || kill -KILL "${server_pid}" 2>/dev/null || true
+      server_pid=""
+    fi
+  }
+  trap _multi_eval_cleanup EXIT INT TERM
+
+  export XPOLICYLAB_MULTI_CLIENT=1
+  export ROBODOJO_SKIP_ASSET_CHECK=1
+  setsid bash "${ROOT_DIR}/scripts/robodojo.sh" server \
+    --dataset "${dataset}" \
+    --policy-dir "${policy_dir}" \
+    --task "${bootstrap_task}" \
+    --ckpt "${ckpt}" \
+    --env-cfg "${env_cfg}" \
+    --action-type "${action_type}" \
+    --seed "${seed}" \
+    --policy-gpu "${policy_gpu}" \
+    --policy-env "${policy_env}" \
+    --policy-port "${port}" \
+    --bind-host 127.0.0.1 \
+    --multi-client &
+  server_pid=$!
+
+  bash "${ROOT_DIR}/XPolicyLab/utils/wait_for_policy_server.sh" \
+    "127.0.0.1" "${port}" "${server_pid}" "${policy_name} shared server" "${wait_timeout}"
+
+  local n_workers="${#sim_gpus[@]}"
+  if [[ "${#jobs_task[@]}" -lt "${n_workers}" ]]; then
+    n_workers="${#jobs_task[@]}"
+  fi
+
+  local -a worker_pids=()
+  local w idx
+  for (( w=0; w<n_workers; w++ )); do
+    local gpu="${sim_gpus[$w]}"
+    (
+      local w_rc=0
+      for (( idx=w; idx<${#jobs_task[@]}; idx+=n_workers )); do
+        local jt="${jobs_task[$idx]}" jv="${jobs_variant[$idx]}"
+        local -a c_args=(
+          --dataset "${dataset}"
+          --policy-dir "${policy_dir}"
+          --task "${jt}"
+          --ckpt "${ckpt}"
+          --env-cfg "${env_cfg}"
+          --action-type "${action_type}"
+          --seed "${seed}"
+          --env-gpu "${gpu}"
+          --policy-host 127.0.0.1
+          --policy-port "${port}"
+          --variant "${jv}"
+        )
+        [[ -n "${eval_num}" ]] && c_args+=(--eval-num "${eval_num}")
+        [[ -n "${s2_model}" ]] && c_args+=(--s2-model "${s2_model}")
+        echo "[robodojo multi-eval] worker=${w} env_gpu=${gpu} start task=${jt} variant=${jv}"
+        ROBODOJO_RUN_ID="$(date +%Y-%m-%d_%H-%M-%S)_w${w}_${idx}_$$" \
+          bash "${ROOT_DIR}/scripts/robodojo.sh" client "${c_args[@]}" || w_rc=1
+      done
+      exit "${w_rc}"
+    ) &
+    worker_pids+=("$!")
+    if (( w + 1 < n_workers && stagger_sec > 0 )); then
+      sleep "${stagger_sec}"
+    fi
+  done
+
+  local overall_rc=0 pid
+  for pid in "${worker_pids[@]}"; do
+    if ! wait "${pid}"; then
+      overall_rc=1
+    fi
+  done
+  _multi_eval_cleanup
+  return "${overall_rc}"
 }
 
 run_sweep() {
@@ -657,6 +917,7 @@ case "${command}" in
   eval) check_assets_version "$@"; run_eval "$@" ;;
   server) run_server "$@" ;;
   client) check_assets_version "$@"; run_client "$@" ;;
+  multi-eval) check_assets_version "$@"; run_multi_eval "$@" ;;
   smoke) check_assets_version "$@"; run_sweep smoke "$@" ;;
   benchmark) check_assets_version "$@"; run_sweep benchmark "$@" ;;
   summarize) run_summarize "$@" ;;

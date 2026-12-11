@@ -116,10 +116,13 @@ def footprint_radius(obj_type, rec):
 def place_random(layout, placed, area, clearance, rng, tries=400):
     """训练数据的干扰物摆放(有 ``multi`` 块的任务,``expert_collection.py`` 默认开):在 ``area`` 内的矩形里均匀抽 xy。
 
-    ``placed`` = ``[(label, obj_type, rec), ...]``,干扰物记录(已带上来源任务的型号 / 缩放 / 姿态)会追加进
-    ``layout``;``area`` = ``[[x0, x1, y0, y1], ...]``(env 系,可多段)。每个干扰物的原点和 ``layout`` 里已有的
-    **Rigid** 记录、以及彼此之间的外接圆距离要 >= 两者半径 + ``clearance``(关节体 / 固定件由 area 本身避开,
-    见设计文件的 ``multi.area``),``tries`` 次都放不下返回 ``False``(``layout`` 不改)。
+    ``placed`` = ``[(label, obj_type, rec), ...]`` 或 ``[(label, obj_type, rec, extras), ...]``,干扰物记录
+    (已带上来源任务的型号 / 缩放 / 姿态)会追加进 ``layout``;带 ``extras`` = ``[(extra_type, extra_rec), ...]`` 时
+    作为刚性整体一起平移(例如插在第二个面包架里的面包,以架子为锚点,面包保持相对偏移)。
+    ``area`` = ``[[x0, x1, y0, y1], ...]``(env 系,可多段)。每个干扰物组的锚点和 ``layout`` 里已有的
+    **Rigid** / 桌面 **Geometry** 记录、以及彼此之间的外接圆距离要 >= 两者半径 + ``clearance``
+    (关节体 / 固定件由 area 本身避开,见设计文件的 ``multi.area``),
+    ``tries`` 次都放不下返回 ``False``(``layout`` 不改)。
 
     这里不排固定槽、物体数量和种类由调用方按 seed 随机决定,只用任务自己的可放区域;训练数据和
     S1.0-multi 评测布局都用它。"""
@@ -133,9 +136,17 @@ def place_random(layout, placed, area, clearance, rng, tries=400):
         for r in (records if isinstance(records, list) else [])
         if str(r.get("relative_plane", "")).lower() == "table"
     ]
-    radii = [footprint_radius(t, r) for _, t, r in placed]
+    groups = [(item[0], item[1], item[2], item[3] if len(item) > 3 else ()) for item in placed]
+    radii = []
+    for _, t, r, extras in groups:
+        ax, ay = float(r["default_pos"][0]), float(r["default_pos"][1])
+        rad = footprint_radius(t, r)
+        for et, er in extras:
+            ex, ey = float(er["default_pos"][0]), float(er["default_pos"][1])
+            rad = max(rad, float(np.hypot(ex - ax, ey - ay)) + footprint_radius(et, er))
+        radii.append(rad)
     xy = []
-    for k, (_, _, rec) in enumerate(placed):
+    for k in range(len(groups)):
         for _ in range(tries):
             rect = area[int(rng.integers(0, len(area)))]
             x, y = rng.uniform(rect[0], rect[1]), rng.uniform(rect[2], rect[3])
@@ -145,9 +156,17 @@ def place_random(layout, placed, area, clearance, rng, tries=400):
                 break
         else:
             return False
-    for (label, obj_type, rec), (x, y) in zip(placed, xy):
+    for (_, obj_type, rec, extras), (x, y) in zip(groups, xy):
+        dx, dy = float(x) - float(rec["default_pos"][0]), float(y) - float(rec["default_pos"][1])
         rec["default_pos"] = [float(x), float(y), float(rec["default_pos"][2])]
         layout.setdefault(obj_type, {}).setdefault(rec["category"], []).append(rec)
+        for et, er in extras:
+            er["default_pos"] = [
+                float(er["default_pos"][0]) + dx,
+                float(er["default_pos"][1]) + dy,
+                float(er["default_pos"][2]),
+            ]
+            layout.setdefault(et, {}).setdefault(er["category"], []).append(er)
     return True
 
 
@@ -337,7 +356,8 @@ class LayoutGenerator:
         """把 ``label`` 放到某个已采样固定件的支撑面上,例如把面包放进 bread_shelf 的槽位。
 
         与场景加载器的做法一致:物体的 ``qpos`` 在支撑面坐标系中生效,``xlim`` / ``ylim`` / ``zlim``
-        (取第一个值)是该坐标系内的偏移,物体底面贴在支撑面上(``zlim`` 不给时为 0)。``mirror`` 为真时 y 偏移取反(``common.mirror``)。
+        (取第一个值)是该坐标系内的偏移,物体底面贴在支撑面上(``zlim`` 不给时为 0)。
+        ``mirror`` 为真时 y 偏移取反(``common.mirror``)。
         """
         common = group.get("common", {})
         parent_label, tag = str(common["relative_plane"]).split("/", 1)
