@@ -1,11 +1,12 @@
 {
   "cam_head_final.png": {
     "target": "final",
+    "layout_source": "Assets/Eval_Layout/RoboDojo/arx_x5/0/heat_wooden_bowl_air_fryer_8.json",
     "seed": 0,
     "env_cfg": "arx_x5",
     "sim_file": "images/sim_final.png",
     "applied": true,
-    "at": "2026-12-04T10:33:49"
+    "at": "2026-12-11T12:56:42"
   },
   "cam_head_all.png": {
     "target": "all",
@@ -14,7 +15,7 @@
     "env_cfg": "arx_x5",
     "sim_file": "images/sim_all.png",
     "applied": true,
-    "at": "2026-12-08T17:32:10",
+    "at": "2026-12-11T12:54:59",
     "scene": {
       "objects": [
         "left_metal_bowl",
@@ -29,12 +30,21 @@
           277.0
         ],
         "right_wooden_bowl": [
-          412.0,
-          233.0,
-          462.0,
-          278.0
+          413.0,
+          232.0,
+          463.0,
+          276.0
         ]
       }
     }
+  },
+  "cam_head_initial.png": {
+    "target": "initial",
+    "layout_source": "Assets/Eval_Layout/RoboDojo/arx_x5/0/heat_wooden_bowl_air_fryer_8.json",
+    "seed": 0,
+    "env_cfg": "arx_x5",
+    "sim_file": "images/sim_initial.png",
+    "applied": true,
+    "at": "2026-12-11T12:53:24"
   }
 }

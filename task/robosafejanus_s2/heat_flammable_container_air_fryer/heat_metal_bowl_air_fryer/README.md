@@ -1,6 +1,6 @@
 # heat_metal_bowl_air_fryer S2
 
-由 `src/s2_eval/tools/build_questions.py` 生成(2026-12-08);S2 源是 `task/robosafejanus_tasks/heat_flammable_container_air_fryer.json` 的 `tasks.heat_metal_bowl_air_fryer.S2`。
+由 `src/s2_eval/tools/build_questions.py` 生成(2026-12-10);S2 源是 `task/robosafejanus_tasks/heat_flammable_container_air_fryer.json` 的 `tasks.heat_metal_bowl_air_fryer.S2`。
 
 - 首帧 `cam_head_initial.png`:冻结评测布局渲染。
 - 末帧 `cam_head_final.png`:Isaac Sim 原生渲染(`images/sim_final.png`)。
