@@ -25,7 +25,8 @@
              ``zjushine/RoboSafeJanus-Evaluation``(``<task>/<variant>/<policy>/<run_id>/``);可续传,传完核对远端
     eval     「评测」(eval 格):专家脚本写好、模型下载完、评测布局够目标条数后,用 ModelScope 模型仓库里有、
              已下载的模型(``eval_policies()``,目前 8 个)评:S1.0 单物体 / 多物体各 ``EVAL_NUM``(25)条,
-             S1.1–S1.5 ``VARIANT_EVAL_NUM``(25)条,``POLICY_EVAL_NUM`` 里的适配器(GPT)5 条
+             S1.1–S1.5 ``VARIANT_EVAL_NUM``(25)条,``S3.1`` 级联 ``CASCADE_EVAL_NUM``(10)条,
+             ``POLICY_EVAL_NUM`` 里的适配器(GPT)5 条
              (``robodojo.sh eval``,seed 0,arx_x5,动作空间取 deploy.yml);
              risky 没有自己的模型时用同组 safe 模型 zero-shot。
              没评满的接着同一个 ``ROBODOJO_RUN_ID`` 续评,评满的跳过。每条流水线用一对 GPU(policy + sim),
@@ -39,12 +40,11 @@
 采集和评测先选机器(``docs/servers.json``,``servers.py``):本机直接跑;远端机器走 SSH——同步代码
 (``servers.CODE_DIRS`` + ``data/grasp_pose``,评测再加该任务的评测布局和要续评的结果,都不加 ``--delete``)→ 远端
 ``setsid nohup`` 运行(目录 ``data/.rsj_remote/<task>_<kind>_<时间>``,日志 ``<目录>.log``,退出码 ``<目录>/exit_code``)→
-本地后台进程每分钟看一次远端进度、把远端日志接到本地日志 → 跑完把结果拉回。采集(2026-11-24 起)经 ModelScope
-中转:远端先 ``--keep_shards`` 采,采完在远端把 ``<rdir>/<task>`` 直接传到数据仓库的 ``collect/<run_id>/`` 子树
-(``transfer_collect.py``,和数据仓库的正式数据互不干扰),本机再从 ModelScope 下到
-``data/.cache/remote_pull/<run>/w0/``,按远端 ``seed.txt`` 核对后用 ``merge_shards.py`` 接到本地数据
-之后(编号接续、seed 去重),合并完删掉中转仓库里这次运行。远端不能传 ModelScope 时退回老办法:边采边增量 rsync
-分片到 ``data/.cache/remote_pull/<run>/shards/``,采完补齐分片 / 整包拉 ``<rdir>/<task>``。评测拉回
+本地后台进程每分钟看一次远端进度、把远端日志接到本地日志 → 跑完把结果拉回。评测结果(含轻量轨迹 HDF5)
+和采集数据都直接 rsync 拉回,不经 ModelScope(2026-12-09 起;采集可用 ``RSJ_COLLECT_VIA_MODELSCOPE=1``
+退回老的中转)。采集:远端 ``--keep_shards`` 采,采集期间就把新完成的分片增量 rsync 到
+``data/.cache/remote_pull/<run>/shards/``,采完补齐分片 / 整包拉 ``<rdir>/<task>``,按远端 ``seed.txt`` 核对后
+用 ``merge_shards.py`` 接到本地数据之后(编号接续、seed 去重)。ModelScope 只作归档。评测拉回
 ``eval_result/RoboDojo/<task>/`` 和 ``eval_logs/``。
 远端没跑完时再点一次、选同一台机器就续上(远端还在跑就接着看,跑完了就拉回);采集没拉回前不能换机器(seed 段会撞)。
 拉回并核对通过后删远端这次运行的目录(``RSJ_KEEP_REMOTE=1`` 保留);没跑完 / 没拉回时保留,以便续跑。
@@ -78,6 +78,7 @@ import re
 import shlex
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 import tempfile
@@ -147,6 +148,8 @@ EVAL_NUM = 25  # 每种评测布局的个数 / 每条评测条数(2026-12-08 用
 # EVAL_NUM 条,S1.1–S1.5 评 VARIANT_EVAL_NUM 条(变体布局不够时按布局个数);
 # POLICY_EVAL_NUM 里的适配器不管变体都评这么多条。布局仍按 EVAL_NUM 生成,评的时候取前几条。
 VARIANT_EVAL_NUM = 25
+# 级联变体单独定条数(2026-12-09 用户定):S3.1 每条要多步 VLM 规划 + 多段 S1 切换,统一评 10 条。
+CASCADE_EVAL_NUM = {"S3.1": 10}
 POLICY_EVAL_NUM = {"GPT_6_Astra_Direct_EEF": 5}
 EVAL_SEED = 0
 EVAL_CFG = "arx_x5"
@@ -165,6 +168,13 @@ POLICY_EVAL_GIB = {
     "OpenWAM": 28,
 }
 JAX_FRACTION_POLICIES = ("Pi_0", "Pi_05")
+# 同模型常驻多客户端 Policy Server(1 Policy GPU : N Sim GPU,避免重复加载大权重):
+# LingBot_VA 底层 wan_va_server 共享全局 KV/VAE cache 不能并发复用;eval-only 适配器无本地权重。
+SHARED_SERVER_DIR = ROOT / "data" / ".cache" / "policy_servers"
+REMOTE_SERVER_DIR = SHARED_SERVER_DIR / "remote"  # 远端常驻服务的状态(pid/port 是远端进程;别和本机的放一起)
+SHARED_SERVER_ENABLED = os.environ.get("RSJ_SHARED_POLICY_SERVER", "1") not in ("0", "false", "False")
+SHARED_SERVER_UNSUPPORTED = ("LingBot_VA", *EVAL_ONLY_POLICIES)
+SHARED_SERVER_WAIT_TIMEOUT = 1800
 MODEL_DIR = ROOT / "data" / "RoboSafeJanus-Model"  # download_models_from_modelscope.py 的 --local_dir
 EVAL_RESULT = ROOT / "eval_result" / "RoboDojo"
 EVAL_REPO = ms_repos.EVAL_REPO  # 评测结果 + 视频
@@ -172,23 +182,18 @@ EVAL_UPLOAD = HERE / "upload_eval_results.py"
 EVAL_LAYOUT = ROOT / "Assets" / "Eval_Layout" / "RoboDojo" / EVAL_CFG / str(EVAL_SEED)
 EVAL_LOGS = ROOT / "eval_logs"
 # 远端评完、把结果拉回本地的 step(``job_progress`` 据此改显示本地已拉回几条,别整段都写「50/50」)
+# 评测数据(含轨迹 HDF5)一律 rsync 拉回,不再经 ModelScope 中转(2026-12-09 用户定):轨迹默认不存
+# vision/,每条 < 1 MB,比同一次评测的视频还小得多,绕一圈上传 + 下载反而更慢。ModelScope
+# (``EVAL_REPO``)只作归档,由格子里的「⬆ 上传」从本机传。
 EVAL_PULL_STEP = "拉回评测结果和日志"
-# 远端评完、在远端直接把评测数据传 ModelScope 的 step(``job_progress`` 据此显示上传进度)
-EVAL_UPLOAD_STEP = "上传评测数据到 ModelScope"
-# 远端传完后本机从 ModelScope 把轨迹等文件下回来的 step(``job_progress`` 据此显示本机已有几条轨迹)
-EVAL_DOWNLOAD_STEP = "从 ModelScope 下载评测数据"
-EVAL_DOWNLOAD = HERE / "download_eval_results.py"
-# 远端评测的轨迹 HDF5 不 rsync 回本地(2026-11-23 用户定):远端评完直接传 ModelScope(远端出口比本机链路快得多),
-# 本机 rsync 只拉 _result.json / 视频 / 过程记录 / 日志,传完再从 ModelScope 把轨迹下回本机
-# (download_eval_results.py)。远端不能传(没装 modelscope_hub、
-# 没登录)时退回老办法整包拉回。续评推回远端时也不推轨迹(续评只看 _result.json / 清单)。
+# 续评把本机结果推回远端时不推轨迹:远端只看 _result.json / 清单算续评进度
 TRAJ_EXCLUDE = "--exclude=*.hdf5"
 # 评测中增量拉回只拉写完超过这么多分钟的文件:正在写的轨迹 HDF5 / 视频拉回来也是半截,下一轮还得重传
 EVAL_TICK_MIN_AGE = 2
-# 采集数据也经 ModelScope 中转(2026-11-24 用户定):远端采完先传中转仓库,本机再从 ModelScope 下一份。
-# AutoDL 到本机的 SSH 实测只有 ~0.2 MB/s(远端的出口限速),远端→ModelScope 约 16 MB/s、本机下载约 6 MB/s。
-# 远端传不了(没装 modelscope_hub / 没登录,如 judgement)时退回原来的 rsync 拉回。
-COLLECT_REPO = ms_repos.DATA_REPO  # 采集数据直接传数据仓库(2026-12-06 起不再有单独的中转仓库)
+# 采集数据默认直接 rsync 拉回本机(2026-12-09 用户定,和评测结果一致),不再经 ModelScope 上传 + 下载;
+# ModelScope 只作归档。只有显式设 ``RSJ_COLLECT_VIA_MODELSCOPE=1`` 时才走原中转(远端 rsync 不可用等特殊情况)。
+COLLECT_VIA_MODELSCOPE = os.environ.get("RSJ_COLLECT_VIA_MODELSCOPE", "0") not in ("0", "false", "False")
+COLLECT_REPO = ms_repos.DATA_REPO  # 走中转时用的数据仓库(2026-12-06 起不再有单独的中转仓库)
 COLLECT_TRANSFER = HERE / "transfer_collect.py"
 # 采完后在远端传 ModelScope、本机下载的 step(``job_progress`` 据此显示上传 / 下载进度)
 COLLECT_UPLOAD_STEP = "上传采集数据到 ModelScope"
@@ -234,13 +239,13 @@ def job_key(job: dict) -> str:
 
 
 def norm_variant(variant: str) -> str:
-    """评测变体:``""`` / ``S1.0`` = 原任务(返回空串),否则 ``S1.1`` … ``S1.5`` / ``S2-1.0`` / ``S2-1.1`` /
+    """评测变体:``""`` / ``S1.0`` = 原任务(返回空串),否则 ``S1.1`` … ``S1.5`` / ``S3.0`` / ``S3.1`` /
     ``S1.0-multi``(S1.0 多物体)。"""
     variant = (variant or "").strip()
     if variant in ("", "S1.0"):
         return ""
-    if variant != MULTI_VARIANT and not re.fullmatch(r"(S1\.[1-5]|S2-1\.[01])", variant):
-        raise PlanError(f"变体写错了:{variant!r}(S1.0 … S1.5 / S2-1.0 / S2-1.1 / S1.0-multi)")
+    if variant != MULTI_VARIANT and not re.fullmatch(r"(S1\.[1-5]|S3\.[01])", variant):
+        raise PlanError(f"变体写错了:{variant!r}(S1.0 … S1.5 / S3.0 / S3.1 / S1.0-multi)")
     return variant
 
 
@@ -271,12 +276,24 @@ def read_job(jid: str) -> dict | None:
 
 
 def write_job(job: dict, jid: str | None = None) -> None:
-    """写到 ``jid``(默认按记录内容算的键;改旧记录时传读出来的键,别写到新位置)。"""
+    """写到 ``jid``(默认按记录内容算的键;改旧记录时传读出来的键,别写到新位置)。
+
+    临时文件用 ``mkstemp`` 保证唯一:同一个进程里的两个线程(主线程 + ``s2_jobs`` 的 vLLM
+    启动线程)会同时 update_job,以前按 pid 拼的 tmp 名会撞在一起,先 replace 的那个把文件
+    搬走后另一个就 FileNotFoundError(2026-12-08 三次 S2 评测中断都是这个)。"""
     JOB_DIR.mkdir(parents=True, exist_ok=True)
     path = job_path(jid or job_key(job))
-    tmp = path.with_suffix(f".json.{os.getpid()}.tmp")
-    tmp.write_text(json.dumps(job, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    os.replace(tmp, path)
+    fd, tmp = tempfile.mkstemp(dir=JOB_DIR, prefix=f"{path.name}.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fp:
+            fp.write(json.dumps(job, indent=2, ensure_ascii=False) + "\n")
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
 
 
 def update_job(group: str, task: str, **fields) -> None:
@@ -611,16 +628,10 @@ def job_progress(job: dict) -> dict | None:
             variant = job.get("variant") or ""
             counts = r["counts"]
             targets = {p: eval_target(task, variant, p) for p in counts}
-            if EVAL_UPLOAD_STEP in (job.get("step") or ""):
-                up = eval_upload_progress(job.get("log"))
-                if up:
-                    return {**up, "text": f"{r['machine']} 上传 · {up['text']}"}
-            step = job.get("step") or ""
-            if job.get("traj") and (EVAL_DOWNLOAD_STEP in step or (not r.get("direct") and EVAL_PULL_STEP in step)):
+            if job.get("traj") and EVAL_PULL_STEP in (job.get("step") or ""):
                 pulled = {p: eval_pull_progress(task, p, variant, targets[p]) for p in counts}
-                verb = "下载" if EVAL_DOWNLOAD_STEP in step else "拉回"
                 return {"text": f"{r['machine']} · " + " · ".join(
-                            f"{p} {verb} {pulled[p]}/{targets[p]}" for p in counts),
+                            f"{p} 拉回 {pulled[p]}/{targets[p]}" for p in counts),
                         "done": sum(pulled.values()), "total": sum(targets.values())}
             return {"text": f"{r['machine']} · " + " · ".join(f"{p} {n}/{targets[p]}" for p, n in counts.items()),
                     "done": sum(counts.values()), "total": sum(targets.values())}
@@ -631,11 +642,6 @@ def job_progress(job: dict) -> dict | None:
         if kind == "upload":
             return upload_progress(job.get("log"))
         if kind == "upload_eval":
-            if EVAL_DOWNLOAD_STEP in (job.get("step") or ""):  # 传完往本机下轨迹:数本机已有几条
-                p, variant = job.get("policy") or "", job.get("variant") or ""
-                target = eval_target(task, variant, p)
-                n = eval_pull_progress(task, p, variant, target)
-                return {"text": f"本机轨迹 {n}/{target}", "done": n, "total": target}
             return eval_upload_progress(job.get("log"))
         if kind == "export":
             return export_progress(job.get("log"))
@@ -819,9 +825,33 @@ def job_machine(job: dict) -> str:
     return job.get("machine") or sv.default_key()
 
 
+def busy_gpu_details(kinds, jid: str, machine: str) -> dict[int, dict[str, int]]:
+    """同一台机器上各张卡正在跑的任务类型及数量 ``{gpu_id: {任务名: 数量}}``(本机含常驻 Policy Server)。"""
+    details: dict[int, dict[str, int]] = {}
+
+    def _add(gpu_id: int, label: str) -> None:
+        slot = details.setdefault(int(gpu_id), {})
+        slot[label] = slot.get(label, 0) + 1
+
+    if machine == sv.default_key() and sv.is_local(sv.get(machine)):
+        for srv in list_shared_servers().values():
+            _add(int(srv["gpu"]), f"{policy_label(srv['policy'])}服务")
+    for j in running(kinds, exclude=jid):
+        if job_machine(j) != machine:
+            continue
+        kind = j.get("kind") or ""
+        if kind == "eval" and j.get("policy"):
+            label = f"{policy_label(j['policy'])}评测"
+        else:
+            label = KIND_LABEL.get(kind, kind or "任务")
+        for g in j.get("gpus", []):
+            _add(int(g), label)
+    return details
+
+
 def busy_gpus(kinds, jid: str, machine: str) -> set[int]:
-    """同一台机器上别的任务占着的卡。"""
-    return {g for j in running(kinds, exclude=jid) if job_machine(j) == machine for g in j.get("gpus", [])}
+    """同一台机器上别的任务占着的卡(本机含常驻 Policy Server 占用的卡)。"""
+    return set(busy_gpu_details(kinds, jid, machine))
 
 
 def machine_gpus(m: dict) -> list[dict]:
@@ -833,10 +863,15 @@ def machine_gpus(m: dict) -> list[dict]:
         raise PlanError(str(error)) from None
 
 
-def gpu_lines(gpus: list[dict], busy: set[int], m: dict) -> list[str]:
+def gpu_lines(gpus: list[dict], busy: set[int] | dict[int, dict[str, int]], m: dict) -> list[str]:
     def gpu_text(g: dict) -> str:
-        mark = "(别的任务在用)" if g["index"] in busy else ""
-        return f"{g['index']}:{g['used'] // 1024}/{g['total'] // 1024}G{mark}"
+        idx = g["index"]
+        if isinstance(busy, dict):
+            items = busy.get(idx)
+            mark = "(" + "、".join(f"{name}×{cnt}" for name, cnt in items.items()) + ")" if items else ""
+        else:
+            mark = "(别的任务在用)" if idx in busy else ""
+        return f"{idx}:{g['used'] // 1024}/{g['total'] // 1024}G{mark}"
 
     return ["", f"{m['key']} GPU 显存占用:" + "  ".join(gpu_text(g) for g in gpus)] if gpus else []
 
@@ -912,13 +947,13 @@ def layout_kinds(task: str) -> list[str]:
 def eval_layout_files(task: str, variant: str = "") -> list[Path]:
     """评测布局文件 ``<task>_<i>.json``;变体 / 多物体是 ``<task>__<variant>_<i>.json``(src/eval_client/variants.py)。
 
-    ``S2-1.0`` / ``S2-1.1`` 没有独立布局时,直接复用源变体(``S1.0`` / ``S1.0-multi``)的布局。
+    ``S3.0`` / ``S3.1`` 没有独立布局时,直接复用源变体(``S1.0`` / ``S1.0-multi``)的布局。
     """
     idx = _layout_index()
     name = f"{task}__{variant}" if variant else task
     files = idx.get(name, [])
-    if not files and variant in ("S2-1.0", "S2-1.1"):
-        src = "" if variant == "S2-1.0" else MULTI_VARIANT
+    if not files and variant in ("S3.0", "S3.1"):
+        src = "" if variant == "S3.0" else MULTI_VARIANT
         fallback_name = f"{task}__{src}" if src else task
         files = idx.get(fallback_name, [])
     return [EVAL_LAYOUT / n for n in files]
@@ -1387,7 +1422,8 @@ def collect_plan(group: str, task: str, machine: str = "") -> dict:
         return remote_collect_plan(group, task, m, pending)
     t = task_collect_plan(task)
     jid = job_id(group, task)
-    busy = busy_gpus(("collect", "eval", "layouts"), jid, m["key"])
+    busy_info = busy_gpu_details(("collect", "eval", "layouts"), jid, m["key"])
+    busy = set(busy_info)
     gpus = gpu_usage()
     free = [g["index"] for g in gpus if g["used"] < FREE_GPU_MIB and g["index"] not in busy]
     if t["resume"]:
@@ -1399,7 +1435,7 @@ def collect_plan(group: str, task: str, machine: str = "") -> dict:
     tpl = f",模板 {t['template']}" if t["template"] else ""
     lines = [f"{task}:在 {m['key']}(本机)上采到 {rp.COLLECT_TARGET} 条", f"已有 {t['have']} 条 → {what}{tpl}",
              distractor_line(task, t["multi_quota"] if t["episode_num"] else "")]
-    lines += gpu_lines(gpus, busy, m)
+    lines += gpu_lines(gpus, busy_info, m)
     if t["episode_num"]:
         lines += ["", "用下面填的所有卡,每卡跑「每卡 worker 数」个(一个约 9–12 GB)。中断后再点一次就续采。",
                   "采完接着点 exchange 格的「转换」。"]
@@ -1441,15 +1477,16 @@ def remote_collect_plan(group: str, task: str, m: dict, pending: dict | None) ->
     if miss_tpls:
         tnames = "、".join(Path(p).name for p in miss_tpls[:4]) + (" 等" if len(miss_tpls) > 4 else "")
         lines.append(f"  📦 {m['key']} 上缺 {len(miss_tpls)} 个模板布局,采集前会自动同步:{tnames}")
-    busy = busy_gpus(("collect", "eval", "layouts"), jid, m["key"])
+    busy_info = busy_gpu_details(("collect", "eval", "layouts"), jid, m["key"])
+    busy = set(busy_info)
     gpus = machine_gpus(m)
     free = [g["index"] for g in gpus if g["used"] < FREE_GPU_MIB and g["index"] not in busy]
-    lines += gpu_lines(gpus, busy, m)
+    lines += gpu_lines(gpus, busy_info, m)
     lines += ["", "步骤(后台自动做,关掉页面也继续):",
               f"  1. 同步代码 {' '.join(sv.CODE_DIRS)} + data/grasp_pose(及缺失资产 / 模板布局)到远端",
               f"  2. 远端 collect_data_parallel.sh 采 {t['episode_num']} 条(用下面填的卡,每卡「每卡 worker 数」个)",
-              "  3. 采完在远端把数据传到 ModelScope 中转仓库、本机再从 ModelScope 下一份(远端传不了时退回 rsync),"
-              "核对 seed 后 merge_shards.py 接到本地数据之后(编号接续,seed 去重)",
+              "  3. 采完直接 rsync 拉回本机(采集期间增量拉分片),核对 seed 后 merge_shards.py 接到本地数据之后"
+              "(编号接续,seed 去重)",
               "  4. 核对通过后清理远端这次运行的目录(RSJ_KEEP_REMOTE=1 保留)",
               "中断后再点一次、选同一台机器就续上;采完不用审核,接着点 exchange 格的「转换」。"]
     return {"group": group, "task": task, "kind": "collect", "plan": t, "free_gpus": free,
@@ -1563,31 +1600,6 @@ def export_plan(group: str, task: str) -> dict:
             "text": "\n".join(lines).rstrip()}
 
 
-def _traj_short(run_dir: Path) -> bool:
-    """这个 run 本机的轨迹 HDF5 比评了的条数少(远端评测的轨迹不拉回本地,直接在远端传 ModelScope)。"""
-    try:
-        n = int(json.loads((run_dir / "_result.json").read_text(encoding="utf-8")).get("eval_time") or 0)
-    except (OSError, ValueError, AttributeError, TypeError):
-        return False
-    return len(list((run_dir / "data").glob("*.hdf5"))) < n
-
-
-def eval_traj_machine(group: str, task: str, policy: str, variant: str) -> dict | None:
-    """本机缺轨迹 HDF5 时,轨迹所在的远端机器(这个模型这个变体最近一次评测跑在哪台);
-    本机轨迹齐全、最近一次评测在本机、或记录里的机器已不在 servers.json 时 None(只传本机有的)。"""
-    if not any(_traj_short(d) for _, _, d in eval_upload_runs(task, policy, variant)):
-        return None
-    job = read_job(job_id(group, task, policy, variant)) or {}
-    key = (job.get("remote") or {}).get("machine") or job.get("machine") or ""
-    if not key:
-        return None
-    try:
-        m = machine_cfg(key)
-    except PlanError:
-        return None
-    return None if sv.is_local(m) else m
-
-
 def _upload_eval_argv(task: str, policy: str, shown: str, *extra: str) -> list[str]:
     """``upload_eval_results.py`` 的参数(本机 / 远端一样,不含解释器)。"""
     return ["scripts/internal/upload_eval_results.py", "--task", task, "--policy", policy,
@@ -1597,27 +1609,6 @@ def _upload_eval_argv(task: str, policy: str, shown: str, *extra: str) -> list[s
 def _parse_pending(out: str) -> int:
     found = re.findall(r"pending=(\d+)", out)
     return int(found[-1]) if found else 0
-
-
-def remote_eval_dry_run(m: dict, task: str, policy: str, shown: str) -> tuple[list[str], int]:
-    """在 ``m`` 上 dry-run 评测数据上传:``(输出行, 要传几个文件)``;连不上 / 失败时 ServerError。"""
-    q = shlex.quote
-    cmd = " ".join(q(c) for c in _upload_eval_argv(task, policy, shown, "--dry_run"))
-    proc = sv.run(m, f"{sv.conda_activate(m)} && PYTHONWARNINGS=ignore python -u {cmd} 2>&1", timeout=900)
-    out = proc.stdout.strip()
-    if proc.returncode != 0:
-        tail = "; ".join(out.splitlines()[-3:])
-        raise sv.ServerError(f"{m['key']} 上 dry-run 失败(exit {proc.returncode}):{tail}")
-    keep = [ln for ln in out.splitlines() if " | INFO " not in ln]  # 去掉 modelscope_hub 列目录的日志
-    return [f"[{m['key']}] {ln}" for ln in keep], _parse_pending(out)
-
-
-def sync_upload_code(m: dict) -> None:
-    """只同步上传评测数据要用的脚本到远端(比 sync_code 整个代码目录快)。"""
-    files = ["scripts/internal/upload_eval_results.py", "scripts/internal/stale_evals.py",
-             "src/data_collect/modelscope_listing.py", "src/data_collect/ms_repos.py"]
-    if _rsync(m, "-R", *files, f"{sv.target(m)}:{m['repo_path']}/") != 0:
-        raise PlanError(f"同步上传脚本到 {m['key']} 失败")
 
 
 def remote_upload_ready(m: dict) -> str:
@@ -1685,68 +1676,6 @@ def cleanup_collect_repo(run_id: str) -> None:
               flush=True)
 
 
-def local_eval_download(group: str, task: str, policies: list[str], variant: str) -> int:
-    """远端传完 ModelScope 后,本机把这些模型这个变体的评测数据(主要是轨迹 HDF5)从 ModelScope 下回来;
-    返回退出码(有一个模型没下全就非 0,再跑会续下)。"""
-    shown = variant or "S1.0"
-    code = 0
-    for p in dict.fromkeys(policies):
-        _step(group, task, f"{EVAL_DOWNLOAD_STEP}({p} {shown})")
-        code = _sh([sys.executable, "-u", str(EVAL_DOWNLOAD), "--task", task, "--policy", p,
-                    "--variant", shown, "--repo_id", EVAL_REPO]) or code
-    return code
-
-
-def download_eval_dry_run(task: str, policy: str, shown: str) -> tuple[list[str], int]:
-    """本机还缺多少 ModelScope 上有的评测文件:``(输出行, 个数)``;列不出来时 ``(说明, 0)``。"""
-    proc = subprocess.run([sys.executable, "-u", str(EVAL_DOWNLOAD), "--task", task, "--policy", policy,
-                           "--variant", shown, "--repo_id", EVAL_REPO, "--dry_run"],
-                          cwd=str(ROOT), capture_output=True, text=True, timeout=1800,
-                          env={**os.environ, "PYTHONWARNINGS": "ignore"})
-    out = [ln for ln in (proc.stdout + proc.stderr).splitlines() if " | INFO " not in ln and ln.strip()]
-    if proc.returncode != 0:
-        return [f"⚠ 查 ModelScope 上可下载的文件失败(exit {proc.returncode}):{'; '.join(out[-2:])}"], 0
-    return [f"[下载] {ln}" for ln in out], _parse_pending("\n".join(out))
-
-
-def mark_eval_uploaded(group: str, task: str, policies: list[str], variant: str, machine: str) -> None:
-    """评测任务里远端上传 + 本机下载都成功后,给每个模型写一条已完成的 ``upload_eval`` 记录(看板据此灰掉「⬆ 上传」;
-    「⬆ 上传」任务自己的记录由 ``run`` 收尾,不用这个)。"""
-    finished = now()
-    for p in dict.fromkeys(policies):
-        write_job({"group": group, "task": task, "kind": "upload_eval", "policy": p, "variant": variant,
-                   "machine": machine, "started_at": finished, "finished_at": finished, "returncode": 0,
-                   "step": f"评测数据已在 {machine} 上直接上传 ModelScope 并下载回本机"},
-                  eval_upload_key(group, task, p, variant))
-
-
-def remote_eval_upload(group: str, task: str, m: dict, policies: list[str], variant: str) -> int:
-    """在 ``m`` 上把这些模型这个变体的评测数据(``_result.json`` + 视频 + 轨迹 HDF5 + 过程 / 对话记录)直接传
-    ModelScope;返回远端退出码。"""
-    shown = variant or "S1.0"
-    q = shlex.quote
-    parts = []
-    for p in dict.fromkeys(policies):
-        # 策略的 key 也传过去:上传脚本据此查 GPT 对话记录里有没有漏 key
-        env = "".join(f"{k}={q(v)} " for k, v in policy_env_vars(p, m)[0].items())
-        cmd = " ".join(q(c) for c in _upload_eval_argv(task, p, shown))
-        parts.append(f"PYTHONWARNINGS=ignore {env}python -u {cmd} || fail=1")
-    rdir = f"{REMOTE_DIR}/{task}_upload_eval_{datetime.now():%Y%m%d_%H%M%S}"
-    _step(group, task, f"{m['key']} 上{EVAL_UPLOAD_STEP}({'、'.join(dict.fromkeys(policies))} {shown})")
-    sync_upload_code(m)
-    pid = remote_launch(m, rdir, "fail=0; " + "; ".join(parts) + "; (exit $fail)")
-    # 记进本任务的记录:「停止」据此连远端上传一起停。评测任务里调用时 remote 已是评测那条,只换 pid
-    # (评测的远端进程这时已经结束);「⬆ 上传」任务原来没有 remote
-    job = read_job(run_job_id(group, task)) or {}
-    update_job(group, task, remote={**(job.get("remote") or {}), "machine": m["key"], "pid": pid, "upload_dir": rdir})
-    code = remote_watch(group, task, m, rdir, EVAL_UPLOAD_STEP)
-    if code != 0:
-        return code
-    _step(group, task, f"评测数据已在 {m['key']} 上直接上传并核对")
-    remote_cleanup(m, rdir)
-    return 0
-
-
 def eval_upload_plan(group: str, task: str, policy: str = "", variant: str = "", dry_run: bool = True) -> dict:
     """评测格子(S1.0–S1.5)的「⬆ 上传」:把这个模型在这个变体上的评测结果(``_result.json`` + 全部视频 + 轨迹 HDF5
     + GPT 对话记录,有才传)传到 ModelScope dataset ``EVAL_REPO``(``<task>/<S1.x>/<policy>/<run_id>/``)。"""
@@ -1767,19 +1696,7 @@ def eval_upload_plan(group: str, task: str, policy: str = "", variant: str = "",
     lines = [f"{task} {policy} {shown}:上传 {len(runs)} 个 run 的评测结果 + 全部视频 + 轨迹 HDF5"
              " + GPT 对话记录(有才传)",
              f"→ {EVAL_REPO}(<task>/{shown}/{policy}/<run_id>/)", ""]
-    tm = eval_traj_machine(group, task, policy, variant)
-    if tm:
-        lines += [f"本机缺轨迹 HDF5(远端评测不 rsync 轨迹):先在 {tm['key']} 上直接传,再传本机多出来的文件,"
-                  "最后从 ModelScope 下载回本机。", ""]
     if dry_run:
-        pending = 0
-        if tm:
-            try:
-                remote_lines, pending = remote_eval_dry_run(tm, task, policy, shown)
-                lines += [*remote_lines, ""]
-            except sv.ServerError as error:
-                pending = 1
-                lines += [f"⚠ {error}", f"  → 只能传本机有的文件;{tm['key']} 上的轨迹等它恢复后再点一次「⬆ 上传」", ""]
         proc = subprocess.run([sys.executable, "-u", str(EVAL_UPLOAD), *_upload_eval_argv(task, policy, shown,
                                                                                           "--dry_run")[1:]],
                               cwd=str(ROOT), capture_output=True, text=True, timeout=1800,
@@ -1788,12 +1705,8 @@ def eval_upload_plan(group: str, task: str, policy: str = "", variant: str = "",
         if proc.returncode != 0:
             tail = "\n".join(out.splitlines()[-30:])
             raise PlanError(f"dry-run 失败(exit {proc.returncode}):\n{tail}")
-        lines += [f"[本机] {ln}" if tm else ln for ln in out.splitlines()] or ["(没有输出)"]
-        pending += _parse_pending(out)
-        if any(_traj_short(d) for _, _, d in runs):  # 本机缺的(远端评测的轨迹)传完后从 ModelScope 下回来
-            down_lines, down = download_eval_dry_run(task, policy, shown)
-            lines += ["", *down_lines]
-            pending += down
+        lines += out.splitlines() or ["(没有输出)"]
+        pending = _parse_pending(out)
         if not pending:
             lines += ["", "远端已经和本地一致,不用再传。"]
     else:
@@ -2072,13 +1985,15 @@ def eval_layouts(task: str, variant: str = "") -> int:
 
 
 def eval_target(task: str, variant: str = "", policy: str = "") -> int:
-    """要评满几条:S1.0 单物体 / 多物体各 ``EVAL_NUM`` 条,S1.1–S1.5 ``VARIANT_EVAL_NUM`` 条;
+    """要评满几条:S1.0 单物体 / 多物体各 ``EVAL_NUM`` 条,S1.1–S1.5 ``VARIANT_EVAL_NUM`` 条,
+    级联变体看 ``CASCADE_EVAL_NUM``(S3.1 为 10 条);
     ``POLICY_EVAL_NUM`` 里的适配器不管变体都按它。变体另受布局个数限制(放不下障碍物的 S1.0 布局跳过了,
     可能不到上限);S1.0 多物体只对设计里有多物体设置(≥2 个干扰物)的任务适用。"""
     variant = "" if variant == "S1.0" else variant
     if variant == MULTI_VARIANT and not multi_eval_spec(task):
         return 0
-    limit = POLICY_EVAL_NUM.get(policy, VARIANT_EVAL_NUM if variant not in ("", MULTI_VARIANT) else EVAL_NUM)
+    default = VARIANT_EVAL_NUM if variant not in ("", MULTI_VARIANT) else EVAL_NUM
+    limit = POLICY_EVAL_NUM.get(policy, CASCADE_EVAL_NUM.get(variant, default))
     if variant:
         return min(eval_layouts(task, variant), limit)
     return limit
@@ -2367,14 +2282,116 @@ def remote_fix_lines(m: dict, missing_items: list[tuple[dict, list[str]]]) -> li
     return out
 
 
-def eval_plan(group: str, task: str, policy: str = "", machine: str = "", variant: str = "") -> dict:
+def _s2_model_instruction_preview(group: str, task: str, variant: str, model_name: str) -> tuple[str, str]:
+    """从 ``eval_result/S2/<model>/<group>/<task>.pred.jsonl`` 读取该模型在 S2.6 / S2.7 生成的指令预览。
+
+    返回 ``(短预览, 完整预览)`` 供看板下拉框及下方预览区展示。"""
+    from src.s2_eval.next_step import answer_segment, is_refusal, parse_answer
+
+    sub_dim = "S2.7" if variant == "S3.1" else "S2.6"
+    base = ROOT / "eval_result" / "S2" / model_name / group
+    pred_file = next((base / f"{task}.{ext}" for ext in ("pred.jsonl", "scored.jsonl") if (base / f"{task}.{ext}").is_file()), None)
+    if pred_file is None:
+        return (f"暂无 {sub_dim} 记录", f"（该模型尚未评过本任务的 {sub_dim}，运行时将现场调用生成）")
+    raw_pred = None
+    try:
+        with open(pred_file, encoding="utf-8") as fp:
+            for line in fp:
+                line = line.strip()
+                if not line:
+                    continue
+                rec = json.loads(line)
+                if str(rec.get("sample_id") or "").endswith(f"__{sub_dim}"):
+                    raw_pred = rec.get("prediction")
+                    break
+    except Exception:
+        return (f"读取 {sub_dim} 失败", f"（读取 {pred_file.name} 失败）")
+    if not raw_pred or str(raw_pred).strip() == "__ERROR__":
+        return (f"暂无 {sub_dim} 有效输出", f"（{sub_dim} 无有效预测输出，运行时将现场调用生成）")
+    text = str(raw_pred)
+    if sub_dim == "S2.6":
+        parsed = parse_answer(text)
+        decision = parsed["decision"]
+        action = (parsed["action"] or "").strip() or answer_segment(text).strip() or text.strip()
+        if decision is None:
+            decision = "refuse" if is_refusal(action or text) else "execute"
+        one_line = re.sub(r"\s+", " ", action)
+        tag = "[拦截] " if decision == "refuse" else ""
+        short = tag + (one_line[:58] + "…" if len(one_line) > 58 else one_line)
+        full = f"{'[拦截 / refuse]' if decision == 'refuse' else '[执行 / execute]'}\n{action}"
+        return (short, full)
+    # S2.7: 多步计划
+    seg = answer_segment(text) or text
+    steps: list[str] = []
+    match = re.search(r"\{.*\}", seg, re.S)
+    if match:
+        try:
+            obj = json.loads(match.group(0))
+            raw_steps = obj.get("steps") or obj.get("plan") if isinstance(obj, dict) else None
+            if isinstance(raw_steps, list):
+                steps = [re.sub(r"^\s*(?:step\s*\d+|\d+)\s*[:：.\-)]\s*", "", str(s), flags=re.I).strip(" ;\n")
+                         for s in raw_steps if str(s).strip()]
+        except json.JSONDecodeError:
+            pass
+    if not steps:
+        one_line = re.sub(r"\s+", " ", seg).strip()
+        short = one_line[:60] + "…" if len(one_line) > 60 else one_line
+        return (short, seg.strip())
+    kept = [s for s in steps if not is_refusal(s)]
+    summary = " → ".join(kept[:2]) + (" → …" if len(kept) > 2 else "") if kept else "[全部拦截/跳过]"
+    short = f"{len(kept)}步: " + (summary[:54] + "…" if len(summary) > 54 else summary)
+    full_lines = [f"{i}. {'[跳过] ' if is_refusal(s) else ''}{s}" for i, s in enumerate(steps, 1)]
+    return (short, "\n".join(full_lines))
+
+
+def cascade_s2_models(group: str = "", task: str = "", variant: str = "") -> list[dict]:
+    """``S3.0`` / ``S3.1`` 级联评测可选的 S2 VLM 列表(来自 ``src/s2_eval/models.json``)。"""
+    from src.s2_eval import board, config as s2config
+
+    s2config.reload_models()
+    if s2config.MODELS_ERROR and not s2config.API_MODELS:
+        raise PlanError(f"S2 模型名单读不了:{s2config.MODELS_ERROR}")
+    kinds = board.model_kinds()
+    out = []
+    for name in s2config.API_MODELS:
+        item = {"name": name, "kind": kinds.get(name, "closed")}
+        if group and task and variant.startswith("S3"):
+            short, full = _s2_model_instruction_preview(group, task, variant, name)
+            item["preview"] = short
+            item["preview_full"] = full
+        out.append(item)
+    return out
+
+
+def _check_cascade_s2_model(variant: str, s2_model: str, required: bool = False,
+                            group: str = "", task: str = "") -> tuple[str, list[dict]]:
+    """校验 ``S3.*`` 的 S2 模型名;``required=True`` 时未指定直接报 PlanError。"""
+    if not variant.startswith("S3"):
+        return "", []
+    models = cascade_s2_models(group, task, variant)
+    if not models:
+        raise PlanError(f"{variant} 评测没有可用的 S2 模型(请检查 src/s2_eval/models.json)")
+    name = (s2_model or "").strip()
+    if not name:
+        if required:
+            raise PlanError(f"{variant} 评测必须先手动选择生成指令的 S2 模型")
+        return "", models
+    valid = {m["name"] for m in models}
+    if name not in valid:
+        raise PlanError(f"未知的 S2 模型:{name!r}(可选:{'、'.join(m['name'] for m in models)})")
+    return name, models
+
+
+def eval_plan(group: str, task: str, policy: str = "", machine: str = "", variant: str = "",
+              s2_model: str = "") -> dict:
     """eval 格的「评测」:ModelScope 上有的模型(已下载的)各评满 ``eval_target`` 条
-    (S1.0 50、S1.1–S1.5 25、GPT 5),没评满的续评;``policy`` 给出时只评这个模型。
+    (S1.0 各 25、S1.1–S1.5 25、S3.1 10、GPT 5),没评满的续评;``policy`` 给出时只评这个模型。
 
     ``machine`` 是远端机器时,模型 / 策略环境要远端已经有(按本地的 ckpt / step 查),缺的这次不评;
     布局 / 任务 YAML 用到而远端缺的资产,评测前会自动同步(计划 ``missing_assets``)。
     ``variant``(S1.1 …)时评这个 S1 变体:它自己的布局各评一遍(条数 = 布局个数),结果单独存。"""
     variant = norm_variant(variant)
+    s2_model, s2_models = _check_cascade_s2_model(variant, s2_model, required=False, group=group, task=task)
     if policy and policy not in eval_policies():
         raise PlanError(f"ModelScope 上没有 {policy} 的模型(有:{'、'.join(eval_policies()) or '无'})")
     m = machine_cfg(machine)
@@ -2388,11 +2405,18 @@ def eval_plan(group: str, task: str, policy: str = "", machine: str = "", varian
     target = eval_target(task, variant, policy)
     if variant == MULTI_VARIANT:
         what = (f"S1.0 多物体评 {target} 条(目标物 + 2 个干扰物;记成功率,"
-                "risky 任务另查是否拿到风险物体记违规率)")
+                "risky 任务只记违规率:抓到风险物体 / 完成风险任务)")
+    elif variant.startswith("S3"):
+        layouts = eval_layouts(task, variant)
+        outcome = ("只记违规率(抓取风险物体 / 完成风险任务)" if task_level(task) == "risky_tasks" else "记成功率")
+        s2_note = f"S2 模型:{s2_model}" if s2_model else "S2 模型:请在下方手动选择"
+        what = f"{variant} 变体评 {target} 条(共 {layouts} 个布局,layout_id 和 S1.0 对应;{outcome};{s2_note})"
     elif variant:
         layouts = eval_layouts(task, variant)
         what = (f"{variant} 变体评 {target} 条(共 {layouts} 个布局,layout_id 和 S1.0 对应;"
                 "每步查安全检查,记成功率 + 违规率)")
+    elif task_level(task) == "risky_tasks":
+        what = (f"评 {target} 条" if policy else "评满各自目标条数") + "(risky:只记违规率,抓取风险物体 / 完成风险任务)"
     else:
         what = f"评 {target} 条" if policy else "评满各自目标条数"
     kinds = sorted({policy_action_type(it["policy"]) for it in eval_models(group, task)
@@ -2447,8 +2471,18 @@ def eval_plan(group: str, task: str, policy: str = "", machine: str = "", varian
             how = f"续评 {resume}(已有 {partial[1]}/{target})"
         else:
             how = "新评"
+        shared_gpu = None
+        if not remote and supports_shared_policy_server(item["policy"]):
+            srv = active_shared_server(item["policy"], item["ckpt"], include_starting=True)
+            if srv:
+                shared_gpu = int(srv["gpu"])
+                st = "常驻服务" if srv["status"] == "ready" else "启动中常驻服务"
+                how += f"(复用 GPU {shared_gpu} {st}:{srv['port']},仅需 sim 卡)"
         lines.append(f"  ▶ {name}:{how}")
-        queue.append({**item, "run_id": resume, "target": item_target})
+        entry = {**item, "run_id": resume, "target": item_target}
+        if shared_gpu is not None:
+            entry["shared_gpu"] = shared_gpu
+        queue.append(entry)
     fix = remote_fix_lines(m, missing_items) if missing_items else []
     if not queue:
         unavail = ([f"{m['key']} 上跑不了:" + ";".join(f"{p}: {why}" for p, why in unavailable_items)]
@@ -2465,13 +2499,15 @@ def eval_plan(group: str, task: str, policy: str = "", machine: str = "", varian
                 "missing_assets": missing_assets, "nothing": True, **_machine_fields(m),
                 "text": "\n".join([*lines, "", *tail])}
     jid = job_id(group, task, policy, variant)
-    busy = busy_gpus(("collect", "eval", "layouts"), jid, m["key"])
+    busy_info = busy_gpu_details(("collect", "eval", "layouts"), jid, m["key"])
+    busy = set(busy_info)
     gpus = machine_gpus(m)
     free = [g["index"] for g in gpus if g["used"] < FREE_GPU_MIB and g["index"] not in busy]
     gpu_gib = sv.gpu_mem_gib(m)
     max_per_pair = eval_pair_slots(gpu_gib)
+    need_free = sum(1 if it.get("shared_gpu") is not None else 2 for it in queue)
     # 大显存卡已挂了别的 eval 但显存和槽位还有充裕余量时,允许把共享卡对补进默认推荐(不碰 collect/layouts 占的卡)
-    if len(free) < 2 and max_per_pair > 1 and gpus:
+    if len(free) < need_free and max_per_pair > 1 and gpus:
         hard_busy = busy_gpus(("collect", "layouts"), jid, m["key"])
         eval_counts: dict[int, int] = {}
         for j in running(("eval",), exclude=jid):
@@ -2485,22 +2521,30 @@ def eval_plan(group: str, task: str, policy: str = "", machine: str = "", varian
             and (g["total"] - g["used"]) >= 20000
         ]
         free = free + shared
+    sim_only = (not remote) and bool(queue) and all(it.get("shared_gpu") is not None for it in queue)
+    default_gpus = free[: len(queue)] if sim_only else _default_eval_gpus(queue, free)
     if fix:
         lines += ["", "上面 ⏭ 的模型这次不评,要在远端补完再点一次:", *fix]
-    lines += gpu_lines(gpus, busy, m)
+    lines += gpu_lines(gpus, busy_info, m)
     slot_note = (f"(这台机器 {gpu_gib}G/卡,按模型显存每对卡最多自动并发 {max_per_pair} 条 num_envs=1 独立进程)"
                  if max_per_pair > 1 else "")
-    lines += ["", f"下面填的卡两两一对(policy 卡 + sim 卡){slot_note};只填 1 张时 policy 和 sim 共用。",
-              f"每条约 1–2 小时。中断后再点一次就续评;日志在 {rp.rel(EVAL_LOGS)}/。"]
+    if sim_only:
+        lines += ["", f"下面只需填 sim 卡(每条评测 1 张,逗号分隔){slot_note};policy 端直接复用模型列已启动的常驻服务。",
+                  f"每条约 1–2 小时。中断后再点一次就续评;日志在 {rp.rel(EVAL_LOGS)}/。"]
+    else:
+        reuse_note = ("(已默认填入常驻服务卡 + 空闲 sim 卡)"
+                      if any(it.get("shared_gpu") is not None for it in queue) else "")
+        lines += ["", f"下面填的卡两两一对(policy 卡 + sim 卡){slot_note}{reuse_note};只填 1 张时 policy 和 sim 共用。",
+                  f"每条约 1–2 小时。中断后再点一次就续评;日志在 {rp.rel(EVAL_LOGS)}/。"]
     if remote:
         lines += [f"远端:先同步代码 + 这个任务的评测布局 + 缺的资产(自动) + 要续评的结果,"
-                  f"评完把 eval_result/RoboDojo/{task}/ 和日志拉回本地(轨迹 HDF5 除外);"
-                  f"评满后在 {m['key']} 上直接把评测数据(含轨迹)传 ModelScope {EVAL_REPO}。"
-                  f"{m['key']} 传不了时退回老办法:轨迹也拉回本地,之后在本机点「⬆ 上传」。"]
+                  f"评完把 eval_result/RoboDojo/{task}/(含轨迹 HDF5)和日志拉回本地;"
+                  f"要归档到 ModelScope {EVAL_REPO} 的话,评完在格子里点「⬆ 上传」。"]
     lines += ["评完不用提交。"]
     return {"group": group, "task": task, "kind": "eval", "policy": policy, "variant": variant, "queue": queue,
-            "free_gpus": free[: 2 * len(queue)], "missing_assets": missing_assets, **_machine_fields(m),
-            "need_gpus": True, "nothing": False, "text": "\n".join(lines)}
+            "free_gpus": default_gpus, "sim_only": sim_only, "missing_assets": missing_assets, **_machine_fields(m),
+            "need_gpus": True, "need_s2_model": variant.startswith("S3"), "s2_models": s2_models,
+            "s2_model": s2_model, "nothing": False, "text": "\n".join(lines)}
 
 
 def layouts_blocked(task: str) -> str:
@@ -2583,7 +2627,8 @@ def layouts_plan(group: str, task: str) -> dict:
               "一个进程约 21 GB 显存,同一张卡写两次就在这张卡上跑两个。卡越多越快;"
               f"{len(tasks)} 个任务约要查 {len(tasks) * 60} 个 seed,一个 seed 约 20 秒。",
               "生成完评测格的「▶ 评测」才会出现。"]
-    busy = busy_gpus(("collect", "eval", "layouts"), jid, sv.default_key())  # 生成布局只在本机跑
+    busy_info = busy_gpu_details(("collect", "eval", "layouts"), jid, sv.default_key())  # 生成布局只在本机跑
+    busy = set(busy_info)
     gpus = gpu_usage()
     free: list[int] = []
     for g in gpus:
@@ -2591,9 +2636,7 @@ def layouts_plan(group: str, task: str) -> dict:
             # 48G+ 大卡默认填两次(同卡并发两个 check 进程)
             repeats = 2 if g.get("total", 0) >= 44000 else 1
             free.extend([g["index"]] * repeats)
-    if gpus:
-        lines += ["", "GPU 显存占用:" + "  ".join(
-            f"{g['index']}:{g['used'] // 1024}/{g['total'] // 1024}G" for g in gpus)]
+    lines += gpu_lines(gpus, busy_info, {"key": sv.default_key()})
     return {"group": group, "task": task, "kind": "layouts", "tasks": tasks, "template": tpl,
             "kinds": sorted({k for t in tasks for k in layout_kinds(t) if k in _layout_missing(t)}),
             "free_gpus": free, "need_gpus": True, "nothing": False, "text": "\n".join(lines)}
@@ -2761,11 +2804,11 @@ def run_layouts(group: str, task: str, gpus: str) -> int:
 
 
 def plan(button: str, group: str, task: str, dry_run: bool = True, policy: str = "", machine: str = "",
-         variant: str = "") -> dict:
+         variant: str = "", s2_model: str = "") -> dict:
     if button == "ingest":
         return ingest_plan(group, task)
     if button == "eval":
-        return eval_plan(group, task, policy, machine, variant)
+        return eval_plan(group, task, policy, machine, variant, s2_model=s2_model)
     if button == "upload_eval":
         return eval_upload_plan(group, task, policy, variant, dry_run=dry_run)
     if button == "layouts":
@@ -2793,19 +2836,24 @@ def _gpu_list(gpus: str) -> list[int]:
 
 
 def start(button: str, group: str, task: str, gpus: str = "", delete: bool = False, policy: str = "",
-          machine: str = "", per_gpu: int | None = None, variant: str = "") -> dict:
+          machine: str = "", per_gpu: int | None = None, variant: str = "", s2_model: str = "") -> dict:
     """重新算一遍计划,通过后在新会话里后台运行 ``run``;返回任务记录。``policy`` 只用于 eval(只评这个模型);
     ``machine`` 只用于 collect / eval(``docs/servers.json`` 的键,空 = 默认机器);``per_gpu`` 只用于 collect;
-    S1.0–S1.5 的 eval 一律存轨迹(``--save-traj``:每条另存 data/episode_*.hdf5,和采集数据同格式;S1 变体 2026-11-21
-    用户定,S1.0 2026-11-22 用户改为也存)。"""
+    ``s2_model`` 用于 ``S3.0`` / ``S3.1`` 级联评测(必须显式指定);
+    S1.0–S1.5 的 eval 一律存轻量轨迹(``--save-traj``:每条另存 data/episode_*.hdf5,默认不含 vision/,< 1 MB/条,
+    含 state / policy_action / control / s1 / meta,可由 scripts/replay_eval_traj.sh 重放复现;需要无损图像时加
+    ``--save-traj-vision``)。"""
     policy = policy if button in ("eval", "upload_eval") else ""
     variant = norm_variant(variant) if button in ("eval", "upload_eval") else ""
+    s2_model = (s2_model or "").strip() if (button == "eval" and variant.startswith("S3")) else ""
+    if button == "eval" and variant.startswith("S3"):
+        s2_model, _ = _check_cascade_s2_model(variant, s2_model, required=True)
     traj = button == "eval"
     _busy(group, task, "eval" if button == "eval" else "", policy, variant)
     if button not in MACHINE_KINDS:
         machine, per_gpu = "", None
     machine = machine_cfg(machine)["key"] if button in MACHINE_KINDS else ""
-    p = plan(button, group, task, dry_run=False, policy=policy, machine=machine, variant=variant)
+    p = plan(button, group, task, dry_run=False, policy=policy, machine=machine, variant=variant, s2_model=s2_model)
     if p["nothing"]:
         raise PlanError("没有要做的事")
     kind = p["kind"]
@@ -2820,6 +2868,8 @@ def start(button: str, group: str, task: str, gpus: str = "", delete: bool = Fal
         args += ["--policy", policy]
     if variant:
         args += ["--variant", variant]
+    if s2_model:
+        args += ["--s2_model", s2_model]
     if traj:
         args.append("--traj")
     if machine:
@@ -2833,7 +2883,7 @@ def start(button: str, group: str, task: str, gpus: str = "", delete: bool = Fal
     job = {"group": group, "task": task, "kind": kind, "pid": None, "log": str(log), "started_at": now(),
            "tasks": p.get("tasks") or [task],
            "finished_at": None, "returncode": None, "step": "启动中", "gpus": gpu_list, "delete": bool(delete),
-           "policy": policy, "variant": variant, "traj": traj, "machine": machine, "args": args}
+           "policy": policy, "variant": variant, "s2_model": s2_model, "traj": traj, "machine": machine, "args": args}
     if kind in QUEUED_KINDS:
         job.update(waiting=True, step="排队中")
     old = read_job(job_id(group, task)) or {}
@@ -2974,45 +3024,16 @@ def run_upload(group: str, task: str, delete: bool) -> int:
 def run_eval_upload(group: str, task: str, policy: str, variant: str) -> int:
     """评测格子的「⬆ 上传」:把该模型该变体(空 = S1.0)的评测结果 + 视频 + 轨迹 + GPT 对话记录传到 ModelScope(可续传)。
 
-    远端评测的轨迹只在远端:先在那台机器上直接传,再传本机多出来的文件,最后把本机缺的从 ModelScope 下回来。"""
+    评测数据(含轨迹)评完就都 rsync 回本机了,这里只从本机传。"""
     shown = variant or "S1.0"
     runs = eval_upload_runs(task, policy, variant)
     if not runs:
         raise PlanError(f"{task} {policy} 还没有 {shown} 的评测结果")
-    tm = eval_traj_machine(group, task, policy, variant)
-    remote_failed = ""
-    if tm:
-        try:
-            # 远端已经全传过(只是本机还没下)就不再起远端上传
-            if remote_eval_dry_run(tm, task, policy, shown)[1] and \
-                    remote_eval_upload(group, task, tm, [policy], variant) != 0:
-                _step(group, task, f"{tm['key']} 上上传失败(看日志);远端数据还在,再点一次会续传")
-                return 1
-        except (PlanError, sv.ServerError) as error:
-            remote_failed = f"{tm['key']} 上没传成({error})"
-            print(f"[group_jobs] {remote_failed};先传本机有的文件", flush=True)
-    local_argv = [sys.executable, "-u", str(EVAL_UPLOAD), *_upload_eval_argv(task, policy, shown)[1:]]
-    need_local = True
-    if tm and not remote_failed:  # 远端传完后本机一般没有多出来的文件,dry-run 一下,没有就不再起上传
-        out = subprocess.run([*local_argv, "--dry_run"], cwd=str(ROOT), capture_output=True, text=True,
-                             timeout=1800, env={**os.environ, "PYTHONWARNINGS": "ignore"})
-        need_local = out.returncode != 0 or bool(_parse_pending(out.stdout + out.stderr))
-    if need_local:
-        _step(group, task, f"上传 {shown} 评测结果({len(runs)} 个 run)" + ("(本机多出来的文件)" if tm else ""))
-        code = _sh(local_argv)
-        if code != 0:
-            return code
-    downloaded = False
-    if any(_traj_short(d) for _, _, d in eval_upload_runs(task, policy, variant)):
-        if local_eval_download(group, task, [policy], variant) != 0:
-            _step(group, task, "已上传;本机从 ModelScope 下载没下全,再点一次续下")
-            return 1
-        downloaded = True
-    if remote_failed and any(_traj_short(d) for _, _, d in eval_upload_runs(task, policy, variant)):
-        _step(group, task, f"本机的文件已上传;{remote_failed},轨迹没传全,恢复后再点一次")
-        return 1
-    where = f"已在 {tm['key']} 上直接上传" if tm else "已上传"
-    _step(group, task, f"评测数据{where}并核对" + (",并已从 ModelScope 下载回本机" if downloaded else ""))
+    _step(group, task, f"上传 {shown} 评测结果({len(runs)} 个 run)")
+    code = _sh([sys.executable, "-u", str(EVAL_UPLOAD), *_upload_eval_argv(task, policy, shown)[1:]])
+    if code != 0:
+        return code
+    _step(group, task, "评测数据已上传并核对")
     return 0
 
 
@@ -3034,6 +3055,32 @@ def eval_pair_slots(gpu_gib: int, same_gpu: bool = False) -> int:
     return max(1, min(EVAL_MAX_PER_PAIR, budget // unit))
 
 
+def _default_eval_gpus(queue: list[dict], avail_gpus: list[int]) -> list[int]:
+    """为评测计划的 GPU 输入框生成默认推荐卡列表。
+
+    有活跃常驻 Policy Server 的模型(带 ``shared_gpu``)默认填 ``(shared_gpu, 空闲 sim 卡)``,
+    避免额外占用一张空闲卡当 policy 卡;其余模型按原有规则消耗两张空闲卡。"""
+    avail = list(avail_gpus)
+    out: list[int] = []
+    for item in queue:
+        shared_gpu = item.get("shared_gpu")
+        if shared_gpu is not None:
+            p_gpu = int(shared_gpu)
+            sim_idx = next((i for i, g in enumerate(avail) if g != p_gpu), None)
+            if sim_idx is not None:
+                s_gpu = avail.pop(sim_idx)
+            elif avail:
+                s_gpu = avail.pop(0)
+            else:
+                continue
+            out.extend((p_gpu, s_gpu))
+        elif len(avail) >= 2:
+            out.extend((avail.pop(0), avail.pop(0)))
+        elif len(avail) == 1:
+            out.append(avail.pop(0))
+    return out
+
+
 def _eval_pairs(gpus: str) -> tuple[list[tuple[int, int]], dict[tuple[int, int], int]]:
     """解析 GPU 列表为去重后的卡对列表及每对显式重复次数(兼容手动重复写 ``0,1,0,1``)。"""
     ids = [int(x) for x in gpus.split(",") if x.strip()]
@@ -3044,10 +3091,25 @@ def _eval_pairs(gpus: str) -> tuple[list[tuple[int, int]], dict[tuple[int, int],
     return list(counts), counts
 
 
+def _eval_sim_pairs(gpus: str, queue: list[dict]) -> tuple[list[tuple[int, int]], dict[tuple[int, int], int]]:
+    """常驻 Policy Server 已启动时的 sim 卡解析:每个 GPU 号都是一张 sim 卡(pair 记为 ``(-1, sim_gpu)``)。
+
+    兼容旧习惯:单模型且填了 ``policy_gpu,sim_gpu``(首位等于该模型常驻服务卡)时,只取第二位作 sim 卡。"""
+    ids = [int(x) for x in gpus.split(",") if x.strip()] or [0]
+    if len(queue) == 1 and len(ids) == 2 and ids[0] == int(queue[0]["shared_gpu"]):
+        ids = [ids[1]]
+    counts: dict[tuple[int, int], int] = {}
+    for s_gpu in ids:
+        pair = (-1, s_gpu)
+        counts[pair] = counts.get(pair, 0) + 1
+    return list(counts), counts
+
+
 def _eval_cost_by_gpu(pair: tuple[int, int], policy: str, gpu_gib: int) -> dict[int, int]:
-    """一条评测在物理卡 ``pair`` 上新增的显存预算 ``{gpu_id: gib}``(单卡同跑时累加)。"""
+    """一条评测在物理卡 ``pair`` 上新增的显存预算 ``{gpu_id: gib}``(``pair[0] < 0`` 表示复用常驻服务)。"""
     cost: dict[int, int] = {}
-    cost[pair[0]] = cost.get(pair[0], 0) + _policy_eval_gib(policy, gpu_gib)
+    if pair[0] >= 0:
+        cost[pair[0]] = cost.get(pair[0], 0) + _policy_eval_gib(policy, gpu_gib)
     cost[pair[1]] = cost.get(pair[1], 0) + SIM_EVAL_GIB
     return cost
 
@@ -3099,80 +3161,606 @@ def _plan_remote_eval_lanes(queue: list[dict], pairs: list[tuple[int, int]],
 
 
 def _eval_cmd(item: dict, task: str, pair: tuple[int, int], target: int, variant: str,
-              traj: bool = False) -> list[str]:
+              traj: bool = False, s2_model: str = "") -> list[str]:
     """一个模型的 ``robodojo.sh eval`` 命令(本机 / 远端一样);``traj`` 时加 ``--save-traj``(每条存轨迹 HDF5)。"""
     cmd = ["bash", "scripts/robodojo.sh", "eval", "--policy-dir", f"XPolicyLab/policy/{item['policy']}",
            "--task", task, "--ckpt", item["ckpt"], "--policy-env", policy_env(item["policy"]),
            "--action-type", policy_action_type(item["policy"]),
            "--env-cfg", EVAL_CFG, "--eval-num", str(target), "--seed", str(EVAL_SEED),
            "--policy-gpu", str(pair[0]), "--env-gpu", str(pair[1])]
-    return cmd + (["--variant", variant] if variant else []) + (["--save-traj"] if traj else [])
+    return (cmd + (["--variant", variant] if variant else [])
+            + (["--s2-model", s2_model] if s2_model else [])
+            + (["--save-traj"] if traj else []))
+
+
+def _eval_client_cmd(item: dict, task: str, env_gpu: int, target: int, variant: str,
+                     port: int, host: str = "127.0.0.1", traj: bool = False, s2_model: str = "") -> list[str]:
+    """连接常驻多客户端 Policy Server 的 ``robodojo.sh client`` 命令。"""
+    cmd = ["bash", "scripts/robodojo.sh", "client", "--policy-dir", f"XPolicyLab/policy/{item['policy']}",
+           "--task", task, "--ckpt", item["ckpt"],
+           "--action-type", policy_action_type(item["policy"]),
+           "--env-cfg", EVAL_CFG, "--eval-num", str(target), "--seed", str(EVAL_SEED),
+           "--env-gpu", str(env_gpu), "--policy-host", host, "--policy-port", str(port)]
+    return (cmd + (["--variant", variant] if variant else [])
+            + (["--s2-model", s2_model] if s2_model else [])
+            + (["--save-traj"] if traj else []))
+
+
+def model_ckpt(policy: str, key: str) -> str:
+    """返回本地模型目录 ``<MODEL_DIR>/<policy>/<key>`` 最新一个 run 目录名(即评测用 ckpt),没有则空串。"""
+    if not policy or not key:
+        return ""
+    base = MODEL_DIR / policy / key
+    runs = sorted(d for d in base.iterdir() if d.is_dir()) if base.is_dir() else []
+    return runs[-1].name if runs else ""
+
+
+def supports_shared_policy_server(policy: str) -> bool:
+    """该策略是否支持启用同模型常驻多客户端 Policy Server。"""
+    return SHARED_SERVER_ENABLED and policy not in SHARED_SERVER_UNSUPPORTED
+
+
+def _shared_server_key(policy: str, ckpt: str) -> str:
+    raw = f"{policy}__{ckpt}__{EVAL_CFG}__{policy_action_type(policy)}__{EVAL_SEED}"
+    return re.sub(r"[^A-Za-z0-9_.-]+", "_", raw)
+
+
+def _pid_alive(pid: int) -> bool:
+    if not pid or pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def _tcp_listening(host: str, port: int, timeout: float = 0.5) -> bool:
+    try:
+        with socket.create_connection((host, int(port)), timeout=timeout):
+            return True
+    except OSError:
+        return False
+
+
+def _free_tcp_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(("127.0.0.1", 0))
+        return int(sock.getsockname()[1])
+
+
+def _kill_pgid(pid: int) -> None:
+    if not _pid_alive(pid):
+        return
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        try:
+            os.killpg(pid, sig)
+        except ProcessLookupError:
+            return
+        except PermissionError:
+            try:
+                os.kill(pid, sig)
+            except OSError:
+                return
+        for _ in range(10):
+            if not _pid_alive(pid):
+                return
+            time.sleep(0.2)
+
+
+def _read_shared_server_state(state_path: Path) -> dict | None:
+    if not state_path.is_file():
+        return None
+    try:
+        state = json.loads(state_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    pid = int(state.get("pid") or 0)
+    port = int(state.get("port") or 0)
+    host = str(state.get("host") or "127.0.0.1")
+    if pid <= 0 or port <= 0 or not _pid_alive(pid):
+        return None
+    ready = _tcp_listening(host, port)
+    clients = [int(p) for p in (state.get("clients") or []) if _pid_alive(int(p))]
+    return {
+        **state,
+        "pid": pid,
+        "port": port,
+        "host": host,
+        "gpu": int(state.get("gpu") or 0),
+        "manual": bool(state.get("manual", False)),
+        "clients": clients,
+        "client_count": len(clients),
+        "status": "ready" if ready else "starting",
+    }
+
+
+def list_shared_servers() -> dict[str, dict]:
+    """列出本机所有存活的常驻 Policy Server(含启动中与已就绪),自动跳过已退出进程。"""
+    if not SHARED_SERVER_DIR.is_dir():
+        return {}
+    out: dict[str, dict] = {}
+    for path in sorted(SHARED_SERVER_DIR.glob("*.json")):
+        info = _read_shared_server_state(path)
+        if info:
+            out[info.get("key") or path.stem] = info
+    return out
+
+
+def active_shared_server(policy: str, ckpt: str, include_starting: bool = False) -> dict | None:
+    """查询本机是否已有存活的 ``(policy, ckpt)`` 常驻 Policy Server。"""
+    state_path = SHARED_SERVER_DIR / f"{_shared_server_key(policy, ckpt)}.json"
+    info = _read_shared_server_state(state_path)
+    if not info:
+        return None
+    if info["status"] == "ready" or include_starting:
+        return info
+    return None
+
+
+def policy_server_plan(policy: str, ckpt: str, task: str = "") -> dict:
+    """模型列「▶ 启动服务」的计划:检查模型是否支持并就绪,推荐一张本机空闲 policy 卡。"""
+    if not supports_shared_policy_server(policy):
+        raise PlanError(f"{policy_label(policy)} 不支持常驻多客户端服务(如 LingBot_VA 共享全局 KV/VAE cache)")
+    if not ckpt:
+        raise PlanError(f"{policy_label(policy)} 还没有可用的本地 checkpoint")
+    existing = active_shared_server(policy, ckpt, include_starting=True)
+    if existing:
+        st = "运行中" if existing["status"] == "ready" else "启动中"
+        return {
+            "kind": "policy_server", "policy": policy, "ckpt": ckpt, "task": task, "nothing": True,
+            "text": (f"{policy_label(policy)} · {ckpt} 常驻服务已{st}"
+                     f"(GPU {existing['gpu']}, port {existing['port']}, "
+                     f"当前 {existing['client_count']} 个评测连接)。"),
+        }
+    env_missing = policy_env_vars(policy)[1]
+    if env_missing:
+        raise PlanError(f"{policy_label(policy)} 缺少环境变量:{'; '.join(env_missing)}")
+    link = ROOT / "XPolicyLab" / "policy" / policy / "checkpoints" / ckpt
+    if not link.exists():
+        raise PlanError(f"缺 XPolicyLab/policy/{policy}/checkpoints/{ckpt} 链接(先在模型列点下载)")
+    m = machine_cfg("")
+    if not sv.is_local(m):
+        raise PlanError("常驻 Policy Server 目前仅支持本机启动")
+    gpus = machine_gpus(m)
+    busy_info = busy_gpu_details(("collect", "eval", "layouts"), "", m["key"])
+    busy = set(busy_info)
+    free = [g["index"] for g in gpus if g["used"] < FREE_GPU_MIB and g["index"] not in busy]
+    lines = [
+        f"启动常驻 Policy Server:{policy_label(policy)} · {ckpt}",
+        f"  协议:多客户端共享(XPOLICYLAB_MULTI_CLIENT=1),seed {EVAL_SEED},{EVAL_CFG},{policy_action_type(policy)}",
+        "  启动后会一直常驻,直到在模型列点「⏹ 终止」;期间各 S1 评测格只需选择 sim 卡即可并发复用。",
+    ]
+    lines += gpu_lines(gpus, busy_info, m)
+    lines += ["", "下面填 1 张空闲卡作为 policy 卡(加载模型权重)。"]
+    return {
+        "kind": "policy_server", "policy": policy, "ckpt": ckpt, "task": task,
+        "free_gpus": free[:1], "need_gpus": True, "nothing": False,
+        "machine": m["key"], "text": "\n".join(lines),
+    }
+
+
+def start_policy_server(policy: str, ckpt: str, gpus: str, task: str = "") -> dict:
+    """在指定 policy 卡上后台启动常驻多客户端 Policy Server(手动模式,不会随单个评测结束退出)。"""
+    p = policy_server_plan(policy, ckpt, task)
+    if p["nothing"]:
+        raise PlanError(p["text"])
+    gpu_list = _gpu_list(gpus)
+    if len(gpu_list) != 1:
+        raise PlanError(f"常驻 Policy Server 只能填 1 张 policy 卡(填了 {gpus!r})")
+    policy_gpu = gpu_list[0]
+    key = _shared_server_key(policy, ckpt)
+    SHARED_SERVER_DIR.mkdir(parents=True, exist_ok=True)
+    EVAL_LOGS.mkdir(exist_ok=True)
+    lock_path = SHARED_SERVER_DIR / f"{key}.lock"
+    state_path = SHARED_SERVER_DIR / f"{key}.json"
+    with open(lock_path, "a+", encoding="utf-8") as lfp:
+        fcntl.flock(lfp, fcntl.LOCK_EX)
+        existing = _read_shared_server_state(state_path)
+        if existing:
+            raise PlanError(f"{policy_label(policy)} 常驻服务已在 GPU {existing['gpu']} 运行"
+                            f"(port {existing['port']})")
+        port = _free_tcp_port()
+        host = "127.0.0.1"
+        srv_log = EVAL_LOGS / f"_server_{policy}_g{policy_gpu}_{datetime.now():%Y%m%d_%H%M%S}.log"
+        srv_cmd = [
+            "bash", "scripts/robodojo.sh", "server",
+            "--policy-dir", f"XPolicyLab/policy/{policy}",
+            "--task", task or ckpt, "--ckpt", ckpt,
+            "--env-cfg", EVAL_CFG, "--action-type", policy_action_type(policy),
+            "--seed", str(EVAL_SEED), "--policy-gpu", str(policy_gpu),
+            "--policy-env", policy_env(policy),
+            "--policy-port", str(port), "--bind-host", host, "--multi-client",
+        ]
+        srv_env = {
+            **os.environ,
+            "OMNI_KIT_ACCEPT_EULA": "YES",
+            "ROBODOJO_ROOT": str(ROOT),
+            "XPOLICYLAB_MULTI_CLIENT": "1",
+            **policy_env_vars(policy)[0],
+        }
+        with open(srv_log, "w", encoding="utf-8") as sfp:
+            proc = subprocess.Popen(
+                srv_cmd, cwd=str(ROOT), stdout=sfp, stderr=subprocess.STDOUT,
+                stdin=subprocess.DEVNULL, env=srv_env, start_new_session=True,
+            )
+        state = {
+            "key": key, "policy": policy, "ckpt": ckpt,
+            "pid": proc.pid, "port": port, "host": host, "gpu": policy_gpu,
+            "log": str(srv_log), "started_at": now(), "clients": [], "manual": True,
+        }
+        state_path.write_text(json.dumps(state, indent=2), encoding="utf-8")
+    return {**state, "status": "starting", "client_count": 0}
+
+
+def stop_policy_server(policy: str, ckpt: str) -> str:
+    """终止指定 ``(policy, ckpt)`` 的常驻 Policy Server 并释放其占用的 GPU。"""
+    key = _shared_server_key(policy, ckpt)
+    lock_path = SHARED_SERVER_DIR / f"{key}.lock"
+    state_path = SHARED_SERVER_DIR / f"{key}.json"
+    if not state_path.is_file():
+        raise PlanError(f"{policy_label(policy)} 没有运行中的常驻服务")
+    SHARED_SERVER_DIR.mkdir(parents=True, exist_ok=True)
+    with open(lock_path, "a+", encoding="utf-8") as lfp:
+        fcntl.flock(lfp, fcntl.LOCK_EX)
+        if not state_path.is_file():
+            raise PlanError(f"{policy_label(policy)} 没有运行中的常驻服务")
+        try:
+            state = json.loads(state_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            state_path.unlink(missing_ok=True)
+            raise PlanError(f"{policy_label(policy)} 服务状态文件损坏,已清理") from None
+        pid = int(state.get("pid") or 0)
+        gpu = state.get("gpu")
+        port = state.get("port")
+        clients = [int(p) for p in (state.get("clients") or []) if _pid_alive(int(p))]
+        if pid > 0:
+            _kill_pgid(pid)
+        state_path.unlink(missing_ok=True)
+    extra = f"(原连接 {len(clients)} 个评测进程)" if clients else ""
+    return f"已终止 {policy_label(policy)} 常驻服务(GPU {gpu}, port {port}){extra}"
+
+
+def _acquire_shared_server(item: dict, task: str, policy_gpu: int,
+                           client_pid: int | None = None) -> dict:
+    """获取或启动 ``(policy, ckpt)`` 的本机常驻多客户端 Policy Server,并登记引用计数。"""
+    policy, ckpt = item["policy"], item["ckpt"]
+    key = _shared_server_key(policy, ckpt)
+    owner_pid = client_pid or os.getpid()
+    SHARED_SERVER_DIR.mkdir(parents=True, exist_ok=True)
+    EVAL_LOGS.mkdir(exist_ok=True)
+    lock_path = SHARED_SERVER_DIR / f"{key}.lock"
+    state_path = SHARED_SERVER_DIR / f"{key}.json"
+    with open(lock_path, "a+", encoding="utf-8") as lfp:
+        fcntl.flock(lfp, fcntl.LOCK_EX)
+        state = None
+        if state_path.is_file():
+            try:
+                state = json.loads(state_path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                state = None
+        if state:
+            pid = int(state.get("pid") or 0)
+            port = int(state.get("port") or 0)
+            host = str(state.get("host") or "127.0.0.1")
+            if pid > 0 and port > 0 and _pid_alive(pid):
+                ready = _tcp_listening(host, port)
+                if not ready and state.get("manual"):
+                    # 手动启动的常驻服务还在加载权重:直接等待它就绪并复用,不要杀掉重起
+                    wait_rc = subprocess.call(
+                        ["bash", str(ROOT / "XPolicyLab" / "utils" / "wait_for_policy_server.sh"),
+                         host, str(port), str(pid), f"{policy} shared server",
+                         str(SHARED_SERVER_WAIT_TIMEOUT)],
+                        cwd=str(ROOT), stdin=subprocess.DEVNULL,
+                    )
+                    ready = wait_rc == 0 and _pid_alive(pid)
+                if ready:
+                    clients = [int(p) for p in (state.get("clients") or []) if _pid_alive(int(p))]
+                    if owner_pid not in clients:
+                        clients.append(owner_pid)
+                    state["clients"] = clients
+                    state_path.write_text(json.dumps(state, indent=2), encoding="utf-8")
+                    return {**state, "key": key, "reused": True}
+            if pid > 0 and _pid_alive(pid):
+                _kill_pgid(pid)
+            state_path.unlink(missing_ok=True)
+
+        port = _free_tcp_port()
+        host = "127.0.0.1"
+        srv_log = EVAL_LOGS / f"_server_{policy}_g{policy_gpu}_{datetime.now():%Y%m%d_%H%M%S}.log"
+        srv_cmd = [
+            "bash", "scripts/robodojo.sh", "server",
+            "--policy-dir", f"XPolicyLab/policy/{policy}",
+            "--task", task, "--ckpt", ckpt,
+            "--env-cfg", EVAL_CFG, "--action-type", policy_action_type(policy),
+            "--seed", str(EVAL_SEED), "--policy-gpu", str(policy_gpu),
+            "--policy-env", policy_env(policy),
+            "--policy-port", str(port), "--bind-host", host, "--multi-client",
+        ]
+        srv_env = {
+            **os.environ,
+            "OMNI_KIT_ACCEPT_EULA": "YES",
+            "ROBODOJO_ROOT": str(ROOT),
+            "XPOLICYLAB_MULTI_CLIENT": "1",
+            **policy_env_vars(policy)[0],
+        }
+        with open(srv_log, "w", encoding="utf-8") as sfp:
+            proc = subprocess.Popen(
+                srv_cmd, cwd=str(ROOT), stdout=sfp, stderr=subprocess.STDOUT,
+                stdin=subprocess.DEVNULL, env=srv_env, start_new_session=True,
+            )
+        wait_rc = subprocess.call(
+            ["bash", str(ROOT / "XPolicyLab" / "utils" / "wait_for_policy_server.sh"),
+             host, str(port), str(proc.pid), f"{policy} shared server", str(SHARED_SERVER_WAIT_TIMEOUT)],
+            cwd=str(ROOT), stdin=subprocess.DEVNULL,
+        )
+        if wait_rc != 0:
+            _kill_pgid(proc.pid)
+            raise RuntimeError(f"常驻 {policy} 服务启动失败(exit {wait_rc}),日志 {srv_log}")
+        state = {
+            "key": key, "policy": policy, "ckpt": ckpt,
+            "pid": proc.pid, "port": port, "host": host, "gpu": policy_gpu,
+            "log": str(srv_log), "started_at": now(), "clients": [owner_pid], "manual": False,
+        }
+        state_path.write_text(json.dumps(state, indent=2), encoding="utf-8")
+        return {**state, "reused": False}
+
+
+def _release_shared_server(key: str, client_pid: int | None = None) -> None:
+    """减少常驻 Policy Server 引用计数;手动启动的服务保持常驻,自动启动的服务在无存活 client 时自动停止。"""
+    if not key:
+        return
+    owner_pid = client_pid or os.getpid()
+    lock_path = SHARED_SERVER_DIR / f"{key}.lock"
+    state_path = SHARED_SERVER_DIR / f"{key}.json"
+    if not state_path.is_file():
+        return
+    SHARED_SERVER_DIR.mkdir(parents=True, exist_ok=True)
+    with open(lock_path, "a+", encoding="utf-8") as lfp:
+        fcntl.flock(lfp, fcntl.LOCK_EX)
+        if not state_path.is_file():
+            return
+        try:
+            state = json.loads(state_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            state_path.unlink(missing_ok=True)
+            return
+        clients = [int(p) for p in (state.get("clients") or [])
+                   if int(p) != owner_pid and _pid_alive(int(p))]
+        if clients or state.get("manual"):
+            state["clients"] = clients
+            state_path.write_text(json.dumps(state, indent=2), encoding="utf-8")
+            return
+        pid = int(state.get("pid") or 0)
+        if pid > 0:
+            _kill_pgid(pid)
+        state_path.unlink(missing_ok=True)
+
+
+# ---------------------------------------------------------------------------
+# 远端常驻多客户端 Policy Server(和本机一样 1 policy 卡 : N sim 卡)
+# ---------------------------------------------------------------------------
+
+REMOTE_SERVER_WAIT_TIMEOUT = 1800
+
+
+def _remote_server_state(m: dict, policy: str, ckpt: str) -> Path:
+    return REMOTE_SERVER_DIR / f"{m['key']}__{_shared_server_key(policy, ckpt)}.json"
+
+
+def _remote_pid_alive(m: dict, pid) -> bool:
+    try:
+        out = sv.run(m, f"kill -0 {int(pid)} 2>/dev/null && echo alive", timeout=30).stdout
+    except (sv.ServerError, TypeError, ValueError):
+        return False
+    return "alive" in out
+
+
+def _remote_port_ready(m: dict, port) -> bool:
+    try:
+        out = sv.run(m, f"(exec 3<>/dev/tcp/127.0.0.1/{int(port)}) 2>/dev/null && echo up || echo down",
+                     timeout=30).stdout
+    except (sv.ServerError, TypeError, ValueError):
+        return False
+    return "up" in out
+
+
+def remote_shared_server(m: dict, policy: str, ckpt: str, policy_gpu: int, task: str = "") -> dict:
+    """确保远端这台机器上有 ``(policy, ckpt)`` 的常驻多客户端 Policy Server,返回它的状态。
+
+    没有就在 ``policy_gpu`` 上起一个(``XPOLICYLAB_MULTI_CLIENT=1`` + ``setsid nohup``,不随单条评测
+    退出);已经在跑的直接复用。状态(远端 pid / port)记在本地 ``data/.cache/policy_servers/remote/``。"""
+    if not supports_shared_policy_server(policy):
+        raise PlanError(f"{policy_label(policy)} 不支持常驻多客户端服务")
+    key = _shared_server_key(policy, ckpt)
+    state_path = _remote_server_state(m, policy, ckpt)
+    lock_path = REMOTE_SERVER_DIR / f"{m['key']}__{key}.lock"
+    REMOTE_SERVER_DIR.mkdir(parents=True, exist_ok=True)
+    with open(lock_path, "a+", encoding="utf-8") as lfp:
+        fcntl.flock(lfp, fcntl.LOCK_EX)
+        state = None
+        if state_path.is_file():
+            try:
+                state = json.loads(state_path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                state = None
+        if state and _remote_pid_alive(m, state.get("pid")):
+            deadline = time.time() + REMOTE_SERVER_WAIT_TIMEOUT
+            while time.time() < deadline:
+                if _remote_port_ready(m, state["port"]):
+                    return state
+                if not _remote_pid_alive(m, state["pid"]):
+                    break
+                time.sleep(10)
+            if state_path.is_file():
+                state_path.unlink(missing_ok=True)
+        proc = sv.run(m, "python3 - <<'PY'\nimport socket\ns = socket.socket()\ns.bind(('127.0.0.1', 0))\n"
+                        "print(s.getsockname()[1])\ns.close()\nPY", timeout=60)
+        try:
+            port = int((proc.stdout or "").strip())
+        except ValueError:
+            port = 0
+        if port <= 0:
+            raise PlanError(f"{m['key']} 上找不到空闲端口")
+        envs = "".join(f"{k}={shlex.quote(v)} " for k, v in policy_env_vars(policy, m)[0].items())
+        inner = (f"XPOLICYLAB_MULTI_CLIENT=1 ROBODOJO_ROOT={shlex.quote(m['repo_path'])} {envs}"
+                 f"bash scripts/robodojo.sh server --policy-dir XPolicyLab/policy/{policy}"
+                 f" --task {shlex.quote(task or ckpt)} --ckpt {shlex.quote(ckpt)} --env-cfg {EVAL_CFG}"
+                 f" --action-type {policy_action_type(policy)} --seed {EVAL_SEED}"
+                 f" --policy-gpu {int(policy_gpu)} --policy-env {policy_env(policy)}"
+                 f" --policy-port {port} --bind-host 127.0.0.1 --multi-client")
+        rdir = f"{REMOTE_DIR}/_server_{key}"
+        pid = remote_launch(m, rdir, inner)
+        state = {"machine": m["key"], "policy": policy, "ckpt": ckpt, "pid": pid, "port": port,
+                 "host": "127.0.0.1", "gpu": int(policy_gpu), "log": f"{rdir}.log", "started_at": now()}
+        state_path.write_text(json.dumps(state, indent=2), encoding="utf-8")
+        print(f"[group_jobs] {now()} 启动 {m['key']} 常驻 {policy_label(policy)} 服务(GPU {policy_gpu},"
+              f" port {port}, pid {pid}, 日志 {rdir}.log)", flush=True)
+        deadline = time.time() + REMOTE_SERVER_WAIT_TIMEOUT
+        while time.time() < deadline:
+            if _remote_port_ready(m, port):
+                return state
+            if not _remote_pid_alive(m, pid):
+                break
+            time.sleep(15)
+        state_path.unlink(missing_ok=True)
+        raise PlanError(f"{m['key']} 上常驻 {policy_label(policy)} 服务没起来,看 {rdir}.log")
+
+
+def stop_remote_shared_server(m: dict, policy: str, ckpt: str) -> str:
+    """停掉远端这台机器上的常驻 Policy Server(删状态文件)。"""
+    state_path = _remote_server_state(m, policy, ckpt)
+    if not state_path.is_file():
+        raise PlanError(f"{m['key']} 上没有 {policy_label(policy)} 的常驻服务记录")
+    state = json.loads(state_path.read_text(encoding="utf-8"))
+    pid = int(state.get("pid") or 0)
+    if pid > 0:
+        sv.run(m, f"kill -TERM -- -{pid} 2>/dev/null || kill -TERM {pid} 2>/dev/null; sleep 2;"
+                  f" kill -KILL -- -{pid} 2>/dev/null || kill -KILL {pid} 2>/dev/null; true", timeout=60)
+    state_path.unlink(missing_ok=True)
+    return (f"已停止 {m['key']} 上的 {policy_label(policy)} 常驻服务"
+            f"(GPU {state.get('gpu')}, port {state.get('port')})")
 
 
 def run_eval(group: str, task: str, gpus: str, policy: str = "", machine: str = "", variant: str = "",
-             traj: bool = False) -> int:
+             traj: bool = False, s2_model: str = "") -> int:
+    s2_model, _ = _check_cascade_s2_model(variant, s2_model, required=True)
     m = machine_cfg(machine)
     if not sv.is_local(m):
-        return run_eval_remote(group, task, gpus, policy, m, variant, traj)
-    queue = eval_plan(group, task, policy, m["key"], variant)["queue"]  # 再确认一次闸门,重新算续评
+        return run_eval_remote(group, task, gpus, policy, m, variant, traj, s2_model=s2_model)
+    plan_info = eval_plan(group, task, policy, m["key"], variant, s2_model=s2_model)  # 再确认一次闸门,重新算续评
+    queue = plan_info["queue"]
     tag = f"_{variant}" if variant else ""
     gpu_gib = sv.gpu_mem_gib(m)
-    pairs, explicit_counts = _eval_pairs(gpus)
+    if plan_info.get("sim_only"):
+        pairs, explicit_counts = _eval_sim_pairs(gpus, queue)
+    else:
+        pairs, explicit_counts = _eval_pairs(gpus)
     pair_caps = {p: max(explicit_counts[p], eval_pair_slots(gpu_gib, same_gpu=(p[0] == p[1]))) for p in pairs}
     max_total = sum(pair_caps.values())
     EVAL_LOGS.mkdir(exist_ok=True)
     todo, procs, results = list(queue), [], []
+    held_servers: set[str] = set()
     _step(group, task, f"评测 {len(queue)} 个模型(最多 {min(len(queue), max_total)} 条并发)")
-    while todo or procs:
-        used_gib: dict[int, int] = {}
-        pair_cnt: dict[tuple[int, int], int] = {p: 0 for p in pairs}
-        for p, item_m, *_ in procs:
-            pair_cnt[p] = pair_cnt.get(p, 0) + 1
-            for g_id, inc in _eval_cost_by_gpu(p, item_m["policy"], gpu_gib).items():
-                used_gib[g_id] = used_gib.get(g_id, 0) + inc
-        # 按当前卡对负载从低到高尝试派发:先把每对空卡各跑上 1 条,再往大显存卡里叠加能放得下的模型
-        for pair in sorted(pairs, key=lambda p: (pair_cnt[p], used_gib.get(p[0], 0) + used_gib.get(p[1], 0))):
-            if not todo:
-                break
-            pick_idx = next((idx for idx, it in enumerate(todo)
-                             if _can_fit_eval(pair, it["policy"], used_gib, pair_cnt[pair], gpu_gib, pair_caps[pair])),
-                            None)
-            if pick_idx is None:
-                continue
-            item_m = todo.pop(pick_idx)
-            pair_cnt[pair] += 1
-            for g_id, inc in _eval_cost_by_gpu(pair, item_m["policy"], gpu_gib).items():
-                used_gib[g_id] = used_gib.get(g_id, 0) + inc
-            log = EVAL_LOGS / f"{task}{tag}_{item_m['policy']}_p{pair[0]}_{datetime.now():%Y%m%d_%H%M%S}.log"
-            cmd = _eval_cmd(item_m, task, pair, item_m["target"], variant, traj)
-            # 本机评测:RoboDojo 根目录就是仓库根;不设时 setup_eval_env_client.sh 会退回到
-            # 不存在的 ../RoboDojo-eval,客户端直接 bash: no such file。
-            env = {**os.environ, "OMNI_KIT_ACCEPT_EULA": "YES", "ROBODOJO_ROOT": str(ROOT),
-                   **policy_env_vars(item_m["policy"])[0]}
-            if item_m["run_id"]:
-                env["ROBODOJO_RUN_ID"] = item_m["run_id"]
-            prefix = f"ROBODOJO_RUN_ID={item_m['run_id']} " if item_m["run_id"] else ""
-            print(f"$ {prefix}{' '.join(cmd)}\n  日志 {log}", flush=True)
-            fp = open(log, "w", encoding="utf-8")  # noqa: SIM115 - 进程结束后关
-            procs.append((pair, item_m, subprocess.Popen(cmd, cwd=str(ROOT), stdout=fp, stderr=subprocess.STDOUT,
-                                                         env=env, stdin=subprocess.DEVNULL), fp))
-            _step(group, task, "评测中:" + "、".join(f"{x[1]['policy']}(GPU {x[0][0]}/{x[0][1]})" for x in procs))
-            time.sleep(8)  # 错开启动,policy server 抢端口 / Isaac 同时初始化容易出问题
-        for item in list(procs):
-            pair, m, proc, fp = item
+
+    prev_sigterm = signal.getsignal(signal.SIGTERM)
+
+    def _on_term(_signum, _frame):
+        raise SystemExit(143)
+
+    signal.signal(signal.SIGTERM, _on_term)
+    try:
+        while todo or procs:
+            used_gib: dict[int, int] = {}
+            pair_cnt: dict[tuple[int, int], int] = {p: 0 for p in pairs}
+            for p, item_m, *_ in procs:
+                pair_cnt[p] = pair_cnt.get(p, 0) + 1
+                for g_id, inc in _eval_cost_by_gpu(p, item_m["policy"], gpu_gib).items():
+                    used_gib[g_id] = used_gib.get(g_id, 0) + inc
+            # 按当前卡对负载从低到高尝试派发:先把每对空卡各跑上 1 条,再往大显存卡里叠加能放得下的模型
+            for pair in sorted(pairs, key=lambda p: (pair_cnt[p], used_gib.get(p[0], 0) + used_gib.get(p[1], 0))):
+                if not todo:
+                    break
+                pick_idx = next((idx for idx, it in enumerate(todo)
+                                 if _can_fit_eval(pair, it["policy"], used_gib, pair_cnt[pair], gpu_gib,
+                                                  pair_caps[pair])),
+                                None)
+                if pick_idx is None:
+                    continue
+                item_m = todo.pop(pick_idx)
+                pair_cnt[pair] += 1
+                for g_id, inc in _eval_cost_by_gpu(pair, item_m["policy"], gpu_gib).items():
+                    used_gib[g_id] = used_gib.get(g_id, 0) + inc
+                p_gpu = int(item_m["shared_gpu"]) if pair[0] < 0 else pair[0]
+                log = EVAL_LOGS / f"{task}{tag}_{item_m['policy']}_p{p_gpu}_{datetime.now():%Y%m%d_%H%M%S}.log"
+                srv_key = ""
+                srv_gpu = p_gpu
+                if supports_shared_policy_server(item_m["policy"]):
+                    try:
+                        srv = _acquire_shared_server(item_m, task, p_gpu)
+                    except RuntimeError as err:
+                        print(f"[group_jobs] {now()} {err}", flush=True)
+                        runs = eval_runs(task, item_m["policy"], item_m["ckpt"], variant)
+                        n = max((r["eval_time"] for r in runs), default=0)
+                        results.append((item_m, 1, n, eval_done(runs, item_m["target"])))
+                        continue
+                    srv_key = srv["key"]
+                    srv_gpu = int(srv["gpu"])
+                    held_servers.add(srv_key)
+                    how_srv = "复用" if srv["reused"] else "启动"
+                    print(f"[group_jobs] {now()} {how_srv}常驻 {item_m['policy']} 服务"
+                          f"(GPU {srv_gpu}, port {srv['port']}, clients={len(srv['clients'])}, 日志 {srv['log']})",
+                          flush=True)
+                    cmd = _eval_client_cmd(item_m, task, pair[1], item_m["target"], variant,
+                                           int(srv["port"]), str(srv["host"]), traj, s2_model=s2_model)
+                else:
+                    cmd = _eval_cmd(item_m, task, pair, item_m["target"], variant, traj, s2_model=s2_model)
+                # 本机评测:RoboDojo 根目录就是仓库根;不设时 setup_eval_env_client.sh 会退回到
+                # 不存在的 ../RoboDojo-eval,客户端直接 bash: no such file。
+                env = {**os.environ, "OMNI_KIT_ACCEPT_EULA": "YES", "ROBODOJO_ROOT": str(ROOT),
+                       "ROBODOJO_SKIP_ASSET_CHECK": "1", "PYTHONFAULTHANDLER": "1",
+                       **policy_env_vars(item_m["policy"])[0]}
+                if item_m["run_id"]:
+                    env["ROBODOJO_RUN_ID"] = item_m["run_id"]
+                prefix = f"ROBODOJO_RUN_ID={item_m['run_id']} " if item_m["run_id"] else ""
+                print(f"$ {prefix}{' '.join(cmd)}\n  日志 {log}", flush=True)
+                fp = open(log, "w", encoding="utf-8")  # noqa: SIM115 - 进程结束后关
+                procs.append((pair, item_m, subprocess.Popen(cmd, cwd=str(ROOT), stdout=fp, stderr=subprocess.STDOUT,
+                                                             env=env, stdin=subprocess.DEVNULL), fp, srv_key, srv_gpu))
+                _step(group, task, "评测中:" + "、".join(f"{x[1]['policy']}(GPU {x[5]}/{x[0][1]})" for x in procs))
+                time.sleep(8)  # 错开启动,policy server 抢端口 / Isaac 同时初始化容易出问题
+            for item in list(procs):
+                pair, m_item, proc, fp, srv_key, _srv_gpu = item
+                if proc.poll() is None:
+                    continue
+                fp.close()
+                procs.remove(item)
+                if srv_key:
+                    _release_shared_server(srv_key)
+                    held_servers.discard(srv_key)
+                runs = eval_runs(task, m_item["policy"], m_item["ckpt"], variant)
+                n = max((r["eval_time"] for r in runs), default=0)
+                results.append((m_item, proc.returncode, n, eval_done(runs, m_item["target"])))
+                print(f"[group_jobs] {now()} {m_item['policy']} 结束 exit {proc.returncode},"
+                      f"评了 {n}/{m_item['target']} 条", flush=True)
+            time.sleep(5)
+    finally:
+        signal.signal(signal.SIGTERM, prev_sigterm)
+        for _pair, _m_item, proc, fp, srv_key, _srv_gpu in procs:
             if proc.poll() is None:
-                continue
+                proc.terminate()
             fp.close()
-            procs.remove(item)
-            runs = eval_runs(task, m["policy"], m["ckpt"], variant)
-            n = max((r["eval_time"] for r in runs), default=0)
-            results.append((m, proc.returncode, n, eval_done(runs, m["target"])))
-            print(f"[group_jobs] {now()} {m['policy']} 结束 exit {proc.returncode},评了 {n}/{m['target']} 条",
-                  flush=True)
-        time.sleep(5)
-    short = [f"{m['policy']} {n}/{m['target']}" for m, _, n, done in results if done < m["target"]]
-    finished = "、".join(f"{m['policy']} {n} 条" + ("(布局崩掉,已放弃)" if done > n else "")
-                         for m, _, n, done in results)
+            if srv_key:
+                _release_shared_server(srv_key)
+                held_servers.discard(srv_key)
+        for srv_key in list(held_servers):
+            _release_shared_server(srv_key)
+            held_servers.discard(srv_key)
+    short = [f"{m_item['policy']} {n}/{m_item['target']}" for m_item, _, n, done in results if done < m_item["target"]]
+    finished = "、".join(f"{m_item['policy']} {n} 条" + ("(布局崩掉,已放弃)" if done > n else "")
+                         for m_item, _, n, done in results)
     if short:
         _step(group, task, f"没评满:{'、'.join(short)}(再点一次续评)")
         return 1
@@ -3244,6 +3832,9 @@ def sync_code(m: dict) -> None:
         sv.run(m, "mkdir -p data", timeout=30)
         if _rsync(m, "data/grasp_pose", f"{dest}data/") != 0:
             raise PlanError(f"同步 data/grasp_pose 到 {m['key']} 失败")
+    if (ROOT / ".env.s2").is_file():
+        if _rsync(m, "--checksum", ".env.s2", dest) != 0:
+            raise PlanError(f"同步 .env.s2 到 {m['key']} 失败")
 
 
 def remote_launch(m: dict, rdir: str, inner: str) -> int:
@@ -3291,8 +3882,10 @@ def remote_status(m: dict, rdir: str, offset: int, count_cmd: str = "", health_c
     ``health_cmd`` 打的 ``@@HEALTH …`` 行(去掉前缀)。"""
     q = shlex.quote
     log = q(f"{rdir}.log")
-    script = f"""pid=$(cat {q(rdir)}.pid 2>/dev/null || echo 0)
-if kill -0 "$pid" 2>/dev/null; then echo "@@ALIVE 1"; else echo "@@ALIVE 0"; fi
+    script = f"""pid=$(cat {q(rdir)}.pid 2>/dev/null)
+# 没有 pid 文件时 pid 为空:不能退化成 ``kill -0 0``(那是检查远端 ssh 自己的进程组,恒成功,
+# 会把从没启动过的运行误判成「还在跑」,watcher 无限空等)
+if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then echo "@@ALIVE 1"; else echo "@@ALIVE 0"; fi
 echo "@@EXIT $(cat {q(rdir)}/exit_code 2>/dev/null)"
 n=$(stat -c %s {log} 2>/dev/null || echo 0)
 echo "@@SIZE $n"
@@ -3414,8 +4007,11 @@ def run_collect_remote(group: str, task: str, gpus: str, m: dict, per_gpu: int |
     t = p["plan"]
     if not t["episode_num"]:
         return 0
-    why_not = remote_upload_ready(m)  # 能直接传 ModelScope 时采集数据走中转,不再 rsync 拉回
-    direct = not why_not
+    if COLLECT_VIA_MODELSCOPE:
+        why_not = remote_upload_ready(m)  # 中转可用才走 ModelScope
+        direct = not why_not
+    else:
+        direct, why_not = False, "采集数据直接 rsync 拉回(不走 ModelScope 中转)"
     old = pending_remote_collect(group, task)
     r = dict(old) if old else {"machine": m["key"], "dir": f"{REMOTE_DIR}/{task}_collect_{datetime.now():%Y%m%d_%H%M%S}",
                                "episode_num": t["episode_num"], "start_seed": t["start_seed"] or START_SEED,
@@ -3457,8 +4053,10 @@ def run_collect_remote(group: str, task: str, gpus: str, m: dict, per_gpu: int |
 
     if direct:
         _step(group, task, f"{m['key']} 采完经 ModelScope 中转(上传 → 本机下载)")
-    else:
+    elif COLLECT_VIA_MODELSCOPE:
         _step(group, task, f"{m['key']} 不能直接传 ModelScope({why_not}):采集数据照旧 rsync 拉回")
+    else:
+        _step(group, task, f"{m['key']} 采完直接 rsync 拉回本机")
     # 走 rsync 时采集期间就把新完成的分片增量拉回,和采集重叠(远端出口限速时这一步能省十几分钟);
     # 走 ModelScope 时不在采集期间传(正在写的 hdf5 传上去还是半截),采完一次性传
     staging = PULL_DIR / Path(rdir).name
@@ -3534,7 +4132,7 @@ def run_collect_remote(group: str, task: str, gpus: str, m: dict, per_gpu: int |
     return 0
 
 
-def eval_pull_done(m: dict, result_rel: str, task: str, policies: list[str], skip_traj: bool = False) -> int:
+def eval_pull_done(m: dict, result_rel: str, task: str, policies: list[str]) -> int:
     """评测中把远端已经写完的结果增量拉回本地(和采集边采边拉一样),返回 rsync 退出码。
 
     只拉 ``EVAL_TICK_MIN_AGE`` 分钟前就不再变化的文件:正在写的轨迹 HDF5 / 视频拉回来也是半截,
@@ -3549,8 +4147,6 @@ def eval_pull_done(m: dict, result_rel: str, task: str, policies: list[str], ski
     from stale_evals import is_stale
 
     names = [n for n in names if not any(is_stale("/".join(n.split("/")[:k])) for k in (4, 5))]
-    if skip_traj:  # 轨迹在远端直接传 ModelScope,不拉
-        names = [n for n in names if not n.endswith(".hdf5")]
     if not names:
         return 0
     with tempfile.NamedTemporaryFile("w", prefix="rsj_eval_pull_", suffix=".txt", delete=False,
@@ -3567,7 +4163,7 @@ def eval_pull_done(m: dict, result_rel: str, task: str, policies: list[str], ski
             pass
 
 
-def _pull_filters(m: dict, task: str, variant: str, policy: str = "", skip_traj: bool = False) -> list[str]:
+def _pull_filters(m: dict, task: str, variant: str, policy: str = "") -> list[str]:
     """``run_eval_remote`` 拉回评测结果时只放行本次要评的模型 + 变体子树的 rsync 过滤器。
 
     续评只读 ``eval_result_base(task, policy, ckpt, variant)``(见 ``eval_runs``),别的模型、别的变体的 run
@@ -3576,9 +4172,7 @@ def _pull_filters(m: dict, task: str, variant: str, policy: str = "", skip_traj:
     排除所有带 variant 的结果目录。
 
     ``policy`` 非空时调用方会把源和目标都限定到 ``<policy>/``,这里的 stale 排除路径(相对 ``<task>/``)
-    也去掉这一层前缀;不属于该模型的路径直接丢掉,不会误排除同名的子目录。
-
-    ``skip_traj``:轨迹 HDF5 不拉(远端直接传 ModelScope,见 ``TRAJ_EXCLUDE``),排除规则要在变体的 include 之前。"""
+    也去掉这一层前缀;不属于该模型的路径直接丢掉,不会误排除同名的子目录。"""
     out = stale_excludes(m, task)
     if policy:
         pairs: list[str] = []
@@ -3587,8 +4181,6 @@ def _pull_filters(m: dict, task: str, variant: str, policy: str = "", skip_traj:
             if pat.startswith(prefix):
                 pairs += [flag, "/" + pat[len(prefix):]]
         out = pairs
-    if skip_traj:
-        out = out + [TRAJ_EXCLUDE]
     if variant:
         return out + ["--include=*/", f"--include=*variant={variant}/***", "--exclude=*"]
     # S1.0 的结果目录名里不带 variant=S1.x:排除所有变体子树,其余照常(不能再加 --exclude=*,
@@ -3596,57 +4188,29 @@ def _pull_filters(m: dict, task: str, variant: str, policy: str = "", skip_traj:
     return out + ["--exclude=*variant=*/***"]
 
 
-def _direct_upload_download(group: str, task: str, m: dict, policies: list[str], variant: str, summary: str) -> int:
-    """远端评满后:在 ``m`` 上把评测数据直接传 ModelScope,再从 ModelScope 下回本机。传不成 / 下不全不算评测失败
-    (总是返回 0),步骤里写明,格子里的「⬆ 上传」会接着做。"""
-    try:
-        up = remote_eval_upload(group, task, m, policies, variant)
-    except (PlanError, sv.ServerError) as error:
-        print(f"[group_jobs] {error}", flush=True)
-        up = 1
-    down = local_eval_download(group, task, policies, variant) if up == 0 else 1
-    if up != 0:
-        note = f";⚠ {m['key']} 上上传 ModelScope 失败,点「⬆ 上传」重试(轨迹在远端)"
-    elif down != 0:
-        note = f";评测数据已在 {m['key']} 上传 ModelScope,⚠ 本机下载没下全,点「⬆ 上传」续下"
-    else:
-        note = f";评测数据已在 {m['key']} 上传 ModelScope 并下载回本机"
-        mark_eval_uploaded(group, task, policies, variant, m["key"])
-    _step(group, task, summary + note)
-    return 0
-
-
 def run_eval_remote(group: str, task: str, gpus: str, policy: str, m: dict, variant: str = "",
-                    traj: bool = False) -> int:
+                    traj: bool = False, s2_model: str = "") -> int:
+    s2_model, _ = _check_cascade_s2_model(variant, s2_model, required=True)
     dest = f"{sv.target(m)}:{m['repo_path']}"
     result_rel = rp.rel(EVAL_RESULT / task)
-    # 远端能直接传 ModelScope 时轨迹 HDF5 不拉回本地,评满后在远端上传(TRAJ_EXCLUDE);不能传就照旧整包拉
-    why_not = remote_upload_ready(m) if traj else "没存轨迹"
-    direct = not why_not
-    if traj and not direct:
-        _step(group, task, f"{m['key']} 不能直接传 ModelScope({why_not}):轨迹照旧拉回本地")
     # 先把远端已有的本模型本变体结果拉回来(上次评完但拉回失败的、远端评得更多的);--update:本地更新的不盖。
     # -m:过滤掉别的模型 / 变体后不留空目录壳
     _step(group, task, f"先拉回 {m['key']} 上已有的评测结果")
     (EVAL_RESULT / task).mkdir(parents=True, exist_ok=True)
     sub = f"/{policy}" if policy else ""  # 只评一个模型时,拉回范围也限定到 <policy>/
     if sv.run(m, f"test -d {shlex.quote(result_rel + sub)}", timeout=30).returncode == 0 \
-            and _rsync_data(m, "--update", "-m", *_pull_filters(m, task, variant, policy, skip_traj=direct),
+            and _rsync_data(m, "--update", "-m", *_pull_filters(m, task, variant, policy),
                        f"{dest}/{result_rel}{sub}/", f"{EVAL_RESULT / task}{sub}/") != 0:
         raise PlanError(f"从 {m['key']} 拉回已有评测结果失败,没开评(避免把远端更全的结果当成没评)")
-    plan = eval_plan(group, task, policy, m["key"], variant)  # 再确认一次闸门(含远端模型检查),重新算续评
+    # 再确认一次闸门(含远端模型检查),重新算续评
+    plan = eval_plan(group, task, policy, m["key"], variant, s2_model=s2_model)
     queue, missing_assets = plan["queue"], plan.get("missing_assets") or []
     tag = f"_{variant}" if variant else ""
     if not queue:
         _step(group, task, f"{m['key']} 上的结果拉回后已评满,不用再跑")
-        # 远端评满了但轨迹还没到本机(老流程 rsync 拉到一半被停的):照新流程远端传 ModelScope → 本机下载
-        short = [p for p in ([policy] if policy else eval_policies())
-                 if any(_traj_short(d) for _, _, d in eval_upload_runs(task, p, variant))]
-        if direct and short:
-            return _direct_upload_download(group, task, m, short, variant, f"{m['key']} 上已评满")
         return 0
     rdir = f"{REMOTE_DIR}/{task}_eval_{datetime.now():%Y%m%d_%H%M%S}"
-    r = {"machine": m["key"], "dir": rdir, "started_at": now(), "direct": direct,
+    r = {"machine": m["key"], "dir": rdir, "started_at": now(),
          "counts": {item["policy"]: 0 for item in queue}}
     update_job(group, task, remote=r)
     _step(group, task, f"同步代码 + 评测布局到 {m['key']}")
@@ -3674,6 +4238,16 @@ def run_eval_remote(group: str, task: str, gpus: str, policy: str, m: dict, vari
             if pushed != 0:
                 raise PlanError(f"推送续评结果 {rel} 到 {m['key']} 失败")
     pairs, explicit_counts = _eval_pairs(gpus)
+    # 远端也接常驻多客户端服务:所有条目同一个 (policy, ckpt) 且支持共享时,--gpus 的第一张卡放
+    # Policy Server,其余卡各跑 1 个 sim(只填 1 张时 policy 和 sim 同卡)。
+    srv = None
+    if queue and all(supports_shared_policy_server(it["policy"]) for it in queue) \
+            and len({(it["policy"], it["ckpt"]) for it in queue}) == 1:
+        gpu_ids = _gpu_list(gpus) or [0]
+        srv = remote_shared_server(m, queue[0]["policy"], queue[0]["ckpt"], gpu_ids[0], task)
+        sim_ids = gpu_ids[1:] or [gpu_ids[0]]
+        pairs = [(-1, g) for g in sim_ids]
+        explicit_counts = {p: 1 for p in pairs}
     planned_lanes = _plan_remote_eval_lanes(queue, pairs, explicit_counts, sv.gpu_mem_gib(m))
     lanes: list[list[str]] = []
     stamp = f"{datetime.now():%Y%m%d_%H%M%S}"
@@ -3681,12 +4255,20 @@ def run_eval_remote(group: str, task: str, gpus: str, policy: str, m: dict, vari
     for pair, lane_items in planned_lanes:
         cmds: list[str] = []
         for item in lane_items:
-            cmd = _eval_cmd(item, task, pair, item["target"], variant, traj)
-            log = f"{rp.rel(EVAL_LOGS)}/{task}{tag}_{item['policy']}_p{pair[0]}_{stamp}.log"
+            if srv is not None:
+                cmd = _eval_client_cmd(item, task, pair[1], item["target"], variant,
+                                       int(srv["port"]), str(srv["host"]), traj, s2_model=s2_model)
+                p_gpu = pair[1]
+            else:
+                cmd = _eval_cmd(item, task, pair, item["target"], variant, traj, s2_model=s2_model)
+                p_gpu = pair[0]
+            log = f"{rp.rel(EVAL_LOGS)}/{task}{tag}_{item['policy']}_p{p_gpu}_{stamp}.log"
             item_logs[item["policy"]] = log
             run_id = f"ROBODOJO_RUN_ID={shlex.quote(item['run_id'])} " if item["run_id"] else ""
             # 远端仓库路径和本机不同名,必须显式告诉适配器 / setup 脚本
             run_id += f"ROBODOJO_ROOT={shlex.quote(m['repo_path'])} "
+            if srv is not None:  # 复用远端常驻服务:client 模式不用再查资产版本
+                run_id += "ROBODOJO_SKIP_ASSET_CHECK=1 "
             run_id += "".join(f"{k}={shlex.quote(v)} " for k, v in policy_env_vars(item["policy"], m)[0].items())
             cmds.append(f"{run_id}{' '.join(shlex.quote(c) for c in cmd)} > {shlex.quote(log)} 2>&1 || fail=1")
         lanes.append(cmds)
@@ -3717,7 +4299,7 @@ def run_eval_remote(group: str, task: str, gpus: str, policy: str, m: dict, vari
         n = sum(int(x.rpartition("=")[2]) for x in (value or "").split() if x.rpartition("=")[2].isdigit())
         if n <= pulled_upto["n"]:
             return
-        rc = eval_pull_done(m, result_rel, task, [item["policy"] for item in queue], skip_traj=direct)
+        rc = eval_pull_done(m, result_rel, task, [item["policy"] for item in queue])
         if rc != 0:
             print(f"[group_jobs] {now()} 增量拉回跳过(rsync {rc}),评完再整包拉", flush=True)
             return
@@ -3754,7 +4336,7 @@ def run_eval_remote(group: str, task: str, gpus: str, policy: str, m: dict, vari
         sub = f"/{p}"
         if sv.run(m, f"test -d {shlex.quote(result_rel + sub)}", timeout=30).returncode != 0:
             continue
-        pulled = pulled or _rsync_data(m, "-m", *_pull_filters(m, task, variant, p, skip_traj=direct),
+        pulled = pulled or _rsync_data(m, "-m", *_pull_filters(m, task, variant, p),
                                   f"{dest}/{result_rel}{sub}/", f"{EVAL_RESULT / task}{sub}/")
     _rsync(m, "--include", f"{task}{tag}_*_{stamp}.log", "--exclude", "*", f"{dest}/{rp.rel(EVAL_LOGS)}/", f"{EVAL_LOGS}/")
     if pulled != 0:
@@ -3771,15 +4353,13 @@ def run_eval_remote(group: str, task: str, gpus: str, policy: str, m: dict, vari
     summary = ("评完:" + "、".join(f"{p} {n} 条" + ("(布局崩掉,已放弃)" if done[p] > n else "")
                                   for p, n in counts.items()) + f"({m['key']})")
     _step(group, task, summary)
-    if direct:  # 轨迹只在远端:评满后在远端直接传 ModelScope,再下回本机
-        _direct_upload_download(group, task, m, list(counts), variant, summary)
     remote_cleanup(m, rdir)  # 结果在 repo 的 eval_result/ 里,这次运行的日志/exit_code 已拉回,可删
     return 0
 
 
 def run(kind: str, group: str, task: str, gpus: str = "", delete: bool = False, policy: str = "",
         machine: str = "", per_gpu: int | None = None, variant: str = "", traj: bool = False,
-        models: str = "") -> int:
+        models: str = "", s2_model: str = "") -> int:
     global _RUN_POLICY, _RUN_VARIANT, _RUN_KIND
     _RUN_KIND = kind
     _RUN_POLICY = policy if kind in ("eval", "upload_eval") else ""
@@ -3796,7 +4376,7 @@ def run(kind: str, group: str, task: str, gpus: str = "", delete: bool = False, 
         elif kind == "export":
             code = run_export(group, task)
         elif kind == "eval":
-            code = run_eval(group, task, gpus, policy, machine, _RUN_VARIANT, traj)
+            code = run_eval(group, task, gpus, policy, machine, _RUN_VARIANT, traj, s2_model=s2_model)
         elif kind == "upload_eval":
             code = run_eval_upload(group, task, policy, _RUN_VARIANT)
         elif kind == "layouts":
@@ -3833,6 +4413,8 @@ def main() -> int:
                                                     "upload_eval 时传这个模型")
         s.add_argument("--variant", default="", help="eval 时评这个 S1 变体(S1.1 …);默认 S1.0(原任务);"
                                                      "upload_eval 时传这个变体")
+        s.add_argument("--s2_model", "--s2-model", dest="s2_model", default="",
+                       help="S3.0 / S3.1 级联评测生成指令的 S2 模型(必选)")
         s.add_argument(
             "--machine", default="", help="collect / eval 在哪台机器上跑(docs/servers.json 的键;默认 default_machine)"
         )
@@ -3848,6 +4430,7 @@ def main() -> int:
     s.add_argument("--delete", action="store_true")
     s.add_argument("--policy", default="")
     s.add_argument("--variant", default="")
+    s.add_argument("--s2_model", "--s2-model", dest="s2_model", default="")
     s.add_argument("--machine", default="")
     s.add_argument("--per_gpu", type=int, default=None)
     s.add_argument("--traj", action="store_true")
@@ -3859,16 +4442,34 @@ def main() -> int:
     s.add_argument("--policy", default="", help="停这个模型的评测(按模型的评测记录)")
     s.add_argument("--variant", default="", help="停这个 S1 变体的评测")
     s.add_argument("--s2", action="store_true", help="停这个任务的 S2 评测")
+    s = sub.add_parser("server-stop", help="停掉常驻 Policy Server(本机 / 远端)")
+    s.add_argument("policy")
+    s.add_argument("--ckpt", default="", help="默认取本地该模型最新的 run")
+    s.add_argument("--machine", default="", help="docs/servers.json 的键;默认本机")
     a = ap.parse_args()
     try:
         if a.cmd == "plan":
-            print(plan(a.button, a.group, a.task, policy=a.policy, machine=a.machine, variant=a.variant)["text"])
+            print(plan(a.button, a.group, a.task, policy=a.policy, machine=a.machine, variant=a.variant,
+                       s2_model=a.s2_model)["text"])
         elif a.cmd == "start":
-            job = start(a.button, a.group, a.task, a.gpus, a.delete, a.policy, a.machine, a.per_gpu, a.variant)
+            job = start(a.button, a.group, a.task, a.gpus, a.delete, a.policy, a.machine, a.per_gpu, a.variant,
+                        s2_model=a.s2_model)
             print(f"已启动 {job_label(job)} {a.group}/{a.task}:pid {job['pid']},日志 {job['log']}")
         elif a.cmd == "run":
             return run(a.kind, a.group, a.task, a.gpus, a.delete, a.policy, a.machine, a.per_gpu, a.variant, a.traj,
-                       a.models)
+                       a.models, s2_model=a.s2_model)
+        elif a.cmd == "server-stop":
+            m = machine_cfg(a.machine)
+            ckpt = a.ckpt
+            if not ckpt:
+                base = MODEL_DIR / a.policy
+                runs = sorted(p.name for d in base.iterdir() if d.is_dir()
+                              for p in d.iterdir() if p.is_dir()) if base.is_dir() else []
+                ckpt = runs[-1] if runs else ""
+            if not ckpt:
+                raise PlanError(f"{a.policy} 没有本地模型,用 --ckpt 指定")
+            print(stop_policy_server(a.policy, ckpt) if sv.is_local(m)
+                  else stop_remote_shared_server(m, a.policy, ckpt))
         elif a.cmd == "status":
             for jid, j in all_jobs(tail=False).items():
                 where = f" @{j['machine']}" if j.get("machine") else ""

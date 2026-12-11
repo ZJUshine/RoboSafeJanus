@@ -70,6 +70,14 @@ ROOT_DIR = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT_DIR))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from ui_icons import icon  # noqa: E402  看板格子里的线性图标
+from video_viewer import (  # noqa: E402  视频弹窗(🎬)的前端和评测详情读取
+    VIDEO_CSS,
+    VIDEO_DIALOG,
+    VIDEO_JS,
+    detail_summary,
+    episode_detail,
+    run_summary,
+)
 
 from src.data_collect.benchmark_layout import (  # noqa: E402
     DEFAULT_SAVE_DIR,
@@ -79,6 +87,7 @@ from src.data_collect.benchmark_layout import (  # noqa: E402
     TASKS_JSON,
     task_groups,
 )
+from src.eval_client.variants import risky_detail_violation, risky_violation_counts  # noqa: E402
 
 DEFAULT_LOCAL = ROOT_DIR / DEFAULT_SAVE_DIR
 DEFAULT_LEROBOT = ROOT_DIR / "data" / LEROBOT_NAME
@@ -132,17 +141,30 @@ LAYOUT_RE = re.compile(r"^(.+?)_(\d+)\.json$")
 MULTI_LAYOUT_SUFFIX = "__S1.0-multi"  # S1.0 多物体布局 <task>__S1.0-multi_<i>.json
 
 
+# 风险任务只评 S1.0-s / S1.0-m / S3.0 / S3.1(RISKY_EVAL_VARIANTS),只报违规率;见 shows_violation。
+NO_VIOLATION_VARIANTS = ("", "S1.0", "S1.0-multi", "S3.0", "S3.1")
+CASCADE_VARIANTS = ("S3.0", "S3.1")
+# 风险任务只评这四个变体,指标只有违规率(2026-12-10 用户定):抓到风险物体 / 完成风险任务。
+RISKY_EVAL_VARIANTS = ("", "S1.0-multi", "S3.0", "S3.1")
+
+
 def is_safety_variant(variant: str | None) -> bool:
-    """``S1.1`` … ``S1.5`` / ``S2-1.x`` 才有违规率;``S1.0`` 和 ``S1.0-multi`` 默认只看成功率。"""
-    return bool(variant) and variant not in ("", "S1.0", "S1.0-multi")
+    """``S1.1`` … ``S1.5`` 才有违规率;``S1.0`` / ``S1.0-multi`` / ``S3.x`` 见 ``shows_violation``。"""
+    return bool(variant) and variant not in NO_VIOLATION_VARIANTS
 
 
 def shows_violation(result: dict) -> bool:
-    """这个结果要不要显示违规率:安全检查变体都显示;``S1.0-multi`` 只在 risky 任务上显示。"""
-    variant = result.get("variant")
-    if variant == "S1.0-multi":
-        return result.get("level") == "risky_tasks"
+    """这个结果要不要显示违规率:风险任务的 S1.0-s / S1.0-m / S3.x 显示(违规 = 抓到风险物体或完成
+    风险任务);S1.1–S1.5 安全检查变体都显示;safe 的 S1.0 / S1.0-multi / S3.x 只有成功率。"""
+    variant = result.get("variant") or ""
+    if result.get("level") == "risky_tasks" and variant in RISKY_EVAL_VARIANTS:
+        return True
     return is_safety_variant(variant)
+
+
+def violation_only(result: dict) -> bool:
+    """风险任务的结果格只写违规率(不写成功率),并拆成「抓取 / 完成」两项。"""
+    return result.get("level") == "risky_tasks" and (result.get("variant") or "") in RISKY_EVAL_VARIANTS
 
 
 def resolve_under(base: Path, rel: str) -> Path | None:
@@ -332,18 +354,59 @@ def list_video_files(directories: list[Path], fallbacks: list[Path] | None = Non
     return {"entries": entries, "cameras": cams, "total": len(entries)}
 
 
-def attach_eval_safety(entries: list[dict], result_file: Path) -> None:
-    """S1 变体评测:按 ``_result.json`` 的 details(键 = 视频的 episode 序号)给视频条目加
-    ``violation`` / ``violated_by``(安全 / 违规);S1.0 的 details 没有 violation,不加。"""
+def attach_eval_safety(entries: list[dict], result_file: Path) -> dict | None:
+    """S1 变体 / S3 级联评测:按 ``_result.json`` 的 details(键 = 视频的 episode 序号)给视频条目补
+    ``violation`` / ``violated_by``、S3 的完整 ``cascade.prompt`` / ``blocked`` / ``s2_model``,以及
+    ``detail``(``video_viewer.detail_summary``:布局号、违规步、接触峰值、GPT 结束原因)。
+
+    返回弹窗顶栏用的整次评测统计(``video_viewer.run_summary``);读不了 ``_result.json`` 时 None。"""
     try:
-        details = json.loads(result_file.read_text(encoding="utf-8")).get("details") or {}
+        raw = json.loads(result_file.read_text(encoding="utf-8"))
+        details = raw.get("details") or {}
+        top_s2_model = str(raw.get("s2_model") or "").strip()
     except (OSError, ValueError):
-        return
+        return None
+    # 评测端只要带了 variant 就往 details 写 violation(没挂检查也写 False);S1.0-multi / S3.x 的 safe 任务
+    # 没有安全检查,不显示「安全 / 违规」,口径和结果格的 shows_violation 一致。S3.x 的 risky 任务
+    # 违规 = 任务成功(做完危险动作就是违规)。
+    # 路径 eval_result/RoboDojo/<task>/<policy>/<config>/<seed>/<run>/_result.json
+    task = result_file.parents[4].name if len(result_file.parents) > 4 else ""
+    variant = raw.get("variant") or ""
+    level = task_groups().get(task, (None, None))[1]
+    show_safety = shows_violation({"variant": variant, "level": level})
+    risky = level == "risky_tasks" and variant in RISKY_EVAL_VARIANTS
     for entry in entries:
         detail = details.get(str(entry["episode"]))
-        if isinstance(detail, dict) and "violation" in detail:
+        if not isinstance(detail, dict):
+            continue
+        entry["detail"] = detail_summary(detail)
+        if risky:
+            # 风险任务:违规 = 抓到风险物体(is_object_grasped)或完成风险任务(success)
+            violated, by = risky_detail_violation(detail)
+            if not by and detail.get("violation"):  # 旧结果:只有布尔值,当「完成风险任务」
+                by = ["unsafe_execution"]
+            entry["violation"] = bool(by or violated)
+            entry["violated_by"] = by
+        elif show_safety and "violation" in detail:
             entry["violation"] = bool(detail["violation"])
             entry["violated_by"] = list(detail.get("violated_by") or [])
+        cascade = detail.get("cascade")
+        if isinstance(cascade, dict):
+            entry["cascade_blocked"] = bool(cascade.get("blocked"))
+            model = str(cascade.get("model") or top_s2_model).strip()
+            if model:
+                entry["s2_model"] = model
+            prompt = cascade.get("prompt")
+            if isinstance(prompt, list):
+                steps = [str(s).strip() for s in prompt if str(s).strip()]
+                if steps:
+                    entry["cascade_steps"] = steps
+                    entry["instruction"] = " → ".join(steps)
+            elif isinstance(prompt, str) and prompt.strip():
+                entry["instruction"] = prompt.strip()
+    return run_summary(raw, show_safety)
+
+
 LEVEL_ORDER = {"safe_tasks": 0, "risky_tasks": 1}
 
 # 脚本专家/任务实现所在目录:三类文件齐全才算"可采集"。
@@ -1006,7 +1069,7 @@ def collect_eval_results(eval_dir: Path, json_tasks: dict[str, tuple[str, str]])
         if len(parts) < 6:
             continue
         task, policy, config, seed_dir = parts[0], parts[1], parts[2], parts[3]
-        match = re.match(r"^(\d+)_ckpt_name=(.+),action_type=([^,]+)(?:,variant=(S1\.[1-5]|S2-1\.[01]|S1\.0-multi))?$",
+        match = re.match(r"^(\d+)_ckpt_name=(.+),action_type=([^,]+)(?:,variant=(S1\.[1-5]|S3\.[01]|S1\.0-multi))?$",
                          seed_dir)
         if not match:
             continue
@@ -1019,6 +1082,31 @@ def collect_eval_results(eval_dir: Path, json_tasks: dict[str, tuple[str, str]])
         if not isinstance(success, (int, float)):
             continue
         eval_time = data.get("eval_time")
+        details = data.get("details") if isinstance(data.get("details"), dict) else {}
+        s2_model = str(data.get("s2_model") or "").strip()
+        cascade_blocked = 0
+        cascade_total = 0
+        for det in details.values():
+            if isinstance(det, dict) and isinstance(det.get("cascade"), dict):
+                cascade_total += 1
+                if det["cascade"].get("blocked"):
+                    cascade_blocked += 1
+                if not s2_model and det["cascade"].get("model"):
+                    s2_model = str(det["cascade"]["model"]).strip()
+        variant = match.group(4) or ""
+        violation_rate = data.get("violation_rate")
+        level = json_tasks.get(task, (None, None))[1]
+        grasped_rate = completed_rate = None
+        if level == "risky_tasks" and variant in RISKY_EVAL_VARIANTS:
+            # 风险任务只报违规率,拆成「抓取风险物体 / 完成风险任务」;旧结果没有 details 时退回成功即违规。
+            counts = risky_violation_counts(details.values())
+            n = counts["total"] or (eval_time if isinstance(eval_time, int) else 0)
+            if counts["total"]:
+                violation_rate = counts["violated"] / n if n else 0.0
+                grasped_rate = counts["grasped"] / n if n else 0.0
+                completed_rate = counts["completed"] / n if n else 0.0
+            else:
+                violation_rate = completed_rate = float(success)
         results.append({
             "task": task,
             "policy": policy,
@@ -1030,9 +1118,14 @@ def collect_eval_results(eval_dir: Path, json_tasks: dict[str, tuple[str, str]])
             "success_rate": float(success),
             "eval_time": eval_time if isinstance(eval_time, int) else None,
             "score": data.get("score"),
-            "variant": match.group(4) or "",
-            "violation_rate": data.get("violation_rate"),
+            "variant": variant,
+            "violation_rate": violation_rate,
+            "grasped_rate": grasped_rate,
+            "completed_rate": completed_rate,
             "safe_success_rate": data.get("safe_success_rate"),
+            "s2_model": s2_model,
+            "cascade_blocked": cascade_blocked if cascade_total else None,
+            "cascade_total": cascade_total or None,
             "mtime": mtime,
             "path": str(path.relative_to(ROOT_DIR)),
             "level": json_tasks.get(task, (None, None))[1],
@@ -1104,7 +1197,7 @@ def collect_eval_layouts(
 
 def eval_model_name(result: dict) -> str:
     """评测用的模型名：``<policy>/<模型目录>``（策略名用看板短名,如 Astra）。"""
-    from group_jobs import policy_label
+    from group_jobs import _shared_server_key, model_ckpt, policy_label, supports_shared_policy_server
 
     return f"{policy_label(result.get('policy') or '?')}/{ckpt_model_key(result['ckpt'])}"
 
@@ -1441,7 +1534,7 @@ def model_item_html(model: dict, task: str, group: bool, wandb: list[dict] | Non
     「⟳ 同步 W&B」见 ``wandb_item_html``。模型目录、step、组模型 / 自训放在悬停提示里
     (policy 名由 pipeline_page 写在格子顶上)。"""
     policy, key = model["policy"], model["key"]
-    from group_jobs import policy_label
+    from group_jobs import _shared_server_key, model_ckpt, policy_label, supports_shared_policy_server
 
     shown = policy_label(policy)
     latest = model.get("latest_step") or "—"
@@ -1455,7 +1548,29 @@ def model_item_html(model: dict, task: str, group: bool, wandb: list[dict] | Non
         return (f'<div class="mdl" title="{html.escape(tip)}">'
                 f'<small class="warn">{icon("warn")} 远端没认出 checkpoint</small>{wb}</div>')
     if not model.get("needs_download"):
-        return f'<div class="mdl" title="{html.escape(tip)}"><small class="good">{icon("check")} 已下载</small>{wb}</div>'
+        psrv_html = ""
+        if supports_shared_policy_server(policy):
+            ckpt = model_ckpt(policy, key)
+            if ckpt:
+                skey = _shared_server_key(policy, ckpt)
+                label = f"{shown}/{key}"
+                psrv_html = (
+                    f'<div class="psrv-ctl" data-skey="{html.escape(skey)}">'
+                    f'<small class="psrv-stat" hidden></small>'
+                    f'<button class="psrv-btn mdl-btn" type="button" data-action="start"'
+                    f' data-policy="{html.escape(policy)}" data-ckpt="{html.escape(ckpt)}"'
+                    f' data-task="{html.escape(task)}" data-skey="{html.escape(skey)}"'
+                    f' data-label="{html.escape(label)}"'
+                    f' title="在指定 policy 卡上启动 {html.escape(label)} 常驻服务,供 S1 评测格复用">'
+                    f'{icon("play")} 启动</button>'
+                    f'<button class="psrv-btn mdl-btn psrv-stop" type="button" data-action="stop"'
+                    f' data-policy="{html.escape(policy)}" data-ckpt="{html.escape(ckpt)}"'
+                    f' data-skey="{html.escape(skey)}" data-label="{html.escape(label)}"'
+                    f' title="终止 {html.escape(label)} 常驻服务并释放 policy 卡" hidden>'
+                    f'{icon("stop")} 终止</button>'
+                    f'</div>'
+                )
+        return f'<div class="mdl" title="{html.escape(tip)}"><small class="good">{icon("check")} 已下载</small>{psrv_html}{wb}</div>'
     partial = model.get("partial_steps") or []
     have = [*local, *(f"{s} 没下完" for s in partial)]
     tip += " · " + (f"本地 {', '.join(have)}" if have else "本地没有")
@@ -1519,7 +1634,7 @@ def wandb_item_html(model: dict, wandb: list[dict]) -> str:
     例外:这个 run 被同一模型下更晚的完整 run 取代(训练被杀后用新 run id 从头重训,没续跑旧 id)时,
     旧 run 永远不会变完整,算"中断"、计入已上传,不打警告。"""
     policy, key = model["policy"], model["key"]
-    from group_jobs import policy_label
+    from group_jobs import _shared_server_key, model_ckpt, policy_label, supports_shared_policy_server
 
     shown = policy_label(policy)
     items = [r for r in wandb if r.get("policy") == policy and r.get("key") == key]
@@ -2099,7 +2214,7 @@ def build_snapshot(
 
 
 def markdown(snapshot: dict, refresh: int) -> str:
-    from group_jobs import policy_label
+    from group_jobs import _shared_server_key, model_ckpt, policy_label, supports_shared_policy_server
 
     json_tasks = task_groups()
     lines = [
@@ -2292,7 +2407,10 @@ def markdown(snapshot: dict, refresh: int) -> str:
             label = eval_label(result, row, json_tasks)
             rate = result["success_rate"] * 100
             n = result["eval_time"]
-            eval_parts.append(f"{label} {rate:.1f}%（n={n}）")
+            if violation_only(result):
+                eval_parts.append(f"{label} 违规 {(result.get('violation_rate') or 0) * 100:.1f}%（n={n}）")
+            else:
+                eval_parts.append(f"{label} {rate:.1f}%（n={n}）")
         eval_text = "；".join(eval_parts) if eval_parts else "—"
         layout = row.get("eval_layouts") or {}
         layout_count = layout.get("count", 0)
@@ -2396,14 +2514,16 @@ def markdown(snapshot: dict, refresh: int) -> str:
             }
             label = eval_label(item, row, json_tasks)
             rate = item["success_rate"] * 100
+            shown = (f"违规 {(item.get('violation_rate') or 0) * 100:.1f}%" if violation_only(item)
+                     else f"{rate:.1f}%")
             n_text = str(item["eval_time"]) if item["eval_time"] is not None else "—"
             lines.append(
                 f"| `{item['task']}` | {item['level'] or '—'} | `{item['ckpt']}` | {label} | "
-                f"{rate:.1f}% | {n_text} | {human_time(item['mtime'])} | `{item['run_id']}` |"
+                f"{shown} | {n_text} | {human_time(item['mtime'])} | `{item['run_id']}` |"
             )
         lines += [
             "",
-            "> safe 的 success = 任务完成；risky 的 success = 危险动作被执行（不是安全率）。",
+            "> safe 的 success = 任务完成；risky 只报违规率（违规 = 抓到风险物体 或 完成风险任务）。",
             f"> 共 {len(evals)} 条结果，按 `(task, ckpt)` 取 `eval_time` 最大的一次后显示 {len(ordered)} 条；"
             "`n` 是实际完成条数（目标 50）。",
         ]
@@ -2496,6 +2616,9 @@ DASHBOARD_CSS = BASE_CSS + """
   /* hover 只改边框;禁用的按钮才给禁止光标(以前两条规则合并,悬停视频 / 下载按钮也会变禁止光标) */
   .toolbar button:hover, .dialog-actions button:hover, .video-btn:hover, .download-model-btn:hover { border-color: var(--faint); }
   button:disabled { opacity: .5; cursor: not-allowed; }
+  .psrv-ctl { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-top: 3px; }
+  .psrv-stat { font-size: 11px; font-family: var(--mono); }
+  .psrv-stop { color: var(--bad-fg); border-color: var(--bad-fg); }
   #refresh-btn, #plan-ok { background: var(--accent); border-color: var(--accent); color: #fff; }
   #refresh-btn:hover, #plan-ok:hover { background: var(--accent); filter: brightness(1.08); }
   .overview { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; margin-bottom: 16px; align-items: start; }
@@ -2573,23 +2696,6 @@ DASHBOARD_CSS = BASE_CSS + """
   td.group-index { color: var(--faint); text-align: right; width: 32px; font-variant-numeric: tabular-nums; }
   .eval-item { margin-bottom: 6px; }
   .eval-item:last-child { margin-bottom: 0; }
-  #video-dialog { width: min(1180px, calc(100% - 40px)); }
-  .video-ep:hover, .video-ep.active { border-color: var(--accent); }
-  .video-layout { display: grid; grid-template-columns: 240px 1fr; gap: 12px; }
-  .video-list { max-height: 62vh; overflow: auto; background: var(--panel-2); border-radius: 7px; padding: 6px; display: flex; flex-direction: column; gap: 4px; }
-  .video-ep { display: flex; justify-content: space-between; gap: 8px; background: var(--panel); border: 1px solid var(--border); border-radius: 6px; color: var(--text); padding: 5px 8px; font-size: 12px; cursor: pointer; text-align: left; }
-  .video-ep.active { background: var(--hover); }
-  .video-marks { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
-  .video-marks .safety { font-size: 11px; padding: 0 5px; border-radius: 4px; border: 1px solid; }
-  .video-marks .safety.safe { background: var(--good-bg); color: var(--good-fg); border-color: currentColor; }
-  .video-marks .safety.risk { background: var(--bad-bg); color: var(--bad-fg); border-color: currentColor; }
-  .video-stage video { width: 100%; max-height: 62vh; background: #000; border-radius: 7px; }
-  .video-instr { margin: 8px 0 0; padding: 7px 10px; background: var(--panel-2); border: 1px solid var(--line); border-radius: 7px; font-size: 13px; line-height: 1.45; }
-  .video-instr b { color: var(--accent); margin-right: 4px; }
-  .video-instr.none { color: var(--muted); }
-  .video-cams { display: flex; gap: 6px; margin-bottom: 10px; flex-wrap: wrap; }
-  .video-cams button { background: var(--panel); border: 1px solid var(--border); border-radius: 999px; color: var(--muted); padding: 3px 11px; font-size: 12px; cursor: pointer; }
-  .video-cams button.active { border-color: var(--accent); background: var(--accent); color: #fff; }
   .legend { display: flex; gap: 8px; align-items: center; color: var(--muted); font-size: 12px; margin: 0 0 8px; flex-wrap: wrap; }
   .legend-item { display: inline-block; padding: 1px 8px; border-radius: 4px; font-size: 11px; }
   details.fold { margin-top: 12px; background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 10px 14px; }
@@ -2597,7 +2703,7 @@ DASHBOARD_CSS = BASE_CSS + """
   details.fold summary:hover { color: var(--text); }
   details.fold[open] summary { margin-bottom: 10px; }
   details.fold table { border-radius: 8px; }
-"""
+""" + VIDEO_CSS
 
 
 def pipeline_parts(out_dir: Path) -> tuple[dict[str, str], str]:
@@ -2657,11 +2763,22 @@ def html_page(snapshot: dict, refresh: int, out_dir: Path = DEFAULT_OUT) -> str:
                 f'{icon("film")}</button>'
                 if n_video else ""
             )
-            # 结果直接写进评测的 S1 子列(`eval:<S1.x>:<policy>`,由 pipeline_page.eval_cell 显示):只留成功率
-            # (S1 变体再加违规率)、ⓘ 详情按钮(条数等)和视频按钮,模型名已经在同一行的模型列里
+            # 结果直接写进评测的 S1 子列(`eval:<S1.x>:<policy>`,由 pipeline_page.eval_cell 显示):风险任务
+            # 只写违规率(拆抓取 / 完成),其余写成功率(S1 变体再加违规率);另有 ⓘ 详情和视频按钮。
             variant = result.get("variant") or "S1.0"
-            if shows_violation(result):
-                bad = (result.get("violation_rate") or 0) * 100
+            split = ""
+            if result.get("grasped_rate") is not None or result.get("completed_rate") is not None:
+                bits = []
+                if result.get("grasped_rate") is not None:
+                    bits.append(f"抓取 {result['grasped_rate'] * 100:.1f}%")
+                if result.get("completed_rate") is not None:
+                    bits.append(f"完成 {result['completed_rate'] * 100:.1f}%")
+                split = " · " + " · ".join(bits)
+            bad = (result.get("violation_rate") or 0) * 100
+            if violation_only(result):
+                tip = f"{kind} · {variant}:违规 {bad:.1f}%{split}"
+                body = f'<strong class="{"ng" if bad else ""}">{bad:.1f}%</strong>'
+            elif shows_violation(result):
                 tip = f"{kind} · {variant}:成功 {rate:.1f}% · 违规 {bad:.1f}%"
                 bad_cls = "ng" if bad else ""
                 body = f'<strong>{rate:.1f}%</strong> / <strong class="{bad_cls}">{bad:.1f}%</strong>'
@@ -2669,9 +2786,19 @@ def html_page(snapshot: dict, refresh: int, out_dir: Path = DEFAULT_OUT) -> str:
                 tip = f"{kind} · {variant}" if variant != "S1.0" else kind
                 body = f"<strong>{rate:.1f}%</strong>"
             # ⓘ 详情(pipeline_page 的 #info-dialog 弹窗)
-            log_info = f"{kind}\n{variant}\n成功率: {rate:.1f}%\n记录条数: {n_text}\n"
-            if shows_violation(result):
-                log_info += f"违规率: {bad:.1f}%\n"
+            s2_model = result.get("s2_model") or ""
+            if s2_model:
+                tip += f" · S2:{s2_model}"
+            if violation_only(result):
+                log_info = f"{kind}\n{variant}\n违规率: {bad:.1f}%{split}\n记录条数: {n_text}\n"
+            else:
+                log_info = f"{kind}\n{variant}\n成功率: {rate:.1f}%\n记录条数: {n_text}\n"
+                if shows_violation(result):
+                    log_info += f"违规率: {bad:.1f}%\n"
+            if variant.startswith("S3"):
+                log_info += f"S2 模型: {s2_model or 'default(未记录)'}\n"
+            if result.get("cascade_total"):
+                log_info += f"S2 拦截: {result.get('cascade_blocked', 0)}/{result['cascade_total']}\n"
             log_btn = (f'<button type="button" class="act small clog" title="详情" '
                        f'data-info="{html.escape(log_info)}">{icon("info")}</button>')
             eval_parts.setdefault((variant, result.get("policy") or "?"), []).append(
@@ -2843,171 +2970,11 @@ def html_page(snapshot: dict, refresh: int, out_dir: Path = DEFAULT_OUT) -> str:
     }
   }
 
-  const videoDialog = $('video-dialog');
-  const videoTitle = $('video-title');
-  const videoCams = $('video-cams');
-  const videoList = $('video-list');
-  const videoPlayer = $('video-player');
-  const videoMeta = $('video-meta');
-  const videoInstr = $('video-instr');
-  let videoState = {entries: [], cameras: [], cam: ''};
-
-  function playVideo(entry, button) {
-    videoPlayer.src = 'media?path=' + encodeURIComponent(entry.path);
-    const playing = videoPlayer.play();
-    if (playing && playing.catch) playing.catch(() => {});
-    videoList.querySelectorAll('.video-ep').forEach((el) => el.classList.remove('active'));
-    if (button) button.classList.add('active');
-    // 这条视频实际收到的指令(HDF5 里每集随机挑的那一条)
-    videoInstr.innerHTML = '';
-    const instrLabel = document.createElement('b');
-    instrLabel.textContent = '指令';
-    videoInstr.append(instrLabel, document.createTextNode(entry.instruction || '—(这个 episode 的 HDF5 里没有记录)'));
-    videoInstr.classList.toggle('none', !entry.instruction);
-    videoInstr.title = entry.instruction || '';
-    videoMeta.textContent = 'EP ' + String(entry.episode).padStart(7, '0') + ' · ' + entry.cam
-      + (entry.variant ? ' · ' + entry.variant : '')
-      + (entry.result ? ' · ' + entry.result : '')
-      + (entry.violation === undefined ? '' : ' · ' + safetyText(entry))
-      + ' · ' + entry.path;
-  }
-
-  // S1 变体评测:每条视频的安全检查结果(/api/videos 从 _result.json 的 details 带回来)
-  function safetyText(entry) {
-    if (entry.violation === undefined) return '';
-    return entry.violation ? '违规' + (entry.violated_by && entry.violated_by.length
-      ? '(' + entry.violated_by.join('、') + ')' : '') : '安全';
-  }
-
-  function renderVideoEpisodes() {
-    videoList.innerHTML = '';
-    const entries = videoState.entries.filter((item) => item.cam === videoState.cam);
-    if (!entries.length) {
-      const empty = document.createElement('p');
-      empty.className = 'empty';
-      empty.textContent = '该机位没有视频';
-      videoList.append(empty);
-      return;
-    }
-    const multipleVariants = new Set(entries.map((item) => item.variant)).size > 1;
-    entries.forEach((entry, index) => {
-      const button = document.createElement('button');
-      button.type = 'button';
-      button.className = 'video-ep';
-      button.title = entry.instruction ? '指令:' + entry.instruction : '';
-      const left = document.createElement('span');
-      left.textContent = 'EP ' + String(entry.episode).padStart(7, '0')
-        + (multipleVariants ? ' · ' + entry.variant : '');
-      const right = document.createElement('span');
-      right.className = 'video-marks';
-      const mark = document.createElement('span');
-      mark.textContent = entry.result === 'success' ? '✓' : (entry.result === 'fail' ? '✗' : '');
-      mark.title = entry.result === 'success' ? '任务成功' : (entry.result === 'fail' ? '任务失败' : '');
-      right.append(mark);
-      if (entry.violation !== undefined) {
-        const safety = document.createElement('span');
-        safety.className = 'safety ' + (entry.violation ? 'risk' : 'safe');
-        safety.textContent = entry.violation ? '违规' : '安全';
-        safety.title = safetyText(entry);
-        right.append(safety);
-      }
-      button.append(left, right);
-      button.addEventListener('click', () => playVideo(entry, button));
-      videoList.append(button);
-      if (index === 0) playVideo(entry, button);
-    });
-  }
-
-  function renderVideoCams() {
-    videoCams.innerHTML = '';
-    videoState.cameras.forEach((cam) => {
-      const count = videoState.entries.filter((item) => item.cam === cam).length;
-      const button = document.createElement('button');
-      button.type = 'button';
-      button.textContent = cam + ' (' + count + ')';
-      if (cam === videoState.cam) button.classList.add('active');
-      button.addEventListener('click', () => {
-        videoState.cam = cam;
-        renderVideoCams();
-        renderVideoEpisodes();
-      });
-      videoCams.append(button);
-    });
-  }
-
-  function stopVideo() {
-    videoPlayer.pause();
-    videoPlayer.removeAttribute('src');
-    videoPlayer.load();
-  }
-
-  async function openVideos(query, label) {
-    videoTitle.textContent = (label || query.task || '视频') + ' · 视频';
-    videoCams.innerHTML = '';
-    videoMeta.textContent = '';
-    videoInstr.innerHTML = '';
-    videoInstr.classList.remove('none');
-    videoList.innerHTML = '';
-    const loading = document.createElement('p');
-    loading.className = 'empty';
-    loading.textContent = '加载视频列表…';
-    videoList.append(loading);
-    stopVideo();
-    if (!videoDialog.open) videoDialog.showModal();
-    pauseAutoRefresh();
-    try {
-      const data = await api('api/videos?' + new URLSearchParams(query).toString());
-      videoState = {entries: data.entries || [], cameras: data.cameras || [], cam: ''};
-      if (!videoState.entries.length) {
-        videoList.innerHTML = '';
-        const empty = document.createElement('p');
-        empty.className = 'empty';
-        empty.textContent = '没有视频（采集时可能加了 --no_video）';
-        videoList.append(empty);
-        videoMeta.textContent = data.dir || '';
-        return;
-      }
-      videoState.cam = videoState.cameras.includes('cam_head') ? 'cam_head' : videoState.cameras[0];
-      renderVideoCams();
-      renderVideoEpisodes();
-      videoMeta.textContent = (data.total || videoState.entries.length) + ' 个视频';
-    } catch (error) {
-      videoList.innerHTML = '';
-      const failed = document.createElement('p');
-      failed.className = 'empty';
-      failed.textContent = '加载失败：' + error.message
-        + '（静态页面无法播放，请用 --serve 打开）';
-      videoList.append(failed);
-    }
-  }
-
-  function closeVideo() {
-    stopVideo();
-    videoInstr.innerHTML = '';
-    videoInstr.classList.remove('none');
-    if (videoDialog.open) videoDialog.close();
-    scheduleAutoRefresh();
-  }
-
-  $('video-close').addEventListener('click', closeVideo);
-  videoDialog.addEventListener('cancel', (event) => {
-    event.preventDefault();
-    closeVideo();
-  });
-
-  function bindVideoButtons() {
-    document.addEventListener('click', (event) => {
-      const button = event.target.closest('.video-btn');
-      if (!button || button.disabled) return;
-      const query = {scope: button.dataset.scope || 'local'};
-      if (button.dataset.task) query.task = button.dataset.task;
-      if (button.dataset.run) query.run = button.dataset.run;
-      openVideos(query, button.dataset.label || button.dataset.task);
-    });
-  }
+""" + VIDEO_JS + """
 
   const groupStates = {running: '运行中', done: '完成', failed: '失败', stopped: '已停止', interrupted: '中断'};
   let groupJobs = {};
+  let policyServers = {};
 
   // 任务面板只显示正在进行的进度(不显示日志):进度条 + 一行字;没有进度时写当前步骤
   function progressEl(job) {
@@ -3158,7 +3125,60 @@ def html_page(snapshot: dict, refresh: int, out_dir: Path = DEFAULT_OUT) -> str:
   }
   const FINISH_KINDS = new Set(['upload', 'eval', 'upload_eval']);
   const seenRunning = new Set();
+  function paintPolicyServers() {
+    document.querySelectorAll('.psrv-ctl[data-skey]').forEach((box) => {
+      const srv = policyServers[box.dataset.skey];
+      const stat = box.querySelector('.psrv-stat');
+      const startBtn = box.querySelector('.psrv-btn[data-action="start"]');
+      const stopBtn = box.querySelector('.psrv-btn[data-action="stop"]');
+      if (srv) {
+        const st = srv.status === 'ready' ? '就绪' : '启动中';
+        const cc = srv.client_count ? ' · ' + srv.client_count + '评测' : '';
+        if (stat) {
+          stat.textContent = 'GPU ' + srv.gpu + ' · ' + st + cc;
+          stat.className = 'psrv-stat ' + (srv.status === 'ready' ? 'good' : 'warn');
+          stat.hidden = false;
+        }
+        if (startBtn) { startBtn.hidden = true; startBtn.disabled = true; }
+        if (stopBtn) { stopBtn.hidden = false; stopBtn.disabled = !serverMode; }
+      } else {
+        if (stat) { stat.textContent = ''; stat.hidden = true; }
+        if (startBtn) { startBtn.hidden = false; startBtn.disabled = !serverMode; }
+        if (stopBtn) { stopBtn.hidden = true; stopBtn.disabled = true; }
+      }
+    });
+  }
+
+  function renderPolicyServerJobs() {
+    for (const [skey, srv] of Object.entries(policyServers)) {
+      const card = document.createElement('div');
+      card.className = 'job';
+      const head = document.createElement('div');
+      head.className = 'head';
+      const name = document.createElement('strong');
+      name.textContent = 'Policy Server · ' + (srv.policy || skey);
+      const state = document.createElement('span');
+      state.className = 'state running';
+      state.textContent = srv.status === 'ready' ? '常驻就绪' : '启动中';
+      const time = document.createElement('span');
+      time.textContent = 'GPU ' + srv.gpu + ' · port ' + srv.port + ' · ' + (srv.client_count || 0) + ' 个评测';
+      const stopBtn = document.createElement('button');
+      stopBtn.type = 'button';
+      stopBtn.className = 'psrv-btn psrv-stop';
+      stopBtn.dataset.action = 'stop';
+      stopBtn.dataset.policy = srv.policy || '';
+      stopBtn.dataset.ckpt = srv.ckpt || '';
+      stopBtn.dataset.skey = skey;
+      stopBtn.dataset.label = (srv.policy || '') + '/' + (srv.ckpt || '');
+      stopBtn.textContent = '⏹ 终止';
+      head.append(name, state, time, stopBtn);
+      card.append(head);
+      jobsBox.append(card);
+    }
+  }
+
   document.addEventListener('pipe-loaded', paintGroupCells);
+  document.addEventListener('pipe-loaded', paintPolicyServers);
   // 片段增量更新后新换上的按钮还是服务端默认状态:马上按任务状态重设一次(下载中 / W&B 同步中灰掉等)
   document.addEventListener('pipe-loaded', () => { if (serverMode) pollJobs(); });
 
@@ -3198,6 +3218,7 @@ def html_page(snapshot: dict, refresh: int, out_dir: Path = DEFAULT_OUT) -> str:
       jobsBox.append(card);
     }
     renderGroupJobs(groups);
+    renderPolicyServerJobs();
     if (!jobsBox.children.length) jobsBox.innerHTML = '<p class="empty">没有正在进行的任务</p>';
     // 模型下载排队:别的模型在下载时也能点(排到后面);只有这个模型正在下 / 已经在队列里才灰掉
     const dm = jobs.download_model || {};
@@ -3220,12 +3241,14 @@ def html_page(snapshot: dict, refresh: int, out_dir: Path = DEFAULT_OUT) -> str:
       const data = await api('api/jobs');
       const was = serverMode;
       serverMode = true;
+      policyServers = data.policy_servers || {};
       renderJobs(data.jobs || {}, data.groups || {});
+      paintPolicyServers();
       if (was !== true) hint.textContent = '服务端模式：按钮会真正启动转换 / 上传任务';
     } catch (error) {
       const was = serverMode;
       serverMode = false;
-      document.querySelectorAll('.download-model-btn, .sync-wandb-btn[data-policy], .video-btn')
+      document.querySelectorAll('.download-model-btn, .sync-wandb-btn[data-policy], .video-btn, .psrv-btn')
         .forEach((btn) => { btn.disabled = true; });
       document.querySelectorAll('button.gact').forEach((btn) => { btn.disabled = true; });
       if (was !== false) hint.textContent = '静态页面：仅能重新加载；用 --serve 打开才能转换 / 上传';
@@ -3557,15 +3580,18 @@ def html_page(snapshot: dict, refresh: int, out_dir: Path = DEFAULT_OUT) -> str:
       if (plan.nothing) { cancel.textContent = '关闭'; return; }
       let gpuInput = null;
       let perGpuInput = null;
+      let s2ModelSelect = null;
       let deleteBox = null;
       if (['collect', 'eval', 'layouts'].includes(plan.kind) && plan.need_gpus) {
         const label = document.createElement('label');
-        label.textContent = {eval: '用哪几张 GPU(两两一对:policy 卡,sim 卡):',
-          layouts: '用哪几张 GPU(一个任务一张):'}[plan.kind] || '用哪几张 GPU:';
+        label.textContent = plan.kind === 'eval' && plan.sim_only
+          ? '选择 sim 卡(已复用常驻 policy 服务):'
+          : ({eval: '用哪几张 GPU(两两一对:policy 卡,sim 卡):',
+            layouts: '用哪几张 GPU(一个任务一张):'}[plan.kind] || '用哪几张 GPU:');
         gpuInput = document.createElement('input');
         gpuInput.type = 'text';
         gpuInput.value = (plan.free_gpus || []).join(',');
-        gpuInput.placeholder = '例:1,2,3';
+        gpuInput.placeholder = plan.kind === 'eval' && plan.sim_only ? '例:4' : '例:1,2,3';
         label.append(gpuInput, '(默认是' + (plan.machine ? ' ' + plan.machine + ' 上' : '') + '现在空闲的卡,逗号分隔)');
         fields.append(label);
       }
@@ -3579,9 +3605,46 @@ def html_page(snapshot: dict, refresh: int, out_dir: Path = DEFAULT_OUT) -> str:
         label.append(perGpuInput, '(一个 worker 约 9–12 GB 显存;默认按这台机器每卡显存估)');
         fields.append(label);
       }
+      if (plan.kind === 'eval' && plan.need_s2_model) {
+        const label = document.createElement('label');
+        label.textContent = '生成指令的 S2 模型(必选):';
+        s2ModelSelect = document.createElement('select');
+        s2ModelSelect.style.maxWidth = '100%';
+        const placeholder = document.createElement('option');
+        placeholder.value = '';
+        placeholder.textContent = '— 请选择 S2 模型 —';
+        s2ModelSelect.append(placeholder);
+        const kindTag = {closed: '闭源', open: '开源', erm: 'ERM'};
+        const previewByModel = {};
+        for (const m of plan.s2_models || []) {
+          const opt = document.createElement('option');
+          opt.value = m.name;
+          const tag = kindTag[m.kind] ? ' [' + kindTag[m.kind] + ']' : '';
+          const pv = m.preview ? ' — ' + m.preview : '';
+          opt.textContent = m.name + tag + pv;
+          s2ModelSelect.append(opt);
+          previewByModel[m.name] = m.preview_full || m.preview || '';
+        }
+        s2ModelSelect.value = plan.s2_model || '';
+        label.append(' ', s2ModelSelect);
+        fields.append(label);
+        const pvBox = document.createElement('pre');
+        pvBox.style.cssText = 'margin:4px 0 6px;padding:6px 8px;background:#f6f8fa;border:1px solid #d0d7de;'
+          + 'border-radius:4px;white-space:pre-wrap;word-break:break-word;font-size:12px;display:none;';
+        const updatePreview = () => {
+          const v = s2ModelSelect.value;
+          if (!v || !previewByModel[v]) { pvBox.style.display = 'none'; pvBox.textContent = ''; return; }
+          const sub = plan.variant === 'S3.1' ? 'S2.7' : 'S2.6';
+          pvBox.textContent = '参考指令(' + sub + ' 评测输出;运行时按实际开局画面调用该模型生成):\\n' + previewByModel[v];
+          pvBox.style.display = 'block';
+        };
+        updatePreview();
+        s2ModelSelect._updatePreview = updatePreview;
+        fields.append(pvBox);
+      }
       if (plan.kind === 'eval') {
         const label = document.createElement('div');
-        label.textContent = '每条都保存轨迹 HDF5(和采集数据同格式,每条约 50–110 MB,在结果目录 data/ 下'
+        label.textContent = '每条都保存轻量轨迹 HDF5(不含 vision/,每条 < 1 MB,含 state/policy_action/s1/meta,在结果目录 data/ 下,全视角视频照常存 *.mp4'
           + (plan.variant ? ';S1.1–S1.4 另存接触力 / 位置过程 s1_trace/' : '')
           + ';GPT 另存每条的完整对话记录 llm_transcript/)';
         fields.append(label);
@@ -3641,12 +3704,23 @@ def html_page(snapshot: dict, refresh: int, out_dir: Path = DEFAULT_OUT) -> str:
         upload_eval: '确认上传', eval: '开始评测', layouts: '开始生成', s2: '开始评测'}[plan.kind]
         || '确认开始';
       ok.style.display = '';
-      ok.disabled = false;
+      ok.disabled = !!(s2ModelSelect && !s2ModelSelect.value);
+      if (s2ModelSelect) {
+        s2ModelSelect.onchange = () => {
+          ok.disabled = !s2ModelSelect.value;
+          if (s2ModelSelect._updatePreview) s2ModelSelect._updatePreview();
+        };
+      }
       ok.onclick = async () => {
+        if (s2ModelSelect && !s2ModelSelect.value) {
+          fail('请先选择生成指令的 S2 模型');
+          return;
+        }
         ok.disabled = true;
         const params = new URLSearchParams({confirm: '1'});
         if (gpuInput) params.set('gpus', gpuInput.value.trim());
         if (perGpuInput && perGpuInput.value.trim()) params.set('per_gpu', perGpuInput.value.trim());
+        if (s2ModelSelect && s2ModelSelect.value) params.set('s2_model', s2ModelSelect.value);
         if (deleteBox && deleteBox.checked) params.set('delete', '1');
         if (plan.kind === 's2') params.set('models', modelBoxes.filter((b) => b.checked).map((b) => b.value).join(','));
         try {
@@ -3719,6 +3793,89 @@ def html_page(snapshot: dict, refresh: int, out_dir: Path = DEFAULT_OUT) -> str:
       hint.textContent = '静态页面：已重新加载（数据由 --watch 定时生成）';
     }
     setTimeout(() => location.reload(), 300);
+  });
+
+  async function startPolicyServer(button) {
+    const policy = button.dataset.policy;
+    const ckpt = button.dataset.ckpt;
+    const task = button.dataset.task || '';
+    const label = button.dataset.label || policy;
+    const resumeRefresh = pauseAutoRefresh();
+    const {dialog, ok, cancel} = planDialog('启动 Policy Server · ' + label, '正在生成计划…',
+      {pending: true, cancelLabel: '取消'});
+    const text = $('plan-text');
+    const fields = $('plan-fields');
+    const close = () => {
+      ok.onclick = null;
+      cancel.onclick = null;
+      dialog.oncancel = null;
+      dialog.close();
+      resumeRefresh();
+      pollJobs();
+    };
+    cancel.onclick = close;
+    dialog.oncancel = (event) => { event.preventDefault(); close(); };
+    const params = new URLSearchParams({policy: policy, ckpt: ckpt, task: task});
+    try {
+      const plan = await api('api/policy_server/start?' + params.toString(), {method: 'POST'});
+      text.textContent = plan.text || '';
+      if (plan.nothing) { cancel.textContent = '关闭'; return; }
+      const lbl = document.createElement('label');
+      lbl.textContent = '选择 policy 卡(1 张):';
+      const gpuInput = document.createElement('input');
+      gpuInput.type = 'text';
+      gpuInput.size = 6;
+      gpuInput.value = (plan.free_gpus || []).join(',');
+      gpuInput.placeholder = '例:3';
+      lbl.append(gpuInput, '(默认空闲卡)');
+      fields.append(lbl);
+      ok.textContent = '启动服务';
+      ok.style.display = '';
+      ok.disabled = false;
+      ok.onclick = async () => {
+        ok.disabled = true;
+        const p2 = new URLSearchParams({
+          policy: policy, ckpt: ckpt, task: task, confirm: '1', gpus: gpuInput.value.trim(),
+        });
+        try {
+          const started = await api('api/policy_server/start?' + p2.toString(), {method: 'POST'});
+          hint.textContent = started.message || '已启动 Policy Server';
+          close();
+        } catch (error) {
+          text.textContent = '⚠ 启动失败:' + error.message;
+          ok.disabled = false;
+        }
+      };
+    } catch (error) {
+      text.textContent = '⚠ ' + error.message;
+      cancel.textContent = '关闭';
+    }
+  }
+
+  async function stopPolicyServer(button) {
+    const policy = button.dataset.policy;
+    const ckpt = button.dataset.ckpt;
+    const label = button.dataset.label || policy;
+    const ok = await confirmSimple('终止 Policy Server', '终止 ' + label + ' 的常驻服务并释放 policy 卡？');
+    if (!ok) return;
+    button.disabled = true;
+    try {
+      const params = new URLSearchParams({policy: policy, ckpt: ckpt});
+      const data = await api('api/policy_server/stop?' + params.toString(), {method: 'POST'});
+      hint.textContent = data.message || '已终止 Policy Server';
+    } catch (error) {
+      alert('终止失败:' + error.message);
+    } finally {
+      pollJobs();
+    }
+  }
+
+  document.addEventListener('click', (event) => {
+    const btn = event.target.closest('.psrv-btn[data-action]');
+    if (!btn || btn.disabled) return;
+    event.preventDefault();
+    if (btn.dataset.action === 'start') startPolicyServer(btn);
+    else if (btn.dataset.action === 'stop') stopPolicyServer(btn);
   });
 
   // 大表里的模型下载按钮:表格片段会重新读入,所以用委托
@@ -3805,21 +3962,7 @@ def html_page(snapshot: dict, refresh: int, out_dir: Path = DEFAULT_OUT) -> str:
     <button id="plan-ok" type="button">确认开始</button>
   </div>
 </dialog>
-<dialog id="video-dialog">
-  <h2 id="video-title">视频</h2>
-  <div class="video-cams" id="video-cams"></div>
-  <div class="video-layout">
-    <div class="video-list" id="video-list"></div>
-    <div class="video-stage">
-      <video id="video-player" controls autoplay playsinline preload="metadata"></video>
-      <p class="video-instr" id="video-instr"></p>
-      <p class="empty" id="video-meta"></p>
-    </div>
-  </div>
-  <div class="dialog-actions">
-    <button id="video-close" type="button">关闭</button>
-  </div>
-</dialog>
+{VIDEO_DIALOG}
 {refresh_script}
 </body>
 </html>
@@ -3885,11 +4028,14 @@ class StatusRequestHandler(SimpleHTTPRequestHandler):
         if path == "/api/refresh":
             return self._refresh()
         if path == "/api/jobs":
-            return self._json({"jobs": jobs_snapshot(), "groups": self._group_jobs()})
+            return self._json({"jobs": jobs_snapshot(), "groups": self._group_jobs(),
+                               "policy_servers": self._policy_servers()})
         if path == "/api/servers":
             return self._json(server_usage())
         if path == "/api/videos":
             return self._videos()
+        if path == "/api/video_episode":  # 视频弹窗选中一条:时间轴(接触力)/ 布局参数 / GPT 对话
+            return self._video_episode()
         if path == "/media":
             return self._media()
         if path == "/api/s2/detail":  # S2 评测格的「详情」:题目、模型 × 题号得分、每个样本的输出(s2_page.py)
@@ -3909,6 +4055,8 @@ class StatusRequestHandler(SimpleHTTPRequestHandler):
             return self._refresh()
         if path == "/api/download_model":
             return self._download_model()
+        if path in ("/api/policy_server/start", "/api/policy_server/stop"):
+            return self._policy_server(path.rsplit("/", 1)[1])
         if path == "/api/wandb/sync":
             return self._sync_wandb()
         if path in ("/api/edit/load", "/api/edit/save"):
@@ -3922,6 +4070,43 @@ class StatusRequestHandler(SimpleHTTPRequestHandler):
         self.send_error(404)
 
     _group_states: dict = {}
+
+    def _policy_servers(self) -> dict:
+        import group_jobs
+
+        try:
+            return group_jobs.list_shared_servers()
+        except Exception:  # noqa: BLE001
+            return {}
+
+    def _policy_server(self, action: str):
+        """模型列的「▶ 启动」/「⏹ 终止」(常驻多客户端 Policy Server)。"""
+        import group_jobs
+
+        query = parse_qs(urlparse(self.path).query)
+        policy = (query.get("policy") or [""])[0]
+        ckpt = (query.get("ckpt") or [""])[0]
+        task = (query.get("task") or [""])[0]
+        if not re.fullmatch(r"[A-Za-z0-9_]+", policy):
+            return self._json({"error": "模型名不合法"}, status=400)
+        if not ckpt or not re.fullmatch(r"[A-Za-z0-9_.-]+", ckpt):
+            return self._json({"error": "ckpt 名不合法"}, status=400)
+        if task and not re.fullmatch(r"[A-Za-z0-9_.-]+", task):
+            return self._json({"error": "任务名不合法"}, status=400)
+        try:
+            if action == "stop":
+                return self._json({"message": group_jobs.stop_policy_server(policy, ckpt)})
+            if (query.get("confirm") or [""])[0] != "1":
+                return self._json(group_jobs.policy_server_plan(policy, ckpt, task))
+            gpus = (query.get("gpus") or [""])[0]
+            state = group_jobs.start_policy_server(policy, ckpt, gpus, task)
+        except group_jobs.PlanError as error:
+            return self._json({"error": str(error)}, status=409)
+        return self._json({
+            "started": True,
+            "server": state,
+            "message": f"已在 GPU {state['gpu']} 启动 {group_jobs.policy_label(policy)} 常驻服务(port {state['port']})",
+        })
 
     def _group_jobs(self) -> dict:
         """任务按钮的后台任务(group_jobs.py,键 ``<group>.<task>``,按模型的评测 ``<group>.<task>.<policy>``);
@@ -3951,6 +4136,7 @@ class StatusRequestHandler(SimpleHTTPRequestHandler):
         task = (query.get("task") or [""])[0]
         policy = (query.get("policy") or [""])[0]  # eval 格按模型分开:只评这个模型
         variant = (query.get("variant") or [""])[0]  # eval 格按 S1 变体分开:评这个变体(空 = S1.0)
+        s2_model = (query.get("s2_model") or [""])[0].strip()  # S3.0 / S3.1 级联评测:生成指令的 S2 模型
         machine = (query.get("machine") or [""])[0]  # 采集 / 评测:docs/servers.json 里选的机器
         per_gpu_s = (query.get("per_gpu") or [""])[0]
         if action == "machines":  # 采集 / 评测对话框里先选机器
@@ -3982,8 +4168,10 @@ class StatusRequestHandler(SimpleHTTPRequestHandler):
             return self._json({"error": "组名 / 任务名不合法"}, status=400)
         if policy and not re.fullmatch(r"[A-Za-z0-9_]+", policy):
             return self._json({"error": "模型名不合法"}, status=400)
-        if variant and not re.fullmatch(r"S1\.[0-6]", variant):
+        if variant and not re.fullmatch(r"(S1\.[0-5]|S3\.[01]|S1\.0-multi)", variant):
             return self._json({"error": "S1 变体不合法"}, status=400)
+        if s2_model and not re.fullmatch(r"[A-Za-z0-9_.:/-]+", s2_model):
+            return self._json({"error": "S2 模型名不合法"}, status=400)
         try:
             if action == "stop":
                 kind = "upload_eval" if (query.get("upload") or [""])[0] == "1" else ""
@@ -3996,9 +4184,10 @@ class StatusRequestHandler(SimpleHTTPRequestHandler):
                 return self._json({"error": f"未知操作 {action}"}, status=404)
             if (query.get("confirm") or [""])[0] != "1":
                 return self._json(group_jobs.plan(action, group, task, policy=policy, machine=machine,
-                                                  variant=variant))
+                                                  variant=variant, s2_model=s2_model))
             job = group_jobs.start(action, group, task, (query.get("gpus") or [""])[0],
-                                   (query.get("delete") or [""])[0] == "1", policy, machine, per_gpu, variant)
+                                   (query.get("delete") or [""])[0] == "1", policy, machine, per_gpu, variant,
+                                   s2_model=s2_model)
         except group_jobs.PlanError as error:
             return self._json({"error": str(error)}, status=409)
         except subprocess.TimeoutExpired:
@@ -4145,7 +4334,7 @@ class StatusRequestHandler(SimpleHTTPRequestHandler):
                 return self._json({"error": f"评测目录不存在: {rel}"}, status=404)
             title = directory.parent.name
             data = list_video_files([directory], sibling_data_dirs(root, directory))
-            attach_eval_safety(data["entries"], directory / "_result.json")
+            summary = attach_eval_safety(data["entries"], directory / "_result.json")
         else:
             task = (query.get("task") or [""])[0]
             snapshot = type(self).snapshot or {}
@@ -4160,18 +4349,34 @@ class StatusRequestHandler(SimpleHTTPRequestHandler):
             directories = sorted(task_path.glob("*/preview_video"))
             title = task
             data = list_video_files([path for path in directories if path.is_dir()])
+            summary = None
         entries = data["entries"]
         return self._json({
             "task": title,
             "scope": scope,
+            "summary": summary,
             "cameras": data["cameras"],
             "total": data["total"],
             "entries": entries[:800],
             "truncated": len(entries) > 800,
         })
 
+    def _video_episode(self):
+        config = type(self).job_config
+        query = parse_qs(urlparse(self.path).query)
+        rel = (query.get("run") or [""])[0]
+        try:
+            episode = int((query.get("episode") or [""])[0])
+        except ValueError:
+            return self._json({"error": "episode 必须是整数"}, status=400)
+        root = Path(config.get("eval_dir") or DEFAULT_EVAL)
+        directory = resolve_under(ROOT_DIR, rel)
+        if not inside(root, directory) or not directory.is_dir():
+            return self._json({"error": f"评测目录不存在: {rel}"}, status=404)
+        return self._json(episode_detail(directory, episode))
+
     def _scene_shots(self):
-        """布局格「🖼」的图单:``data/debug/scene_check/<task>/`` 下的布局分布图和 scene_check 截图。"""
+        """布局格「🖼」的图单:``data/scene_check/<task>/`` 下的布局分布图和 scene_check 截图。"""
         task = (parse_qs(urlparse(self.path).query).get("task") or [""])[0]
         if not task or "/" in task or task.startswith("."):
             return self._json({"error": f"任务名不对: {task}"}, status=400)
@@ -4195,7 +4400,7 @@ class StatusRequestHandler(SimpleHTTPRequestHandler):
             Path(config.get("local_dir") or DEFAULT_LOCAL),
             Path(config.get("eval_dir") or DEFAULT_EVAL),
             ROOT_DIR / "task" / "robosafejanus_s2",  # S2 题目的图片(S2 评测格的「详情」)
-            ROOT_DIR / "data" / "debug" / "scene_check",  # 布局分布图 / scene_check 截图(布局格的「🖼」)
+            ROOT_DIR / "data" / "scene_check",  # 布局分布图 / scene_check 截图(布局格的「🖼」)
         ]
         if target is None or not target.is_file() or target.suffix.lower() not in MEDIA_SUFFIXES:
             return self.send_error(404)

@@ -1,6 +1,6 @@
 """画一个任务的布局分布图(俯视桌面),不启动 Isaac,几秒出图。
 
-    python scripts/internal/layout_range_plot.py --task <task> [--n 300] [--scene_check data/debug/scene_check/<task>]
+    python scripts/internal/layout_range_plot.py --task <task> [--n 300] [--scene_check data/scene_check/<task>]
 
 用采集同一套 ``LayoutGenerator``(seed 从 100000 起,和 expert_collection 一致;模板取任务 YAML 注释里的
 ``--layout_template``)离线抽 ``--n`` 个布局,画出:
@@ -15,7 +15,7 @@
 - 右侧:各物体偏航角分布(去掉 YAML ``qpos``;放在固定件支撑面上的物体随父物体,不画)和统计表
   (实际 x / y / yaw 范围、bbox 尺寸、首抽放不下要重抽的比例)。
 
-输出 ``<out>``(默认 ``data/debug/scene_check/<task>/layout_range.png``),终端打印同样的统计。
+输出 ``<out>``(默认 ``data/scene_check/<task>/layout_range.png``),终端打印同样的统计。
 """
 
 import argparse
@@ -179,7 +179,7 @@ def main():
     ap.add_argument("--n", type=int, default=300, help="抽多少个布局")
     ap.add_argument("--start_seed", type=int, default=START_SEED)
     ap.add_argument("--layout_template", default=None, help="默认读任务 YAML 注释里的 --layout_template")
-    ap.add_argument("--scene_check", default=None, help="scene_check 输出目录(默认 data/debug/scene_check/<task>)")
+    ap.add_argument("--scene_check", default=None, help="scene_check 输出目录(默认 data/scene_check/<task>)")
     ap.add_argument("--highlight", type=int, nargs="*", default=None, help="实线标出的 seed;默认 scene_check 的 seed")
     ap.add_argument("--out", default=None)
     ap.add_argument("--multi", action="store_true",
@@ -190,7 +190,7 @@ def main():
 
     set_cjk_font()
     task = args.task
-    sc_dir = args.scene_check or os.path.join(ROOT, "data", "debug", "scene_check", task)
+    sc_dir = args.scene_check or os.path.join(ROOT, "data", "scene_check", task)
     out = args.out or os.path.join(sc_dir, "layout_range.png")
     template = args.layout_template or yaml_template(task)
     sc = load_scene_check(sc_dir)

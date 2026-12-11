@@ -6,8 +6,8 @@
 ``2026-11-18_21-13-57``),传 run 目录顶层的 ``_result.json``、全部 ``*.mp4``、``data/*.hdf5``(评测时加了
 ``--save-traj`` 才有轨迹)、``s1_trace/*.npz``(S1.1–S1.4 每个物理步的接触力 / 位置过程)和
 ``llm_transcript/*.json``(GPT 这类 LLM 策略每条的完整对话记录;上传前查一遍里面没有 API key),
-``_stream/`` 不传;S1.1–S1.5 的旧 run(``stale_evals.is_stale``)不传。远端评测的轨迹不拉回本地,
-``group_jobs`` 在远端机器上直接跑这个脚本上传。按 (路径, 大小) 和远端比对,只传新增 / 变化的文件;
+``_stream/`` 不传;S1.1–S1.5 的旧 run(``stale_evals.is_stale``)不传。远端评测的数据评完就 rsync 回本机了,
+看板的「⬆ 上传」只在本机跑这个脚本。按 (路径, 大小) 和远端比对,只传新增 / 变化的文件;
 中断后再跑会续传。上传完重新列一遍远端逐文件核对。
 
     python scripts/internal/upload_eval_results.py --task put_bread_toaster --policy Pi_0 --variant S1.1 --dry_run
@@ -254,8 +254,8 @@ def main() -> int:
         print('[upload_eval] modelscope_hub not found; run: pip install -U "modelscope>=1.40"')
         return 2
 
-    if not re.fullmatch(r"(S1\.[0-5]|S2-1\.[01]|S1\.0-multi)", args.variant):
-        print(f"[upload_eval] 变体写错了:{args.variant!r}(S1.0 … S1.5 / S2-1.0 / S2-1.1 / S1.0-multi)")
+    if not re.fullmatch(r"(S1\.[0-5]|S3\.[01]|S1\.0-multi)", args.variant):
+        print(f"[upload_eval] 变体写错了:{args.variant!r}(S1.0 … S1.5 / S3.0 / S3.1 / S1.0-multi)")
         return 2
     runs = run_dirs(args.task, args.policy, args.variant)
     if not runs:

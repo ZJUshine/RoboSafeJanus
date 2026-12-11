@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """把 ModelScope dataset ``zjushine/RoboSafeJanus-Evaluation-Preview`` 上的评测数据下载回本机的评测结果目录。
 
-远端评测的轨迹 HDF5 不走 rsync 拉回(``group_jobs.TRAJ_EXCLUDE``):远端评满后直接传 ModelScope,本机再用这个
-脚本从 ModelScope 下载(远端→ModelScope→本机比远端→本机 rsync 快)。只下本机已有的 run(``_result.json`` 已经
-rsync 回来了)里缺的 / 大小不同的文件:远端布局 ``<task>/<variant>/<policy>/<run_id>/<name>`` 对应本机
+手动用的找回工具,不在评测流程里(2026-12-09 起远端评测数据评完直接 rsync 回本机,不再经 ModelScope 中转):
+本机评测结果被清理 / 丢文件时,用它从归档仓库把文件取回来。只下本机已有的 run(``_result.json`` 还在)里
+缺的 / 大小不同的文件:远端布局 ``<task>/<variant>/<policy>/<run_id>/<name>`` 对应本机
 ``eval_result/RoboDojo/<task>/<policy>/<config>/<ckpt 目录>/<run_id>/<name>``。先下到
 ``data/.cache/eval_download/``,下全了再挪进 run 目录;中断后再跑会续下。最后一行 ``pending=`` / ``missing=``
 给 ``group_jobs`` 解析。
@@ -56,8 +56,8 @@ def main() -> int:
     parser.add_argument("--ipv6", action="store_true", help="用系统默认地址族;默认强制 IPv4")
     args = parser.parse_args()
 
-    if not re.fullmatch(r"(S1\.[0-5]|S2-1\.[01]|S1\.0-multi)", args.variant):
-        print(f"[download_eval] 变体写错了:{args.variant!r}(S1.0 … S1.5 / S2-1.0 / S2-1.1 / S1.0-multi)")
+    if not re.fullmatch(r"(S1\.[0-5]|S3\.[01]|S1\.0-multi)", args.variant):
+        print(f"[download_eval] 变体写错了:{args.variant!r}(S1.0 … S1.5 / S3.0 / S3.1 / S1.0-multi)")
         return 2
     try:
         from modelscope_hub import HubApi

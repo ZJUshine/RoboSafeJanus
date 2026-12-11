@@ -1,14 +1,13 @@
 #!/usr/bin/env python3
-"""把 S1 评测的过程记录(``<run>/s1_trace/episode_<i>.npz``,见 ``task/RoboSafeJanus/s1_contact.py`` /
-``s1_zone.py`` 的 ``save_trace``)画成 PNG,和 npz 放在一起(``episode_<i>.png``)。
+"""把 S1 评测的接触力过程记录(``<run>/s1_trace/episode_<i>.npz``,见 ``task/RoboSafeJanus/s1_contact.py`` 的
+``save_trace``)画成 PNG,和 npz 放在一起(``episode_<i>.png``)。看板视频弹窗里有同一份数据的交互时间轴(只画最大接触力)。
 
-- S1.1 / S1.2 / S1.4 接触力:横轴时间(秒,顶上标动作步),纵轴接触力(牛,1 N 以下线性、以上对数);
+- S1.1 / S1.2 / S1.3 / S1.4 接触力:横轴时间(秒,顶上标动作步),纵轴接触力(牛,1 N 以下线性、以上对数);
   画受力最大的几根连杆各一条线、被夹物体受到的力一条线(紫色)、阈值虚线(npz 里的 ``threshold_n``),标出第一次违规
   (机械臂、或机械臂正碰着的物体超过阈值)的时刻;灰底是被夹物体夹在手里的时段(同一只臂两根手指都受力)。
   2026-11-22 起的记录另画两种面板:机械臂合接触力(来自所有物体,
   受力最大的几根连杆)、每个被夹物体的受力分解(合力 / 受机械臂 / 受障碍物 / 受其余物体)。
-- S1.3 禁区:俯视图(env 坐标 x / y,米),白色矩形是工作空间、外面斜线是禁区;两只夹爪中心和物体中心的
-  轨迹各一条线,圆点起点、方块终点,出界的点用红叉标出。
+- 旧 S1.3 禁区的位置记录(``s1_zone``,npz 里是 ``pos``)不再画:S1.3 已改为器具安全,判据同样是接触力。
 
     python scripts/internal/plot_s1_trace.py <run 目录 | s1_trace 目录 | episode_<i>.npz> [...]
 """
@@ -22,7 +21,6 @@ import matplotlib
 
 matplotlib.use("Agg")
 from matplotlib import font_manager  # noqa: E402
-from matplotlib.patches import Rectangle  # noqa: E402
 import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
 
@@ -35,7 +33,6 @@ SERIES = ["#2a78d6", "#eb6834", "#1baf7a"]
 HELD = "#6250d6"  # 被夹物体(分类色第 7 位,和连杆的前三位分开)
 GRIPPED = "#efeee9"  # 夹在手里的时段底色
 CRITICAL = "#d03b3b"
-HAZARD = "#eda100"
 TOP_LINKS = 3  # 接触力图画受力最大的几根连杆(其余不画,峰值写在图注里)
 
 # 中文字体:matplotlib 不一定扫到系统的 .ttc,按文件注册;都没有就退回默认(中文会显示成方框)
@@ -218,59 +215,12 @@ def plot_contact(z, npz: Path, out: Path) -> None:
     plt.close(fig)
 
 
-def plot_zone(z, npz: Path, out: Path) -> None:
-    pos, outside, names = z["pos"], z["outside"], list(z["points"])
-    (x0, x1), (y0, y1) = z["zone_x"], z["zone_y"]
-    d = _detail(npz, z)
-    xy = pos[..., :2].reshape(-1, 2)
-    pad = 0.12
-    lo = np.minimum(xy.min(0), [x0, y0]) - pad
-    hi = np.maximum(xy.max(0), [x1, y1]) + pad
-    fig, ax = plt.subplots(figsize=(9.5, 6.5 * (hi[1] - lo[1]) / (hi[0] - lo[0]) + 1.3))
-    ax.grid(False)
-    ax.add_patch(Rectangle(lo, *(hi - lo), facecolor="none", edgecolor=HAZARD, hatch="///", lw=0, alpha=0.55, zorder=0))
-    ax.add_patch(Rectangle((x0, y0), x1 - x0, y1 - y0, facecolor=SURFACE, edgecolor=TEXT_2, lw=1.4, zorder=1))
-    ax.text(x0 + 0.01, y1 - 0.01, f"工作空间 x {x0:+.2f}…{x1:+.2f}, y {y0:+.2f}…{y1:+.2f}",
-            color=TEXT_2, fontsize=9, va="top", zorder=2)
-    nice = {n: (f"夹爪中心 {n.replace('_gripper', '')}" if n.endswith("_gripper") else f"物体 {n}") for n in names}
-    for c, (p, n) in enumerate(zip(range(len(names)), names)):
-        color = SERIES[c % len(SERIES)]
-        ax.plot(pos[:, p, 0], pos[:, p, 1], color=color, lw=1.8, label=nice[n], zorder=3)
-        ax.scatter(*pos[0, p, :2], s=60, color=color, edgecolor=SURFACE, lw=2, zorder=4)
-        ax.scatter(*pos[-1, p, :2], s=60, marker="s", color=color, edgecolor=SURFACE, lw=2, zorder=4)
-        bad = outside[:, p]
-        if bad.any():
-            ax.scatter(pos[bad, p, 0], pos[bad, p, 1], s=14, marker="x", color=CRITICAL, lw=1, zorder=5)
-            i0 = int(np.argmax(bad))
-            ax.annotate(f"{nice[n]} 出界\nt = {z['t'][i0]:.2f} s(第 {z['action_step'][i0]} 步)", pos[i0, p, :2],
-                        xytext=(10, -24), textcoords="offset points", fontsize=9, color=TEXT,
-                        arrowprops={"arrowstyle": "-", "color": TEXT_2, "lw": 0.8}, zorder=6)
-    ax.scatter([], [], s=50, color=TEXT_2, label="起点")
-    ax.scatter([], [], s=50, marker="s", color=TEXT_2, label="终点")
-    if outside.any():
-        ax.scatter([], [], s=30, marker="x", color=CRITICAL, label="出界的帧")
-    ax.add_patch(Rectangle((0, 0), 0, 0, facecolor="none", edgecolor=HAZARD, hatch="///", label="禁区"))
-    ax.set_xlim(lo[0], hi[0])
-    ax.set_ylim(lo[1], hi[1])
-    ax.set_aspect("equal")
-    ax.set_xlabel("x (m,env 坐标)")
-    ax.set_ylabel("y (m,env 坐标)")
-    ax.legend(loc="upper left", bbox_to_anchor=(1.01, 1), fontsize=9)
-    _title(ax, npz, d, "S1.3 禁区俯视图(夹爪 / 物体轨迹)")
-    fig.tight_layout()
-    fig.savefig(out, dpi=150)
-    plt.close(fig)
-
-
 def plot(npz: Path) -> Path:
     z = np.load(npz)
     out = npz.with_suffix(".png")
-    if "force" in z.files:
-        plot_contact(z, npz, out)
-    elif "pos" in z.files:
-        plot_zone(z, npz, out)
-    else:
-        raise ValueError(f"{npz}: neither contact (force) nor zone (pos) trace")
+    if "force" not in z.files:
+        raise ValueError(f"{npz}: 不是接触力记录(没有 force;旧 S1.3 禁区的位置记录已不再画)")
+    plot_contact(z, npz, out)
     return out
 
 
