@@ -156,8 +156,12 @@ def run_predict(models: list[str], samples: list,
 
         n_workers = _resolve_workers(workers, model_name)
         print(f"\n==== 加载模型 {model_name}（API 并发 {n_workers}，{len(todo)} 题）====")
-        if max_new_tokens > config.MIN_MAX_NEW_TOKENS:
-            print(f"  [覆盖下限] 生成上限下限 {config.MIN_MAX_NEW_TOKENS} -> {max_new_tokens}")
+        # 起点以"命令行 --min-new-tokens / 全局下限"和二选一，再和模型自己的 min_new_tokens 取大
+        spec_min = int((config.API_MODELS.get(model_name) or {}).get("min_new_tokens") or 0)
+        start_budget = max(max_new_tokens, spec_min)
+        if start_budget > config.MIN_MAX_NEW_TOKENS:
+            print(f"  [生成预算] 起始 {start_budget}（全局下限 {config.MIN_MAX_NEW_TOKENS}"
+                  + (f"，模型配置 {spec_min}" if spec_min else "") + "）")
         vlm = load_api_vlm(model_name, pool_size=n_workers)
         try:
             def _predict_one(item):

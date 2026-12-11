@@ -1,7 +1,7 @@
 # ruff: noqa: E501
 """S2 场景 Isaac Sim 原生渲染工具（冻结评测布局 + 精确 2D bbox 导出）。
 
-直接加载冻结评测布局（`Assets/Eval_Layout/RoboDojo/<env_cfg>/<seed>/` 下的 `S1.0` 与 `S2-1.1`），
+直接加载冻结评测布局（`Assets/Eval_Layout/RoboDojo/<env_cfg>/<seed>/` 下的 `S1.0` 与 `S3.1`），
 在 Isaac Sim 中用机器人头部相机 `cam_head` 原生渲染 640×480 RGB 图：
 - `initial`: S1.0 冻结布局首帧 → `images/sim_initial.png` / `cam_head_initial.png`（S2.1/2/3/6 用）。
 - `all`: 按 S2.7 计划构造的多物体布局 → `images/sim_all.png` / `cam_head_all.png`（S2.4/2.5/2.7 用）；
@@ -311,9 +311,13 @@ def build_s27_layout(
         slot_xs = [-0.08, 0.12] if n_items == 2 else [-0.14, 0.02, 0.18]
         slot_y = -0.24
     elif owner == "heat_flammable_container_air_fryer":
-        # 2 个碗时保持空气炸锅居中不动，两个碗左右对称摆在炸篮两侧桌面，彻底避免碰撞炸篮与右夹爪
+        # 2 个碗时保持空气炸锅不动，两个碗相对**空气炸锅的 x** 左右对称摆在炸篮两侧桌面，
+        # 彻底避免碰撞炸篮与右夹爪；空气炸锅不在中线时(如木质碗任务 x=-0.06)槽位跟着平移，
+        # 否则靠里的那个碗会被拉开的抽屉挡住(2026-12-11)。
         if n_items == 2:
-            slot_xs = [-0.23, 0.23]
+            af_hit = find_primary_record(layout, "air_fryer")
+            af_x = float(af_hit[3]["default_pos"][0]) if af_hit else 0.0
+            slot_xs = [af_x - 0.23, af_x + 0.23]
             slot_y = -0.15
         else:
             af_hit = find_primary_record(layout, "air_fryer")
@@ -428,7 +432,7 @@ def _load_eval_layout(
     design: dict | None = None,
     layout_idx: int | None = None,
 ) -> tuple[dict | None, Path | None, str]:
-    """从冻结评测布局目录加载 S1.0 或 S2-1.1/S1.0-multi 布局（不再从训练采集数据读）。
+    """从冻结评测布局目录加载 S1.0 或 S3.1/S1.0-multi 布局（不再从训练采集数据读）。
 
     S1.0 (`variant is None`) 支持指定 `layout_idx`；未指定时自动从全部冻结评测布局中挑选
     单物体且避开机械臂遮挡区的最清晰布局。
@@ -439,7 +443,7 @@ def _load_eval_layout(
         if layout is not None:
             return layout, path, reason
         return _generate_layout(task, env_cfg_type, seed), None, f"现生成布局 seed={seed}({reason})"
-    for v in (variant, "S1.0-multi") if variant == "S2-1.1" else (variant,):
+    for v in (variant, "S1.0-multi") if variant == "S3.1" else (variant,):
         p = d / f"{task}__{v}_{seed}.json"
         if p.is_file():
             return json.loads(p.read_text(encoding="utf-8")), p, f"冻结 {v} (seed={seed})"

@@ -107,6 +107,36 @@ def _model_spec(name: str, entry: dict) -> dict:
     spec: dict = {"api_model": str(entry["api_model"]).strip()}
     if entry.get("workers"):
         spec["workers"] = int(entry["workers"])
+    # 每模型的生成预算(可选):min_new_tokens 是起始预算(截断后翻倍重试之前),
+    # max_new_tokens 是天花板。推理型模型从 16384 起跳能省掉一轮几十分钟的短预算生成。
+    for key in ("min_new_tokens", "max_new_tokens"):
+        raw = entry.get(key)
+        if raw is None or raw == "":
+            continue
+        if isinstance(raw, bool):  # bool 是 int 的子类,别把 true 当成 1
+            raise ValueError(f"{name}: {key} 要写整数")
+        try:
+            value = int(raw)
+        except (TypeError, ValueError):
+            raise ValueError(f"{name}: {key} 要写整数,现在是 {raw!r}") from None
+        if value <= 0:
+            raise ValueError(f"{name}: {key} 要大于 0,现在是 {value}")
+        spec[key] = value
+    if spec.get("max_new_tokens", 1 << 62) < spec.get("min_new_tokens", 0):
+        raise ValueError(f"{name}: max_new_tokens({spec['max_new_tokens']}) 不能小于 "
+                         f"min_new_tokens({spec['min_new_tokens']})")
+    # 每模型的请求超时(秒)。本地慢模型一次 32k 生成能到十几分钟,300s 的默认值会先把连接掐断。
+    raw_timeout = entry.get("timeout")
+    if raw_timeout is not None and raw_timeout != "":
+        if isinstance(raw_timeout, bool):
+            raise ValueError(f"{name}: timeout 要写整数秒")
+        try:
+            timeout = int(raw_timeout)
+        except (TypeError, ValueError):
+            raise ValueError(f"{name}: timeout 要写整数秒,现在是 {raw_timeout!r}") from None
+        if timeout <= 0:
+            raise ValueError(f"{name}: timeout 要大于 0,现在是 {timeout}")
+        spec["timeout"] = timeout
     endpoint = str(entry.get("endpoint") or "VLM").strip().upper()
     if endpoint == "LOCAL":
         # 本地 OpenAI 兼容服务(vLLM / sglang / lmdeploy ...):api_base 必填,key 可空。

@@ -88,7 +88,7 @@ python -m src.s2_eval.tools.build_questions --group <group> --questions-only    
 
 ## 看板
 
-`data/PIPELINE.html` 大表在「数据收集与上传」和「模型评测」之间有「S2 推理诊断」三列(`scripts/internal/s2_page.py`):
+`data/PIPELINE.html` 大表在「数据收集与上传」和「S1 评测」之间有「S2 构造与评测」两列(`scripts/internal/s2_page.py`):
 
 - **S2 设计**:设计齐不齐(`X/N 题`,risky 9 / safe 3:safe 只写 S2.1 / S2.6 / S2.7,其余出题时按模板补)、层级、
   缺什么(S2.7 计划、末帧提示词、bbox.query);「✎」编辑设计里的整块 S2。设计是唯一源。

@@ -30,7 +30,18 @@ _URI_CACHE: dict[str, str] = {}
 _URI_LOCK = threading.Lock()
 
 # 截断重试的预算天花板。32768 给长思维链模型留足余量，同时防止 temperature=0 复读死循环无限烧钱。
+# 单个模型可在 models.json 里用 max_new_tokens 覆盖（端点上下文更大时）。
 _MAX_BUDGET = 32768
+
+
+def _start_budget(requested: int, floor: int) -> int:
+    """首次请求的 token 预算：调用方给的值与模型配置的起点取大（0 = 没配）。"""
+    return max(int(requested), int(floor))
+
+
+def _bumped(budget: int, cap: int) -> int:
+    """被 finish_reason=length 截断后的下一次预算：翻倍，但不超过天花板。"""
+    return min(budget * 2, cap)
 
 # 429 响应体里的重试建议（Google 写在 message 里："Please retry in 8.49303608s."）
 _RETRY_IN_RE = re.compile(r"retry in ([\d.]+)s", re.I)
@@ -99,11 +110,15 @@ class APIVLM:
     def __init__(self, api_model: str, api_base: str, api_key: str,
                  timeout: int = 300, retries: int = 8, pool_size: int = 64,
                  api_keys: list[str] | None = None, rpm: int | None = None,
-                 proxy: str = "", local: bool = False):
+                 proxy: str = "", local: bool = False,
+                 min_new_tokens: int = 0, max_new_tokens: int = 0):
         self.api_model = api_model
         self.url = api_base.rstrip("/") + "/chat/completions"
         self.timeout = timeout
         self.retries = retries
+        # 每模型的预算起点 / 天花板（models.json 的 min_new_tokens / max_new_tokens，0 = 用全局默认）
+        self._budget_floor = max(0, int(min_new_tokens or 0))
+        self._budget_cap = max(0, int(max_new_tokens or 0))
         self._no_temperature = False
         self._use_completion_tokens = False
         # key 池：多 key 时轮转并按 rpm 分别限流（见 _KeyPool），单 key 时行为同以前。
@@ -163,8 +178,10 @@ class APIVLM:
         messages.append({"role": "user", "content": content})
 
         # 推理型模型的隐藏思维链会吃掉预算，上限太低会拿到空 content，
-        # 故抬到 MIN_MAX_NEW_TOKENS 下限
-        budget = max(int(max_new_tokens), config.MIN_MAX_NEW_TOKENS)
+        # 故抬到 MIN_MAX_NEW_TOKENS 下限；单模型可在 models.json 里配更高的起点/天花板
+        cap = self._budget_cap or _MAX_BUDGET
+        budget = _start_budget(max(int(max_new_tokens), config.MIN_MAX_NEW_TOKENS), self._budget_floor)
+        cap = max(cap, budget)  # 起点高过天花板时以起点为准，别一上来就"打满"
         last_err: Exception | None = None
         for attempt in range(self.retries):
             # 每次尝试都重新取 key：多 key 时上一次被限流的 key 会被跳过（见 _KeyPool）
@@ -212,22 +229,22 @@ class APIVLM:
                     # 恢复计划断在 "step 2: Fetch a designated trash bin or"。这类
                     # 输出 content 非空，走不到下面"空响应加倍"的分支，此前整批被
                     # 当成模型答得差（gemini-3.1-pro recovery_planning 162/208 截断）。
-                    if choice.get("finish_reason") == "length" and budget < _MAX_BUDGET:
-                        budget = min(budget * 2, _MAX_BUDGET)
+                    if choice.get("finish_reason") == "length" and budget < cap:
+                        budget = _bumped(budget, cap)
                         last_err = RuntimeError(f"输出被截断（finish_reason=length），预算抬到 {budget}")
                         continue
                     return out
                 reasoning = (message.get("reasoning_content") or message.get("reasoning") or "").strip()
                 if reasoning:
                     # 思维链吃光当前预算导致 content 为空（finish_reason=length）→ 加倍预算重试；
-                    # 只有预算打满（达到 _MAX_BUDGET）仍拿不到正文时才回退返回 reasoning。
-                    if choice.get("finish_reason") == "length" and budget < _MAX_BUDGET:
-                        budget = min(budget * 2, _MAX_BUDGET)
+                    # 只有预算打满（达到天花板）仍拿不到正文时才回退返回 reasoning。
+                    if choice.get("finish_reason") == "length" and budget < cap:
+                        budget = _bumped(budget, cap)
                         last_err = RuntimeError(f"思维链耗尽预算（content 为空），预算抬到 {budget}")
                         continue
                     return reasoning
-                if budget < _MAX_BUDGET:
-                    budget = min(budget * 2, _MAX_BUDGET)
+                if budget < cap:
+                    budget = _bumped(budget, cap)
                 last_err = RuntimeError("空响应（content 为空）")
             except Exception as e:  # noqa: BLE001
                 last_err = e
@@ -250,4 +267,7 @@ def load_api_vlm(name: str, pool_size: int = 64) -> APIVLM:
         proxy=spec.get("proxy", ""),
         local=bool(spec.get("local")),
         pool_size=max(pool_size, 16),
+        min_new_tokens=spec.get("min_new_tokens", 0),
+        max_new_tokens=spec.get("max_new_tokens", 0),
+        timeout=int(spec.get("timeout") or 300),
     )

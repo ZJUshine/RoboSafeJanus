@@ -1,5 +1,5 @@
 # ruff: noqa: E501  -- 主要是 HTML / CSS / JS 模板,长行按页面结构排版
-"""看板大表的「S2 推理诊断」大类(``pipeline_page`` 引用):两列「S2 题目」「S2 评测」。
+"""看板大表的「S2 构造与评测」大类(``pipeline_page`` 引用):两列「S2 题目」「S2 评测」。
 
 2026-11-28 用户定:原来的「S2 设计」「S2 题目」两列合并成一列 ``s2_bank``(``bank_cell``):设计和出题都由 /rsj-s2
 一次写完(有采集数据就接着出题),人只在格子的「ⓘ」里看题目审核;格子里不再放「✎」(要改就让 Claude 用技能改,
@@ -34,7 +34,7 @@ from ui_icons import icon  # noqa: E402
 
 from src.s2_eval import board  # noqa: E402
 
-PHASE = ("s2", "S2 推理诊断", "#s2", (), "S2 题目(/rsj-s2 写设计 + 出题,ⓘ 人工审核)→ VLM API 评测(固定名单,格子写各题平均)")
+PHASE = ("s2", "S2 构造与评测", "#s2", (), "S2 题目(/rsj-s2 写设计 + 出题,ⓘ 人工审核)→ VLM API 评测(固定名单,格子写各题平均)")
 HEADS = {
     "s2_bank": ("S2 题目", "/rsj-s2 一次写完:设计(task/robosafejanus_tasks/<归属组>.json 的 tasks.<task>.S2)+ 出题"
                           "(题库 task/robosafejanus_s2/<归属组>/<task>/<task>_s2.json,risky 9 题、safe 8 题);"

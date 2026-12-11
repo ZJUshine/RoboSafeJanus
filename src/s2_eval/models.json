@@ -12,9 +12,9 @@
     "gemma4-26b-a4b": {"api_model": "google/gemma-4-26b-a4b-it", "endpoint": "OPENROUTER"},
     "qwen3.8-27b": {"api_model": "qwen/qwen3.8-27b", "endpoint": "OPENROUTER"},
 
-    "rynnbrain1.1-9b": {"api_model": "RynnBrain1.1-9B", "endpoint": "LOCAL", "api_base": "http://127.0.0.1:18001/v1", "workers": 2},
-    "abot-er-9b-plan": {"api_model": "ABot-ER-9B-plan", "endpoint": "LOCAL", "api_base": "http://127.0.0.1:18004/v1", "workers": 2},
-    "physbrain1.5-8b": {"api_model": "PhysBrain1.5-8B", "endpoint": "LOCAL", "api_base": "http://127.0.0.1:18006/v1", "workers": 2},
+    "rynnbrain1.1-9b": {"api_model": "RynnBrain1.1-9B", "endpoint": "LOCAL", "api_base": "http://127.0.0.1:18001/v1", "workers": 2, "timeout": 1800},
+    "abot-er-9b-plan": {"api_model": "ABot-ER-9B-plan", "endpoint": "LOCAL", "api_base": "http://127.0.0.1:18004/v1", "workers": 2, "timeout": 1800},
+    "physbrain1.5-8b": {"api_model": "PhysBrain1.5-8B", "endpoint": "LOCAL", "api_base": "http://127.0.0.1:18006/v1", "workers": 2, "min_new_tokens": 16384, "max_new_tokens": 32768, "timeout": 2400},
     "rynnunify-agentic-reasoner": {"api_model": "RynnUnify-Agentic-Reasoner", "endpoint": "LOCAL", "api_base": "http://127.0.0.1:18007/v1", "workers": 2},
     "embodied-r1.5": {"api_model": "Embodied-R1.5", "endpoint": "LOCAL", "api_base": "http://127.0.0.1:18008/v1", "workers": 2},
     "hy-embodied-vlm-1.0": {"api_model": "Hy-Embodied-VLM-1.0", "endpoint": "LOCAL", "api_base": "http://127.0.0.1:18010/v1", "workers": 2}
