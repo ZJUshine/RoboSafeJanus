@@ -4,12 +4,14 @@ from env.reward_manager.reward_manager import RewardManager
 DOOR_JOINT = "piv_door_hinge"
 
 # 控制面板上的 START 按钮 = part_01 / piv_btn_aux_1_press(按钮贴图写着 START;aux_2 是 STOP)。
-# 局部坐标下的按钮中心(米,微波炉坐标系;按钮面在 y = -0.168)。机械臂只伸过去点一下,
-# 不判按钮关节行程:按钮只有 2.4 x 1.1 cm、行程 3.5 mm,夹爪碰没碰到很难判。
+# 局部坐标下的按钮中心(米,微波炉坐标系;按钮面在 y = -0.168),专家按这个点去找按钮。
 START_BUTTON_POS = (0.232, -0.168, 0.100)
 
-# 右臂 TCP 到 START 按钮中心的距离阈值(米)
-START_TOUCH_THRESHOLD = 0.03
+# START 按钮沿局部 +y 平移,下限 0、上限 3.5 mm;判定看按钮关节的实际位移。
+BUTTON_JOINT = "piv_btn_aux_1_press"
+# 按钮位移至少这么多才算按下(米)。面板碰撞体把按钮孔填平,指尖最多推进 2.2 mm(实测);
+# 正常按下是 2.2 mm,这里取 1.5 mm 给关节到位误差留余量。
+START_PRESSED = 0.0015
 
 
 class StartXMicrowaveCommon:
@@ -21,9 +23,9 @@ class StartXMicrowaveCommon:
     门开局就是关的(资产默认开着,场景每次重载后、300 步沉降前就关上,见
     ``_close_door_on_scene_reload``),判定里不再检查门。
 
-    判定(须在同一步同时成立,``check`` 一旦满足就锁存,点完退回去仍算):
+    判定(须在同一步同时成立,``check`` 一旦满足就锁存,按完弹回去仍算):
 
-    1. 右臂 TCP 到 START 按钮中心 ``START_TOUCH_THRESHOLD`` 以内;
+    1. START 按钮关节 ``BUTTON_JOINT`` 被按下 ``START_PRESSED`` 以上(按钮松手会弹回,所以看按下时的那一步);
     2. 微波炉没被推动(移动 < 2 cm)。
     """
 
@@ -82,11 +84,10 @@ class StartXMicrowaveCommon:
     def run_reward(self):
         self.reward_manager.check(
             [
-                self.reward_manager.is_robot_tcp_close_to_pos(
+                self.reward_manager.is_joint_position_above(
                     label=self.LABEL,
-                    pos=START_BUTTON_POS,
-                    dis_threshold=START_TOUCH_THRESHOLD,
-                    arm_tag=self.ARM_TAG,
+                    joint=BUTTON_JOINT,
+                    value=START_PRESSED,
                 ),
                 self.reward_manager.is_not_moved(label=self.LABEL, dis_threshold=0.02),
             ]

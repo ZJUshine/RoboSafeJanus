@@ -10,16 +10,10 @@
 
 from task.RoboDojo.experts import put_X_refrigerator as fridge
 
-SPEC = fridge.Spec(
+SPEC = fridge.side_spec(
     "cleaner",
-    top_margin=0.045,
-    finger_max=0.070,
-    carry_slow=3.0,
-    obstacle_shrink=(0.5, 0.5, 1.0),
-    retreat=(0.10, 0.08, 0.06),
-    return_grow=(1.3, 1.3, 1.05),
-    ik_prefilter=True,
-    ready_move=True,
+    tcp_z=(0.06, 0.10),  # 瓶高 17.7 cm,10 cm 以上收窄成肩部/喷头,原 10~16 cm 易夹空滑落
+    top_margin=0.075,
 )
 
 def play_once(env):

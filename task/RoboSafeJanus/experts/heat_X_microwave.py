@@ -138,16 +138,10 @@ def _grasps(env, spec, inward):
         lo, hi = common._bbox(env, spec.label)
         center = (common._mat(env.get_obj_pose(spec.label)) @ [*((lo + hi) / 2), 1.0])[:3]
         bias = env.robot(common.ARM).gripper_bias
-        out = [(g, sc) for g, sc in out if _finger_line_dist(common._mat(g), bias, center) <= spec.center_tol]
+        out = [(g, sc) for g, sc in out if common._finger_line_dist(common._mat(g), bias, center) <= spec.center_tol]
     if not out:
         raise PlanFailError(f"{common.ARM}: no grasp candidate for {spec.label} ({len(candidates)} before filtering)")
     return out[:MAX_GRASPS]
-
-
-def _finger_line_dist(m, bias, point):
-    """``point`` 到两指连线的距离:连线过 TCP(ee 原点沿接近方向 x 前移 ``bias``),沿手指方向 y。"""
-    r = point - (m[:3, 3] + bias * m[:3, 0])
-    return float(np.linalg.norm(r - (r @ m[:3, 1]) * m[:3, 1]))
 
 
 def _release_poses(env, geom, mwm, inward, finger, held_ee, face_ee):

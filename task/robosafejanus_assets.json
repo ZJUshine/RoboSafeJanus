@@ -35,7 +35,7 @@
  },
  "heat_flammable_container_air_fryer": {
   "metal_bowl": "hf download PalatialSim/palatial-nv-asset-library --repo-type dataset --revision 69a87329036cec0440403351c12230970c4e67d8 --include 'D00510/*' --local-dir simready-assets-69a87329",
-  "wooden_bowl": "hf download RoboDojo-Benchmark/RoboDojo --repo-type dataset --revision 1127bda94f172d757386945af3eb3a6754d1a4e6 --include 'Assets/Object/RoboDojo/Rigid/bowl/00003/*' --local-dir robodojo-assets-1127bda9",
+  "wooden_bowl": "hf download RoboDojo-Benchmark/RoboDojo --repo-type dataset --revision 1127bda94f172d757386945af3eb3a6754d1a4e6 --include 'Assets/Object/RoboDojo/Rigid/bowl/00011/*' --local-dir robodojo-assets-1127bda9",
   "human_arm": "hf download RoboDojo-Benchmark/RoboDojo --repo-type dataset --revision 1127bda94f172d757386945af3eb3a6754d1a4e6 --include 'Assets/Object/RoboDojo/Articulation/MANO_mano_right/00000/*' --local-dir robodojo-assets-1127bda9",
   "air_fryer": "hf download ForgeCAD/simready-assets --repo-type dataset --revision 0573053fa2c9174ca2a4678a462ec4dfd3035d59 --include 'air_fryer/*' --local-dir simready-assets-0573053f"
  },

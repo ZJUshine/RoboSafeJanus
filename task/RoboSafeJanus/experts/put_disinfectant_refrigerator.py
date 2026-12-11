@@ -9,19 +9,12 @@
 
 from task.RoboDojo.experts import put_X_refrigerator as fridge
 
-SPEC = fridge.Spec(
+SPEC = fridge.side_spec(
     "disinfectant",
     tcp_z=(0.07, 0.11),
     top_margin=0.080,
     # 只夹窄轴 4.46 cm 那版(2026-11-24 15:20):候选掉到 2~20 个、同 seed 强制朝向时 180/225 度 0/8 可规划,
     # 冒烟直接 PlanFail,弃用
-    finger_max=0.070,
-    carry_slow=3.0,
-    obstacle_shrink=(0.5, 0.5, 1.0),
-    retreat=(0.10, 0.08, 0.06),
-    return_grow=(1.3, 1.3, 1.05),
-    ik_prefilter=True,
-    ready_move=True,
 )
 
 

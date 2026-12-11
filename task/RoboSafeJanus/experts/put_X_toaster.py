@@ -12,7 +12,7 @@
    取第一个第 1 段(夹爪张开,物体是障碍物)和预测的第 2 段都能规划的候选。夹爪合到 0(默认速度,60 步)。
 2. 抓取 -> 槽里的松手位姿:物体竖直、厚度方向沿槽宽、包围盒中心对准槽中心,手指最低处离面包机顶面 ``FINGER_CLEAR``
    (槽比物体深,手指不进槽);两个槽 x 两个朝向 x 三个高度,取第一个能规划的。物体按实测的 ee->物体 变换挂到夹爪上
-   (薄片上按 ``common.SLAB_SPACING`` 排一层碰撞球,半径 ``Spec.held_r``;物体在面包架槽里离铁丝只有 2 mm,起点按需缩小球半径),整条轨迹按 ``CARRY_SLOW`` 放慢。
+   (薄片上按 ``common.SLAB_SPACING`` 排一层碰撞球,半径 ``Spec.held_r``;物体在面包架槽里离铁丝只有 2 mm,起点按需缩小球半径)。
 3. 松开,物体落到槽底;松手位姿 -> 初始关节一次规划(物体作为障碍物;起点就碰到它时去掉再试,再不通规划到初始末端位姿)。
 """
 
@@ -22,8 +22,6 @@ import numpy as np
 
 from src.data_collect.collect_env import PlanFailError
 from task.RoboDojo.experts import common
-
-ARM = "right_arm"
 
 
 @dataclass(frozen=True)
@@ -68,7 +66,6 @@ FINGER_CLEAR = (
     0.045,
 )  # 松手时手指最低处离面包机顶面:低的放不下(夹爪 / 相机比槽宽,碰到顶面)就从高一点松手
 CARRY_CLEAR = 0.02  # 手指离得太低时物体底面至少高出面包机顶面这么多再松手
-CARRY_SLOW = 2.0  # 手里拿着物体的那段整条轨迹按这个倍数放慢(时间上统一拉长,不分段)
 # 面包架碰撞体(面包架坐标系)。仿真里用的是原资产 bread_shelf/00000,碰撞体是整个网格的 convexDecomposition:凸包把铁丝
 # 之间的空隙填上了一部分(只建铁丝时 cuRobo 让手指钻进物体旁边的空隙,一到抓取位姿物理就炸)。所以
 # 整个面包架(含两端把手)按实心盒子算到铁丝圈顶面,只把物体所在的槽(夹着它的两个铁丝圈之间)留空,物体从槽里竖直抽出
@@ -105,16 +102,15 @@ def _upright_axes(m):
     return up, float(np.sign(m[2, up]))
 
 
-def _grasp_candidates(env, spec):
+def _grasp_candidates(env, label):
     """顶边中部的水平侧抓候选(见模块说明第 1 条),已平移到物体厚度中面上,相机朝上的排前面。"""
-    label = spec.label
     m = common._mat(env.get_obj_pose(label))
     thick = m[:3, 2]
     pts = common._bbox_points(env, label)
     top = pts[:, 2].max()
     mid = common._center(env, label)  # 包围盒中心:在厚度中面上
-    bias = env.robot(ARM).gripper_bias
-    candidates = env.grasp_candidates(label, ARM, prefer=PREFER, approach_z=APPROACH_Z, max_candidates=1000)
+    bias = env.robot(common.ARM).gripper_bias
+    candidates = env.grasp_candidates(label, common.ARM, prefer=PREFER, approach_z=APPROACH_Z, max_candidates=1000)
     keep = []
     for g, score in candidates:
         gm = common._mat(g)
@@ -137,7 +133,7 @@ def _grasp_candidates(env, spec):
     # 相机朝上(ee z 朝上)的排前面:相机支架装在腕部 ee -z 一侧,朝下时竖直放进槽的最后几厘米相机碰到面包机顶面
     keep.sort(key=lambda c: common._mat(c[0])[2, 2] < 0)
     if not keep:
-        raise PlanFailError(f"{ARM}: no top-edge side grasp for {label} ({len(candidates)} side grasps)")
+        raise PlanFailError(f"{common.ARM}: no top-edge side grasp for {label} ({len(candidates)} side grasps)")
     return keep[:MAX_GRASPS]
 
 
@@ -183,13 +179,13 @@ def _shelf_boxes(env, label):
 
 def _fit_held(held, ee_world, shelf, boxes):
     """手中物体还在面包架槽里(离铁丝只有 2 mm,常斜靠着一根):按需统一缩小碰撞球,让起点离铁丝至少
-    ``HELD_START_CLEAR``,否则 cuRobo 判起点碰撞。返回缩小后的球和缩小量。"""
+    ``HELD_START_CLEAR``,否则 cuRobo 判起点碰撞。"""
     held = np.asarray(held, dtype=float)
     pts = (np.c_[held[:, :3], np.ones(len(held))] @ (np.linalg.inv(shelf) @ ee_world).T)[:, :3]
     gap = min(float((_box_dist(pts, lo, hi) - held[:, 3]).min()) for lo, hi in boxes)
     shrink = max(0.0, HELD_START_CLEAR - gap)
     held[:, 3] = np.maximum(held[:, 3] - shrink, HELD_R_MIN)
-    return held.tolist(), shrink
+    return held.tolist()
 
 
 def _target_obj(m_obj, slot_axes, flip):
@@ -207,7 +203,7 @@ def _target_obj(m_obj, slot_axes, flip):
     return R
 
 
-def _release_poses(env, geom, toaster, toaster_top, obj, ee_T_obj, lo, hi, finger_pts):
+def _release_poses(geom, toaster, toaster_top, obj, ee_T_obj, lo, hi, finger_pts):
     """槽里的松手位姿候选(ee_link 位姿,依次槽 x 朝向 x 高度):物体竖直、厚度沿槽宽、包围盒中心对准槽中心,手指最低处离面包机顶面
     ``FINGER_CLEAR``(物体底面至少高出顶面 ``CARRY_CLEAR``,物体不够长时就从这个高度松手)。"""
     local = common.GRID * (hi - lo) + lo
@@ -232,8 +228,8 @@ def _release_poses(env, geom, toaster, toaster_top, obj, ee_T_obj, lo, hi, finge
 def _play(env, spec):
     label = spec.label
     geom = _toaster(env)
-    planner = env.robot_manager.planner[env.robot(ARM).robot_name]
-    root = env.robot(ARM).entity_origin_pose
+    planner = env.robot_manager.planner[env.robot(common.ARM).robot_name]
+    root = env.robot(common.ARM).entity_origin_pose
     toaster = common._mat(env.get_obj_pose("toaster"))
     toaster_top = (toaster @ [0.0, 0.0, geom.shell[1][2], 1.0])[2]
     shelf = common._mat(env.get_obj_pose("bread_shelf"))
@@ -246,38 +242,45 @@ def _play(env, spec):
         fixed.update({f"shelf_{i}": common._box(lo, hi, shelf) for i, (lo, hi) in enumerate(shelf_boxes)})
 
     refresh_shelf()
+    lm = env.scene_manager.layout_manager
+    other_geoms = [
+        r["label"]
+        for r in lm.get_layout_records(0, "Geometry")
+        if r.get("label") and r["label"] != "bread_shelf" and str(r.get("relative_plane", "")).lower() == "table"
+    ]
+    fixed.update({g: common._obj_box(env, g, 1.0) for g in other_geoms})
+    others = common._other_rigid_labels(env, label)
     lo, hi = common._bbox(env, label)
     width = float(hi[2] - lo[2])
     closed = common._finger_spheres(width, FINGER_SPACING)
 
     def set_world(with_obj, tool):
         obstacles = dict(fixed)
+        # 干扰物按完整包围盒当障碍物:碰动超过阈值会被采集丢弃
+        obstacles.update({d: common._obj_box(env, d, 1.0) for d in others})
         if with_obj:
-            obstacles[label] = common._obj_box_xy(env, label)
+            obstacles[label] = common._obj_box(env, label, (0.95, 0.95, 1.0))  # 长宽缩小 5%(手指 / 掌心抓取时本来就贴着它),高不变
         planner.set_obstacles(obstacles, root)
         planner.set_tool_spheres(tool)
 
     def held_tool(ee_T_obj):
         # 第 2 段的起点物体还在面包架的槽里(这时它的实测位姿就是起点位姿)
         ee_start = common._mat(env.get_obj_pose(label)) @ np.linalg.inv(ee_T_obj)
-        held, _ = _fit_held(common._slab_spheres(ee_T_obj, lo, hi, spec.held_r), ee_start, shelf, shelf_boxes)
-        return closed + held
+        return closed + _fit_held(common._slab_spheres(ee_T_obj, lo, hi, spec.held_r), ee_start, shelf, shelf_boxes)
 
     def releases(ee, ee_T_obj):
-        return _release_poses(env, geom, toaster, toaster_top, ee @ ee_T_obj, ee_T_obj, lo, hi, _finger_pts(width))
+        return _release_poses(geom, toaster, toaster_top, ee @ ee_T_obj, ee_T_obj, lo, hi, _finger_pts(width))
 
     common._pick_place_direct(
         env,
         label,
         set_world=set_world,
-        grasps=_grasp_candidates(env, spec),
+        grasps=_grasp_candidates(env, label),
         open_tool=common._finger_spheres(common.GRIPPER_OPEN, FINGER_SPACING),
         held_tool=held_tool,
         releases=releases,
-        # 合到 0、默认 60 步:只合到比物体窄几毫米时夹紧力太小,评测逐步执行动作时物体从指间滑掉;
-        # 10 步就合到底时抬起即滑掉(2026-11-15 put_bread_toaster 实测,60 / 150 步都 8/8)
-        close=lambda g: env.close_gripper(ARM),
-        carry_slow=CARRY_SLOW,
+        close=lambda g: env.close_gripper(common.ARM),
+        carry_slow=1.0,
         after_close=refresh_shelf,
     )
 

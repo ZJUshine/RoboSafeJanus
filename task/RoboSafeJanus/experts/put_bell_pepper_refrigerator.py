@@ -4,13 +4,7 @@
 
 from task.RoboDojo.experts import put_X_refrigerator as fridge
 
-SPEC = fridge.Spec(
-    "bell_pepper",
-    grasp="top",
-    center_tol=0.012,  # 圆的水果:两指连线离球心 <= 1.2 cm,夹偏了合拢时被挤出指间
-    insert_pitches=(0.0, 15.0, 30.0),
-    carry_slow=3.0,  # 圆滑的彩椒搬得快时在指间转、滑掉
-)
+SPEC = fridge.top_spec("bell_pepper")
 
 
 def play_once(env):

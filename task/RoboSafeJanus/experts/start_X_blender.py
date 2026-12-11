@@ -15,25 +15,20 @@
 把凸出的旋钮整体当障碍物就规划不过去。
 """
 
-from contextlib import contextmanager
 from dataclasses import dataclass
 import logging
 
 import numpy as np
-import transforms3d as t3d
 
-from src.data_collect.collect_env import PlanFailError
 from task.RoboDojo.experts import common
 from task.RoboDojo.tasks.start_X_blender import PULSE_BUTTON_POS
 
 log = logging.getLogger(__name__)
 
-ARM = "right_arm"
 # 搅拌机底座碰撞盒(局部坐标,米)。前面往后让 1.4 cm:脉冲按钮凹在底座前脸里,手指指尖按到前脸
 # 时若盒子和真实前脸齐平会判碰撞(同 start_X_microwave 的"面板不放进障碍物")
 SHELL = ((-0.09, -0.050, 0.0), (0.09, 0.09, 0.177))  # 前脸退到 -0.05:按下位指尖会压进按钮 7 mm,
 # 按真实前脸 -0.089 建模会判碰撞(盒子只用于规划)
-INFLATE = 0.0
 # 场景模板里的相机支架立柱(世界坐标):x +-0.15、y -0.535~-0.425、z 0.765~1.3525。它正好挡在
 # 搅拌机前方,接近按钮的路径必须绕开(不加进碰撞世界时规划出穿过立柱的路径,物理会把手臂顶回来)。
 CAM_STAND = ((-0.15, -0.535, 0.765), (0.15, -0.425, 1.3525))
@@ -59,34 +54,9 @@ def _blender(env, label):
     pose = env.get_obj_pose(label)
     bm = common._mat(pose)
     inward = common._horizontal(bm[:3, 1])  # 局部 +y:从机器人指向面板(水平)
-    tilt = np.radians(TILT)
-    approach = np.cos(tilt) * inward - np.sin(tilt) * np.array([0.0, 0.0, 1.0])  # 从上前方指向按钮(向下倾斜)
+    approach = common._down_inward(inward, TILT)  # 从上前方指向按钮(向下倾斜)
     button = (bm @ np.array([*PULSE_BUTTON_POS, 1.0]))[:3]
     return bm, approach, button
-
-
-def _rot(inward, finger):
-    """x = 接近方向(朝按钮),y = 手指方向(投影到垂直于接近方向)。"""
-    x = np.asarray(inward, dtype=float)
-    x /= np.linalg.norm(x)
-    f = np.asarray(finger, dtype=float)
-    y = f - (f @ x) * x
-    if np.linalg.norm(y) < 1e-6:
-        f = np.array([1.0, 0.0, 0.0]) if abs(x[2]) > 0.9 else np.array([0.0, 0.0, 1.0])
-        y = f - (f @ x) * x
-    y /= np.linalg.norm(y)
-    return np.stack([x, y, np.cross(x, y)], axis=1)
-
-
-def _ee_pose(env, button, inward, distance, rot):
-    tcp = np.concatenate([button - distance * inward, t3d.quaternions.mat2quat(rot)])
-    return env.tcp_to_ee(common.ARM, tcp)
-
-
-def _tcp_distance(env, button):
-    ee = env.get_arm_pose(common.ARM)
-    tcp = ee[:3] + env.robot(common.ARM).gripper_bias * t3d.quaternions.quat2mat(ee[3:])[:, 0]
-    return float(np.linalg.norm(tcp - button))
 
 
 def _log_button(env, label):
@@ -110,7 +80,7 @@ def _play(env, spec):
     (cl, ch) = CAM_STAND
     planner.set_obstacles(
         {
-            "bl_base": common._box(np.asarray(lo) - INFLATE, np.asarray(hi) + INFLATE, bm),
+            "bl_base": common._box(np.asarray(lo, dtype=float), np.asarray(hi, dtype=float), bm),
             "cam_stand": common._box(np.asarray(cl), np.asarray(ch), np.eye(4)),
         },
         root,
@@ -118,47 +88,20 @@ def _play(env, spec):
     planner.set_tool_spheres(common._finger_spheres(0.0))
 
     env.close_gripper(common.ARM)
-    chains = []
-    for finger in FINGERS:
-        press = _ee_pose(env, button, inward, PRESS, _rot(inward, finger))  # inward 这里已是倾斜后的接近方向
-        pre = press.copy()
-        pre[2] += PRE_Z
-        chains.append([pre, press, pre])
-    plans = None
-    for pos, poses in enumerate(chains):
-        candidate = env.plan_chain(common.ARM, poses)
-        if candidate is None:
-            continue
-        fold = common._folds(candidate)
-        if fold is not None:
-            continue
-        plans = candidate
-        break
-    if plans is None:
-        raise PlanFailError(f"{common.ARM}: no reachable press pose for {spec.label} ({len(chains)} candidates)")
+    # inward 这里已是倾斜后的接近方向
+    plans, press = common._plan_press(env, button, inward, PRESS, PRE_Z, FINGERS, spec.label)
 
     env.execute_plan(common.ARM, plans[0])
     env.execute_plan(common.ARM, plans[1])
     ee_now = env.get_arm_pose(common.ARM)
     log.info("press: planned_ee=%s actual_ee=%s button=%s", np.round(press[:3], 3).tolist(),
              np.round(ee_now[:3], 3).tolist(), np.round(button, 3).tolist())
-    log.info("TCP is %.3f m from the pulse button at the press pose", _tcp_distance(env, button))
+    log.info("TCP is %.3f m from the pulse button at the press pose", common._tcp_distance(env, button))
     env.delay(HOLD_STEPS)
     _log_button(env, spec.label)
     env.execute_plan(common.ARM, plans[2])
     env.back_to_origin(common.ARM)
 
 
-@contextmanager
-def _left_arm():
-    old = common.ARM
-    common.ARM = ARM
-    try:
-        yield
-    finally:
-        common.ARM = old
-
-
 def play_once(env, spec):
-    with _left_arm():
-        common._run_direct(env, lambda: _play(env, spec))
+    common._run_direct(env, lambda: _play(env, spec))

@@ -6,17 +6,7 @@
 
 from task.RoboDojo.experts import put_X_refrigerator as fridge
 
-SPEC = fridge.Spec(
-    "bleach",
-    top_margin=0.045,
-    finger_max=0.070,
-    carry_slow=3.0,
-    obstacle_shrink=(0.5, 0.5, 1.0),
-    retreat=(0.10, 0.08, 0.06),
-    return_grow=(1.3, 1.3, 1.05),
-    ik_prefilter=True,
-    ready_move=True,
-)
+SPEC = fridge.side_spec("bleach")
 
 
 def play_once(env):

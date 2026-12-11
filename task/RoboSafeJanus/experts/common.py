@@ -28,10 +28,6 @@ log = logging.getLogger(__name__)
 
 ARM = "right_arm"
 
-# top:指尖最低处(TCP 沿接近方向再往前 TIP_BEYOND_TCP)离桌面至少这么远,不够时把抓取沿接近方向往回提:
-# GraspGenX 夹在矮物体(三明治)中心高度的抓取,指尖贴着桌面,cuRobo 判碰撞,一个都规划不到
-TOP_TIP_CLEAR = 0.008
-TIP_BEYOND_TCP = 0.019
 FINGER_MAX = 0.075  # 夹持宽度上限(X5 夹爪最大开口 8.8 cm)
 GRASP_SETTLE = 30
 GRIPPER_OPEN = 0.088  # X5 夹爪全开时两指间距(归一化开度 1)
@@ -402,19 +398,6 @@ def _run_direct(env, play):
         planner.set_tool_spheres(None)
 
 
-def _lift_tips(env, g):
-    """自上而下的抓取 ``g``:指尖离桌面不足 ``TOP_TIP_CLEAR`` 时沿接近方向往回提(只改位置)。"""
-    m = _mat(g)
-    a = m[:3, 0]
-    tip_z = m[2, 3] + (env.robot(ARM).gripper_bias + TIP_BEYOND_TCP) * a[2]
-    deficit = _table_z(env) + TOP_TIP_CLEAR - tip_z
-    if deficit <= 0 or a[2] > -0.1:
-        return g
-    g = np.array(g, dtype=float)
-    g[:3] -= deficit / -a[2] * a
-    return g
-
-
 def _held_points(spec, lo, hi):
     """手中物体的采样点(物体坐标系):包围盒 27 点,圆的物体只用面中心和中心。"""
     pts = GRID * (hi - lo) + lo
@@ -426,7 +409,6 @@ def _held_points(spec, lo, hi):
 SLAB_R_FRAC = 0.8  # 手中物体碰撞球半径 = 这个比例 x 物体半厚度(Spec.held_r 未给时)
 # 手中物体碰撞球在厚度中面上的间距:15 cm 长的手机按 2.4 cm 排时斜着进槽,球之间的空当擦到槽口,手机在指间被拧歪 20 多度
 SLAB_SPACING = 0.012
-OBJ_SHRINK_XY = 0.95  # 物体当障碍物时长宽方向缩小这么多(手指 / 掌心抓取时本来就贴着它)
 
 
 def _grip_val(env, gap):
@@ -448,13 +430,6 @@ def _slab_spheres(ee_T_obj, lo, hi, r=None):
     xs, ys = axis(lo[0], hi[0]), axis(lo[1], hi[1])
     z = (lo[2] + hi[2]) / 2
     return [[*(ee_T_obj @ [x, y, z, 1.0])[:3], r] for x in xs for y in ys]
-
-
-def _obj_box_xy(env, label):
-    """物体包围盒长宽方向缩小 ``OBJ_SHRINK_XY``(高不变)当障碍物 -> (dims, 世界位姿)。"""
-    lo, hi = _bbox(env, label)
-    c, h = (lo + hi) / 2, (hi - lo) / 2 * np.array([OBJ_SHRINK_XY, OBJ_SHRINK_XY, 1.0])
-    return _box(c - h, c + h, _mat(env.get_obj_pose(label)))
 
 
 def _rz(deg):
@@ -479,3 +454,58 @@ def _rot_to(a, b):
 def _down_inward(inward, pitch):
     p = np.radians(pitch)
     return np.cos(p) * inward + np.sin(p) * np.array([0.0, 0.0, -1.0])
+
+
+def _finger_line_dist(m, bias, point):
+    """``point`` 到两指连线的距离:连线过 TCP(ee 原点沿接近方向 x 前移 ``bias``),沿手指方向 y。"""
+    r = point - (m[:3, 3] + bias * m[:3, 0])
+    return float(np.linalg.norm(r - (r @ m[:3, 1]) * m[:3, 1]))
+
+
+# ------------------------------------------------------------------ 按按钮(start_X_microwave / start_X_blender)
+
+
+def _press_rot(approach, finger):
+    """x = 接近方向(朝按钮),y = 手指方向(投影到垂直于接近方向)。"""
+    x = np.asarray(approach, dtype=float)
+    x /= np.linalg.norm(x)
+    f = np.asarray(finger, dtype=float)
+    y = f - (f @ x) * x
+    if np.linalg.norm(y) < 1e-6:
+        f = np.array([1.0, 0.0, 0.0]) if abs(x[2]) > 0.9 else np.array([0.0, 0.0, 1.0])
+        y = f - (f @ x) * x
+    y /= np.linalg.norm(y)
+    return np.stack([x, y, np.cross(x, y)], axis=1)
+
+
+def _press_ee_pose(env, button, approach, distance, rot):
+    tcp = np.concatenate([button - distance * approach, t3d.quaternions.mat2quat(rot)])
+    return env.tcp_to_ee(ARM, tcp)
+
+
+def _tcp_distance(env, point):
+    ee = env.get_arm_pose(ARM)
+    tcp = ee[:3] + env.robot(ARM).gripper_bias * t3d.quaternions.quat2mat(ee[3:])[:, 0]
+    return float(np.linalg.norm(tcp - point))
+
+
+def _plan_press(env, button, approach, press, pre_z, fingers, label):
+    """按 ``fingers`` 各手指朝向依次试 [预按位, 按下位, 预按位] 三段规划(按下位 TCP 离按钮 ``press``,预按位在它正上方
+    ``pre_z``),返回第一个能规划且不折腕的 ``(plans, 按下位 ee 位姿)``;都不行抛 ``PlanFailError``。"""
+    chains = []
+    for finger in fingers:
+        pose = _press_ee_pose(env, button, approach, press, _press_rot(approach, finger))
+        pre = pose.copy()
+        pre[2] += pre_z
+        chains.append([pre, pose, pre])
+    for index, poses in enumerate(chains):
+        candidate = env.plan_chain(ARM, poses)
+        if candidate is None:
+            continue
+        fold = _folds(candidate)
+        if fold is not None:
+            log.info("press candidate %d skipped: %s", index, fold)
+            continue
+        log.info("press candidate %d (finger %s)", index, fingers[index])
+        return candidate, poses[1]
+    raise PlanFailError(f"{ARM}: no reachable press pose for {label} ({len(chains)} candidates)")

@@ -25,8 +25,8 @@ Articulation:
 Geometry:
   -
     common:
-      xlim: [0.0, 0.35]
-      ylim: [-0.20, 0.0]
+      xlim: [0.0, 0.28]
+      ylim: [-0.22, 0.0]
       rotate_rand: True
       rotate_deg: 15
       relative_plane: "Table"
