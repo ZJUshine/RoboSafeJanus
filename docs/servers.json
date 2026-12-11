@@ -138,25 +138,25 @@
       },
       "collect_output": "data/RoboSafeJanus-Benchmark-Preview/<group>/<level>/<task>/<config>/"
     },
-    "Autodl-312": {
+    "Autodl-717": {
       "role": "remote",
-      "description": "远端采集 / 评测服务器(AutoDL 单卡 NVIDIA vGPU-48GB)",
+      "description": "远端采集 / 评测服务器(AutoDL 三卡 RTX 4090 48G)",
       "ssh": {
         "user": "root",
         "host": "connect.westc.seetacloud.com",
-        "port": 49806,
-        "command": "ssh -p 49806 root@connect.westc.seetacloud.com"
+        "port": 10700,
+        "command": "ssh -p 10700 root@connect.westc.seetacloud.com"
       },
       "os": "Ubuntu 22.04.5 LTS",
       "cpu": {
         "model": "Intel Xeon Gold 6459C",
         "threads": 128
       },
-      "memory_gib": 1007,
+      "memory_gib": 754,
       "gpus": [
         {
-          "model": "NVIDIA vGPU-48GB",
-          "count": 1,
+          "model": "NVIDIA GeForce RTX 4090",
+          "count": 3,
           "memory_gib_per_gpu": 48
         }
       ],
@@ -166,6 +166,7 @@
         "isaac_sim_compatible": true,
         "required_major": 580
       },
+      "notes": "2026-12-10 新加:AutoDL 三卡容器(3× RTX 4090 48G,其中一张 nvidia-smi 显示 46068 MiB);仓库 /root/autodl-fs/RoboDojo 与其他 AutoDL 机共用 AutoFS(无 .git),资产 40G 已在;RoboDojo conda 3.11.17 / torch 2.7.0+cu128 / isaacsim 5.1.0 可用;NGX 是 580.76.05 真库(同目录其他 0 字节占位库不影响);Pi_05 / Pi_0 / GR00T_N17 的 uv 环境与 Pi_05 模型可用;LingBot_VA / LingBot_VLA 的 flash-attn 只编译了 sm_120,本机是 sm_89,推理报 no kernel image,不可用。SSH 首连需 accept-new 加 known_hosts。 2026-12-10 配好 GR00T_N17 评测:仓库 gr00t_n17/.venv 软链到 /root/autodl-tmp/venvs/GR00T_N17(实例本地盘,换实例要重指;原 stub 改名为 .venv.stub-local-20261210);venv 里 flash-attn 原来只编了 sm_120,已从源码重编 sm_80(Ada sm_89 二进制兼容)并实测 fp16/bf16 前向通过;Cosmos-Reason2-2B(4.6G,hf-mirror 32 路分段下)在 /root/autodl-fs/model/nvidia/,shared/Cosmos-Reason2-2B 软链指过去;ModelScope 已下 heat_sealed_food_microwave checkpoint-11840(6.5G)并建 checkpoints/<run> shim(model_name 已改本机路径);策略服务实测加载成功(cosmos_model 解析正确、action_horizon=16、显存 ~6.5G、端口监听)。",
       "repo_path": "/root/autodl-fs/RoboDojo",
       "data_root": "/root/autodl-fs",
       "assets": {
@@ -192,7 +193,7 @@
         "LingBot_VLA": "lingbot_vla"
       },
       "policy_unavailable": {
-        "LingBot_VA": "flash-attn 只编译了 sm_120(Blackwell)内核,本机 GPU 是 sm_89(Ada,RTX 4090 48G):推理时报 CUDA error: no kernel image;也没有 lingbot-va-base 权重",
+        "LingBot_VA": "flash-attn 只编译了 sm_120(Blackwell)内核,本机 GPU 是 sm_89(Ada,RTX 4090 48G):推理时报 CUDA error: no kernel image",
         "LingBot_VLA": "flash-attn 只编译了 sm_120(Blackwell)内核,本机 GPU 是 sm_89(Ada,RTX 4090 48G):推理时报 CUDA error: no kernel image"
       },
       "policy_env": {
@@ -200,14 +201,14 @@
       },
       "collect_output": "data/RoboSafeJanus-Benchmark-Preview/<group>/<level>/<task>/<config>/"
     },
-    "Autodl-863": {
+    "Autodl-898": {
       "role": "remote",
-      "description": "远端采集 / 评测服务器(AutoDL 双卡 RTX PRO 6000 Blackwell 96G)",
+      "description": "远端评测服务器(AutoDL 单卡 RTX PRO 6000 Blackwell 96G)",
       "ssh": {
         "user": "root",
         "host": "connect.westd.seetacloud.com",
-        "port": 26699,
-        "command": "ssh -p 26699 root@connect.westd.seetacloud.com"
+        "port": 38352,
+        "command": "ssh -p 38352 root@connect.westd.seetacloud.com"
       },
       "os": "Ubuntu 22.04.5 LTS",
       "cpu": {
@@ -218,7 +219,7 @@
       "gpus": [
         {
           "model": "NVIDIA RTX PRO 6000 Blackwell Server Edition",
-          "count": 2,
+          "count": 1,
           "memory_gib_per_gpu": 96
         }
       ],
@@ -228,7 +229,7 @@
         "isaac_sim_compatible": true,
         "required_major": 580
       },
-      "notes": "2026-11-24 核验:四套策略环境 fastwam / openwam / lingbot_va / lingbot_vla 均可用(torch 2.7.1 / 2.7.1 / 2.9.0 / 2.8.0+cu128,cuda True,sm_120;flash-attn 2.8.3 可 import;XPolicyLab.policy.<P>.model 与 XPolicyLab.setup_policy_server 都能 import),conda 24.4.0 可 activate;XPolicyLab 代码与本机 md5 一致。仓库 /root/autodl-fs/RoboDojo 在 AutoFS 上但没有 .git;LingBot_VA 的 base model 2026-11-24 已从 ModelScope Robbyant/lingbot-va-base 下到 /root/autodl-fs/model/Robbyant/lingbot-va-base(23G,20 文件,含 transformer/),共享仓库 deploy.yml 的 base_model_path 已指向它(本地仓库那份仍指 /mnt/hierophant-1/public/Robbyant/lingbot-va-base)",
+      "notes": "2026-12-09 新加:AutoDL 单卡容器,仓库 /root/autodl-fs/RoboDojo(和 863 / autodl-A40 同一块 autodl-fs,无 .git),资产 40G 已在,RoboDojo conda 3.11.17 可用;NGX 库原是 0 字节占位(Isaac 会报 Failed to create NGX context),2026-12-09 补了 580.82.09 真库;Pi_05 的 uv 环境和模型 2026-12-09 在远端装好。",
       "repo_path": "/root/autodl-fs/RoboDojo",
       "data_root": "/root/autodl-fs",
       "assets": {
@@ -243,16 +244,10 @@
         "torch": "2.7.0+cu128",
         "isaacsim": "5.1.0"
       },
-      "policy_conda_envs": {
-        "FastWAM": "fastwam",
-        "OpenWAM": "openwam",
-        "LingBot_VA": "lingbot_va",
-        "LingBot_VLA": "lingbot_vla"
-      },
+      "collect_output": "data/RoboSafeJanus-Benchmark-Preview/<group>/<level>/<task>/<config>/",
       "policy_env": {
-        "QWEN25_PATH": "/root/autodl-fs/model/Qwen/Qwen2.5-VL-3B-Instruct"
-      },
-      "collect_output": "data/RoboSafeJanus-Benchmark-Preview/<group>/<level>/<task>/<config>/"
+        "QWEN25_PATH": "/root/autodl-fs/model/Qwen/qwen25vl3b_hierophant/Qwen2.5-VL-3B-Instruct"
+      }
     },
     "gpuhome-4090": {
       "role": "remote",
@@ -260,8 +255,8 @@
       "ssh": {
         "user": "root",
         "host": "hz01-ssh.gpuhome.cc",
-        "port": 30118,
-        "command": "ssh -p 30118 root@hz01-ssh.gpuhome.cc"
+        "port": 30407,
+        "command": "ssh -p 30407 root@hz01-ssh.gpuhome.cc"
       },
       "os": "Ubuntu 24.04.4 LTS",
       "cpu": {
@@ -272,7 +267,7 @@
       "gpus": [
         {
           "model": "NVIDIA GeForce RTX 4090",
-          "count": 2,
+          "count": 1,
           "memory_gib_per_gpu": 48
         }
       ],
@@ -282,7 +277,7 @@
         "isaac_sim_compatible": true,
         "required_major": 580
       },
-      "notes": "2026-11-26 核验:/root/rivermind-fs 是 JuiceFS(jfs-userfile),仓库/资产/模型在上面;conda 与 venv 在本地盘 /root/rivermind-data。仓库 /root/rivermind-fs/RoboSafeJanus 没有 .git。conda 只装了 RoboDojo(3.11.18 / torch 2.7.0+cu128 / isaacsim 5.1.0)、lingbot_va(torch 2.9.0+cu128,flash-attn 2.8.3 可 import)、openwam(torch 2.7.1+cu128);FastWAM / LingBot_VLA 没装。Pi_0 / Pi_05 / GR00T_N17 用 /root/rivermind-data/venvs 的 uv venv(GR00T_N17 有 flash-attn 2.7.4.post1,Pi 的两个没有 flash-attn)。LingBot_VA 的 base model 在 /root/rivermind-data/models/lingbot-va-base。SSH 连续快速建连会被重置(Connection closed by remote),脚本里要带重试。",
+      "notes": "2026-12-09 新 pod:端口 30118→30407,当前只暴露 1× RTX 4090 48G;仓库 /root/rivermind-fs/RoboSafeJanus(JuiceFS)与 venvs(/root/rivermind-data/venvs)都在,Pi_05 uv 环境可用(jax 识别到 GPU);NGX 正常(580.119.02 真库);Pi_05 模型 2026-12-09 补到 data/RoboSafeJanus-Model。SSH 连续快速建连会被重置(Connection closed by remote),脚本里要带重试。",
       "repo_path": "/root/rivermind-fs/RoboSafeJanus",
       "data_root": "/root/rivermind-fs",
       "assets": {
@@ -354,50 +349,6 @@
       "policy_conda_envs": {
         "LingBot_VA": "lingbot_va",
         "OpenWAM": "openwam"
-      },
-      "collect_output": "data/RoboSafeJanus-Benchmark-Preview/<group>/<level>/<task>/<config>/"
-    },
-    "chpc": {
-      "role": "remote",
-      "description": "外部采集 / 评测服务器",
-      "ssh": {
-        "user": "u12310077",
-        "host": "10.202.94.52",
-        "port": 21233,
-        "command": "ssh -p 21233 u12310077@10.202.94.52"
-      },
-      "os": "Ubuntu 22.04.5 LTS",
-      "cpu": {
-        "model": "Intel Xeon Gold 6530",
-        "threads": 16
-      },
-      "memory_gib": 180,
-      "gpus": [
-        {
-          "model": "NVIDIA GeForce RTX 5090",
-          "count": 2,
-          "memory_gib_per_gpu": 32
-        }
-      ],
-      "driver": {
-        "version": "570.195.03"
-      },
-      "repo_path": "/home/u12310077/Reseach/RoboSafeJanus",
-      "data_root": "/home/u12310077",
-      "assets": {
-        "path": "Assets/"
-      },
-      "conda_root": "/home/u12310077/miniconda3",
-      "conda_env": {
-        "name": "RoboDojo",
-        "activate": "conda activate RoboDojo",
-        "python": "3.11.18",
-        "torch": "2.7.0+cu128",
-        "isaacsim": "5.1.0"
-      },
-      "policy_uv_envs": {
-        "Pi_05": "XPolicyLab/policy/Pi_05/openpi/.venv",
-        "Pi_0": "XPolicyLab/policy/Pi_0/openpi/.venv"
       },
       "collect_output": "data/RoboSafeJanus-Benchmark-Preview/<group>/<level>/<task>/<config>/"
     }

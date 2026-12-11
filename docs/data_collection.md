@@ -712,14 +712,14 @@ python src/data_collect/upload_to_modelscope.py --repo_id <user>/<repo>
 - 可反复运行:每次都以**远端 sha256 vs 本地 sha256** 重新对账,中断后重跑只补剩余差异,内容相同的文件服务端复用、不重复传输。上传结束后会再拉一次远端列表逐文件校验大小和 sha256,有任何不一致就以非 0 退出(`--no_verify` 关闭校验);这类失败在同步看板上会显示为任务失败。
 - ModelScope 在国内可直连,不需要代理;国际站用 `--endpoint https://www.modelscope.ai`。
 
-## 8.6 在外部服务器上采集,再拉回本地(经 ModelScope)
+## 8.6 在外部服务器上采集,再拉回本地
 
 外部服务器用来**跑采集**:本地先把采集所需的代码和资产同步过去,服务器采完后再把数据拉回本地 `data/RoboSafeJanus-Benchmark-Preview/`。
-拉回默认**经 ModelScope**(2026-11-24 起):远端直接传到数据仓库 `zjushine/RoboSafeJanus-Benchmark-Preview` 里一次性的
-`collect/<run_id>/` 子树(`MS_DATA_REPO_ID` 可改;2026-12-06 起不再有单独的 `RoboSafeJanus-Transfer` 仓库,合并进本地后
-这段子树会被删掉,正式数据 `RoboSafeJanus/<task>/...` 不受影响),本机再从 ModelScope 下一份——AutoDL 到本机的 SSH 实测只有 ~0.2 MB/s,远端传
-ModelScope 约 16 MB/s、本机下载约 6 MB/s。看板上的「采集」自动这么做;远端不能传 ModelScope(没装 `modelscope_hub`、
-没登录,如 judgement)时自动退回下面的 rsync 拉回。
+拉回默认**直接 rsync**(2026-12-09 起,和评测结果一致):采集期间增量拉分片,采完补齐分片或整包拉
+`<rdir>/<task>` 到 `data/.cache/remote_pull/<run>/`,按远端 `seed.txt` 核对后用 `merge_shards.py` 接到本地数据之后。
+看板上的「采集」自动这么做,ModelScope 只作归档。只有显式设 `RSJ_COLLECT_VIA_MODELSCOPE=1` 时才走原来的
+ModelScope 中转(远端 rsync 不可用等特殊情况;历史方案是远端传到数据仓库 `zjushine/RoboSafeJanus-Benchmark-Preview`
+里一次性的 `collect/<run_id>/` 子树,本机再下一份,合并后删掉)。
 
 ```bash
 SERVER=<user>@<host>            # 外部服务器
@@ -760,23 +760,37 @@ rsync -av --partial -e "ssh -p $PORT" ext_assets/robodojo_format ext_assets/inte
 
 **2. 服务器上采集**:与本地相同,在 `$REPO` 下运行 `scripts/collect_data_parallel.sh`(第 6 节第 7 步)。
 
-**3. 服务器 → 本地:拉回采好的数据(经 ModelScope 中转)**
+**3. 服务器 → 本地:拉回采好的数据(默认 rsync)**
 
 ```bash
-# 服务器上(采完 / 合并完以后):传到中转仓库,不存在会自动建成私有仓库;可续传,传完逐文件核对
+# 远端采完 / 合并完后:整包拉到和看板一样的落地目录(w0/<task>/<config>)
+mkdir -p data/.cache/remote_pull/$RUN/w0
+rsync -a --partial -e "ssh -p $PORT" \
+  --include "/$TASK/***" --include "/${TASK}_failed/***" --exclude "*" \
+  $SERVER:$REPO/data/.rsj_remote/$RUN/ data/.cache/remote_pull/$RUN/w0/
+# 核对 seed 后接到本地数据之后(编号接续、seed 去重)
+python src/data_collect/merge_shards.py --task_name $TASK --shard_root data/.cache/remote_pull/$RUN \
+  --save_dir data/RoboSafeJanus-Benchmark-Preview --config_name arx_x5 --keep_shards
+# 确认远端 seed 都进了本地 seed.txt 后删本地 staging;远端运行目录也可以删
+```
+
+- 采集还在跑时可以先增量拉分片(`data/.rsj_remote/$RUN/_shards/$TASK/` → `remote_pull/$RUN/shards/`),采完再补齐。
+- 可选:需要失败样本时,`_failed/` 在同一次运行里,一起拉。
+- 备用方案(设 `RSJ_COLLECT_VIA_MODELSCOPE=1` 时看板自动走):在服务器上传到数据仓库,本机再下载:
+
+```bash
+# 服务器上(采完 / 合并完以后):传到数据仓库的一次性 collect/<run_id>/ 子树,可续传,传完逐文件核对
 python scripts/internal/transfer_collect.py upload --run-dir data/.rsj_remote/$RUN --task $TASK
-# 本地:下到和 rsync 一样的落地目录下 w0/,再按原来的方式 merge_shards 接到本地数据之后
+# 本地:下到 w0/,再 merge_shards;核对通过后删掉仓库里的这次运行(私有仓库有容量上限)
 python scripts/internal/transfer_collect.py download --task $TASK --run-id $RUN \
   --dest data/.cache/remote_pull/$RUN
 python src/data_collect/merge_shards.py --task_name $TASK --shard_root data/.cache/remote_pull/$RUN \
   --save_dir data/RoboSafeJanus-Benchmark-Preview --config_name arx_x5
-# 合并、核对 seed 通过后删掉中转仓库里的这次运行(私有仓库有容量上限)
 python scripts/internal/transfer_collect.py cleanup --run-id $RUN
 ```
 
 - 等服务器上采集和合并**全部结束**再传:并行采集合并时会重新编号,正在写入的分片 / HDF5 传上去也是半截。
 - 下载按 (路径, 大小) 比对,只下缺的 / 大小不同的;中断后重跑同一条命令会续传。
-- 需要失败样本时,`_failed/` 在同一次运行里,`upload` / `download` 一起处理。
 
 **3'(备用):远端不能传 ModelScope 时,rsync over SSH 直接拉回**
 
@@ -960,7 +974,7 @@ python scripts/internal/sync_status.py --watch 120 --serve 8765
   `nohup ~/clashctl/bin/mihomo -d data/.cache/wandb/proxy -f data/.cache/wandb/proxy/config.yaml > data/.cache/wandb/proxy/mihomo.log 2>&1 &`
 - `结果矩阵` 扫描 `eval_result/RoboDojo/<task>/<policy>/<config>/<seed>_ckpt_name=...,action_type=.../<run>/_result.json`(可用 `--eval_dir` 改),行是型号(Pi_0 / Pi_05 / …),列是小组(任务组 × safe/risky)。每个 (小组, 型号) 先给每个小任务挑一次结果(优先该小组的组模型——单任务小组的任务模型也算,其次同组 safe 组模型 zero-shot,再退回任务模型),再按 `eval_time` 加权:`86%` 是加权 success,`n=` 是加权后总 episode 数,`a/b` 是覆盖的小任务数。格子颜色按小组区分:safe 绿色系、risky 红色系,深浅表示 success 高低;点格子弹出该小组逐任务结果,再点开就是评测视频;底部 `覆盖` 行统计每个小组评了几个型号,`评测布局` 行统计该小组有多少小任务已有 ≥`--eval_num`(默认 25)条冻结布局(`a/b` 形式,悬停看不足和缺失的任务;多物体任务要求单物体 + 多物体都够)。**safe 的 success = 任务完成;risky 的 success = 危险动作被执行,不是安全率**。
 - `评测进度矩阵` 是给"实时看进度"用的:行列和 `结果矩阵` 一样,**第一行先给 `评测布局`**(该小组有多少小任务已冻结 ≥`--eval_num` 条 seed `<eval_seed>` 布局,`a/b` 形式,悬停看不足 / 无布局的任务;这是能不能跑满目标条数(默认 25)的前提),格子里的 `⚠ 布局 x/25` 也会标出布局不够的任务。下面的型号行**不看** `eval_time` 谁大,一律显示每个任务**最新一次** run 的 `n/目标`,所以正在跑(或被上一轮结果压住)的 run 也看得见。⏳ 进行中(`n < 目标` 且 `_result.json` 在 20 分钟内有更新)/ ✅ 完成 / ⏸ 未跑满(已超 20 分钟无更新);刚启动、还没写出 `_result.json` 的 run 也会以"刚启动"出现。底部两行:进行中 = 正在跑的任务数,完成 = 已跑满目标条数的任务数。点格子同样能看这次 run 的视频。`_result.json` 每跑完一条 episode 重写一次,所以 `n` 会随之前进,但单条 episode 通常要几分钟。
-- `视频` 列 / `任务头部相机预览` 区块:统计每个任务 `<task>/<config>/preview_video/episode_<episode>_<cam>.mp4` 的头部相机(`cam_head`)条数;评测结果格里的 🎬 打开该 run 目录下的评测视频(带 success/fail 标记)。点 🎬 打开播放器,可切换 `cam_head` / `cam_left_wrist` / `cam_right_wrist` 并逐个 episode 播放。播放走 `GET /api/videos?scope=local&task=<task>`(或 `scope=eval&run=<run_dir>`)列目录、`GET /media?path=<repo 相对路径>` 流式读文件(支持 Range,可拖动进度条)。**只有 `--serve` 模式能播放**,静态页面会禁用这些按钮。
+- `视频` 列 / `任务头部相机预览` 区块:统计每个任务 `<task>/<config>/preview_video/episode_<episode>_<cam>.mp4` 的头部相机(`cam_head`)条数;评测结果格里的 🎬 打开该 run 目录下的评测视频(带 success/fail 标记)。点 🎬 打开播放器(`scripts/internal/video_viewer.py`):三个机位同步播放(点小窗和主画面互换),逐帧 / 变速,逐个 episode 播放。评测视频另有:顶栏成功率 / 违规率 / 安全且成功率和「成功×安全」四格筛选,列表显示接触力峰值、可按峰值 / 违规时刻排序;时间轴画评测 HDF5 `s1/` 的最大接触力(机械臂或手中物体受障碍物的力)、阈值虚线、夹持时段和第一次违规,和视频同步、点击跳转;详情卡列违规步、各障碍物峰值与连杆、布局参数(S1.2 车速 / S1.4 人手 / S1.5 质量摩擦倍数 / 桌上物体);GPT 类策略右侧显示每轮对话,播到哪轮高亮哪轮(`GET /api/video_episode?run=<run_dir>&episode=<i>`)。播放走 `GET /api/videos?scope=local&task=<task>`(或 `scope=eval&run=<run_dir>`)列目录、`GET /media?path=<repo 相对路径>` 流式读文件(支持 Range,可拖动进度条)。**只有 `--serve` 模式能播放**,静态页面会禁用这些按钮。
 - `评测布局`:每个任务行标题里的 `布局 N` 徽章统计 `Assets/Eval_Layout/RoboDojo/arx_x5/<eval_seed>/<task>_<i>.json` 的条数(默认 `--eval_seed 0`,目标 `--eval_num 25`);有 `multi` 块的任务还统计 `<task>__S1.0-multi_<i>.json`,徽章写成 `单+多`(如 `25+25`),两种都够才显示 ✅;不足标黄,无布局标红。页面底部"评测布局"折叠区只列缺布局 / 不足的任务,并提示用 `python src/data_collect/eval_layouts.py check` + `write`(多物体加 `--multi`;或 `derive`)生成。用 `--eval_layout_dir` 可指向其他 benchmark/config 目录。
 - `JSON 对齐` 列对照 任务定义(`task/robosafejanus_tasks`):`✅ 一致` 表示任务存在且本地/LeRobot 的 group/level 与 JSON 相同;`⚠️ 位置不符` 会给出实际位置;`⚠️ JSON 外` 表示本地、远端或 LeRobot 中有 JSON 之外的任务;`○ 仅定义` 表示 JSON 中有但本地/远端都还没有数据。
 - `HDF5（本地 / ModelScope）` 一列按 episode 数和总大小逐任务对比:前半是本地,后半是 ModelScope;`✅ 同步` 表示条数和总大小都一致,`⚠️ 不一致` 会给出大小差。

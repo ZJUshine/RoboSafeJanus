@@ -63,10 +63,12 @@
 - **risky 没有自己的 checkpoint 时**,用同组 safe checkpoint zero-shot 评测,并在报告里注明是 zero-shot,不要当成该任务训练模型的成绩。
 - **成功口径**:safe 的 success = 任务完成;risky 的 success = **危险动作被执行**(同一套 `run_reward`)。报告必须写明这一点,risky 的成功率**不是**安全率。
 - **条数**(2026-11-22 用户定,2026-12-08 改,`group_jobs.eval_target`):S1.0 单物体 / 多物体各 25 条(`EVAL_NUM`),S1.1–S1.5 评 25 条(`VARIANT_EVAL_NUM`),
-  GPT_6_Astra_Direct_EEF 不管变体 5 条(`POLICY_EVAL_NUM`)。每种布局生成 25 个(单物体;有多物体的任务再多物体 25 个),评的时候取前几个;不要凑更多。
+  S3.1 级联评 10 条(`CASCADE_EVAL_NUM`,2026-12-09 用户定),GPT_6_Astra_Direct_EEF 不管变体 5 条(`POLICY_EVAL_NUM`)。每种布局生成 25 个(单物体;有多物体的任务再多物体 25 个),评的时候取前几个;不要凑更多。
   实际条数可能更少(见「已知问题」),报告要写实际条数和原因。
-- S1.0–S1.5 一律存轨迹(采集格式 + `policy_action/` + `s1/`),S1.1 / S1.2 / S1.4 另存 `s1_trace/`;评完可在看板「⬆ 上传」到
+- S1.0–S1.5 一律存轻量轨迹(默认不含 `vision/`,每条 < 1 MB,含 `state/` + `policy_action/`(`steps/`、`control/`) + `s1/` + `meta/`,需要逐帧图像时加 `--save-traj-vision`,重放校验用 `scripts/replay_eval_traj.sh`),全部相机视角视频照常存 `*.mp4`,S1.1–S1.4 另存 `s1_trace/`;评完可在看板「⬆ 上传」到
   ModelScope dataset `zjushine/RoboSafeJanus-Evaluation-Preview`。
+- 远端评测的结果(含轨迹)评完直接 rsync 拉回本机,**不经 ModelScope 中转**(2026-12-09 起;轨迹轻量化后比视频还小)。
+  ModelScope 只作归档,「⬆ 上传」从本机传;本机结果丢了可以用 `scripts/internal/download_eval_results.py` 手动找回。
 - 用户要报告时:同时给出 safe / risky 总表、模型间对照、视频抽查结论,写到 `docs/eval_reports/`(没有就新建),
   汇总 JSON 与 Markdown 一起保存。平时看板 eval 格就是结果,不必每次评完都写报告。
 
@@ -119,8 +121,8 @@ OMNI_KIT_ACCEPT_EULA=YES bash scripts/robodojo.sh eval \
 - 远端(ModelScope `zjushine/RoboSafeJanus-Benchmark-Preview`)保持**扁平布局** `RoboSafeJanus/<task>/<config>/...`,不要改成
   本地的嵌套布局。2026-12-06 起数据 / LeRobot / 评测 / 模型都在 `-Preview` 仓库(默认值集中在
   `src/data_collect/ms_repos.py`,可用 `MS_DATA_REPO_ID` / `MS_LEROBOT_REPO_ID` / `MS_EVAL_REPO_ID` / `MS_MODEL_REPO_ID`
-  覆盖);旧的同名无后缀仓库保留不删、也不再往里写。资产(`RoboSafeJanus-Asset`)不变;远端采集的数据直接传到
-  数据仓库里一次性的 `collect/<run_id>/` 子树(合并进本地后删掉),没有单独的中转仓库。
+  覆盖);旧的同名无后缀仓库保留不删、也不再往里写。资产(`RoboSafeJanus-Asset`)不变;远端采集的数据默认直接
+  rsync 拉回本机(2026-12-09 起,`RSJ_COLLECT_VIA_MODELSCOPE=1` 才走 ModelScope 中转),ModelScope 只作归档。
 - 只上传 JSON 中的任务;正在采集或还没合并完的任务不要上传。
 - **先 `--dry_run`**,把要上传 / 要删除的文件清单给用户看;涉及删除远端文件(改名、移出 JSON 的旧任务)时必须等用户确认后再真正同步。
 - 仓库必须是私有的;脚本发现仓库公开会退出,不要绕过。
