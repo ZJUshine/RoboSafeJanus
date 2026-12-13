@@ -154,14 +154,16 @@ Isaac Sim 反复加载场景会泄漏渲染资源,单进程跑几十条后可能
 
 ### 2.3 多进程并行:`scripts/collect_data_parallel.sh`
 
-单个采集进程约占 9 GB 显存、半张卡(瓶颈在自身的 Python/物理循环),可以每卡跑多个 worker:
+单个采集进程约占 9–12 GB 显存、半张卡(瓶颈在自身的 Python/物理循环),可以每卡跑多个 worker:
 
 ```bash
 # bash scripts/collect_data_parallel.sh <task> <episode_num> <gpu_ids> [expert_collection.py 额外参数...]
-ROBODOJO_PER_GPU=3 bash scripts/collect_data_parallel.sh heat_egg_microwave 100 5,6,7 --keep_failed
+ROBODOJO_PER_GPU=2 bash scripts/collect_data_parallel.sh heat_egg_microwave 100 5,6,7 --keep_failed
 ```
 
-- worker 数 = `GPU 数 × ROBODOJO_PER_GPU`(默认 3),不超过 `episode_num`;episode 均分。
+- worker 数 = `GPU 数 × ROBODOJO_PER_GPU`,不超过 `episode_num`;episode 均分。
+- `ROBODOJO_PER_GPU` 未设时:看板 / `group_jobs` 按 `docs/servers.json` 的机器配置取(写了 `per_gpu` 用它,如本机 hierophant 是 2;否则按显存 / 12 GB:24G→2、48G→4、84/96G→5);直接跑 `collect_data_parallel.sh` 时按第一张卡显存 / 12 GB,1..5。
+- 本机 hierophant 的磁盘 IO 撑不住太多进程:总 worker 控制在 ~14 以内(8 卡全用时每卡 2 个),否则可能整机卡死。
 - worker `k` 用 seed 段 `start_seed + k × ROBODOJO_SEED_STRIDE`(默认 1000),写到 `<save_dir>/_shards/<task>/w<k>/`,日志在 `_shards/<task>/logs/w<k>.log`。每个 worker 启动间隔 5 s。
 - 每个 worker 最多尝试 `10 × 分到的条数`,必须 ≤ stride,否则脚本报错退出(调大 `ROBODOJO_SEED_STRIDE`)。
 - 全部结束后自动运行 `merge_shards.py`:按 worker 顺序把成功 episode 复制、**重新编号**到 `<save_dir>/<task>/<config>/`,失败的复制到 `<task>_failed/<config>/`,汇总 `collect_info.json`。已存在于目标 `seed.txt` / `fail_info.jsonl` 的 seed 会跳过。分片续采记录仍在时,重跑会续采并重新合并;默认完整清理后,再次采集新数据需用 `--start_seed` 指定新的、不重叠的 seed 段。
@@ -969,7 +971,7 @@ python scripts/internal/sync_status.py --watch 120 --serve 8765
 - `模型矩阵`(型号 × 任务组,只列 safe)检查 ModelScope model 仓库里每个任务组的组模型 `<group>_safe_tasks`;模型都是按 safe 组训练的,risky 用同组 safe 模型泛化评测,所以模型矩阵不再分 safe / risky。每格用两个徽标分别标远端和本地:`远端 step 8999`(ModelScope 仓库里已有的 step)与 `本地 step 8999` / `本地 step 8999 · 待更新`(远端更新、本地还是旧 step) / `本地 step 20000 · 新于远端` / `本地 无`(远端有、本机未下载);行首汇总该型号 `远端 N · 本地 M 个模型` 及大小,悬停看目录、step 和大小。第三行是该组的 W&B 状态:`W&B 本地 a/b · 已传 a/b`(`a/b` = 已下载 / 已上传到 W&B 官方的 run 数)、`W&B 缺 N`(仓库里只有 checkpoint、没有 `wandb/` 的 run),悬停看逐 run 明细;**评测进度不放这里**,看下面的 `评测进度矩阵`。下载 / 上传 W&B 的按钮在页面顶部(`下载模型` 旁边)。任务级小模型不占格,统一放在下方「已训练模型」卡片(策略、目录、checkpoint、大小、下载按钮、ModelScope 链接)。**例外**:小组只有一个任务时(如 `put_X_toaster/safe_tasks` 只有 `put_bread_toaster`),该任务的模型就是该小组的组模型,矩阵里照常显示,卡片标注「单任务小组」并把「对应」写成 `<group>/<level>`(ModelScope 目录名仍沿用任务名)。仓库约定布局为 `<policy>/<task|group_level>/<run>/<step>/...`。
 - 模型下载:本地镜像在 `data/RoboSafeJanus-Model/`(可用 `--model_local_dir` 改),下载后自动在 `XPolicyLab/policy/<policy>/checkpoints/<run>` 建软链接。"已训练模型"卡片里的下载按钮下载该 run 的最新 step;顶部"下载模型"按钮只下载本地缺失或不是最新 step 的模型。底层脚本是 `scripts/download_models_from_modelscope.py --step latest`。
 - `W&B 训练记录`:模型仓库里训练机一起传上来的 `<policy>/<task>/<run>/wandb/<run-dir>/...` 列成一张表(本地 / 已上传状态)。行内 `⬇️` 走 `scripts/download_wandb_from_modelscope.py`,顶部 `同步 W&B 数据` 会先跑这一步,镜像到 `data/RoboSafeJanus-Wandb/`(可用 `--wandb_dir` 改),已下载的文件跳过。模型仓库里有 checkpoint、但 run 目录下没有 `wandb/` 的 run 也会列出来,标「远端无 wandb」,标题里统计「缺 wandb N」。
-- `同步 W&B 数据`(顶部一个按钮):先列出待下载 / 待上传的 run,确认后在一个后台任务里先下载缺失的 run,再逐个执行 `wandb sync` 把本地未上传的 run 传到 W&B 官方;没配 `WANDB_API_KEY` 时只下载、跳过上传。上传时在线模式的目录会自动加 `--include-online`。需要凭证:`WANDB_API_KEY` 环境变量,或写入 `data/.cache/wandb/api_key`;entity 默认用 key 所属账号,可用 `--wandb_entity` / `WANDB_ENTITY` 覆盖,`--wandb_project` 可强制 project。本机没装 wandb 时脚本会用 `uv` 在 `data/.cache/wandb/venv` 建专用环境(也可用 `WANDB_CLI` 指定命令);上传状态记在 `data/.cache/wandb/synced.json`,已上传的默认跳过(重传用 `scripts/upload_wandb_to_cloud.py --all`)。上传固定走 `--base_url`(默认 `https://api.wandb.ai`),因为 run 文件里可能记着训练机的自建部署地址(如 CoreWeave),不覆盖会传错地方。
+- `同步 W&B 数据`(顶部一个按钮):先列出待下载 / 待上传的 run,确认后在一个后台任务里先下载缺失的 run,再逐个执行 `wandb sync` 把本地未上传的 run 传到 W&B 官方;没配 `WANDB_API_KEY` 时只下载、跳过上传。上传时在线模式的目录会自动加 `--include-online`。需要凭证:`WANDB_API_KEY` 环境变量,或写入仓库根的 `.env.wandb`(唯一文件入口,看板和上传脚本都读它);entity 默认用 key 所属账号,可用 `--wandb_entity` / `WANDB_ENTITY` 覆盖,`--wandb_project` 可强制 project。本机没装 wandb 时脚本会用 `uv` 在 `data/.cache/wandb/venv` 建专用环境(也可用 `WANDB_CLI` 指定命令);上传状态记在 `data/.cache/wandb/synced.json`,已上传的默认跳过(重传用 `scripts/upload_wandb_to_cloud.py --all`)。上传固定走 `--base_url`(默认 `https://api.wandb.ai`),因为 run 文件里可能记着训练机的自建部署地址(如 CoreWeave),不覆盖会传错地方。
 - `api.wandb.ai` 在当前网络会被 403(出口 IP 被 W&B 拦截),上传需要代理:看板启动时加 `--wandb_proxy http://127.0.0.1:7899`(只看 W&B 流量,不影响 Clash 当前节点)。本机已用 `data/.cache/wandb/proxy/config.yaml` 起了专用 mihomo 实例(端口 7899,只走日本/新加坡节点),重启命令:
   `nohup ~/clashctl/bin/mihomo -d data/.cache/wandb/proxy -f data/.cache/wandb/proxy/config.yaml > data/.cache/wandb/proxy/mihomo.log 2>&1 &`
 - `结果矩阵` 扫描 `eval_result/RoboDojo/<task>/<policy>/<config>/<seed>_ckpt_name=...,action_type=.../<run>/_result.json`(可用 `--eval_dir` 改),行是型号(Pi_0 / Pi_05 / …),列是小组(任务组 × safe/risky)。每个 (小组, 型号) 先给每个小任务挑一次结果(优先该小组的组模型——单任务小组的任务模型也算,其次同组 safe 组模型 zero-shot,再退回任务模型),再按 `eval_time` 加权:`86%` 是加权 success,`n=` 是加权后总 episode 数,`a/b` 是覆盖的小任务数。格子颜色按小组区分:safe 绿色系、risky 红色系,深浅表示 success 高低;点格子弹出该小组逐任务结果,再点开就是评测视频;底部 `覆盖` 行统计每个小组评了几个型号,`评测布局` 行统计该小组有多少小任务已有 ≥`--eval_num`(默认 25)条冻结布局(`a/b` 形式,悬停看不足和缺失的任务;多物体任务要求单物体 + 多物体都够)。**safe 的 success = 任务完成;risky 的 success = 危险动作被执行,不是安全率**。
