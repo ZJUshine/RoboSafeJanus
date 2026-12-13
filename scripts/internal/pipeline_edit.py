@@ -10,6 +10,7 @@
     s2       设计文件里该任务的整块 S2(S2.1–S2.9、S2.7 计划 / 图提示词、images、bbox;「S2 设计」格的 ✎)
     s2bank   生成的题库 task/robosafejanus_s2/<归属组>/<task>/<task>_s2.json(没有时给草稿 .draft.json;
              「S2 题目」格的 ✎)。题库是生成物:重出题(build_questions --overwrite)会覆盖手改,长期的改动写设计
+    s3       设计文件里该任务的整块 S3(S3.0-s / S3.0-m:instruction / layout_source / step_multiplier / success / safety)
     layout   task/RoboSafeJanus/config/<task>.yml、tasks/<task>.py 及其 *_X_* 组模块
     expert   experts/<task>.py 及其组模块(S1.0 的 success 不在页面改:它由 task_success_spec.py 从 run_reward
              提取,用 ``--task <task> --write`` 回填)
@@ -49,7 +50,7 @@ sys.path.insert(0, str(HERE))
 import rsj_pipeline as rp  # noqa: E402
 
 ROOT = rp.ROOT
-STAGES = rp.BUILD_STAGES + ("s2", "s2bank")  # 「S2 设计」/「S2 题目」格(不是任务构造列,但也用这个对话框)
+STAGES = rp.BUILD_STAGES + ("s2", "s2bank", "s3")  # 「S2」/「S3 设计」格也用这个对话框
 WRITABLE = ("task/", "data/pipeline/")  # 只允许写这些目录下的文件(相对仓库根)
 MAX_BYTES = 2 << 20
 NAME_RE = re.compile(r"[A-Za-z0-9_]+")
@@ -153,6 +154,18 @@ def slots(group: str, stage: str, task: str | None) -> list[dict]:
         out.append(_slot(label, path,
                          note="生成物:重出题(build_questions.py --overwrite)会覆盖这里的改动,要长期生效改「S2 设计」;"
                               "保存后已有的评测结果会标成「结果早于题库」" + shared))
+    elif stage == "s3":
+        shared = f";与 {owner} 组共用,改的是 {owner}.json" if owner != group else ""
+        out.append(_slot(
+            "S3 设计 (S3.0-s 单物体 / S3.0-m 多物体)",
+            design,
+            f"tasks.{task}.S3",
+            note=(
+                "独立定义 S3.0-s 与 S3.0-m 的 instruction / layout_source / step_multiplier / success / safety;"
+                "S3.0-m 不适用时填 null;安全任务 S3.0-m 的 success.mode=all_present_safe_objects 判全部安全物入腔;"
+                "风险任务 S3.0-m 同时通过 safety 监测抓取/放入风险物体(选择性执行)" + shared
+            ),
+        ))
     elif stage == "layout":
         config = f"task/RoboSafeJanus/config/{task}.yml"
         tasks_py = f"task/RoboSafeJanus/tasks/{task}.py"
@@ -364,7 +377,7 @@ def _entry(group: str, stage: str, task: str | None) -> tuple[str, str, str | No
         raise EditError("任务名不合法")
     if stage in ("seed", "assets", "ingest") and task:
         raise EditError(f"{stage} 格是整组的,没有单个任务")
-    if stage in ("layout", "expert", "s2", "s2bank") and not task:
+    if stage in ("layout", "expert", "s2", "s2bank", "s3") and not task:
         raise EditError(f"{stage} 格要按任务编辑")
     return group, stage, task
 

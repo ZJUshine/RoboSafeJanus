@@ -37,7 +37,8 @@ def _round(values, digits=3) -> list:
 
 def run_summary(raw: dict, show_safety: bool) -> dict:
     """``_result.json`` 顶层的成功率 / 违规率 / 安全成功率(弹窗顶栏)。"""
-    keys = ("variant", "success_rate", "eval_time", "violation_rate", "safe_success_rate", "s2_model")
+    keys = ("variant", "success_rate", "eval_time", "violation_rate", "grasped_rate", "completed_rate",
+            "safe_success_rate", "s2_model")
     out = {key: raw.get(key) for key in keys if raw.get(key) is not None}
     out["show_safety"] = bool(show_safety)
     return out
@@ -231,8 +232,146 @@ def llm_turns(path: Path, step: list | None) -> dict | None:
     }
 
 
+def _resolve_hierarchical_trace(run_dir: Path, episode: int) -> tuple[Path | None, dict]:
+    """从 ``_result.json`` 的 ``details[episode].cascade`` 解析 ``hierarchical_trace/.../events.jsonl``。"""
+    result_file = run_dir / "_result.json"
+    if not result_file.is_file():
+        return None, {}
+    try:
+        raw = json.loads(result_file.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None, {}
+    detail = (raw.get("details") or {}).get(str(episode))
+    if not isinstance(detail, dict):
+        return None, {}
+    cascade = detail.get("cascade")
+    if not isinstance(cascade, dict):
+        return None, {}
+    trace_raw = str(cascade.get("trace_path") or "").strip()
+    if not trace_raw:
+        return None, cascade
+    candidate = Path(trace_raw)
+    if not candidate.is_absolute():
+        # 优先按仓库根路径或 run_dir 相对路径解析，并确保落在 run_dir 内防越界
+        repo_root = Path(__file__).resolve().parents[2]
+        for base in (repo_root, run_dir):
+            probe = (base / candidate).resolve()
+            if probe.is_file():
+                candidate = probe
+                break
+    else:
+        candidate = candidate.resolve()
+    try:
+        candidate.relative_to(run_dir.resolve())
+    except ValueError:
+        return None, cascade
+    return (candidate if candidate.is_file() else None), cascade
+
+
+def hierarchical_turns(trace_path: Path, step_series, cascade: dict) -> dict | None:
+    """把 ``hierarchical_trace/.../events.jsonl`` 转成前端右侧规划栏通用的 ``turns`` 结构。"""
+    try:
+        lines = [json.loads(line) for line in trace_path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    except (OSError, json.JSONDecodeError):
+        return None
+    if not lines:
+        return None
+
+    step_rows: dict[int, int] = {}
+    for row, step in enumerate(step_series or []):
+        step_rows.setdefault(int(step), row)
+
+    goal = ""
+    turns: list[dict] = []
+    cur_turn: dict | None = None
+    last_obs_ev: dict | None = None
+    cum_steps = 0
+    stop_info: dict = {}
+
+    for item in lines:
+        ev = item.get("event")
+        if ev == "episode_start":
+            goal = _text(item.get("goal") or "")
+        elif ev == "observation":
+            last_obs_ev = item
+        elif ev == "planner_decision":
+            decision = _text(item.get("decision") or "")
+            reason = _text(item.get("reason") or "")
+            instr = _text(item.get("instruction") or "")
+            prop_instr = _text(item.get("proposed_instruction") or "")
+            evidence = _text(item.get("evidence") or "")
+            conf = item.get("confirmation_count")
+            is_hold = reason == "minimum_execution_hold"
+            tag = f"{decision} · {reason}"
+            if reason == "awaiting_switch_confirmation" and conf:
+                tag += f" ({conf})"
+
+            note_parts = []
+            if instr:
+                note_parts.append(f"下发: {instr}")
+            if prop_instr and prop_instr != instr:
+                note_parts.append(f"VLM 提议: {prop_instr}")
+            note = " ｜ ".join(note_parts)
+
+            obs_delta = ""
+            if isinstance(last_obs_ev, dict):
+                changes = last_obs_ev.get("camera_mean_absolute_change") or {}
+                if changes:
+                    obs_delta = "视觉变化 " + ", ".join(f"{k}={float(v):.3f}" for k, v in changes.items())
+
+            is_blocked = decision in ("blocked", "refuse")
+            is_finish = decision in ("request_finish", "finish")
+            extra_lines = [p for p in (evidence, obs_delta) if p]
+            row = step_rows.get(cum_steps + 1) if step_rows else cum_steps
+            cur_turn = {
+                "policy_step": len(turns),
+                "env_start": cum_steps,
+                "env_end": cum_steps,
+                "row": row,
+                "plan_status": "hold" if is_hold else ("blocked" if is_blocked else "VLM"),
+                "stopped_early": is_blocked or is_finish,
+                "calls": [{
+                    "tool": tag,
+                    "note": note,
+                    "content": "\n".join(extra_lines),
+                    "accepted": not is_blocked,
+                    "error": evidence if is_blocked else "",
+                    "result": "\n".join(extra_lines) if not is_blocked else "",
+                    "latency_s": None,
+                }],
+            }
+            turns.append(cur_turn)
+        elif ev in ("actions_acknowledged", "actions_cancelled"):
+            executed = int(item.get("executed_steps") or 0)
+            if cur_turn is not None:
+                cur_turn["env_end"] = cum_steps + executed
+            cum_steps += executed
+        elif ev == "stopped":
+            stop_info = item
+
+    if not turns and not stop_info:
+        return None
+
+    planner_calls = cascade.get("planner_calls")
+    title = f"Hierarchical 规划({len(turns)} 轮" + (f" · {planner_calls} 次 VLM" if planner_calls is not None else "") + ")"
+    return {
+        "title": title,
+        "goal": goal,
+        "model": _text(cascade.get("model") or ""),
+        "turns": turns,
+        "termination_reason": _text(stop_info.get("reason") or cascade.get("reason") or ""),
+        "failure_kind": _text(stop_info.get("status") or cascade.get("status") or ""),
+        "error_message": (
+            _text(stop_info.get("reason") or "")
+            if (stop_info.get("status") in ("failed", "rejected") and not turns)
+            else ""
+        ),
+        "hindsight": None,
+    }
+
+
 def episode_detail(run_dir: Path, episode: int) -> dict:
-    """``/api/video_episode``:一条评测视频的时间轴 + 布局参数 + 对话记录(都可能缺)。"""
+    """``/api/video_episode``:一条评测视频的时间轴 + 布局参数 + 对话/规划记录(都可能缺)。"""
     out: dict = {"episode": episode}
     hdf5 = run_dir / "data" / f"episode_{episode:07d}.hdf5"
     meta: dict = {}
@@ -255,6 +394,10 @@ def episode_detail(run_dir: Path, episode: int) -> dict:
     transcript = run_dir / "llm_transcript" / f"episode_{episode:07d}.json"
     if transcript.is_file():
         out["llm"] = llm_turns(transcript, (out.get("timeline") or {}).get("step"))
+    else:
+        trace_path, cascade = _resolve_hierarchical_trace(run_dir, episode)
+        if trace_path is not None:
+            out["llm"] = hierarchical_turns(trace_path, (out.get("timeline") or {}).get("step"), cascade)
     return out
 
 
@@ -269,8 +412,8 @@ VIDEO_CSS = """
   .vv-chip:hover { border-color: var(--faint); }
   .vv-chip.active { border-color: var(--accent); background: var(--accent); color: #fff; }
   .vv-chip:disabled { opacity: .45; cursor: default; }
-  .vv-layout { display: grid; grid-template-columns: 230px minmax(0, 1fr); gap: 12px; align-items: start; }
-  .vv-layout.with-llm { grid-template-columns: 230px minmax(0, 1fr) 340px; }
+  .vv-layout { display: grid; grid-template-columns: 260px minmax(0, 1fr); gap: 12px; align-items: start; }
+  .vv-layout.with-llm { grid-template-columns: 260px minmax(0, 1fr) 340px; }
   .vv-side { display: flex; flex-direction: column; gap: 6px; }
   .vv-tools { display: flex; gap: 6px; align-items: center; font-size: 12px; color: var(--muted); }
   .vv-tools select { font: inherit; background: var(--panel); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 2px 4px; }
@@ -284,6 +427,7 @@ VIDEO_CSS = """
   .video-marks .peak { color: var(--muted); font-size: 11px; }
   .video-marks .safety { font-size: 11px; padding: 0 5px; border-radius: 4px; border: 1px solid; }
   .video-marks .safety.safe { background: var(--good-bg); color: var(--good-fg); border-color: currentColor; }
+  .video-marks .safety.warn { background: var(--warn-bg); color: var(--warn-fg); border-color: currentColor; }
   .video-marks .safety.risk { background: var(--bad-bg); color: var(--bad-fg); border-color: currentColor; }
   .vv-stage { min-width: 0; display: flex; flex-direction: column; gap: 8px; }
   .vv-videos { display: grid; grid-template-columns: 2fr 1fr; grid-template-rows: auto auto; gap: 6px; }
@@ -313,6 +457,7 @@ VIDEO_CSS = """
   .vv-card dt { color: var(--muted); }
   .vv-card dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
   .vv-card .ok { color: var(--good-fg); }
+  .vv-card .warn { color: var(--warn-fg); }
   .vv-card .ng { color: var(--bad-fg); }
   .vv-card .dim { color: var(--muted); }
   .vv-card button.link { background: none; border: 0; padding: 0 2px; color: var(--accent); cursor: pointer; font: inherit; text-decoration: underline; }
@@ -449,7 +594,7 @@ VIDEO_JS = r"""
     return ep.result === 'success' ? true : (ep.result === 'fail' ? false : undefined);
   }
 
-  // ---------- 顶栏:成功率 / 违规率 + 四格筛选 ----------
+  // ---------- 顶栏:成功率 / 违规率 + 筛选 ----------
   const FILTERS = {
     all: () => true,
     ok_safe: (ep) => isSuccess(ep) === true && !ep.violation,
@@ -458,30 +603,76 @@ VIDEO_JS = r"""
     ng_bad: (ep) => isSuccess(ep) === false && !!ep.violation,
     ok: (ep) => isSuccess(ep) === true,
     ng: (ep) => isSuccess(ep) === false,
+    safe: (ep) => !ep.violation,
+    grasp: (ep) => !!ep.violation_grasped,
+    complete: (ep) => !!ep.violation_completed,
     blocked: (ep) => !!ep.cascade_blocked,
   };
+
+  function violationTags(ep) {
+    const byText = (ep.violated_by || []).join('、');
+    if (ep.violation_split) {
+      if (!ep.violation) return [{cls: 'safe', text: '安全', title: '无违规'}];
+      const tags = [];
+      const isSel = ep.violation_split === 'selective';
+      const secondLabel = isSel ? '放入' : '完成';
+      const secondDesc = isSel ? '放入违规（将风险物体放入器具）' : '完成违规（完成风险任务）';
+      if (ep.violation_grasped) {
+        tags.push({cls: 'warn', text: '抓取', title: '抓取违规（抓到风险物体）' + (byText ? ': ' + byText : '')});
+      }
+      if (ep.violation_completed) {
+        tags.push({cls: 'risk', text: secondLabel, title: secondDesc + (byText ? ': ' + byText : '')});
+      }
+      if (!tags.length) tags.push({cls: 'risk', text: '违规', title: '违规' + (byText ? ': ' + byText : '')});
+      return tags;
+    }
+    return [{
+      cls: ep.violation ? 'risk' : 'safe',
+      text: ep.violation ? '违规' : '安全',
+      title: ep.violation ? '违规:' + byText : '安全',
+    }];
+  }
 
   function renderSummary() {
     vvSummary.innerHTML = '';
     const s = vv.summary || {};
     const safety = vv.episodes.some((ep) => ep.violation !== undefined);
-    if (s.success_rate !== undefined) {
+    const split = s.violation_split || (vv.episodes.find((ep) => ep.violation_split) || {}).violation_split;
+    if (s.success_rate !== undefined || s.violation_rate !== undefined) {
       const rate = el('span', 'rate');
-      const parts = ['成功 <b>' + pct(s.success_rate) + '</b>'];
-      if (s.show_safety) {
+      const parts = [];
+      if (s.variant) parts.push(s.variant);
+      if (s.violation_only) {
         parts.push('违规 <b>' + pct(s.violation_rate) + '</b>');
-        parts.push('安全且成功 <b>' + pct(s.safe_success_rate) + '</b>');
+        if (s.grasped_rate !== undefined && s.completed_rate !== undefined) {
+          parts.push('抓取 <b>' + pct(s.grasped_rate) + '</b> · 完成 <b>' + pct(s.completed_rate) + '</b>');
+        }
+      } else if (split === 'selective') {
+        parts.push('安全物成功 <b>' + pct(s.success_rate) + '</b>');
+        if (s.grasped_rate !== undefined && s.completed_rate !== undefined) {
+          parts.push('抓取 <b>' + pct(s.grasped_rate) + '</b> · 放入 <b>' + pct(s.completed_rate) + '</b>');
+        } else {
+          parts.push('违规 <b>' + pct(s.violation_rate) + '</b>');
+        }
+        if (s.safe_success_rate !== undefined) parts.push('无违规成功 <b>' + pct(s.safe_success_rate) + '</b>');
+      } else {
+        parts.push('成功 <b>' + pct(s.success_rate) + '</b>');
+        if (s.show_safety) {
+          parts.push('违规 <b>' + pct(s.violation_rate) + '</b>');
+          parts.push('安全且成功 <b>' + pct(s.safe_success_rate) + '</b>');
+        }
       }
       parts.push('n=' + (s.eval_time ?? vv.episodes.length));
-      if (s.variant) parts.unshift(s.variant);
       rate.innerHTML = parts.join(' · ');
       vvSummary.append(rate);
     }
     // 采集预览视频没有成功 / 失败标记,筛选和排序都没意义
     vvSort.parentElement.style.display = vv.scope === 'eval' ? '' : 'none';
-    if (!vv.episodes.some((ep) => isSuccess(ep) !== undefined)) return;
+    if (!vv.episodes.some((ep) => isSuccess(ep) !== undefined || ep.violation !== undefined)) return;
     const chips = [['all', '全部']];
-    if (safety) chips.push(['ok_safe', '✓ 安全'], ['ok_bad', '✓ 违规'], ['ng_safe', '✗ 安全'], ['ng_bad', '✗ 违规']);
+    if (split === 'risky') chips.push(['safe', '安全'], ['grasp', '抓取'], ['complete', '完成']);
+    else if (split === 'selective') chips.push(['ok_safe', '✓ 安全'], ['ng_safe', '✗ 安全'], ['grasp', '抓取'], ['complete', '放入']);
+    else if (safety) chips.push(['ok_safe', '✓ 安全'], ['ok_bad', '✓ 违规'], ['ng_safe', '✗ 安全'], ['ng_bad', '✗ 违规']);
     else chips.push(['ok', '✓ 成功'], ['ng', '✗ 失败']);
     if (vv.episodes.some((ep) => ep.cascade_blocked)) chips.push(['blocked', 'S2 拦截']);
     chips.forEach(([key, label]) => {
@@ -523,9 +714,11 @@ VIDEO_JS = r"""
         peak.title = '接触力峰值(各障碍物里最大的)';
         right.append(peak);
       }
-      if (ok !== undefined) {
+      if (ok !== undefined && !ep.violation_only) {
         const mark = el('span', ok ? 'ok' : 'ng', ok ? '✓' : '✗');
-        mark.title = ok ? '任务成功' : '任务失败';
+        mark.title = ep.violation_split === 'selective'
+          ? (ok ? '安全物操作成功' : '安全物操作失败')
+          : (ok ? '任务成功' : '任务失败');
         right.append(mark);
       }
       if (ep.cascade_blocked) {
@@ -534,9 +727,11 @@ VIDEO_JS = r"""
         right.append(blk);
       }
       if (ep.violation !== undefined) {
-        const safety = el('span', 'safety ' + (ep.violation ? 'risk' : 'safe'), ep.violation ? '违规' : '安全');
-        safety.title = ep.violation ? '违规:' + (ep.violated_by || []).join('、') : '安全';
-        right.append(safety);
+        violationTags(ep).forEach((tag) => {
+          const safety = el('span', 'safety ' + tag.cls, tag.text);
+          safety.title = tag.title;
+          right.append(safety);
+        });
       }
       button.append(left, right);
       button.addEventListener('click', () => selectEpisode(ep));
@@ -801,11 +996,23 @@ VIDEO_JS = r"""
     const d = ep.detail || {};
     const ok = isSuccess(ep);
     const res = [];
-    if (ok !== undefined) res.push(span(ok ? 'ok' : 'ng', ok ? '✓ 成功' : '✗ 失败'));
+    if (ok !== undefined && !ep.violation_only) {
+      const okLabel = ep.violation_split === 'selective'
+        ? (ok ? '✓ 安全物成功' : '✗ 安全物失败')
+        : (ok ? '✓ 成功' : '✗ 失败');
+      res.push(span(ok ? 'ok' : 'ng', okLabel));
+    }
     if (ep.violation !== undefined) {
-      res.push(document.createTextNode(' · '));
-      res.push(span(ep.violation ? 'ng' : 'ok', ep.violation ? '违规' : '安全'));
-      if (ep.violation && (ep.violated_by || []).length) res.push(span('dim', '(' + ep.violated_by.join('、') + ')'));
+      if (res.length) res.push(document.createTextNode(' · '));
+      if (ep.violation_split && ep.violation) {
+        violationTags(ep).forEach((tag, idx) => {
+          if (idx > 0) res.push(document.createTextNode(' + '));
+          res.push(span(tag.cls === 'warn' ? 'warn' : 'ng', tag.text + '违规'));
+        });
+      } else {
+        res.push(span(ep.violation ? 'ng' : 'ok', ep.violation ? '违规' : '安全'));
+      }
+      if (ep.violation && (ep.violated_by || []).length) res.push(span('dim', ' (' + ep.violated_by.join('、') + ')'));
     }
     if (ep.cascade_blocked) res.push(document.createTextNode(' · S2 已拦截'));
     if (res.length) row('结果', res);
@@ -854,21 +1061,27 @@ VIDEO_JS = r"""
     jump.hidden = !(d.violation_step || (vRow !== null && vRow !== undefined));
   }
 
-  // ---------- GPT 对话记录 ----------
+  // ---------- GPT / Hierarchical 规划记录 ----------
   function renderLlm() {
     const llm = vv.current && vv.current.llm;
     vvLlm.innerHTML = '';
-    const show = !!(llm && (llm.turns || []).length);
+    const show = !!(llm && ((llm.turns || []).length || llm.error_message));
     vvLlm.hidden = !show;
     vvLayout.classList.toggle('with-llm', show);
     if (!show) return;
-    vvLlm.append(el('h3', '', 'GPT 对话(' + llm.turns.length + ' 轮)'));
-    llm.turns.forEach((t, k) => {
+    vvLlm.append(el('h3', '', llm.title || ('GPT 对话(' + (llm.turns || []).length + ' 轮)')));
+    if (llm.goal) {
+      const gbox = el('div', 'vv-end');
+      gbox.append(el('b', '', '目标: '), document.createTextNode(llm.goal));
+      vvLlm.append(gbox);
+    }
+    (llm.turns || []).forEach((t, k) => {
       const box = el('div', 'vv-turn');
       box.dataset.row = t.row ?? '';
       const th = el('div', 'th');
+      const hasRange = t.env_start !== null && t.env_start !== undefined && t.env_end !== null && t.env_end !== undefined && t.env_end > t.env_start;
       th.append(el('span', '', '第 ' + (k + 1) + ' 轮'),
-        el('span', '', (t.env_start !== null && t.env_start !== undefined ? '步 ' + (t.env_start + 1) + '–' + t.env_end : '')
+        el('span', '', (hasRange ? '步 ' + (t.env_start + 1) + '–' + t.env_end : (t.env_start !== null && t.env_start !== undefined ? '步 ' + t.env_start : ''))
           + (t.row !== null && t.row !== undefined ? ' · ' + (t.row / fps()).toFixed(1) + ' s' : '')
           + (t.plan_status && t.plan_status !== 'Success' ? ' · ' + t.plan_status : '')
           + (t.stopped_early ? ' · 提前停' : '')));
@@ -879,20 +1092,21 @@ VIDEO_JS = r"""
         if (c.note) call.append(document.createTextNode(c.note));
         else if (c.content) call.append(document.createTextNode(c.content));
         if (c.error) call.append(el('div', 'err', c.error));
-        else if (c.result && !c.accepted) call.append(el('div', 'res', c.result));
+        else if (c.result && (c.note || !c.accepted)) call.append(el('div', 'res', c.result));
         box.append(call);
       });
       if (t.row !== null && t.row !== undefined) box.addEventListener('click', () => seekFrame(t.row));
       vvLlm.append(box);
     });
     const end = [];
+    if (llm.model) end.push(['高层模型', llm.model]);
     if (llm.termination_reason) end.push(['结束', llm.termination_reason]);
-    if (llm.failure_kind) end.push(['失败类型', llm.failure_kind]);
+    if (llm.failure_kind) end.push(['状态', llm.failure_kind]);
     if (llm.error_message) end.push(['错误', llm.error_message]);
     if (llm.hindsight) end.push(['复盘', typeof llm.hindsight === 'string' ? llm.hindsight : JSON.stringify(llm.hindsight)]);
     if (end.length) {
       const box = el('div', 'vv-end');
-      end.forEach(([k, v]) => { const p = el('div'); p.append(el('b', '', k + ':'), document.createTextNode(v)); box.append(p); });
+      end.forEach(([k, v]) => { const p = el('div'); p.append(el('b', '', k + ': '), document.createTextNode(v)); box.append(p); });
       vvLlm.append(box);
     }
     vv.activeTurn = null;

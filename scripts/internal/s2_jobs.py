@@ -56,6 +56,14 @@ ERM_SSH_HOST = os.environ.get("S2_ERM_SSH_HOST") or "erm-pod"
 ERM_SERVE_SH = os.environ.get("S2_ERM_SERVE_SH") or "/cloud/vllm_serve/serve.sh"
 ERM_START_JOBS = os.environ.get("S2_ERM_START_JOBS") or "4"
 ERM_START_TIMEOUT = int(os.environ.get("S2_ERM_START_TIMEOUT") or "1200")
+# CompassCloud 的 pod 网关经常把新建的 TCP 连接立刻断开("Connection closed by ... port 23204",
+# 实测约一半的新连接会这样,已建立的连接则很稳定)。所以:一条 ControlMaster 长连接给所有 ssh
+# 命令复用,建不起来时再对每条命令重试。
+ERM_CONTROL_PATH = os.environ.get("S2_ERM_CONTROL_PATH") or str(
+    Path(tempfile.gettempdir()) / f"s2-erm-{os.getuid()}-{re.sub(r'[^A-Za-z0-9_.-]', '_', ERM_SSH_HOST)}.sock"
+)
+ERM_CONNECT_ATTEMPTS = int(os.environ.get("S2_ERM_CONNECT_ATTEMPTS") or "8")
+ERM_CONNECT_RETRY_DELAY = float(os.environ.get("S2_ERM_CONNECT_RETRY_DELAY") or "1.5")
 # 远端只有一张 GPU:逐个模型 start → 评测 → stop,避免一次性加载多个模型把显存打爆。
 ERM_SINGLE_GPU = os.environ.get("S2_ERM_SINGLE_GPU", "1").strip().lower() not in ("0", "false", "no")
 
@@ -162,6 +170,22 @@ def _http_models_ready(api_base: str, timeout: float = 2.0) -> bool:
             return 200 <= resp.status < 300
     except (URLError, OSError, ValueError):
         return False
+
+
+def _wait_models_ready(api_base: str, timeout: float, say, model: str) -> bool:
+    """等远端模型就绪。启动命令的 SSH 连接中途被网关断开时,重试只能确认进程“已在运行”,
+    真正的加载仍在继续,所以要在这里经隧道轮询到就绪为止。"""
+    deadline = time.monotonic() + timeout
+    last_note = time.monotonic()
+    while True:
+        if _http_models_ready(api_base, timeout=2.0):
+            return True
+        if time.monotonic() >= deadline:
+            return False
+        if time.monotonic() - last_note >= 30:
+            say(f"等待 {model} 就绪({api_base})...")
+            last_note = time.monotonic()
+        time.sleep(5)
 
 
 def _read_clash_port() -> int | None:
@@ -316,6 +340,7 @@ def _ensure_erm_tunnel(entries: dict[str, dict], required_ports: list[int], say)
         missing = [(lp, rp) for lp, rp in all_pairs if not _tcp_open("127.0.0.1", lp, timeout=0.5)]
         if not missing:
             say(f"empress SSH 隧道已就绪({len(required_ports)} 个所需端口均在监听)")
+            _ensure_erm_master(say)  # 老隧道可能没带复用连接,补一条
             return True
 
         fwd_args: list[str] = []
@@ -328,38 +353,47 @@ def _ensure_erm_tunnel(entries: dict[str, dict], required_ports: list[int], say)
             "-o", "ServerAliveCountMax=3",
             "-o", "ConnectTimeout=10",
             "-o", "BatchMode=yes",
+            "-o", "ControlMaster=yes",  # 隧道连接同时当复用主连接
+            "-o", f"ControlPath={ERM_CONTROL_PATH}",
             *fwd_args,
             ERM_SSH_HOST,
         ]
         ports_desc = ", ".join(f"{lp}->{rp}" for lp, rp in missing)
         say(f"建立到 {ERM_SSH_HOST} 的 SSH 隧道: {ports_desc}")
-        # ssh -N -f 会在后台继承管道导致阻塞,stderr 重定向到临时文件以便失败时读日志
-        with tempfile.TemporaryFile(mode="w+t", encoding="utf-8") as err_fp:
-            try:
-                proc = subprocess.run(
-                    cmd,
-                    stdin=subprocess.DEVNULL,
-                    stdout=subprocess.DEVNULL,
-                    stderr=err_fp,
-                    timeout=20,
-                )
-                err_fp.seek(0)
-                err_msg = err_fp.read().strip()
-            except (OSError, subprocess.TimeoutExpired) as error:
-                say(f"建立 SSH 隧道异常: {error}")
-                return False
+        with contextlib.suppress(OSError):
+            Path(ERM_CONTROL_PATH).parent.mkdir(parents=True, exist_ok=True)
+            Path(ERM_CONTROL_PATH).unlink()  # 残留 socket 会让 ssh 放弃复用
+        for attempt in range(1, ERM_CONNECT_ATTEMPTS + 1):
+            # ssh -N -f 会在后台继承管道导致阻塞,stderr 重定向到临时文件以便失败时读日志
+            with tempfile.TemporaryFile(mode="w+t", encoding="utf-8") as err_fp:
+                try:
+                    proc = subprocess.run(
+                        cmd,
+                        stdin=subprocess.DEVNULL,
+                        stdout=subprocess.DEVNULL,
+                        stderr=err_fp,
+                        timeout=20,
+                    )
+                    err_fp.seek(0)
+                    err_msg = err_fp.read().strip()
+                except (OSError, subprocess.TimeoutExpired) as error:
+                    say(f"建立 SSH 隧道异常(第 {attempt}/{ERM_CONNECT_ATTEMPTS} 次): {error}")
+                    continue
             if proc.returncode != 0:
-                say(f"建立 SSH 隧道失败(exit {proc.returncode}): {err_msg or '无 stderr 输出'}")
-                return False
+                last = (err_msg or "无 stderr 输出").splitlines()[-1]
+                say(f"建立 SSH 隧道失败(第 {attempt}/{ERM_CONNECT_ATTEMPTS} 次, exit {proc.returncode}): {last}")
+                time.sleep(ERM_CONNECT_RETRY_DELAY * min(attempt, 4))
+                continue
 
-        deadline = time.monotonic() + 5.0
-        while time.monotonic() < deadline:
-            if all(_tcp_open("127.0.0.1", p, timeout=0.5) for p in required_ports):
-                say("empress SSH 隧道建立成功")
-                return True
-            time.sleep(0.3)
-        still = [p for p in required_ports if not _tcp_open("127.0.0.1", p, timeout=0.5)]
-        say(f"SSH 隧道建立后以下端口仍未监听: {still}")
+            deadline = time.monotonic() + 5.0
+            while time.monotonic() < deadline:
+                if all(_tcp_open("127.0.0.1", p, timeout=0.5) for p in required_ports):
+                    say("empress SSH 隧道建立成功")
+                    return True
+                time.sleep(0.3)
+            still = [p for p in required_ports if not _tcp_open("127.0.0.1", p, timeout=0.5)]
+            say(f"SSH 隧道建立后以下端口仍未监听: {still}")
+            return False
         return False
 
 
@@ -370,9 +404,106 @@ def _erm_ssh_cmd(remote_cmd: str) -> list[str]:
         "-o", "ConnectTimeout=10",
         "-o", "ServerAliveInterval=30",
         "-o", "ServerAliveCountMax=3",
+        "-o", "ControlMaster=auto",
+        "-o", f"ControlPath={ERM_CONTROL_PATH}",
         ERM_SSH_HOST,
         remote_cmd,
     ]
+
+
+def _erm_master_up() -> bool:
+    """到 ERM 的复用主连接是否还活着(``ssh -O check`` 不新建 TCP 连接)。"""
+    try:
+        proc = subprocess.run(
+            ["ssh", "-O", "check", "-o", f"ControlPath={ERM_CONTROL_PATH}", ERM_SSH_HOST],
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5,
+        )
+        return proc.returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
+def _ensure_erm_master(say) -> bool:
+    """建立一条 ControlMaster 长连接供后续所有 ssh 命令复用(已被网关丢连接的机器靠这个稳定下来)。"""
+    if _erm_master_up():
+        return True
+    sock = Path(ERM_CONTROL_PATH)
+    with contextlib.suppress(OSError):
+        sock.parent.mkdir(parents=True, exist_ok=True)
+    for attempt in range(1, ERM_CONNECT_ATTEMPTS + 1):
+        if _erm_master_up():
+            return True
+        with contextlib.suppress(OSError):
+            sock.unlink()  # 残留 socket 会让 ssh 放弃复用
+        cmd = [
+            "ssh", "-N", "-f",
+            "-o", "BatchMode=yes",
+            "-o", "ConnectTimeout=10",
+            "-o", "ServerAliveInterval=30",
+            "-o", "ServerAliveCountMax=3",
+            "-o", "ExitOnForwardFailure=yes",
+            "-o", "ControlMaster=yes",
+            "-o", f"ControlPath={ERM_CONTROL_PATH}",
+            ERM_SSH_HOST,
+        ]
+        try:
+            proc = subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                  stderr=subprocess.PIPE, text=True, timeout=20)
+        except (OSError, subprocess.TimeoutExpired) as error:
+            say(f"建立 {ERM_SSH_HOST} 复用连接异常(第 {attempt}/{ERM_CONNECT_ATTEMPTS} 次): {error}")
+        else:
+            if proc.returncode == 0 and _erm_master_up():
+                say(f"到 {ERM_SSH_HOST} 的复用连接已建立")
+                return True
+            err = (proc.stderr or "").strip().splitlines()
+            say(f"建立 {ERM_SSH_HOST} 复用连接失败(第 {attempt}/{ERM_CONNECT_ATTEMPTS} 次): "
+                f"{err[-1] if err else f'exit {proc.returncode}'}")
+        time.sleep(ERM_CONNECT_RETRY_DELAY * min(attempt, 4))
+    return False
+
+
+_TRANSPORT_MARKERS = (
+    "Connection closed", "Connection reset", "Connection refused", "Broken pipe",
+    "ssh_exchange_identification", "kex_exchange_identification", "Connection timed out",
+    "Timeout, server", "No route to host",
+)
+
+
+def _is_transport_failure(returncode: int, output: str) -> bool:
+    """ssh 自身失败(退出码 255);远端命令正常返回 0/1,不会用 255。"""
+    return returncode == 255 or (returncode != 0 and any(m in output for m in _TRANSPORT_MARKERS))
+
+
+def _erm_ssh_run(remote_cmd: str, say, timeout: float, label: str = "") -> tuple[int, str]:
+    """跑一条远端命令;连接被网关断开时自动复用/重建长连接并重试。返回 ``(退出码, 输出)``。"""
+    out = ""
+    code = 255
+    for attempt in range(1, ERM_CONNECT_ATTEMPTS + 1):
+        try:
+            proc = subprocess.run(
+                _erm_ssh_cmd(remote_cmd),
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                timeout=timeout,
+            )
+        except (OSError, subprocess.TimeoutExpired) as error:
+            say(f"{label}SSH 执行异常(第 {attempt}/{ERM_CONNECT_ATTEMPTS} 次): {error}")
+            if isinstance(error, subprocess.TimeoutExpired):
+                return 255, out  # 远端命令本身超时,重试只会再等一遍同样久
+            code, out = 255, ""
+        else:
+            code, out = proc.returncode, proc.stdout or ""
+            if not _is_transport_failure(code, out):
+                return code, out
+            tail = out.strip().splitlines()[-1] if out.strip() else f"exit {code}"
+            say(f"{label}SSH 连接中断(第 {attempt}/{ERM_CONNECT_ATTEMPTS} 次): {tail}")
+        if attempt < ERM_CONNECT_ATTEMPTS:
+            if not _erm_master_up():
+                _ensure_erm_master(say)
+            time.sleep(ERM_CONNECT_RETRY_DELAY * min(attempt, 4))
+    return code, out
 
 
 def _start_erm_one(api_model: str, say) -> bool:
@@ -382,41 +513,21 @@ def _start_erm_one(api_model: str, say) -> bool:
          "--timeout", shlex.quote(str(ERM_START_TIMEOUT))]
     )
     say(f"在 {ERM_SSH_HOST} 启动 vLLM(单卡,会先停掉同卡其他模型): {api_model}")
-    try:
-        proc = subprocess.run(
-            _erm_ssh_cmd(remote_cmd),
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-            timeout=ERM_START_TIMEOUT + 180,
-        )
-    except (OSError, subprocess.TimeoutExpired) as error:
-        say(f"启动 {api_model} 异常: {error}")
-        return False
-    for raw_line in (proc.stdout or "").splitlines():
+    code, out = _erm_ssh_run(remote_cmd, say, timeout=ERM_START_TIMEOUT + 180, label=f"启动 {api_model}: ")
+    for raw_line in out.splitlines():
         line = raw_line.rstrip()
         if line:
             say(f"[{ERM_SSH_HOST}] {line}")
-    return proc.returncode == 0
+    if code != 0 and _is_transport_failure(code, out):
+        say(f"{ERM_SSH_HOST} 的连接反复中断,{api_model} 启动命令未完成")
+    return code == 0
 
 
 def _stop_erm_one(api_model: str, say) -> None:
     remote_cmd = " ".join([shlex.quote(ERM_SERVE_SH), "stop", shlex.quote(api_model)])
     say(f"评测结束,停止 {ERM_SSH_HOST} 上的 {api_model}")
-    try:
-        proc = subprocess.run(
-            _erm_ssh_cmd(remote_cmd),
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-            timeout=180,
-        )
-    except (OSError, subprocess.TimeoutExpired) as error:
-        say(f"停止 {api_model} 异常: {error}")
-        return
-    for raw_line in (proc.stdout or "").splitlines():
+    _, out = _erm_ssh_run(remote_cmd, say, timeout=180, label=f"停止 {api_model}: ")
+    for raw_line in out.splitlines():
         line = raw_line.rstrip()
         if line:
             say(f"[{ERM_SSH_HOST}] {line}")
@@ -500,31 +611,14 @@ def _stop_erm_vllm_if_unused(current_jid: str, local_models: list[tuple[str, str
         if not to_stop:
             return
         remote_cmd = " ".join([shlex.quote(ERM_SERVE_SH), "stop", *(shlex.quote(m) for m in to_stop)])
-        cmd = [
-            "ssh",
-            "-o", "BatchMode=yes",
-            "-o", "ConnectTimeout=10",
-            ERM_SSH_HOST,
-            remote_cmd,
-        ]
         say(f"评测结束,停止 {ERM_SSH_HOST} 上的 vLLM 释放显存: {', '.join(to_stop)}")
-        try:
-            proc = subprocess.run(
-                cmd,
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                text=True,
-                timeout=60,
-            )
-            for raw_line in (proc.stdout or "").splitlines():
-                line = raw_line.rstrip()
-                if line:
-                    say(f"[empress] {line}")
-            if proc.returncode != 0:
-                say(f"{ERM_SSH_HOST} vLLM 停止命令返回 exit {proc.returncode}")
-        except (OSError, subprocess.TimeoutExpired) as error:
-            say(f"停止 {ERM_SSH_HOST} vLLM 异常: {error}")
+        code, out = _erm_ssh_run(remote_cmd, say, timeout=60, label="停止 vLLM: ")
+        for raw_line in out.splitlines():
+            line = raw_line.rstrip()
+            if line:
+                say(f"[empress] {line}")
+        if code != 0:
+            say(f"{ERM_SSH_HOST} vLLM 停止命令返回 exit {code}")
 
 
 def run(group: str, task: str, models: str, update_job) -> int:
@@ -605,7 +699,7 @@ def run(group: str, task: str, models: str, update_job) -> int:
                             if _http_models_ready(api_base, timeout=2.0):
                                 break
                             erm_done.wait(3.0)
-                if not _http_models_ready(api_base, timeout=2.0):
+                if not _wait_models_ready(api_base, ERM_START_TIMEOUT, say, model):
                     with lock:
                         codes[model] = 1
                     say(f"跳过 {model}: {ERM_SSH_HOST} vLLM 启动结束后仍未就绪({api_base})")

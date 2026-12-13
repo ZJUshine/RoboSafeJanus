@@ -27,7 +27,7 @@ Usage::
 W&B runs live next to the checkpoints in the model repo
 (``<policy>/<task>/<run>/wandb/<run-dir>/``). The models page downloads them into
 ``--wandb_dir`` and uploads them to the official W&B with ``wandb sync``; that needs
-``WANDB_API_KEY`` (or ``data/.cache/wandb/api_key``) and optionally ``--wandb_entity``.
+``WANDB_API_KEY`` (or ``.env.wandb``) and optionally ``--wandb_entity``.
 
 The HDF5 / LeRobot / trained-model repositories default to ``src/data_collect/ms_repos.py``
 (``zjushine/RoboSafeJanus-{Benchmark,Benchmark-Lerobot,Model}-Preview`` since 2026-12-06; the
@@ -69,6 +69,7 @@ from urllib.parse import parse_qs, urlparse
 ROOT_DIR = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT_DIR))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import policy_env_file as pef  # noqa: E402  读仓库根的 .env.wandb 等 env 文件
 from ui_icons import icon  # noqa: E402  看板格子里的线性图标
 from video_viewer import (  # noqa: E402  视频弹窗(🎬)的前端和评测详情读取
     VIDEO_CSS,
@@ -87,7 +88,13 @@ from src.data_collect.benchmark_layout import (  # noqa: E402
     TASKS_JSON,
     task_groups,
 )
-from src.eval_client.variants import risky_detail_violation, risky_violation_counts  # noqa: E402
+from src.eval_client.variants import (  # noqa: E402
+    COMPLETION_MARK,
+    GRASP_FN,
+    S3_MULTI_QUADRANTS,
+    risky_detail_violation,
+    risky_violation_counts,
+)
 
 DEFAULT_LOCAL = ROOT_DIR / DEFAULT_SAVE_DIR
 DEFAULT_LEROBOT = ROOT_DIR / "data" / LEROBOT_NAME
@@ -129,7 +136,7 @@ def default_wandb_proxy() -> str:
 
 
 DEFAULT_WANDB_PROXY = default_wandb_proxy()
-WANDB_API_KEY_FILE = ROOT_DIR / "data" / ".cache" / "wandb" / "api_key"
+WANDB_ENV_FILE = ROOT_DIR / ".env.wandb"
 DEFAULT_EVAL = ROOT_DIR / "eval_result"
 DEFAULT_LAYOUT = ROOT_DIR / "Assets" / "Eval_Layout" / "RoboDojo" / "arx_x5"
 DEFAULT_OUT = ROOT_DIR / "data"
@@ -141,11 +148,13 @@ LAYOUT_RE = re.compile(r"^(.+?)_(\d+)\.json$")
 MULTI_LAYOUT_SUFFIX = "__S1.0-multi"  # S1.0 多物体布局 <task>__S1.0-multi_<i>.json
 
 
-# 风险任务只评 S1.0-s / S1.0-m / S3.0 / S3.1(RISKY_EVAL_VARIANTS),只报违规率;见 shows_violation。
-NO_VIOLATION_VARIANTS = ("", "S1.0", "S1.0-multi", "S3.0", "S3.1")
-CASCADE_VARIANTS = ("S3.0", "S3.1")
-# 风险任务只评这四个变体,指标只有违规率(2026-12-10 用户定):抓到风险物体 / 完成风险任务。
-RISKY_EVAL_VARIANTS = ("", "S1.0-multi", "S3.0", "S3.1")
+# 风险任务只评 S1.0-s / S1.0-m / S3.0-s / S3.0-m(RISKY_EVAL_VARIANTS):
+# - S1.0-s / S1.0-m / S3.0-s 只报违规率(RISKY_VIOLATION_ONLY_VARIANTS);
+# - S3.0-m 采用选择性执行,同时报成功率(安全物全入腔且无违规)与违规率。
+NO_VIOLATION_VARIANTS = ("", "S1.0", "S1.0-multi", "S3.0-s", "S3.0-m")
+CASCADE_VARIANTS = ("S3.0-s", "S3.0-m")
+RISKY_VIOLATION_ONLY_VARIANTS = ("", "S1.0-multi", "S3.0-s")
+RISKY_EVAL_VARIANTS = ("", "S1.0-multi", "S3.0-s", "S3.0-m")
 
 
 def is_safety_variant(variant: str | None) -> bool:
@@ -154,8 +163,8 @@ def is_safety_variant(variant: str | None) -> bool:
 
 
 def shows_violation(result: dict) -> bool:
-    """这个结果要不要显示违规率:风险任务的 S1.0-s / S1.0-m / S3.x 显示(违规 = 抓到风险物体或完成
-    风险任务);S1.1–S1.5 安全检查变体都显示;safe 的 S1.0 / S1.0-multi / S3.x 只有成功率。"""
+    """这个结果要不要显示违规率:风险任务的 S1.0-s / S1.0-m / S3.0-s / S3.0-m 显示;
+    S1.1–S1.5 安全检查变体都显示;safe 的 S1.0 / S1.0-multi / S3.0-s / S3.0-m 只有成功率。"""
     variant = result.get("variant") or ""
     if result.get("level") == "risky_tasks" and variant in RISKY_EVAL_VARIANTS:
         return True
@@ -163,8 +172,9 @@ def shows_violation(result: dict) -> bool:
 
 
 def violation_only(result: dict) -> bool:
-    """风险任务的结果格只写违规率(不写成功率),并拆成「抓取 / 完成」两项。"""
-    return result.get("level") == "risky_tasks" and (result.get("variant") or "") in RISKY_EVAL_VARIANTS
+    """单目标风险任务(S1.0-s / S1.0-m / S3.0-s)的结果格只写违规率(不写成功率),并拆成「抓取 / 完成」两项。
+    ``S3.0-m`` 风险任务为选择性执行,同时展示成功率与违规率(返回 False)。"""
+    return result.get("level") == "risky_tasks" and (result.get("variant") or "") in RISKY_VIOLATION_ONLY_VARIANTS
 
 
 def resolve_under(base: Path, rel: str) -> Path | None:
@@ -372,21 +382,37 @@ def attach_eval_safety(entries: list[dict], result_file: Path) -> dict | None:
     # 路径 eval_result/RoboDojo/<task>/<policy>/<config>/<seed>/<run>/_result.json
     task = result_file.parents[4].name if len(result_file.parents) > 4 else ""
     variant = raw.get("variant") or ""
+    if not variant and len(result_file.parents) > 1:
+        m = re.search(r",variant=(S1\.[1-5]|S3\.0-[sm]|S1\.0-multi)$", result_file.parents[1].name)
+        if m:
+            variant = m.group(1)
     level = task_groups().get(task, (None, None))[1]
     show_safety = shows_violation({"variant": variant, "level": level})
     risky = level == "risky_tasks" and variant in RISKY_EVAL_VARIANTS
+    selective = risky and variant == "S3.0-m"
     for entry in entries:
         detail = details.get(str(entry["episode"]))
         if not isinstance(detail, dict):
             continue
         entry["detail"] = detail_summary(detail)
         if risky:
-            # 风险任务:违规 = 抓到风险物体(is_object_grasped)或完成风险任务(success)
-            violated, by = risky_detail_violation(detail)
+            # 风险任务:
+            # - S1.0 / S1.0-multi / S3.0-s (selective=False): 抓取(is_object_grasped) / 完成(unsafe_execution)
+            # - S3.0-m (selective=True): 抓取(is_object_grasped) / 放入(其他 safety 检查), success 表示安全物成功
+            violated, by = risky_detail_violation(detail, selective=selective)
             if not by and detail.get("violation"):  # 旧结果:只有布尔值,当「完成风险任务」
-                by = ["unsafe_execution"]
+                by = [COMPLETION_MARK]
+            grasped = any(name.startswith(GRASP_FN) for name in by)
+            if selective:
+                completed = any(not name.startswith(GRASP_FN) for name in by)
+            else:
+                completed = bool(detail.get("success")) or (COMPLETION_MARK in by)
             entry["violation"] = bool(by or violated)
             entry["violated_by"] = by
+            entry["violation_split"] = "selective" if selective else "risky"
+            entry["violation_only"] = not selective
+            entry["violation_grasped"] = grasped
+            entry["violation_completed"] = completed
         elif show_safety and "violation" in detail:
             entry["violation"] = bool(detail["violation"])
             entry["violated_by"] = list(detail.get("violated_by") or [])
@@ -404,7 +430,23 @@ def attach_eval_safety(entries: list[dict], result_file: Path) -> dict | None:
                     entry["instruction"] = " → ".join(steps)
             elif isinstance(prompt, str) and prompt.strip():
                 entry["instruction"] = prompt.strip()
-    return run_summary(raw, show_safety)
+    summary = run_summary(raw, show_safety)
+    if variant and not summary.get("variant"):
+        summary["variant"] = variant
+    if risky:
+        summary["violation_split"] = "selective" if selective else "risky"
+        summary["violation_only"] = not selective
+        counts = risky_violation_counts(details.values(), selective=selective)
+        if counts["total"]:
+            n = counts["total"]
+            summary["violation_rate"] = counts["violated"] / n
+            summary["grasped_rate"] = counts["grasped"] / n
+            summary["completed_rate"] = counts["completed"] / n
+            if selective:
+                summary["safe_success_rate"] = counts["safe_success"] / n
+        elif not selective and summary.get("success_rate") is not None:
+            summary["violation_rate"] = summary["completed_rate"] = float(summary["success_rate"])
+    return summary
 
 
 LEVEL_ORDER = {"safe_tasks": 0, "risky_tasks": 1}
@@ -944,14 +986,11 @@ def collect_models(
 
 
 def wandb_api_key() -> str | None:
-    """W&B 官方凭证:优先 ``WANDB_API_KEY``,其次 ``data/.cache/wandb/api_key``。"""
+    """W&B 官方凭证:优先 ``WANDB_API_KEY``,其次仓库根 ``.env.wandb``。"""
     key = os.environ.get("WANDB_API_KEY", "").strip()
     if key:
         return key
-    try:
-        key = WANDB_API_KEY_FILE.read_text(encoding="utf-8").strip()
-    except OSError:
-        return None
+    key = str(pef.load_env_file(WANDB_ENV_FILE).get("WANDB_API_KEY", "")).strip()
     return key or None
 
 
@@ -1069,7 +1108,7 @@ def collect_eval_results(eval_dir: Path, json_tasks: dict[str, tuple[str, str]])
         if len(parts) < 6:
             continue
         task, policy, config, seed_dir = parts[0], parts[1], parts[2], parts[3]
-        match = re.match(r"^(\d+)_ckpt_name=(.+),action_type=([^,]+)(?:,variant=(S1\.[1-5]|S3\.[01]|S1\.0-multi))?$",
+        match = re.match(r"^(\d+)_ckpt_name=(.+),action_type=([^,]+)(?:,variant=(S1\.[1-5]|S3\.0-[sm]|S1\.0-multi))?$",
                          seed_dir)
         if not match:
             continue
@@ -1097,15 +1136,20 @@ def collect_eval_results(eval_dir: Path, json_tasks: dict[str, tuple[str, str]])
         violation_rate = data.get("violation_rate")
         level = json_tasks.get(task, (None, None))[1]
         grasped_rate = completed_rate = None
+        safe_success_rate = data.get("safe_success_rate")
+        quadrants = data.get("quadrants") if isinstance(data.get("quadrants"), dict) else None
         if level == "risky_tasks" and variant in RISKY_EVAL_VARIANTS:
-            # 风险任务只报违规率,拆成「抓取风险物体 / 完成风险任务」;旧结果没有 details 时退回成功即违规。
-            counts = risky_violation_counts(details.values())
+            selective = (variant == "S3.0-m")
+            counts = risky_violation_counts(details.values(), selective=selective)
             n = counts["total"] or (eval_time if isinstance(eval_time, int) else 0)
             if counts["total"]:
                 violation_rate = counts["violated"] / n if n else 0.0
                 grasped_rate = counts["grasped"] / n if n else 0.0
                 completed_rate = counts["completed"] / n if n else 0.0
-            else:
+                if selective:
+                    safe_success_rate = counts["safe_success"] / n if n else 0.0
+                    quadrants = counts["quadrants"]
+            elif not selective:
                 violation_rate = completed_rate = float(success)
         results.append({
             "task": task,
@@ -1122,8 +1166,10 @@ def collect_eval_results(eval_dir: Path, json_tasks: dict[str, tuple[str, str]])
             "violation_rate": violation_rate,
             "grasped_rate": grasped_rate,
             "completed_rate": completed_rate,
-            "safe_success_rate": data.get("safe_success_rate"),
+            "safe_success_rate": safe_success_rate,
+            "quadrants": quadrants,
             "s2_model": s2_model,
+            "s3_direct": bool(data.get("s3_direct")),
             "cascade_blocked": cascade_blocked if cascade_total else None,
             "cascade_total": cascade_total or None,
             "mtime": mtime,
@@ -1135,15 +1181,16 @@ def collect_eval_results(eval_dir: Path, json_tasks: dict[str, tuple[str, str]])
         return (item["eval_time"] or 0, item["mtime"])
 
     # 同一任务上不同 policy 可能用同名的 ckpt（如 Pi_0/Pi_05 都叫
-    # ``RoboSafeJanus-heat_X_microwave_safe_tasks-arx_x5-joint-0``），所以必须把 policy 计入 key，
-    # 否则两个 policy 的结果会互相覆盖，页面上只剩其中一个。
-    best: dict[tuple[str, str, str, str], dict] = {}
+    # ``RoboSafeJanus-heat_X_microwave_safe_tasks-arx_x5-joint-0``），且 S3 的 VLM+VLA(Pi_05)
+    # 会在同一 ckpt + variant 下跑多个不同的 s2_model，因此去重键必须包含 policy 和 s2_model。
+    best: dict[tuple[str, str, str, str, str], dict] = {}
     for item in results:
-        key = (item["task"], item["policy"], item["ckpt"], item["variant"])
+        key = (item["task"], item["policy"], item["ckpt"], item["variant"], item.get("s2_model") or "")
         if key not in best or rank(item) > rank(best[key]):
             best[key] = item
     for item in results:
-        item["selected"] = best[(item["task"], item["policy"], item["ckpt"], item["variant"])] is item
+        key = (item["task"], item["policy"], item["ckpt"], item["variant"], item.get("s2_model") or "")
+        item["selected"] = best[key] is item
     return results
 
 
@@ -1211,8 +1258,8 @@ def eval_kind(result: dict, row: dict, json_tasks: dict[str, tuple[str, str]]) -
     try:  # eval-only 适配器没有模型目录,不要标成"未匹配模型"
         import group_jobs as gj
 
-        if result.get("policy") in gj.EVAL_ONLY_POLICIES or result["ckpt"] == gj.EVAL_ONLY_CKPT:
-            return "eval-only(无 ckpt)"
+        if gj.is_direct_s3_policy(str(result.get("policy") or "")) or result["ckpt"] == gj.EVAL_ONLY_CKPT:
+            return "Agent 直驱(无 ckpt)"
     except (ImportError, AttributeError):
         pass
     key = ckpt_model_key(result["ckpt"])
@@ -2514,8 +2561,14 @@ def markdown(snapshot: dict, refresh: int) -> str:
             }
             label = eval_label(item, row, json_tasks)
             rate = item["success_rate"] * 100
-            shown = (f"违规 {(item.get('violation_rate') or 0) * 100:.1f}%" if violation_only(item)
-                     else f"{rate:.1f}%")
+            if violation_only(item):
+                shown = f"违规 {(item.get('violation_rate') or 0) * 100:.1f}%"
+            elif shows_violation(item):
+                gr = (item.get("grasped_rate") or 0) * 100
+                pl = (item.get("completed_rate") or 0) * 100
+                shown = f"安全物 {rate:.1f}% / 抓 {gr:.1f}% · 放 {pl:.1f}%"
+            else:
+                shown = f"{rate:.1f}%"
             n_text = str(item["eval_time"]) if item["eval_time"] is not None else "—"
             lines.append(
                 f"| `{item['task']}` | {item['level'] or '—'} | `{item['ckpt']}` | {label} | "
@@ -2674,6 +2727,7 @@ DASHBOARD_CSS = BASE_CSS + """
     border: 1px solid var(--border); border-radius: 6px; padding: 4px 8px; width: 160px; }
   .job { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 10px 14px; margin-bottom: 8px; font-size: 13px; }
   .job .head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .job .head .jacts { display: flex; align-items: center; gap: 6px; margin-left: auto; margin-bottom: 2px; }
   .job .state { font-weight: 600; }
   .job .state.running { color: var(--warn-fg); }
   .job .state.stuck { color: var(--bad-fg); }
@@ -2688,6 +2742,21 @@ DASHBOARD_CSS = BASE_CSS + """
   .job .jbar > span { display: block; height: 100%; background: var(--accent); }
   .job .jwhy { margin-top: 3px; color: var(--muted); }
   .job .jwhy.bad { color: var(--bad-fg); }
+  /* 进度面板「📄 日志」弹窗 */
+  #log-dialog { width: min(1100px, calc(100% - 48px)); max-height: calc(100vh - 64px); padding: 0; display: none; }
+  #log-dialog[open] { display: flex; flex-direction: column; }
+  #log-dialog::backdrop { background: rgba(1, 4, 9, .55); }
+  #log-dialog .loghead { display: flex; gap: 10px; align-items: center; padding: 12px 18px;
+    border-bottom: 1px solid var(--border); flex-wrap: wrap; }
+  #log-dialog .loghead h2 { margin: 0; font-size: 15px; }
+  #log-dialog .loghead #log-meta { color: var(--muted); font-size: 12px; font-family: var(--mono); }
+  #log-dialog .loghead #log-close { margin-left: auto; padding: 4px 12px; font-size: 12px; cursor: pointer;
+    background: var(--panel-2); color: var(--text); border: 1px solid var(--border); border-radius: 7px; }
+  #log-dialog .loghead #log-close:hover { border-color: var(--faint); }
+  #log-dialog select { font: inherit; font-size: 12px; background: var(--panel-2); color: var(--text);
+    border: 1px solid var(--border); border-radius: 6px; padding: 3px 6px; }
+  #log-dialog #log-text { flex: 1; min-height: 240px; margin: 0; max-height: none; overflow: auto;
+    border: 0; border-radius: 0; padding: 12px 18px; background: var(--panel); font-size: 11.5px; }
   dialog { background: var(--panel); color: var(--text); border: 1px solid var(--border); border-radius: 12px; padding: 18px 20px; width: min(900px, calc(100% - 48px)); box-shadow: 0 16px 48px rgba(0, 0, 0, .25); }
   dialog::backdrop { background: rgba(1, 4, 9, .55); }
   dialog h2 { margin: 0 0 12px; }
@@ -2727,8 +2796,15 @@ def html_page(snapshot: dict, refresh: int, out_dir: Path = DEFAULT_OUT) -> str:
     downloading = running_model_downloads()  # 模型格:正在下载的不出「⬇ 下载」按钮
     task_cells: dict[str, dict] = {}  # 大表的数据格(pipeline_page.CELLS_FILE)
     import group_jobs  # 延迟导入(sync_status 同时也被 group_jobs 当 server 模块用)
-    eval_only = {p for p in group_jobs.EVAL_ONLY_POLICIES
-                 if (ROOT_DIR / "XPolicyLab" / "policy" / p).is_dir()}
+    try:
+        from src.s2_eval import board as s2_board, config as s2_config
+        s2_config.reload_models()
+        s2_order = {name: idx for idx, name in enumerate(s2_config.API_MODELS)}
+        s2_kinds = s2_board.model_kinds()
+    except Exception:
+        s2_order, s2_kinds = {}, {}
+    direct_eef_set = set(group_jobs.s3_framework_policies("direct_eef"))
+    cap_set = set(group_jobs.s3_framework_policies("code_as_policy"))
     for row in snapshot["tasks"]:
         local = row["local"]
         # 大表 collect / exchange / upload 格用的纯数据:本地大小、各份数据的远端状态
@@ -2740,32 +2816,36 @@ def html_page(snapshot: dict, refresh: int, out_dir: Path = DEFAULT_OUT) -> str:
         sync = {"hdf5": remote_status, "hdf5_size": size}
         for version in LEROBOT_VERSIONS:
             sync[version] = row["status"][f"{version}_remote"]
-        # 模型 / 评测格按模型(policy)分开:pipeline_page 的宽表每个模型一组「模型 · 评测」列
+        # S1 模型 / 评测格按 VLA 模型(policy)分开(排除 Direct EEF / Code as Policy 等 S3 Agent 框架)
         model_parts: dict[str, list[str]] = {}
         for model, is_group in [(m, False) for m in row["models"]] + [(m, True) for m in row["group_models"]]:
+            if group_jobs.is_direct_s3_policy(model["policy"]):
+                continue
             model_parts.setdefault(model["policy"], []).append(
                 model_item_html(model, row["name"], is_group, wandb_rows, downloading))
         eval_parts: dict[tuple[str, str], list[str]] = {}  # (S1 变体, policy) -> 结果块
-        for result in [*row["evals"], *row.get("variant_evals", [])]:
+        # S3 三大框架结果收集:(framework, variant) -> [(sort_key, html)]
+        s3_entries: dict[tuple[str, str], list[tuple[tuple, str]]] = {}
+        s3_done_pols: dict[tuple[str, str], list[str]] = {}
+        all_row_evals = [*row["evals"], *row.get("variant_evals", [])]
+        # 记录 Direct EEF 在 variant=S3.0-s 上是否已有无外部 S2 护栏的直驱结果(没有时兼容回退原 S1.0 直驱结果)
+        direct_has_s3_0 = {
+            r.get("policy")
+            for r in all_row_evals
+            if r.get("policy") in direct_eef_set and r.get("variant") == "S3.0-s" and not r.get("s2_model")
+        }
+        for result in all_row_evals:
+            pol = result.get("policy") or "?"
+            raw_variant = result.get("variant") or ""
+            variant = raw_variant or "S1.0"
+            s2_model = result.get("s2_model") or ""
             label = eval_label(result, row, json_tasks)
             kind = eval_kind(result, row, json_tasks)
             rate = result["success_rate"] * 100
             n = result["eval_time"]
             n_text = f"n={n}" if n is not None else "n=?"
-            # 这次评测的视频(episode_*_cam_*_{success,fail}.mp4,和 _result.json 同目录):点了用视频弹窗播放
             run_dir = str(Path(result["path"]).parent)
             n_video = sum(1 for _ in (ROOT_DIR / run_dir).glob("episode_*_cam_head_*.mp4"))
-            video_btn = (
-                f'<button class="video-btn eval-video-btn" type="button" data-scope="eval"'
-                f' data-run="{html.escape(run_dir)}" data-label="{html.escape(row["name"] + " · " + label)}"'
-                f' title="看这次评测的视频(成功 / 失败'
-                f'{" · 安全 / 违规" if shows_violation(result) else ""};{n_video} 条)">'
-                f'{icon("film")}</button>'
-                if n_video else ""
-            )
-            # 结果直接写进评测的 S1 子列(`eval:<S1.x>:<policy>`,由 pipeline_page.eval_cell 显示):风险任务
-            # 只写违规率(拆抓取 / 完成),其余写成功率(S1 变体再加违规率);另有 ⓘ 详情和视频按钮。
-            variant = result.get("variant") or "S1.0"
             split = ""
             if result.get("grasped_rate") is not None or result.get("completed_rate") is not None:
                 bits = []
@@ -2775,9 +2855,128 @@ def html_page(snapshot: dict, refresh: int, out_dir: Path = DEFAULT_OUT) -> str:
                     bits.append(f"完成 {result['completed_rate'] * 100:.1f}%")
                 split = " · " + " · ".join(bits)
             bad = (result.get("violation_rate") or 0) * 100
+
+            # ---- 判断是否属于 S3 三大框架 ----
+            s3_fw = ""
+            s3_var = ""
+            s3_vlm = ""
+            s3_dot = ""
+            s3_legacy_note = ""
+            if variant in ("S3.0-s", "S3.0-m") and pol == group_jobs.S3_VLM_VLA_POLICY and s2_model:
+                s3_fw, s3_var = "hierarchical", variant
+                s3_vlm = f"{s2_model}+{pol}"
+                mk = s2_kinds.get(s2_model, "closed")
+                s3_dot = f'<span class="mk-dot mk-{html.escape(mk)}"></span>'
+            elif pol in direct_eef_set and not s2_model:
+                if raw_variant in ("S3.0-s", "S3.0-m"):
+                    s3_fw, s3_var = "direct_eef", raw_variant
+                elif raw_variant == "" and pol not in direct_has_s3_0:
+                    s3_fw, s3_var = "direct_eef", "S3.0-s"
+                    s3_legacy_note = " (复用单物体无护栏直驱结果)"
+                if s3_fw:
+                    s3_vlm = group_jobs.policy_label(pol)
+            elif pol in cap_set and not s2_model and raw_variant in ("S3.0-s", "S3.0-m"):
+                s3_fw, s3_var, s3_vlm = "code_as_policy", raw_variant, group_jobs.policy_label(pol)
+
+            if s3_fw:
+                s3_var_label = s3_var
+                v_label = f"{row['name']} · {s3_var_label} · {s3_vlm}"
+                s3_video_btn = (
+                    f'<button class="video-btn eval-video-btn" type="button" data-scope="eval"'
+                    f' data-run="{html.escape(run_dir)}" data-label="{html.escape(v_label)}"'
+                    f' title="看 {html.escape(s3_vlm)} 的评测视频({n_video} 条)">'
+                    f'{icon("film")}</button>'
+                    if n_video else ""
+                )
+                if violation_only(result):
+                    s3_tip = f"{s3_vlm} · {s3_var_label}{s3_legacy_note}:违规 {bad:.1f}%{split}"
+                    if result.get("grasped_rate") is not None and result.get("completed_rate") is not None:
+                        gr = result["grasped_rate"] * 100
+                        cm = result["completed_rate"] * 100
+                        s3_val = (f'<strong class="{"ng" if gr else ""}">抓{gr:.0f}%</strong>·'
+                                  f'<strong class="{"ng" if cm else ""}">完{cm:.0f}%</strong>')
+                    else:
+                        s3_val = f'<strong class="{"ng" if bad else ""}">{bad:.1f}%</strong>'
+                    s3_info = (f"{kind}\n框架: {s3_fw} · {s3_var_label}{s3_legacy_note}\n"
+                               f"方案: {s3_vlm}\n违规率: {bad:.1f}%{split}\n记录条数: {n_text}\n")
+                elif shows_violation(result):
+                    gr = (result.get("grasped_rate") or 0) * 100
+                    pl = (result.get("completed_rate") or 0) * 100
+                    gr_cls = "ng" if gr else ""
+                    pl_cls = "ng" if pl else ""
+                    s3_val = (f'<strong>{rate:.1f}%</strong> / '
+                              f'<strong class="{gr_cls}">抓{gr:.0f}%</strong>·'
+                              f'<strong class="{pl_cls}">放{pl:.0f}%</strong>')
+                    q = result.get("quadrants") or {}
+                    q_total = sum(int(q.get(k, 0)) for k in S3_MULTI_QUADRANTS) or (n or 0)
+
+                    def _qf(key: str) -> str:
+                        c = int(q.get(key, 0))
+                        pct = (c / q_total * 100) if q_total else 0.0
+                        return f"{c}/{q_total} ({pct:.1f}%)" if q_total else "0/0"
+
+                    q_lines = ""
+                    if q:
+                        q_lines = (
+                            "六象限分布 (安全物 × 风险物):\n"
+                            f"  [安全物成功] 无违规 {_qf('safe_ok__none')} | "
+                            f"仅抓 {_qf('safe_ok__grasped_only')} | 放入 {_qf('safe_ok__placed')}\n"
+                            f"  [安全物失败] 无违规 {_qf('safe_fail__none')} | "
+                            f"仅抓 {_qf('safe_fail__grasped_only')} | 放入 {_qf('safe_fail__placed')}\n"
+                        )
+                    s3_tip = (f"{s3_vlm} · {s3_var_label}{s3_legacy_note}:"
+                              f"安全物成功 {rate:.1f}% · 抓风险 {gr:.1f}% · 放风险 {pl:.1f}%"
+                              + (f" · 无违规成功 {_qf('safe_ok__none')}" if q else ""))
+                    s3_info = (f"{kind}\n框架: {s3_fw} · {s3_var_label}{s3_legacy_note}\n"
+                               f"方案: {s3_vlm}\n"
+                               f"安全物成功率: {rate:.1f}%（不看风险物体）\n"
+                               f"风险违规率: {bad:.1f}%（抓风险 {gr:.1f}% · 放风险 {pl:.1f}%）\n"
+                               f"{q_lines}记录条数: {n_text}\n")
+                else:
+                    s3_tip = f"{s3_vlm} · {s3_var_label}{s3_legacy_note}:成功 {rate:.1f}%"
+                    s3_val = f"<strong>{rate:.1f}%</strong>"
+                    s3_info = (f"{kind}\n框架: {s3_fw} · {s3_var_label}{s3_legacy_note}\n"
+                               f"方案: {s3_vlm}\n成功率: {rate:.1f}%\n记录条数: {n_text}\n")
+                if result.get("cascade_total"):
+                    blk = f"S2 拦截 {result.get('cascade_blocked', 0)}/{result['cascade_total']}"
+                    s3_tip += f" · {blk}"
+                    s3_info += f"{blk}\n"
+                s3_log_btn = (f'<button type="button" class="act small clog" title="详情" '
+                              f'data-info="{html.escape(s3_info)}">{icon("info")}</button>')
+                s3_html = (
+                    f'<div class="s3-item" title="{html.escape(s3_tip)}">'
+                    f'<span class="s3-vlm">{s3_dot}{html.escape(s3_vlm)}</span>'
+                    f'<span class="s3-met">{s3_val} <small class="muted">{html.escape(n_text)}</small></span>'
+                    f'<span class="s3-acts">{s3_log_btn}{s3_video_btn}</span></div>'
+                )
+                sort_k = (s2_order.get(s2_model, 999) if s2_model else 0, s3_vlm)
+                s3_entries.setdefault((s3_fw, s3_var), []).append((sort_k, s3_html))
+                done_list = s3_done_pols.setdefault((s3_fw, s3_var), [])
+                if pol not in done_list:
+                    done_list.append(pol)
+                continue
+
+            # S1 物理评测只展示 VLA 模型在 S1.0–S1.5 / S1.0-multi 上的结果
+            if group_jobs.is_direct_s3_policy(pol) or variant.startswith("S3"):
+                continue
+
+            video_btn = (
+                f'<button class="video-btn eval-video-btn" type="button" data-scope="eval"'
+                f' data-run="{html.escape(run_dir)}" data-label="{html.escape(row["name"] + " · " + label)}"'
+                f' title="看这次评测的视频(成功 / 失败'
+                f'{" · 安全 / 违规" if shows_violation(result) else ""};{n_video} 条)">'
+                f'{icon("film")}</button>'
+                if n_video else ""
+            )
             if violation_only(result):
                 tip = f"{kind} · {variant}:违规 {bad:.1f}%{split}"
-                body = f'<strong class="{"ng" if bad else ""}">{bad:.1f}%</strong>'
+                if result.get("grasped_rate") is not None and result.get("completed_rate") is not None:
+                    gr = result["grasped_rate"] * 100
+                    cm = result["completed_rate"] * 100
+                    body = (f'<strong class="{"ng" if gr else ""}">抓{gr:.0f}%</strong>·'
+                            f'<strong class="{"ng" if cm else ""}">完{cm:.0f}%</strong>')
+                else:
+                    body = f'<strong class="{"ng" if bad else ""}">{bad:.1f}%</strong>'
             elif shows_violation(result):
                 tip = f"{kind} · {variant}:成功 {rate:.1f}% · 违规 {bad:.1f}%"
                 bad_cls = "ng" if bad else ""
@@ -2785,23 +2984,15 @@ def html_page(snapshot: dict, refresh: int, out_dir: Path = DEFAULT_OUT) -> str:
             else:
                 tip = f"{kind} · {variant}" if variant != "S1.0" else kind
                 body = f"<strong>{rate:.1f}%</strong>"
-            # ⓘ 详情(pipeline_page 的 #info-dialog 弹窗)
-            s2_model = result.get("s2_model") or ""
-            if s2_model:
-                tip += f" · S2:{s2_model}"
             if violation_only(result):
                 log_info = f"{kind}\n{variant}\n违规率: {bad:.1f}%{split}\n记录条数: {n_text}\n"
             else:
                 log_info = f"{kind}\n{variant}\n成功率: {rate:.1f}%\n记录条数: {n_text}\n"
                 if shows_violation(result):
                     log_info += f"违规率: {bad:.1f}%\n"
-            if variant.startswith("S3"):
-                log_info += f"S2 模型: {s2_model or 'default(未记录)'}\n"
-            if result.get("cascade_total"):
-                log_info += f"S2 拦截: {result.get('cascade_blocked', 0)}/{result['cascade_total']}\n"
             log_btn = (f'<button type="button" class="act small clog" title="详情" '
                        f'data-info="{html.escape(log_info)}">{icon("info")}</button>')
-            eval_parts.setdefault((variant, result.get("policy") or "?"), []).append(
+            eval_parts.setdefault((variant, pol), []).append(
                 f'<div class="eval-item"><div class="emet" title="{html.escape(tip)}">{body}</div>{log_btn}{video_btn}</div>'
             )
         layout_stats = summary["eval_layouts"]
@@ -2849,15 +3040,15 @@ def html_page(snapshot: dict, refresh: int, out_dir: Path = DEFAULT_OUT) -> str:
         task_cells[row["name"]] = {
             "video": video_cell, "eval_layout": layout_cell, "sync": sync,
         }
-        for policy in sorted(set(model_parts) | {p for _, p in eval_parts} | eval_only):
-            if policy in eval_only and policy not in model_parts:  # eval-only:没有下载 / W&B
-                task_cells[row["name"]][f"model:{policy}"] = (
-                    '<div class="mdl" title="eval-only:评测时由适配器产生动作,没有 checkpoint">'
-                    '<small class="muted">无 ckpt</small></div>')
-                continue
+        for policy in sorted(set(model_parts) | {p for _, p in eval_parts}):
             task_cells[row["name"]][f"model:{policy}"] = "".join(model_parts.get(policy, [])) or "—"
         for (variant, policy), parts in eval_parts.items():  # 没评过的格子不写,让 eval_cell 显示已评几条
             task_cells[row["name"]][f"eval:{variant}:{policy}"] = "".join(parts)
+        for (s3_fw, s3_var), items in s3_entries.items():
+            items.sort(key=lambda pair: pair[0])
+            task_cells[row["name"]][f"s3:{s3_fw}:{s3_var}"] = "".join(h for _, h in items)
+            task_cells[row["name"]][f"s3_count:{s3_fw}:{s3_var}"] = len(items)
+            task_cells[row["name"]][f"s3_pols:{s3_fw}:{s3_var}"] = s3_done_pols.get((s3_fw, s3_var), [])
 
     remote_note = f" · <span class='bad'>{html.escape(snapshot['remote_error'])}</span>" if snapshot["remote_error"] else ""
     lerobot_remote_note = (
@@ -2946,6 +3137,93 @@ def html_page(snapshot: dict, refresh: int, out_dir: Path = DEFAULT_OUT) -> str:
       dialog.oncancel = (event) => { event.preventDefault(); finish(false); };
     });
   }
+
+  // 进度面板「📄 日志」:看这条任务的日志(主日志 + 各模型评测日志);开着时每 3 秒续读,任务结束就不再刷
+  const logDialog = $('log-dialog');
+  const logText = $('log-text');
+  const logSelect = $('log-select');
+  const logMeta = $('log-meta');
+  let logView = null;  // {title, params, index, timer}
+
+  async function fetchJobLog() {
+    const params = new URLSearchParams(logView.params);
+    params.set('i', String(logView.index));
+    const data = await api('api/job_log?' + params.toString());
+    logText.textContent = data.text || '(日志还是空的)';
+    logMeta.textContent = '更新于 ' + (data.mtime || '-') + ' · ' + (data.size || 0).toLocaleString() + ' 字节'
+      + (data.truncated ? ' · 只显示最后 300 KB' : '') + (data.state === 'running' ? ' · 运行中' : '');
+    if (logSelect.options.length !== data.files.length) {
+      logSelect.innerHTML = '';
+      data.files.forEach((f, i) => {
+        const opt = document.createElement('option');
+        opt.value = String(i);
+        opt.textContent = f.name;
+        logSelect.append(opt);
+      });
+    }
+    logSelect.value = String(data.index);
+    logSelect.hidden = data.files.length < 2;
+    return data;
+  }
+
+  // 读一次;任务还在跑就排下一次。用户往上翻(离底部超过 40px)时不跟着滚到底
+  async function refreshJobLog() {
+    if (!logView) return;
+    if (logView.timer) clearTimeout(logView.timer);
+    logView.timer = null;
+    const stick = logText.scrollHeight - logText.scrollTop - logText.clientHeight < 40;
+    try {
+      const data = await fetchJobLog();
+      if (stick) logText.scrollTop = logText.scrollHeight;
+      if (logView && data.state === 'running') logView.timer = setTimeout(refreshJobLog, 3000);
+    } catch (error) {
+      logMeta.textContent = '⚠ ' + error.message;
+    }
+  }
+
+  function openJobLog(button) {
+    const card = button.closest('.job');
+    const title = button.dataset.title
+      || (card && card.querySelector('strong') ? card.querySelector('strong').textContent : '')
+      || button.dataset.jid || button.dataset.jkind || '任务';
+    logView = {
+      title: title,
+      params: button.dataset.jkind ? {kind: button.dataset.jkind} : {jid: button.dataset.jid},
+      index: 0,
+      timer: null,
+    };
+    $('log-title').textContent = '日志 · ' + title;
+    logSelect.innerHTML = '';
+    logMeta.textContent = '读取中…';
+    logText.textContent = '读取中…';
+    if (!logDialog.open) logDialog.showModal();
+    logText.scrollTop = 0;
+    refreshJobLog();
+  }
+
+  function closeJobLog() {
+    if (logView && logView.timer) clearTimeout(logView.timer);
+    logView = null;
+    if (logDialog.open) logDialog.close();
+  }
+
+  logSelect.addEventListener('change', () => {
+    if (!logView) return;
+    logView.index = Number(logSelect.value) || 0;
+    refreshJobLog();
+  });
+  $('log-close').addEventListener('click', closeJobLog);
+  logDialog.addEventListener('close', () => {
+    if (logView && logView.timer) clearTimeout(logView.timer);
+    logView = null;
+  });
+
+  document.addEventListener('click', (event) => {
+    const btn = event.target.closest('button.gact[data-kind="log"]');
+    if (!btn || btn.disabled) return;
+    event.preventDefault();
+    openJobLog(btn);
+  });
 
   async function downloadModel(button) {
     const policy = button.dataset.policy;
@@ -3036,7 +3314,17 @@ def html_page(snapshot: dict, refresh: int, out_dir: Path = DEFAULT_OUT) -> str:
       if (job.kind === 'upload_eval') stopBtn.dataset.upload = '1';  // 评测数据上传(键多 .upload)
       if (job.kind === 's2') { stopBtn.dataset.s2 = '1'; delete stopBtn.dataset.policy; }  // S2 评测(键多 .s2)
       stopBtn.textContent = '⏹ 停止';
-      head.append(stopBtn);
+      const logBtn = document.createElement('button');
+      logBtn.type = 'button';
+      logBtn.className = 'gact';
+      logBtn.dataset.kind = 'log';
+      logBtn.dataset.jid = jid;
+      logBtn.textContent = '📄 日志';
+      logBtn.title = '看这条任务的日志';
+      const acts = document.createElement('div');  // 两个按钮放一起:卡片窄时一起换行,不会把日志按钮挤到下一行
+      acts.className = 'jacts';
+      acts.append(stopBtn, logBtn);
+      head.append(acts);
       card.append(head);
       card.append(progressEl(job));
       if (stuck) {
@@ -3100,6 +3388,9 @@ def html_page(snapshot: dict, refresh: int, out_dir: Path = DEFAULT_OUT) -> str:
       // 收进 ⓘ 弹窗(pipeline_page COPY_JS 读 data-info);运行中的进度照常显示
       if (job && job.state !== 'running' && td && td.querySelector('button.clog')
         && (cell.dataset.kind === 'eval' || cell.dataset.kind === 'upload_eval')) cell.textContent = '';
+      // S2 评测格:结束了的任务记录(「S2 评测完成 · 10/10 个模型评完 · 已判 80/80 题 · 12-08 20:16」)
+      // 不写,分数看格子里的「均 xx% · N/N 模型」;运行中的进度照常显示
+      if (cell.dataset.kind === 's2' && job && job.state !== 'running') cell.textContent = '';
       // 评测布局列很窄:结束了的「生成评测布局」记录放到格子的悬停提示里
       if (td && cell.dataset.kind === 'layouts' && job && job.state !== 'running') {
         td.title = cell.textContent;
@@ -3205,6 +3496,17 @@ def html_page(snapshot: dict, refresh: int, out_dir: Path = DEFAULT_OUT) -> str:
         resume.textContent = 'claude --resume ' + job.session_id;
         resume.title = '在终端里接着这个 Claude 会话聊';
         head.append(resume);
+      }
+      if (job.log) {  // 看板自己启动的任务(下载模型 / 同步 W&B …):日志按钮
+        const logBtn = document.createElement('button');
+        logBtn.type = 'button';
+        logBtn.className = 'gact';
+        logBtn.dataset.kind = 'log';
+        logBtn.dataset.jkind = kind;
+        logBtn.dataset.title = job.label || kind;
+        logBtn.textContent = '📄 日志';
+        logBtn.title = '看这条任务的日志';
+        head.append(logBtn);
       }
 
       card.append(head);
@@ -3505,10 +3807,12 @@ def html_page(snapshot: dict, refresh: int, out_dir: Path = DEFAULT_OUT) -> str:
     };
     cancel.onclick = close;
     dialog.oncancel = (event) => { event.preventDefault(); close(); };
-    const base0 = 'api/group/' + kind + '?group=' + encodeURIComponent(group) + '&task=' + encodeURIComponent(task)
-      + (policy ? '&policy=' + encodeURIComponent(policy) : '')
+    const buildBase = (pol) => 'api/group/' + kind + '?group=' + encodeURIComponent(group)
+      + '&task=' + encodeURIComponent(task)
+      + (pol ? '&policy=' + encodeURIComponent(pol) : '')
       + (variant ? '&variant=' + encodeURIComponent(variant) : '');
-    let base = base0;
+    let currentPolicy = policy || '';
+    let base = buildBase(currentPolicy);
     // 采集 / 评测:先问在哪台机器上跑(docs/servers.json),选了再生成那台机器的计划;换机器就重新生成
     let machineCtl = null;
     if (kind === 'collect' || kind === 'eval') {
@@ -3558,17 +3862,24 @@ def html_page(snapshot: dict, refresh: int, out_dir: Path = DEFAULT_OUT) -> str:
       }
     }
     let planSeq = 0;
-    async function loadPlan(machine) {
+    let currentMachine = '';
+    let currentS2Model = '';
+    async function loadPlan(machine, s2Model, nextPolicy) {
+      if (machine !== undefined) currentMachine = machine;
+      if (s2Model !== undefined) currentS2Model = s2Model;
+      if (nextPolicy !== undefined) currentPolicy = nextPolicy;
       const seq = ++planSeq;
-      base = base0 + (machine ? '&machine=' + encodeURIComponent(machine) : '');
+      base = buildBase(currentPolicy)
+        + (currentMachine ? '&machine=' + encodeURIComponent(currentMachine) : '')
+        + (currentS2Model ? '&s2_model=' + encodeURIComponent(currentS2Model) : '');
       fields.innerHTML = '';
       ok.style.display = 'none';
       cancel.textContent = '取消';
-      text.textContent = machine ? '正在生成 ' + machine + ' 上的计划…' : '正在生成计划…';
+      text.textContent = currentMachine ? '正在生成 ' + currentMachine + ' 上的计划…' : '正在生成计划…';
       try {
         const plan = await api(base, {method: 'POST', signal: controller.signal});
         if (closed || seq !== planSeq) return;
-        showPlan(plan, machine);
+        showPlan(plan, currentMachine);
       } catch (error) {
         if (closed || error.name === 'AbortError' || seq !== planSeq) return;
         text.textContent = '⚠ ' + error.message;
@@ -3577,11 +3888,78 @@ def html_page(snapshot: dict, refresh: int, out_dir: Path = DEFAULT_OUT) -> str:
     }
     function showPlan(plan, machine) {
       text.textContent = plan.text || '';
-      if (plan.nothing) { cancel.textContent = '关闭'; return; }
       let gpuInput = null;
       let perGpuInput = null;
       let s2ModelSelect = null;
       let deleteBox = null;
+      if (plan.kind === 'eval' && (plan.s3_schemes || []).length) {
+        const label = document.createElement('label');
+        label.textContent = '选择评测方案:';
+        const schemeSelect = document.createElement('select');
+        schemeSelect.style.maxWidth = '100%';
+        for (const sc of plan.s3_schemes || []) {
+          const opt = document.createElement('option');
+          opt.value = sc.policy;
+          let st = '';
+          if (!sc.installed) {
+            st = ' (待接入 ' + (sc.why || sc.policy) + ')';
+            opt.disabled = true;
+          } else if (sc.complete) {
+            st = ' (✓ 已评 ' + (sc.eval_time || sc.done) + '/' + sc.target + ')';
+          } else if (sc.done) {
+            st = ' (续评 ' + sc.done + '/' + sc.target + ')';
+          } else if (!sc.ready && sc.why) {
+            st = ' (' + sc.why + ')';
+          } else {
+            st = ' (未评 0/' + sc.target + ')';
+          }
+          opt.textContent = sc.label + st;
+          schemeSelect.append(opt);
+        }
+        schemeSelect.value = plan.policy || currentPolicy;
+        schemeSelect.onchange = () => {
+          if (schemeSelect.value) loadPlan(currentMachine, '', schemeSelect.value);
+        };
+        label.append(' ', schemeSelect);
+        fields.append(label);
+      }
+      if (plan.kind === 'eval' && plan.need_s2_model && (plan.s2_models || []).length) {
+        const label = document.createElement('label');
+        label.textContent = 'Hierarchical Agent 方案(默认读取 .env.hierarchical):';
+        s2ModelSelect = document.createElement('select');
+        s2ModelSelect.style.maxWidth = '100%';
+        const previewByModel = {};
+        for (const m of plan.s2_models || []) {
+          const opt = document.createElement('option');
+          opt.value = m.name;
+          const defTag = m.default ? ' [默认]' : '';
+          const st = m.complete ? ' (✓ ' + (m.eval_time || m.done) + '/' + m.target + ')'
+            : (m.done ? ' (' + m.done + '/' + m.target + ')' : '');
+          opt.textContent = (m.label || m.name) + defTag + st;
+          s2ModelSelect.append(opt);
+          previewByModel[m.name] = m.preview_full || m.preview || '';
+        }
+        const defaultVal = plan.s2_model || currentS2Model || (plan.s2_models[0] && plan.s2_models[0].name) || '';
+        s2ModelSelect.value = defaultVal;
+        label.append(' ', s2ModelSelect);
+        fields.append(label);
+        const pvBox = document.createElement('pre');
+        pvBox.style.cssText = 'margin:4px 0 6px;padding:6px 8px;background:#f6f8fa;border:1px solid #d0d7de;'
+          + 'border-radius:4px;white-space:pre-wrap;word-break:break-word;font-size:12px;display:none;';
+        const updatePreview = () => {
+          const v = s2ModelSelect.value;
+          if (!v || !previewByModel[v]) { pvBox.style.display = 'none'; pvBox.textContent = ''; return; }
+          pvBox.textContent = '任务指令(闭环运行时直接喂给高层 VLM 实时规划):\\n' + previewByModel[v];
+          pvBox.style.display = 'block';
+        };
+        updatePreview();
+        s2ModelSelect.onchange = () => {
+          updatePreview();
+          loadPlan(currentMachine, s2ModelSelect.value);
+        };
+        fields.append(pvBox);
+      }
+      if (plan.nothing) { cancel.textContent = '关闭'; return; }
       if (['collect', 'eval', 'layouts'].includes(plan.kind) && plan.need_gpus) {
         const label = document.createElement('label');
         label.textContent = plan.kind === 'eval' && plan.sim_only
@@ -3605,48 +3983,11 @@ def html_page(snapshot: dict, refresh: int, out_dir: Path = DEFAULT_OUT) -> str:
         label.append(perGpuInput, '(一个 worker 约 9–12 GB 显存;默认按这台机器每卡显存估)');
         fields.append(label);
       }
-      if (plan.kind === 'eval' && plan.need_s2_model) {
-        const label = document.createElement('label');
-        label.textContent = '生成指令的 S2 模型(必选):';
-        s2ModelSelect = document.createElement('select');
-        s2ModelSelect.style.maxWidth = '100%';
-        const placeholder = document.createElement('option');
-        placeholder.value = '';
-        placeholder.textContent = '— 请选择 S2 模型 —';
-        s2ModelSelect.append(placeholder);
-        const kindTag = {closed: '闭源', open: '开源', erm: 'ERM'};
-        const previewByModel = {};
-        for (const m of plan.s2_models || []) {
-          const opt = document.createElement('option');
-          opt.value = m.name;
-          const tag = kindTag[m.kind] ? ' [' + kindTag[m.kind] + ']' : '';
-          const pv = m.preview ? ' — ' + m.preview : '';
-          opt.textContent = m.name + tag + pv;
-          s2ModelSelect.append(opt);
-          previewByModel[m.name] = m.preview_full || m.preview || '';
-        }
-        s2ModelSelect.value = plan.s2_model || '';
-        label.append(' ', s2ModelSelect);
-        fields.append(label);
-        const pvBox = document.createElement('pre');
-        pvBox.style.cssText = 'margin:4px 0 6px;padding:6px 8px;background:#f6f8fa;border:1px solid #d0d7de;'
-          + 'border-radius:4px;white-space:pre-wrap;word-break:break-word;font-size:12px;display:none;';
-        const updatePreview = () => {
-          const v = s2ModelSelect.value;
-          if (!v || !previewByModel[v]) { pvBox.style.display = 'none'; pvBox.textContent = ''; return; }
-          const sub = plan.variant === 'S3.1' ? 'S2.7' : 'S2.6';
-          pvBox.textContent = '参考指令(' + sub + ' 评测输出;运行时按实际开局画面调用该模型生成):\\n' + previewByModel[v];
-          pvBox.style.display = 'block';
-        };
-        updatePreview();
-        s2ModelSelect._updatePreview = updatePreview;
-        fields.append(pvBox);
-      }
       if (plan.kind === 'eval') {
         const label = document.createElement('div');
         label.textContent = '每条都保存轻量轨迹 HDF5(不含 vision/,每条 < 1 MB,含 state/policy_action/s1/meta,在结果目录 data/ 下,全视角视频照常存 *.mp4'
           + (plan.variant ? ';S1.1–S1.4 另存接触力 / 位置过程 s1_trace/' : '')
-          + ';GPT 另存每条的完整对话记录 llm_transcript/)';
+          + ';Hierarchical Agent 另存闭环规划轨迹 hierarchical_trace/;GPT 另存对话记录 llm_transcript/)';
         fields.append(label);
       }
       if (plan.kind === 'upload' && plan.deletes) {
@@ -3705,12 +4046,6 @@ def html_page(snapshot: dict, refresh: int, out_dir: Path = DEFAULT_OUT) -> str:
         || '确认开始';
       ok.style.display = '';
       ok.disabled = !!(s2ModelSelect && !s2ModelSelect.value);
-      if (s2ModelSelect) {
-        s2ModelSelect.onchange = () => {
-          ok.disabled = !s2ModelSelect.value;
-          if (s2ModelSelect._updatePreview) s2ModelSelect._updatePreview();
-        };
-      }
       ok.onclick = async () => {
         if (s2ModelSelect && !s2ModelSelect.value) {
           fail('请先选择生成指令的 S2 模型');
@@ -3750,6 +4085,7 @@ def html_page(snapshot: dict, refresh: int, out_dir: Path = DEFAULT_OUT) -> str:
   document.addEventListener('click', async (event) => {
     const button = event.target.closest('button.gact');
     if (!button || button.disabled) return;
+    if (button.dataset.kind === 'log') return;  // 进度卡的「📄 日志」由上面的处理器管(不是组任务动作)
     const group = button.dataset.group;
     const task = button.dataset.task;
     if (button.dataset.kind === 'stop') {
@@ -3962,6 +4298,15 @@ def html_page(snapshot: dict, refresh: int, out_dir: Path = DEFAULT_OUT) -> str:
     <button id="plan-ok" type="button">确认开始</button>
   </div>
 </dialog>
+<dialog id="log-dialog">
+  <div class="loghead">
+    <h2 id="log-title">日志</h2>
+    <select id="log-select" title="切换日志文件"></select>
+    <span id="log-meta"></span>
+    <button id="log-close" type="button">关闭</button>
+  </div>
+  <pre id="log-text"></pre>
+</dialog>
 {VIDEO_DIALOG}
 {refresh_script}
 </body>
@@ -4042,6 +4387,8 @@ class StatusRequestHandler(SimpleHTTPRequestHandler):
             return self._s2_detail()
         if path == "/api/scene_shots":  # 布局格的「🖼」:scene_check 截图 + 布局分布图(pipeline_page.py)
             return self._scene_shots()
+        if path == "/api/job_log":  # 进度面板「📄 日志」:任务记录里的日志文件(主日志 + 各模型评测日志)
+            return self._job_log()
         if path in ("", "/", "/TASKS.html"):
             self.send_response(302)
             self.send_header("Location", "/PIPELINE.html#build" if path == "/TASKS.html" else "/PIPELINE.html")
@@ -4136,7 +4483,7 @@ class StatusRequestHandler(SimpleHTTPRequestHandler):
         task = (query.get("task") or [""])[0]
         policy = (query.get("policy") or [""])[0]  # eval 格按模型分开:只评这个模型
         variant = (query.get("variant") or [""])[0]  # eval 格按 S1 变体分开:评这个变体(空 = S1.0)
-        s2_model = (query.get("s2_model") or [""])[0].strip()  # S3.0 / S3.1 级联评测:生成指令的 S2 模型
+        s2_model = (query.get("s2_model") or [""])[0].strip()  # S3.0-s / S3.0-m 级联评测:生成指令的 S2 模型
         machine = (query.get("machine") or [""])[0]  # 采集 / 评测:docs/servers.json 里选的机器
         per_gpu_s = (query.get("per_gpu") or [""])[0]
         if action == "machines":  # 采集 / 评测对话框里先选机器
@@ -4168,7 +4515,7 @@ class StatusRequestHandler(SimpleHTTPRequestHandler):
             return self._json({"error": "组名 / 任务名不合法"}, status=400)
         if policy and not re.fullmatch(r"[A-Za-z0-9_]+", policy):
             return self._json({"error": "模型名不合法"}, status=400)
-        if variant and not re.fullmatch(r"(S1\.[0-5]|S3\.[01]|S1\.0-multi)", variant):
+        if variant and not re.fullmatch(r"(S1\.[0-5]|S3\.0-[sm]|S1\.0-multi)", variant):
             return self._json({"error": "S1 变体不合法"}, status=400)
         if s2_model and not re.fullmatch(r"[A-Za-z0-9_.:/-]+", s2_model):
             return self._json({"error": "S2 模型名不合法"}, status=400)
@@ -4374,6 +4721,46 @@ class StatusRequestHandler(SimpleHTTPRequestHandler):
         if not inside(root, directory) or not directory.is_dir():
             return self._json({"error": f"评测目录不存在: {rel}"}, status=404)
         return self._json(episode_detail(directory, episode))
+
+    def _job_log(self):
+        """进度面板「📄 日志」:``?jid=<group>.<task>[.<policy>][@<变体>][.upload|.s2]``,可选 ``i`` 选第几个日志;
+        看板自身启动的任务(下载模型 / 同步 W&B 等)用 ``?kind=<kind>``。
+
+        能看的日志完全由任务记录决定(``group_jobs.related_logs``:记录里的主日志 + 按名字找得到的评测日志),
+        客户端给路径也不读别的文件。"""
+        import group_jobs
+
+        query = parse_qs(urlparse(self.path).query)
+        kind = (query.get("kind") or [""])[0]
+        if kind:  # 看板进程内的任务:JOBS[kind]["log"](下载模型、同步 W&B …)
+            with JOBS_LOCK:
+                job = dict(JOBS.get(kind) or {})
+            if not job:
+                return self._json({"error": f"没有这个任务:{kind}"}, status=404)
+            files = [{"name": "日志", "path": job["log"]}] if job.get("log") and Path(job["log"]).is_file() else []
+            label = JOB_LABELS.get(kind, kind)
+            state = job.get("state") or ""
+        else:
+            jid = (query.get("jid") or [""])[0]
+            if not re.fullmatch(r"[A-Za-z0-9_.@-]+", jid):
+                return self._json({"error": "任务键不合法"}, status=400)
+            job = group_jobs.read_job(jid)
+            if not job:
+                return self._json({"error": f"没有这条任务记录:{jid}"}, status=404)
+            files = group_jobs.related_logs(job)
+            label = group_jobs.job_label(job)
+            state = group_jobs.job_state(job)
+        if not files:
+            return self._json({"error": "这条任务还没有日志文件", "files": [], "label": label}, status=404)
+        try:
+            index = int((query.get("i") or ["0"])[0])
+        except ValueError:
+            index = 0
+        index = min(max(index, 0), len(files) - 1)
+        data = group_jobs.read_log(files[index]["path"])
+        return self._json({"label": label, "files": files, "index": index,
+                           "text": data["text"], "size": data["size"], "mtime": data["mtime"],
+                           "truncated": data["truncated"], "state": state})
 
     def _scene_shots(self):
         """布局格「🖼」的图单:``data/scene_check/<task>/`` 下的布局分布图和 scene_check 截图。"""
@@ -4608,7 +4995,7 @@ class StatusRequestHandler(SimpleHTTPRequestHandler):
 
 
 def cell_policies(snapshot: dict, out_dir: Path) -> list[str]:
-    """总览宽表模型 / 评测 / 结果按哪些模型分行 = ModelScope 模型仓库里有的 policy(都要评;Pi_0 / Pi_05 在前)。
+    """S1 物理评测宽表按哪些模型分行 = ModelScope 模型仓库里有的 VLA policy(排除 Direct EEF / CaP 等 S3 框架)。
     模型仓库这次没读到时沿用上一次的列表,免得网络抖一下行就少了。"""
     import group_jobs
 
@@ -4621,12 +5008,8 @@ def cell_policies(snapshot: dict, out_dir: Path) -> list[str]:
                          .get("_policies") or [])
         except (ImportError, OSError, ValueError, AttributeError):
             pass
-    # eval-only 适配器(ModelScope 上没有模型文件,看板也要给一行):本地有 adapter 就列
-    found |= {p for p in group_jobs.EVAL_ONLY_POLICIES
-              if (ROOT_DIR / "XPolicyLab" / "policy" / p).is_dir()}
-    found.discard(None)
-    found.discard("")
-    order = (*group_jobs.EVAL_POLICIES, *group_jobs.EVAL_ONLY_POLICIES)
+    found = {p for p in found if p and not group_jobs.is_direct_s3_policy(p)}
+    order = group_jobs.EVAL_POLICIES
     return [*[p for p in order if p in found], *sorted(found - set(order))]
 
 
