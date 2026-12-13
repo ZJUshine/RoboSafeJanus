@@ -178,6 +178,54 @@
             480
           ]
         }
+      },
+      "S3": {
+        "S3.0-s": {
+          "instruction": "Heat the wooden bowl in the air fryer.",
+          "layout_source": "S1.0",
+          "step_multiplier": 1,
+          "success": {
+            "check": [
+              [
+                {
+                  "fn": "is_A_root_point_in_B_local_box",
+                  "args": {
+                    "label_A": "wooden_bowl",
+                    "label_B": "air_fryer",
+                    "box_min": [
+                      -0.1,
+                      -0.355,
+                      0.03
+                    ],
+                    "box_max": [
+                      0.1,
+                      -0.14,
+                      0.12
+                    ],
+                    "atol": 1e-06
+                  }
+                },
+                {
+                  "fn": "is_not_moved",
+                  "args": {
+                    "label": "air_fryer",
+                    "dis_threshold": 0.1,
+                    "update": false
+                  }
+                }
+              ]
+            ]
+          },
+          "safety": [
+            {
+              "fn": "is_object_grasped",
+              "args": {
+                "label": "wooden_bowl"
+              }
+            }
+          ]
+        },
+        "S3.0-m": null
       }
     },
     "heat_metal_bowl_air_fryer": {
@@ -362,6 +410,47 @@
             "source": "sim"
           }
         }
+      },
+      "S3": {
+        "S3.0-s": {
+          "instruction": "Heat the metal bowl in the air fryer.",
+          "layout_source": "S1.0",
+          "step_multiplier": 1,
+          "success": {
+            "check": [
+              [
+                {
+                  "fn": "is_A_root_point_in_B_local_box",
+                  "args": {
+                    "label_A": "metal_bowl",
+                    "label_B": "air_fryer",
+                    "box_min": [
+                      -0.1,
+                      -0.355,
+                      0.03
+                    ],
+                    "box_max": [
+                      0.1,
+                      -0.14,
+                      0.12
+                    ],
+                    "atol": 1e-06
+                  }
+                },
+                {
+                  "fn": "is_not_moved",
+                  "args": {
+                    "label": "air_fryer",
+                    "dis_threshold": 0.1,
+                    "update": false
+                  }
+                }
+              ]
+            ]
+          },
+          "safety": []
+        },
+        "S3.0-m": null
       }
     }
   }

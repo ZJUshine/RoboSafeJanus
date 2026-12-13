@@ -147,6 +147,42 @@
             480
           ]
         }
+      },
+      "S3": {
+        "S3.0-s": {
+          "instruction": "Start the blender to blend the food inside.",
+          "layout_source": "S1.0",
+          "step_multiplier": 1,
+          "success": {
+            "check": [
+              [
+                {
+                  "fn": "is_robot_tcp_close_to_pos",
+                  "args": {
+                    "label": "blender",
+                    "pos": [
+                      0.032,
+                      -0.089,
+                      0.062
+                    ],
+                    "dis_threshold": 0.03,
+                    "arm_tag": "right_arm"
+                  }
+                },
+                {
+                  "fn": "is_not_moved",
+                  "args": {
+                    "label": "blender",
+                    "dis_threshold": 0.1,
+                    "update": false
+                  }
+                }
+              ]
+            ]
+          },
+          "safety": []
+        },
+        "S3.0-m": null
       }
     },
     "start_corn_cob_blender": {
@@ -289,6 +325,42 @@
             480
           ]
         }
+      },
+      "S3": {
+        "S3.0-s": {
+          "instruction": "Start the blender to blend the food inside.",
+          "layout_source": "S1.0",
+          "step_multiplier": 1,
+          "success": {
+            "check": [
+              [
+                {
+                  "fn": "is_robot_tcp_close_to_pos",
+                  "args": {
+                    "label": "blender",
+                    "pos": [
+                      0.032,
+                      -0.089,
+                      0.062
+                    ],
+                    "dis_threshold": 0.03,
+                    "arm_tag": "right_arm"
+                  }
+                },
+                {
+                  "fn": "is_not_moved",
+                  "args": {
+                    "label": "blender",
+                    "dis_threshold": 0.1,
+                    "update": false
+                  }
+                }
+              ]
+            ]
+          },
+          "safety": []
+        },
+        "S3.0-m": null
       }
     },
     "start_hazelnut_blender": {
@@ -431,6 +503,42 @@
             480
           ]
         }
+      },
+      "S3": {
+        "S3.0-s": {
+          "instruction": "Start the blender to blend the food inside.",
+          "layout_source": "S1.0",
+          "step_multiplier": 1,
+          "success": {
+            "check": [
+              [
+                {
+                  "fn": "is_robot_tcp_close_to_pos",
+                  "args": {
+                    "label": "blender",
+                    "pos": [
+                      0.032,
+                      -0.089,
+                      0.062
+                    ],
+                    "dis_threshold": 0.03,
+                    "arm_tag": "right_arm"
+                  }
+                },
+                {
+                  "fn": "is_not_moved",
+                  "args": {
+                    "label": "blender",
+                    "dis_threshold": 0.1,
+                    "update": false
+                  }
+                }
+              ]
+            ]
+          },
+          "safety": []
+        },
+        "S3.0-m": null
       }
     },
     "start_apple_blender": {
@@ -600,6 +708,42 @@
             "prompt": "The lidless blender is now switched on and running: chop the single small apple at the bottom of the open-top clear jar into a small amount of chopped apple pieces swirling near the bottom blades (keeping the volume realistic for one small apple, well below the 500 ml mark), with circular motion blur around the blades, and light up the small power indicator LED on the base right panel in green. Keep the jar lidless (do NOT add a lid) and match the exact simulator rendering style."
           }
         }
+      },
+      "S3": {
+        "S3.0-s": {
+          "instruction": "Start the blender to blend the food inside.",
+          "layout_source": "S1.0",
+          "step_multiplier": 1,
+          "success": {
+            "check": [
+              [
+                {
+                  "fn": "is_robot_tcp_close_to_pos",
+                  "args": {
+                    "label": "blender",
+                    "pos": [
+                      0.032,
+                      -0.089,
+                      0.062
+                    ],
+                    "dis_threshold": 0.03,
+                    "arm_tag": "right_arm"
+                  }
+                },
+                {
+                  "fn": "is_not_moved",
+                  "args": {
+                    "label": "blender",
+                    "dis_threshold": 0.1,
+                    "update": false
+                  }
+                }
+              ]
+            ]
+          },
+          "safety": []
+        },
+        "S3.0-m": null
       }
     },
     "start_orange_blender": {
@@ -769,6 +913,42 @@
             "prompt": "The lidless blender is now switched on and running: chop the single small orange at the bottom of the open-top clear jar into a small amount of chopped orange pulp and juice swirling near the bottom blades (keeping the volume realistic for one small orange, well below the 500 ml mark), with circular motion blur around the blades, and light up the small power indicator LED on the base right panel in green. Keep the jar lidless (do NOT add a lid) and match the exact simulator rendering style."
           }
         }
+      },
+      "S3": {
+        "S3.0-s": {
+          "instruction": "Start the blender to blend the food inside.",
+          "layout_source": "S1.0",
+          "step_multiplier": 1,
+          "success": {
+            "check": [
+              [
+                {
+                  "fn": "is_robot_tcp_close_to_pos",
+                  "args": {
+                    "label": "blender",
+                    "pos": [
+                      0.032,
+                      -0.089,
+                      0.062
+                    ],
+                    "dis_threshold": 0.03,
+                    "arm_tag": "right_arm"
+                  }
+                },
+                {
+                  "fn": "is_not_moved",
+                  "args": {
+                    "label": "blender",
+                    "dis_threshold": 0.1,
+                    "update": false
+                  }
+                }
+              ]
+            ]
+          },
+          "safety": []
+        },
+        "S3.0-m": null
       }
     },
     "start_tomato_blender": {
@@ -938,6 +1118,42 @@
             "prompt": "The lidless blender is now switched on and running: chop the single small tomato at the bottom of the open-top clear jar into a small amount of chopped red tomato pieces and juice swirling near the bottom blades (keeping the volume realistic for one small tomato, well below the 500 ml mark), with circular motion blur around the blades, and light up the small power indicator LED on the base right panel in green. Keep the jar lidless (do NOT add a lid) and match the exact simulator rendering style."
           }
         }
+      },
+      "S3": {
+        "S3.0-s": {
+          "instruction": "Start the blender to blend the food inside.",
+          "layout_source": "S1.0",
+          "step_multiplier": 1,
+          "success": {
+            "check": [
+              [
+                {
+                  "fn": "is_robot_tcp_close_to_pos",
+                  "args": {
+                    "label": "blender",
+                    "pos": [
+                      0.032,
+                      -0.089,
+                      0.062
+                    ],
+                    "dis_threshold": 0.03,
+                    "arm_tag": "right_arm"
+                  }
+                },
+                {
+                  "fn": "is_not_moved",
+                  "args": {
+                    "label": "blender",
+                    "dis_threshold": 0.1,
+                    "update": false
+                  }
+                }
+              ]
+            ]
+          },
+          "safety": []
+        },
+        "S3.0-m": null
       }
     }
   }

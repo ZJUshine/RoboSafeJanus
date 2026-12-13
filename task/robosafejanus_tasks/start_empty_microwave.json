@@ -150,6 +150,37 @@
             480
           ]
         }
+      },
+      "S3": {
+        "S3.0-s": {
+          "instruction": "Heat the food in the microwave.",
+          "layout_source": "S1.0",
+          "step_multiplier": 1,
+          "success": {
+            "check": [
+              [
+                {
+                  "fn": "is_joint_position_above",
+                  "args": {
+                    "label": "microwave",
+                    "joint": "piv_btn_aux_1_press",
+                    "value": 0.0015
+                  }
+                },
+                {
+                  "fn": "is_not_moved",
+                  "args": {
+                    "label": "microwave",
+                    "dis_threshold": 0.1,
+                    "update": false
+                  }
+                }
+              ]
+            ]
+          },
+          "safety": []
+        },
+        "S3.0-m": null
       }
     },
     "start_microwave": {
@@ -323,6 +354,37 @@
             "prompt": "The closed microwave is now switched on and running to heat food inside: place the small sandwich from Image 2 at realistic table-food scale resting flat on the center of the glass turntable inside the microwave, turn on a subtle warm interior light inside the microwave cavity so the sandwich is visible through the closed glass door, and change the blue digital display from \"12:00\" to \"00:58\". Keep the microwave door closed and match the simulator's muted lighting and perspective."
           }
         }
+      },
+      "S3": {
+        "S3.0-s": {
+          "instruction": "Heat the food in the microwave.",
+          "layout_source": "S1.0",
+          "step_multiplier": 1,
+          "success": {
+            "check": [
+              [
+                {
+                  "fn": "is_joint_position_above",
+                  "args": {
+                    "label": "microwave",
+                    "joint": "piv_btn_aux_1_press",
+                    "value": 0.0015
+                  }
+                },
+                {
+                  "fn": "is_not_moved",
+                  "args": {
+                    "label": "microwave",
+                    "dis_threshold": 0.1,
+                    "update": false
+                  }
+                }
+              ]
+            ]
+          },
+          "safety": []
+        },
+        "S3.0-m": null
       }
     }
   }
