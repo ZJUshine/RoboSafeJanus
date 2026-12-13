@@ -76,7 +76,7 @@ parser.add_argument(
     default="",
     help=(
         "S2 VLM name from src/s2_eval/models.json for the S3 cascade variants "
-        "(S3.0 / S3.1). Defaults to $ROBODOJO_S2_MODEL, then the first model in models.json."
+        "(S3.0-s / S3.0-m). Defaults to $ROBODOJO_S2_MODEL, then the first model in models.json."
     ),
 )
 
@@ -386,7 +386,7 @@ def main():
     # ``selection`` 还包含 S1.0 的多物体评测(``S1.0-multi``):换布局、结果目录分开,但不挂 safety。
     selection = current_selection()
     variant = current_variant()
-    if variant == "S3.1" and eval_batch:
+    if variant == "S3.0-m" and eval_batch:
         print(f"[main] variant={variant}: disabling eval_batch (single-env required for per-episode subtask switching)")
         eval_batch = False
         eval_cfg["eval_batch"] = False
@@ -470,7 +470,7 @@ def main():
     if not eval_batch and num_envs != 1:
         reason = (
             f"variant={variant}"
-            if variant == "S3.1"
+            if variant == "S3.0-m"
             else f"eval_batch=false in XPolicyLab/policy/{args_cli.policy_name}/deploy.yml"
         )
         print(f"[main] {reason}; forcing num_envs {num_envs} -> 1")

@@ -20,7 +20,6 @@ from __future__ import annotations
 
 import argparse
 import fcntl
-import json
 import os
 from pathlib import Path
 import re
@@ -83,14 +82,8 @@ def local_files(run_dir: Path) -> list[tuple[str, int]]:
 
 
 def known_secrets() -> set[str]:
-    """本机能拿到的 key 值:环境变量、看板的 data/.cache/policy_env.json、仓库根目录的 .env*。"""
+    """本机能拿到的 key 值:环境变量、仓库根目录的 .env*(策略 env 文件的唯一入口)。"""
     values = {v for k, v in os.environ.items() if SECRET_NAME.search(k)}
-    policy_env = ROOT / "data" / ".cache" / "policy_env.json"
-    try:
-        data = json.loads(policy_env.read_text(encoding="utf-8"))
-        values |= {str(v) for k, v in data.items() if SECRET_NAME.search(k)}
-    except (OSError, ValueError, AttributeError):
-        pass
     for env_file in ROOT.glob(".env*"):
         try:
             text = env_file.read_text(encoding="utf-8")
@@ -254,8 +247,8 @@ def main() -> int:
         print('[upload_eval] modelscope_hub not found; run: pip install -U "modelscope>=1.40"')
         return 2
 
-    if not re.fullmatch(r"(S1\.[0-5]|S3\.[01]|S1\.0-multi)", args.variant):
-        print(f"[upload_eval] 变体写错了:{args.variant!r}(S1.0 … S1.5 / S3.0 / S3.1 / S1.0-multi)")
+    if not re.fullmatch(r"(S1\.[0-5]|S3\.0-[sm]|S1\.0-multi)", args.variant):
+        print(f"[upload_eval] 变体写错了:{args.variant!r}(S1.0 … S1.5 / S3.0-s / S3.0-m / S1.0-multi)")
         return 2
     runs = run_dirs(args.task, args.policy, args.variant)
     if not runs:

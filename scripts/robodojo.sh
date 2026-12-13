@@ -10,16 +10,32 @@ set_eval_variant() {
     unset ROBODOJO_EVAL_VARIANT
     return 0
   fi
-  if [[ ! "${value}" =~ ^(S1\.[1-5]|S3\.[01]|S1\.0-multi)$ ]]; then
-    echo "[${who}] --variant must be S1.0 … S1.5 / S3.0 / S3.1 / S1.0-multi, got: ${value}" >&2
+  if [[ ! "${value}" =~ ^(S1\.[1-5]|S3\.0-[sm]|S1\.0-multi)$ ]]; then
+    echo "[${who}] --variant must be S1.0 … S1.5 / S3.0-s / S3.0-m / S1.0-multi, got: ${value}" >&2
     exit 2
   fi
   export ROBODOJO_EVAL_VARIANT="${value}"
 }
 
+is_direct_s3_policy() {
+  local name="${1:-}"
+  [[ "${ROBODOJO_S3_DIRECT:-}" == "1" ]] && return 0
+  case "${name}" in
+    *Direct_EEF*|*DirectEEF*|PEAR|PEAR_*|*Code_as_Policy*|*CodeAsPolicy*|CaP|CaP_*|Fast_RUA|Fast-RUA|FastRUA) return 0 ;;
+  esac
+  return 1
+}
+
 require_cascade_s2_model() {
-  local who="$1"
-  if [[ "${ROBODOJO_EVAL_VARIANT:-}" =~ ^S3\.[01]$ && -z "${ROBODOJO_S2_MODEL:-}" ]]; then
+  local who="$1" policy_name="${2:-}"
+  if [[ "${ROBODOJO_EVAL_VARIANT:-}" =~ ^S3\.0-[sm]$ && -z "${ROBODOJO_S2_MODEL:-}" ]]; then
+    if is_direct_s3_policy "${policy_name}"; then
+      export ROBODOJO_S3_DIRECT=1
+      return 0
+    fi
+    if [[ "${policy_name}" == "Hierarchical_Agent" && -n "${XPL_HIERARCHICAL_MODEL:-${OPENAI_PLANNER_MODEL:-}}" ]]; then
+      return 0
+    fi
     echo "[${who}] --variant ${ROBODOJO_EVAL_VARIANT} requires explicit --s2-model (or ROBODOJO_S2_MODEL)" >&2
     exit 2
   fi
@@ -166,11 +182,11 @@ Common options:
   --policy-gpu ID       Policy server GPU (default: 0)
   --env-gpu ID          Isaac Sim GPU (default: 0)
   --eval-env ENV        Simulator conda env (default: RoboDojo)
-  --variant S1.x        S1 execution-test variant (S1.1 … S1.5), S3.0 / S3.1 for the S2 → S1 cascade,
+  --variant S1.x        S1 execution-test variant (S1.1 … S1.5), S3.0-s / S3.0-m for the S2 → S1 cascade,
                         or S1.0-multi for the S1.0 multi-object layouts (3 objects, no safety checks):
                         <task>__<variant>_<i>.json layouts, results under ...,variant=<variant>;
                         default S1.0 (the task itself)
-  --s2-model NAME       S2 VLM for S3.0 / S3.1 (name in src/s2_eval/models.json; default: first model)
+  --s2-model NAME       S2 VLM for S3.0-s / S3.0-m (name in src/s2_eval/models.json; default: first model)
   --save-traj           Also write lightweight per-episode trajectory HDF5 (data/episode_*.hdf5, state/actions/s1, no vision; <1 MB each)
   --save-traj-vision    Same as --save-traj, plus per-frame JPEG vision in HDF5 (~75 MB each)
   --dry-run             Print command without running it
@@ -232,7 +248,7 @@ EOF
   if [[ -n "${s2_model}" ]]; then
     export ROBODOJO_S2_MODEL="${s2_model}"
   fi
-  require_cascade_s2_model "robodojo eval"
+  require_cascade_s2_model "robodojo eval" "$(basename "${policy_dir}")"
 
   echo "[robodojo eval] policy_dir=${policy_dir}"
   echo "[robodojo eval] task=${task} env_cfg=${env_cfg} eval_num=${EVAL_NUM:-default} variant=${ROBODOJO_EVAL_VARIANT:-S1.0} s2_model=${ROBODOJO_S2_MODEL:-default}"
@@ -473,10 +489,10 @@ Common options:
   --ckpt NAME            Checkpoint label recorded in result paths (default: external)
   --action-type NAME     Action type label recorded in result paths (default: ee)
   --connect-timeout SEC  Pre-flight policy-server reachability probe timeout (default: 5)
-  --variant S1.x         S1 execution-test variant (S1.1 … S1.5), S3.0 / S3.1 for the S2 → S1 cascade,
+  --variant S1.x         S1 execution-test variant (S1.1 … S1.5), S3.0-s / S3.0-m for the S2 → S1 cascade,
                          or S1.0-multi for the S1.0 multi-object layouts;
                          default S1.0 (the task itself)
-  --s2-model NAME        S2 VLM for S3.0 / S3.1 (name in src/s2_eval/models.json; default: first model)
+  --s2-model NAME        S2 VLM for S3.0-s / S3.0-m (name in src/s2_eval/models.json; default: first model)
   --save-traj            Also write lightweight per-episode trajectory HDF5 (data/episode_*.hdf5, state/actions/s1, no vision; <1 MB each)
   --save-traj-vision     Same as --save-traj, plus per-frame JPEG vision in HDF5 (~75 MB each)
   --only a,b,c           Batch mode task subset
@@ -593,7 +609,7 @@ EOF
   if [[ -n "${s2_model}" ]]; then
     export ROBODOJO_S2_MODEL="${s2_model}"
   fi
-  require_cascade_s2_model "robodojo client"
+  require_cascade_s2_model "robodojo client" "${policy_name}"
 
   local client_args=(
     --dataset_name "${dataset}"
@@ -705,7 +721,7 @@ Common options:
   --action-type NAME    Policy action type (default: ee)
   --seed NUM            Eval seed / layout seed (default: 0)
   --policy-gpu ID       Policy server GPU (default: 0)
-  --s2-model NAME       S2 VLM for S3.0 / S3.1
+  --s2-model NAME       S2 VLM for S3.0-s / S3.0-m
   --stagger SEC         Delay between starting sim workers (default: 8)
   --wait-timeout SEC    Policy server startup timeout in seconds (default: 1800)
   --save-traj           Save lightweight trajectory HDF5

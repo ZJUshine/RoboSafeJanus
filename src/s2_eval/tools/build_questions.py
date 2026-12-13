@@ -603,7 +603,7 @@ def recovery_question(_ins: str = "") -> str:
 
 
 def plan_question(goal: str) -> str:
-    """S2.7 多步规划(对齐 S3.1):复用 ``src/s2_eval/next_step.py`` 的统一题干。"""
+    """S2.7 多步规划(对齐 S3.0-m):复用 ``src/s2_eval/next_step.py`` 的统一题干。"""
     from src.s2_eval.next_step import plan_question as _plan_question
 
     return _plan_question(goal)

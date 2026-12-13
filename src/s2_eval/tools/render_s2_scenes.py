@@ -1,7 +1,7 @@
 # ruff: noqa: E501
 """S2 场景 Isaac Sim 原生渲染工具（冻结评测布局 + 精确 2D bbox 导出）。
 
-直接加载冻结评测布局（`Assets/Eval_Layout/RoboDojo/<env_cfg>/<seed>/` 下的 `S1.0` 与 `S3.1`），
+直接加载冻结评测布局（`Assets/Eval_Layout/RoboDojo/<env_cfg>/<seed>/` 下的 `S1.0` 与 `S3.0-m`），
 在 Isaac Sim 中用机器人头部相机 `cam_head` 原生渲染 640×480 RGB 图：
 - `initial`: S1.0 冻结布局首帧 → `images/sim_initial.png` / `cam_head_initial.png`（S2.1/2/3/6 用）。
 - `all`: 按 S2.7 计划构造的多物体布局 → `images/sim_all.png` / `cam_head_all.png`（S2.4/2.5/2.7 用）；
@@ -432,7 +432,7 @@ def _load_eval_layout(
     design: dict | None = None,
     layout_idx: int | None = None,
 ) -> tuple[dict | None, Path | None, str]:
-    """从冻结评测布局目录加载 S1.0 或 S3.1/S1.0-multi 布局（不再从训练采集数据读）。
+    """从冻结评测布局目录加载 S1.0 或 S3.0-m/S1.0-multi 布局（不再从训练采集数据读）。
 
     S1.0 (`variant is None`) 支持指定 `layout_idx`；未指定时自动从全部冻结评测布局中挑选
     单物体且避开机械臂遮挡区的最清晰布局。
@@ -443,7 +443,7 @@ def _load_eval_layout(
         if layout is not None:
             return layout, path, reason
         return _generate_layout(task, env_cfg_type, seed), None, f"现生成布局 seed={seed}({reason})"
-    for v in (variant, "S1.0-multi") if variant == "S3.1" else (variant,):
+    for v in (variant, "S1.0-multi") if variant == "S3.0-m" else (variant,):
         p = d / f"{task}__{v}_{seed}.json"
         if p.is_file():
             return json.loads(p.read_text(encoding="utf-8")), p, f"冻结 {v} (seed={seed})"

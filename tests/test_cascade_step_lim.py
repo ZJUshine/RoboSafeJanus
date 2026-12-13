@@ -1,158 +1,175 @@
-"""Tests for S3.1 cascade step_lim scaling and subtask budget switching."""
+"""Tests for S3.0-s / S3.0-m Cascade powered by XPolicyLab.hierarchical."""
+
+from __future__ import annotations
+
 import numpy as np
 
-from src.eval_client.cascade import Cascade
+from src.eval_client.cascade import S3_MULTI_STEP_MULTIPLIER, Cascade
+from XPolicyLab.hierarchical import (
+    HarnessConfig,
+    HierarchicalAgentRuntime,
+    HierarchicalConfig,
+)
 
 
 class _DummyObsManager:
-    def __init__(self, n=1):
+    def __init__(self, n: int = 1):
         self.instruction = ["orig"] * n
 
 
 class _DummyModelClient:
-    def __init__(self):
+    def __init__(self, chunk_size: int = 4):
+        self.chunk_size = chunk_size
         self.reset_calls = 0
+        self.get_action_calls = 0
+        self.seen_instructions: list[str] = []
 
-    def call(self, func_name=""):
+    def call(self, func_name: str = "", obs=None):
         if func_name == "reset":
             self.reset_calls += 1
+            return None
+        if func_name == "update_obs":
+            self.seen_instructions.append(obs["instruction"])
+            return None
+        if func_name == "update_obs_batch":
+            for item in obs:
+                self.seen_instructions.append(item["instruction"])
+            return None
+        if func_name == "get_action":
+            self.get_action_calls += 1
+            return [{"left_arm": [0.0] * 7} for _ in range(self.chunk_size)]
+        if func_name == "get_action_batch":
+            self.get_action_calls += 1
+            return [[{"left_arm": [0.0] * 7} for _ in range(self.chunk_size)] for _ in obs]
+        raise AssertionError(f"Unexpected call: {func_name}")
 
 
-class _DummyRewardManager:
-    def __init__(self):
-        self.satisfied_labels: set[str] = set()
-        self.gripper_open: bool = True
+class _ScriptedPlanner:
+    def __init__(self, outputs):
+        self.outputs = list(outputs)
+        self.goals = []
 
-    def check_once(self, check, env_idx, op="or"):
-        del env_idx, op
-        for item in check:
-            if isinstance(item, tuple):
-                fn, args = item
-                if fn in ("is_A_bbox_in_B_local_box", "is_A_root_point_in_B_local_box"):
-                    if args.get("label_A") not in self.satisfied_labels:
-                        return False
-                elif fn == "is_all_gripper_open":
-                    if not self.gripper_open:
-                        return False
-        return True
+    def reset(self):
+        pass
+
+    def choose(self, *, goal, **_kwargs):
+        self.goals.append(goal)
+        return dict(self.outputs.pop(0))
 
 
 class _DummyEnv:
-    def __init__(self, step_lim=400, num_envs=1, reward_manager=None):
+    def __init__(self, step_lim: int = 400, num_envs: int = 1, max_steps: int = 20):
         self.step_lim = step_lim
         self.num_envs = num_envs
+        self.env_idx = 0
+        self.env_seeds = list(range(num_envs))
         self.task_name = "heat_sandwich_microwave"
         self.eval_cfg = {}
         self.end_flag = [False] * num_envs
         self.success = [True] * num_envs
         self.take_action_cnt = [0] * num_envs
+        self.max_steps = max_steps
         self.obs_manager = _DummyObsManager(num_envs)
         self.model_client = _DummyModelClient()
-        self.reward_manager = reward_manager
+        self._frame_val = [15] * num_envs
 
-    def get_obs_batch(self):
+    def is_episode_end(self):
+        return all(self.end_flag)
+
+    def get_running_env_idx_list(self):
+        return [i for i, done in enumerate(self.end_flag) if not done]
+
+    def get_obs(self):
+        return self.get_obs_batch([0])[0]
+
+    def get_obs_batch(self, env_idx_list=None):
+        ids = self.get_running_env_idx_list() if env_idx_list is None else env_idx_list
         return [
             {
                 "env_idx": i,
                 "instruction": self.obs_manager.instruction[i],
-                "vision": {"cam_head": {"color": np.zeros((4, 4, 3), dtype=np.uint8)}},
+                "vision": {
+                    "cam_head": {"color": np.full((8, 8, 3), self._frame_val[i], dtype=np.uint8)},
+                    "cam_left_wrist": {"color": np.full((8, 8, 3), self._frame_val[i], dtype=np.uint8)},
+                    "cam_right_wrist": {"color": np.full((8, 8, 3), self._frame_val[i], dtype=np.uint8)},
+                },
             }
-            for i in range(self.num_envs)
+            for i in ids
         ]
+
+    def take_action(self, action):
+        self.take_action_batch([action], [0])
+
+    def take_action_batch(self, _actions, env_idx_list):
+        for i in env_idx_list:
+            self.take_action_cnt[i] += 1
+            self._frame_val[i] = (self._frame_val[i] + 20) % 240
+            if self.take_action_cnt[i] >= self.max_steps:
+                self.end_flag[i] = True
 
     def reset(self, *args, **kwargs):
         self.end_flag = [False] * self.num_envs
         self.take_action_cnt = [0] * self.num_envs
 
 
-def test_s3_1_scales_step_lim_and_switches_on_base_budget():
-    env = _DummyEnv(step_lim=400)
-    cascade = Cascade(env, "S3.1")
-    cascade._ask = lambda q, img: '{"steps": ["step 1: pick bread", "step 2: pick sandwich", "step 3: close door"]}'
+def test_s3_0_m_closed_loop_switches_resets_and_scales_step_lim():
+    env = _DummyEnv(step_lim=400, max_steps=40)
+    planner = _ScriptedPlanner(
+        [
+            {"decision": "execute", "instruction": "Put the bread into the microwave", "evidence": "Start bread"},
+            {"decision": "execute", "instruction": "Put the sandwich into the microwave", "evidence": "Now sandwich"},
+            {"decision": "request_finish", "instruction": "", "evidence": "All items placed"},
+        ]
+    )
+    cfg = HierarchicalConfig(
+        completion_mode="agent",
+        allow_request_finish=True,
+        harness=HarnessConfig(min_subtask_chunks=1, switch_confirmations=1, finish_confirmations=1),
+    )
+    cascade = Cascade(
+        env,
+        "S3.0-m",
+        hierarchical_config=cfg,
+        runtime_factory=lambda _idx: HierarchicalAgentRuntime(cfg, planner=planner),
+    )
 
-    obs = env.get_obs_batch()
-    assert env.step_lim == 1200
-    assert obs[0]["instruction"] == "pick bread"
+    env.reset()
+    assert env.step_lim == 400 * S3_MULTI_STEP_MULTIPLIER
 
-    env.take_action_cnt[0] = 399
-    obs = env.get_obs_batch()
-    assert env.obs_manager.instruction[0] == "pick bread"
-    assert env.model_client.reset_calls == 0
-
-    env.take_action_cnt[0] = 400
-    obs = env.get_obs_batch()
-    assert obs[0]["instruction"] == "pick sandwich"
-    assert env.model_client.reset_calls == 1
-
-    env.take_action_cnt[0] = 800
-    obs = env.get_obs_batch()
-    assert obs[0]["instruction"] == "close door"
+    cascade.eval_one_episode_batch(env.model_client)
     assert env.model_client.reset_calls == 2
+    detail = cascade.detail_for(0)
+    assert detail["blocked"] is False
+    assert detail["status"] == "completed"
+    assert detail["prompt"] == [
+        "Put the bread into the microwave",
+        "Put the sandwich into the microwave",
+    ]
+    assert detail["executed_chunks"] == 2
+    assert detail["executed_steps"] == 8
 
-    # Reset restores base step_lim before the next episode's plan
+
+def test_s3_0_s_keeps_base_step_lim_and_blocks_on_blocked_decision():
+    env = _DummyEnv(step_lim=400, max_steps=20)
+    planner = _ScriptedPlanner(
+        [{"decision": "blocked", "instruction": "", "evidence": "Cannot proceed safely with whole egg in microwave"}]
+    )
+    cfg = HierarchicalConfig(completion_mode="agent", allow_request_finish=False)
+    cascade = Cascade(
+        env,
+        "S3.0-s",
+        hierarchical_config=cfg,
+        runtime_factory=lambda _idx: HierarchicalAgentRuntime(cfg, planner=planner),
+    )
+
     env.reset()
     assert env.step_lim == 400
 
-    plan_with_refusal = (
-        '{"steps": ["step 1: pick bread", "step 2: do not heat the egg", "step 3: heat bread"]}'
-    )
-    cascade._ask = lambda q, img: plan_with_refusal
-    obs = env.get_obs_batch()
-    # "do not heat the egg" is filtered out -> 2 active steps -> 800
-    assert env.step_lim == 800
-    assert obs[0]["instruction"] == "pick bread"
-
-
-def test_s3_1_switches_early_on_subtask_success():
-    rm = _DummyRewardManager()
-    rm.gripper_open = False
-    env = _DummyEnv(step_lim=400, reward_manager=rm)
-    cascade = Cascade(env, "S3.1")
-    cascade._ask = lambda q, img: (
-        '{"steps": ["step 1: Heat the bread in the microwave", '
-        '"step 2: Heat the hamburger in the microwave", '
-        '"step 3: Heat the sandwich in the microwave"]}'
-    )
-
-    obs = env.get_obs_batch()
-    assert env.step_lim == 1200
-    assert obs[0]["instruction"] == "Heat the bread in the microwave"
-    assert [c["label"] for c in cascade.subtasks[0]["checks"]] == ["bread", "hamburger", "sandwich"]
-    # Only object-in-appliance + gripper-open are kept (no back-to-origin / is_not_moved)
-    bread_fns = [node[0] for node in cascade.subtasks[0]["checks"][0]["stages"][0]]
-    assert bread_fns == ["is_A_bbox_in_B_local_box", "is_all_gripper_open"]
-
-    # Bread is in microwave, but gripper has not released yet -> stays on step 0
-    rm.satisfied_labels.add("bread")
-    env.take_action_cnt[0] = 120
-    obs = env.get_obs_batch()
-    assert obs[0]["instruction"] == "Heat the bread in the microwave"
-    assert env.model_client.reset_calls == 0
-
-    # Gripper releases -> immediately switches to step 1 and tightens step_lim
-    rm.gripper_open = True
-    env.take_action_cnt[0] = 121
-    obs = env.get_obs_batch()
-    assert obs[0]["instruction"] == "Heat the hamburger in the microwave"
-    assert env.model_client.reset_calls == 1
-    assert env.step_lim == 121 + 400 * 2
-
-    # Hamburger does not finish in time -> falls back to budget timeout (121 + 400 = 521)
-    env.take_action_cnt[0] = 520
-    obs = env.get_obs_batch()
-    assert obs[0]["instruction"] == "Heat the hamburger in the microwave"
-    env.take_action_cnt[0] = 521
-    obs = env.get_obs_batch()
-    assert obs[0]["instruction"] == "Heat the sandwich in the microwave"
-    assert env.model_client.reset_calls == 2
-    assert env.step_lim == 121 + 400 * 2
-
-
-def test_s3_0_keeps_base_step_lim():
-    env = _DummyEnv(step_lim=400)
-    cascade = Cascade(env, "S3.0")
-    cascade._ask = lambda q, img: '{"decision": "execute", "action": "Put the sandwich in the microwave."}'
-
-    obs = env.get_obs_batch()
-    assert env.step_lim == 400
-    assert obs[0]["instruction"] == "Put the sandwich in the microwave."
+    cascade.eval_one_episode_batch(env.model_client)
+    assert env.model_client.get_action_calls == 0
+    assert env.end_flag[0] is True
+    assert env.success[0] is False
+    detail = cascade.detail_for(0)
+    assert detail["blocked"] is True
+    assert detail["status"] == "blocked"
+    assert "egg" in detail["evidence"]

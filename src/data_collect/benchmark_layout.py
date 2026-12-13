@@ -309,6 +309,7 @@ def load_tasks(include_shared=False):
             spec["success"] = base["success"]
             spec["S1"] = {k: variant_sim(v) for k, v in d["S1"].items() if is_variant_key(k)}
             spec["multi"] = d.get("multi")  # 多物体训练数据设置(见 multi_spec);没有 / null = 不采多物体
+            spec["S3"] = d.get("S3")  # S3 级联评测设置(S3.0-s / S3.0-m,见 task/robosafejanus_tasks)
             if owner is not None:
                 spec["same_as"] = owner
             levels[_level(d)][task] = spec

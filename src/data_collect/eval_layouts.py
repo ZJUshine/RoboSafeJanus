@@ -160,7 +160,7 @@ def _parse():
     derive.add_argument("--eval_seed", type=int, default=0)
     variant = sub.add_parser("variant")
     variant.add_argument("--task", required=True, help="task whose own S1.0 layouts are copied")
-    variant.add_argument("--variant", required=True, help="S1.1 … S1.5 / S3.0 / S3.1")
+    variant.add_argument("--variant", required=True, help="S1.1 … S1.5 / S3.0-s / S3.0-m")
     variant.add_argument("--add", help="label of the obstacle, e.g. bottle (S1.1 / S1.2)")
     variant.add_argument("--asset", help="<Type>/<category>/<index>, e.g. Rigid/bottle/00000 (S1.1 / S1.2)")
     variant.add_argument("--between", help="the two labels the obstacle stands between, on their line (S1.1 / S1.2)")
@@ -214,7 +214,7 @@ def _parse():
     variant.add_argument(
         "--copy",
         action="store_true",
-        help="S3.0 / S3.1: copy the source S1 variant's layouts unchanged (S3.0 from S1.0, S3.1 from "
+        help="S3.0-s / S3.0-m: copy the source S1 variant's layouts unchanged (S3.0-s from S1.0, S3.0-m from "
         "S1.0-multi; see variants.CASCADE_SOURCE); the S2 VLM drives the prompt at evaluation time",
     )
     variant.add_argument("--clearance", type=float, default=0.01, help="min gap to each of the two objects (m)")
@@ -545,7 +545,7 @@ def run_variant(args):
     from utils.load_file import load_json, load_yaml
 
     if not VARIANT_RE.fullmatch(args.variant) or args.variant == "S1.0":
-        sys.exit(f"[eval_layouts] --variant must be S1.1 … S1.5 / S3.0 / S3.1, got {args.variant!r}")
+        sys.exit(f"[eval_layouts] --variant must be S1.1 … S1.5 / S3.0-s / S3.0-m, got {args.variant!r}")
     if args.copy:
         return _variant_copy(args)
     if args.perturb:
@@ -788,9 +788,9 @@ def _variant_human(args):
 
 
 def _variant_copy(args):
-    """``variant --copy``(S3.0 / S3.1):把源 S1 变体的布局原样复制成 ``<task>__<variant>_<i>.json``。
+    """``variant --copy``(S3.0-s / S3.0-m):把源 S1 变体的布局原样复制成 ``<task>__<variant>_<i>.json``。
 
-    源变体见 ``src/eval_client/variants.py`` 的 ``CASCADE_SOURCE``:S3.0 用 S1.0(单物体),S3.1 用
+    源变体见 ``src/eval_client/variants.py`` 的 ``CASCADE_SOURCE``:S3.0-s 用 S1.0(单物体),S3.0-m 用
     S1.0-multi(三物体)。布局本身不改,由评测端 ``src/eval_client/cascade.py`` 在开局调 S2 VLM 决定 S1 的 prompt。"""
     import glob
     import re

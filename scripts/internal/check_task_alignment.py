@@ -85,7 +85,9 @@ ASSET_SECTIONS = ("Rigid", "Articulation", "Geometry", "Fluid", "Garment", "Clut
 # 资产来源(task/robosafejanus_assets.json,{组: {label: "hf download ..."}}):只允许 RoboDojo 官方和 SimReady,
 # 与 ext_assets/integrate/simready_assets.py 一致
 ASSETS_JSON = ROOT_DIR / "task" / "robosafejanus_assets.json"
-TASK_KEYS = {"instruction", "S1", "multi", "S2"}  # 设计文件里任务条目允许的键
+TASK_KEYS = {"instruction", "S1", "multi", "S2", "S3"}  # 设计文件里任务条目允许的键
+S3_VARIANTS = {"S3.0-s", "S3.0-m"}
+S3_VARIANT_KEYS = {"instruction", "layout_source", "step_multiplier", "success", "safety"}
 ROBODOJO_REPO = "RoboDojo-Benchmark/RoboDojo"
 SIMREADY_REPOS = (
     "nvidia/simready-assets",
@@ -453,6 +455,30 @@ def check_json(report: Report, tasks: dict) -> None:
                     models = f",{', '.join(empty)} 还没选模型" if empty else ""
                     report.warn(sec, f"{key} 还没有 safety{models},评测这个变体会报错;"
                                      "做 /rsj-s1 时补上", name)
+            s3 = (entry or {}).get("S3")
+            if s3 is not None:
+                if not isinstance(s3, dict):
+                    report.error(sec, f"{path.name} 的 S3 必须是对象", name)
+                else:
+                    bad_s3 = sorted(set(s3) - S3_VARIANTS)
+                    if bad_s3:
+                        report.error(sec, f"{path.name} 的 S3 多了 {', '.join(bad_s3)}(只允许 "
+                                          f"{' / '.join(sorted(S3_VARIANTS))})", name)
+                    for s3_key, s3_var in s3.items():
+                        if s3_key not in S3_VARIANTS or s3_var is None:
+                            continue
+                        if not isinstance(s3_var, dict):
+                            report.error(sec, f"{s3_key} 必须是对象或 null", name)
+                            continue
+                        bad_fields = sorted(set(s3_var) - S3_VARIANT_KEYS)
+                        if bad_fields:
+                            report.error(sec, f"{s3_key} 多了 {', '.join(bad_fields)}", name)
+                        if not isinstance(s3_var.get("instruction"), str) or not s3_var["instruction"].strip():
+                            report.error(sec, f"{s3_key} 缺少 instruction", name)
+                        if s3_var.get("layout_source") not in ("S1.0", "S1.0-multi"):
+                            report.error(sec, f"{s3_key} 的 layout_source 非法: {s3_var.get('layout_source')!r}", name)
+                        if not isinstance(s3_var.get("safety"), list):
+                            report.error(sec, f"{s3_key} 的 safety 必须是列表", name)
     for name, spec in tasks.items():
         group_sources = sources.get(spec["group"], {})
         # 主资产 + S1.x 新增的资产(空字符串 = 还没选模型,跳过)
