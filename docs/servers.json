@@ -23,6 +23,8 @@
           "memory_gib_per_gpu": 48
         }
       ],
+      "per_gpu": 2,
+      "notes": "每卡采集 worker 默认 2(不按显存公式取 4):8 卡 × 4 = 32 个 Isaac 进程曾把磁盘读打满、整机卡死;本机总 worker 控制在 ~14 以内",
       "driver": {
         "version": "580.159.04",
         "cuda": "13.0"
@@ -248,6 +250,65 @@
       "policy_env": {
         "QWEN25_PATH": "/root/autodl-fs/model/Qwen/qwen25vl3b_hierophant/Qwen2.5-VL-3B-Instruct"
       }
+    },
+    "Auto-974": {
+      "role": "remote",
+      "description": "远端评测服务器(AutoDL 双卡 RTX PRO 6000 Blackwell 96G)",
+      "ssh": {
+        "user": "root",
+        "host": "connect.westd.seetacloud.com",
+        "port": 13215,
+        "command": "ssh -p 13215 root@connect.westd.seetacloud.com"
+      },
+      "os": "Ubuntu 22.04.5 LTS",
+      "cpu": {
+        "model": "Intel Xeon Platinum 8470Q",
+        "threads": 208
+      },
+      "memory_gib": 1007,
+      "gpus": [
+        {
+          "model": "NVIDIA RTX PRO 6000 Blackwell Server Edition",
+          "count": 2,
+          "memory_gib_per_gpu": 96
+        }
+      ],
+      "driver": {
+        "version": "580.82.09",
+        "cuda": "13.0",
+        "isaac_sim_compatible": true,
+        "required_major": 580
+      },
+      "notes": "2026-12-13 新加:AutoDL 双卡 RTX PRO 6000 Blackwell 96G 容器,仓库 /root/autodl-fs/RoboDojo(与 autodl-A40 / Autodl-898 共用 AutoFS,无 .git),NGX 为 580.82.09 真库(4.58MB),RoboDojo conda 3.11.17 / torch 2.7.0+cu128 / isaacsim 5.1.0 可用;用于 Fast_RUA 等 S3 Agent 评测。",
+      "repo_path": "/root/autodl-fs/RoboDojo",
+      "data_root": "/root/autodl-fs",
+      "assets": {
+        "path": "data/RoboSafeJanus-Asset/Assets"
+      },
+      "model_root": "/root/autodl-fs/model",
+      "conda_root": "/root/autodl-tmp/miniconda3",
+      "conda_env": {
+        "name": "RoboDojo",
+        "activate": "conda activate RoboDojo",
+        "python": "3.11.17",
+        "torch": "2.7.0+cu128",
+        "isaacsim": "5.1.0"
+      },
+      "policy_conda_envs": {
+        "Fast_RUA": "fast_rua",
+        "FastWAM": "fastwam",
+        "OpenWAM": "openwam",
+        "LingBot_VA": "lingbot_va",
+        "LingBot_VLA": "lingbot_vla"
+      },
+      "policy_env": {
+        "QWEN25_PATH": "/root/autodl-fs/model/Qwen/qwen25vl3b_hierophant/Qwen2.5-VL-3B-Instruct",
+        "RUA_HARNESS_API_BASE": "http://127.0.0.1:48710/v1",
+        "RUA_HARNESS_MODEL": "fast-rua-qwen27b",
+        "RUA_HARNESS_SAM3_URL": "http://127.0.0.1:18300",
+        "OPENAI_API_KEY": "local-eval"
+      },
+      "collect_output": "data/RoboSafeJanus-Benchmark-Preview/<group>/<level>/<task>/<config>/"
     },
     "gpuhome-4090": {
       "role": "remote",

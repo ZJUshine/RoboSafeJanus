@@ -84,7 +84,10 @@ def gpu_mem_gib(m: dict) -> int:
 
 
 def per_gpu_default(m: dict) -> int:
-    """每卡几个采集 worker 的默认值:显存 / 12 GB,1..5;显存未知时 1。"""
+    """每卡几个采集 worker 的默认值:servers.json 里写了 ``per_gpu`` 就用它(本机 hierophant 写 2,
+    避免 8 卡 × 4 打满磁盘 IO);否则按显存 / 12 GB,1..5;显存未知时 1。"""
+    if m.get("per_gpu"):
+        return max(1, min(8, int(m["per_gpu"])))
     mem = gpu_mem_gib(m)
     return max(1, min(5, int(mem // WORKER_GIB))) if mem else 1
 

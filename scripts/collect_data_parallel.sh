@@ -5,6 +5,8 @@
 #
 # 单个采集进程约占 9–12 GB 显存(瓶颈在自身的 Python/物理循环),所以每张 GPU 由
 # `ROBODOJO_PER_GPU` 个 worker(未设时按显存自动取 1..5:24G→2,48G→4,84/96G→5)共享。worker k 运行 scripts/collect_data.sh,seed 从
+# 注意:本机 hierophant 的磁盘 IO 撑不住 8 卡 × 4,看板 / group_jobs 按 docs/servers.json 里 hierophant 的 `per_gpu: 2`
+# 传入 ROBODOJO_PER_GPU;直接跑本脚本时也建议本机显式设 ROBODOJO_PER_GPU=2。
 # start_seed + k * `ROBODOJO_SEED_STRIDE`(默认 1000)开始,写到 <save_dir>/_shards/<task>/w<k>/;
 # 全部结束后由 src/data_collect/merge_shards.py 合并到 <save_dir>/<group>/<safe_tasks|risky_tasks>/<task>/<config>/,采集和合并成功后删掉整个分片目录
 # (``<save_dir>/_shards/<task>``,含各 worker 的 episode / seed.txt / logs);加 --keep_shards 可保留分片。
