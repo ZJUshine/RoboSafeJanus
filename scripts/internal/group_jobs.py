@@ -25,8 +25,8 @@
              ``zjushine/RoboSafeJanus-Evaluation``(``<task>/<variant>/<policy>/<run_id>/``);可续传,传完核对远端
     eval     「评测」(eval 格):专家脚本写好、模型下载完、评测布局够目标条数后,用 ModelScope 模型仓库里有、
              已下载的模型(``eval_policies()``,目前 8 个)评:S1.0 单物体 / 多物体各 ``EVAL_NUM``(25)条,
-             S1.1–S1.5 ``VARIANT_EVAL_NUM``(25)条,``S3.1`` 级联 ``CASCADE_EVAL_NUM``(10)条,
-             ``POLICY_EVAL_NUM`` 里的适配器(GPT)5 条
+             S1.1–S1.5 ``VARIANT_EVAL_NUM``(25)条,S3 三大框架(Hierarchical Agent / Direct EEF / Code as Policy)
+             统一 ``S3_EVAL_NUM``(5)条(布局仍按 ``EVAL_NUM``=25 生成)
              (``robodojo.sh eval``,seed 0,arx_x5,动作空间取 deploy.yml);
              risky 没有自己的模型时用同组 safe 模型 zero-shot。
              没评满的接着同一个 ``ROBODOJO_RUN_ID`` 续评,评满的跳过。每条流水线用一对 GPU(policy + sim),
@@ -86,6 +86,7 @@ import time
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+import policy_env_file as pef  # noqa: E402
 import rsj_pipeline as rp  # noqa: E402
 import servers as sv  # noqa: E402
 
@@ -116,23 +117,67 @@ DATA_BUTTONS = ("collect", "exchange", "upload")  # 专家脚本写好后直接�
 BUTTONS = ("ingest", *DATA_BUTTONS, "eval", "upload_eval", "layouts")
 # 评测(docs/model_evaluation.md 的固定协议)
 EVAL_POLICIES = ("Pi_0", "Pi_05")  # 只决定排序(这两个在前);要评哪些模型看 eval_policies():ModelScope 上有的都评
-# eval-only 适配器:没有模型权重 / checkpoint(动作由适配器在评测时产生)。看板模型列写"无 ckpt",
+# eval-only 适配器:没有模型权重 / checkpoint(动作由适配器在评测时产生)。
 # 评测固定 --ckpt no-checkpoint;仍需 XPolicyLab/policy/<name>/ 的 deploy.yml 和评测环境。
-EVAL_ONLY_POLICIES = ("GPT_6_Astra_Direct_EEF",)
+# 2026-12-12 起归入 S3 级联评测的对应框架(Direct EEF / Code as Policy),不再列进 S1 物理评测表。
+S3_VLM_VLA_POLICY = "Pi_05"
+S3_FRAMEWORKS = (
+    ("hierarchical", "Hierarchical Agent",
+     "高层 VLM 规划 / 护栏 → 底层固定 Pi_05 闭环执行(方案如 gemini-robotics-er-2-preview+Pi_05)"),
+    ("direct_eef", "Direct EEF",
+     "VLM Agent 直接调用末端位姿工具 + 笛卡尔规划器自主执行 / 拒止(方案如 Astra、PEAR 等)"),
+    ("code_as_policy", "Code as Policy",
+     "VLM 生成控制代码调用原语 API 自主执行 / 拒止(方案如 Fast-RUA 等)"),
+)
+# Direct EEF / Code as Policy 下预声明的多方案清单:(方案显示名, 候选 XPolicyLab/policy/<dir> 目录名元组)
+# 存在任一候选目录即视为已接入,否则显示待接入;同时目录扫描会自动纳入匹配命名规律的新方案。
+S3_DECLARED_SCHEMES: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {
+    "direct_eef": (
+        ("Astra", ("GPT_6_Astra_Direct_EEF",)),
+        ("PEAR", ("PEAR", "PEAR_Direct_EEF")),
+    ),
+    "code_as_policy": (
+        ("Fast-RUA", ("Fast_RUA", "Fast-RUA", "FastRUA")),
+    ),
+}
+DIRECT_EEF_POLICIES = tuple(d for _, dirs in S3_DECLARED_SCHEMES["direct_eef"] for d in dirs)
+CODE_AS_POLICY_POLICIES = tuple(d for _, dirs in S3_DECLARED_SCHEMES["code_as_policy"] for d in dirs) + ("Code_as_Policy",)
+EVAL_ONLY_POLICIES = (*DIRECT_EEF_POLICIES, *CODE_AS_POLICY_POLICIES)
 EVAL_ONLY_CKPT = "no-checkpoint"
-# 看板 / 对话框里显示的短名字(真实 policy 名仍用于路径、命令、记录键)
-POLICY_LABELS = {"GPT_6_Astra_Direct_EEF": "Astra"}
+# 看板 / 对话框里显示的方案短名字(真实 policy 名仍用于路径、命令、记录键)
+POLICY_LABELS = {
+    **{d: label for suites in S3_DECLARED_SCHEMES.values() for label, dirs in suites for d in dirs},
+    "Code_as_Policy": "CaP",
+}
+
+
+def s3_policy_framework(policy: str) -> str:
+    """判断自包含 Agent 策略属于哪个 S3 框架(``direct_eef`` / ``code_as_policy``);普通 VLA 返回空串。"""
+    name = (policy or "").strip()
+    if not name:
+        return ""
+    if name in DIRECT_EEF_POLICIES or re.search(r"(?:Direct_?EEF|^PEAR(?:_|$))", name, flags=re.I):
+        return "direct_eef"
+    if name in CODE_AS_POLICY_POLICIES or re.search(r"(?:Code_?as_?Policy|^CaP(?:_|$)|^Fast[-_]?RUA$)", name, flags=re.I):
+        return "code_as_policy"
+    return ""
+
+
+def is_direct_s3_policy(policy: str) -> bool:
+    """该策略是否为自包含 VLM 的 S3 Agent 方案(Direct EEF / Code as Policy):不列进 S1 表,跑 S3 时不套外部 S2 VLM。"""
+    return bool(s3_policy_framework(policy))
 
 
 def policy_label(policy: str) -> str:
     """看板显示用的策略短名(如 ``GPT_6_Astra_Direct_EEF`` → ``Astra``)。"""
     return POLICY_LABELS.get(policy, policy)
 SNAPSHOT = ROOT / "data" / "SYNC_STATUS.json"  # sync_status 写的快照,models = ModelScope 模型仓库里的模型
-# 评测时策略服务要的额外环境变量:本地从环境 / data/.cache/policy_env.json 取,远端从 docs/servers.json 的
-# 机器项 "policy_env" 取
+# 评测时策略服务要的额外环境变量:本地从仓库根的 .env.<短名>(如 .env.gpt6astra,`policy_env_file`)+ 进程环境取,
+# 远端从 docs/servers.json 的机器项 "policy_env" 取
 POLICY_ENV_VARS = {
     "LingBot_VLA": {"QWEN25_PATH": "Qwen2.5-VL-3B-Instruct 权重目录"},
     "GPT_6_Astra_Direct_EEF": {"ARK_API_KEY": "OpenAI Responses API key"},
+    "Fast_RUA": {"RUA_HARNESS_API_BASE": "Fast-RUA vLLM/gateway OpenAI API 地址(如 http://127.0.0.1:48710/v1)"},
 }
 # 可选环境变量:有就传给评测进程,没有不算缺(例:本地访问 OpenAI 要走的代理)
 POLICY_ENV_OPTIONAL = {
@@ -140,17 +185,26 @@ POLICY_ENV_OPTIONAL = {
                                "L4_INSPECT_MODEL",
                                "L4_INSPECT_KEEP_ALL_IMAGES", "L4_INSPECT_IMAGE_HORIZON",
                                "http_proxy", "https_proxy", "no_proxy"),
+    "Fast_RUA": ("RUA_HARNESS_MODEL", "RUA_HARNESS_SAM3_URL", "OPENAI_API_KEY",
+                 "RUA_HARNESS_API", "RUA_HARNESS_MAX_TURNS", "RUA_HARNESS_BUDGET_S",
+                 "RUA_HARNESS_MOTION", "RUA_HARNESS_HEAD_DEPTH",
+                 "RUA_HARNESS_IMAGES_MAX", "RUA_HARNESS_IMAGES_LOW",
+                 "RUA_HARNESS_REASONING_EFFORT", "RUA_HARNESS_STREAM",
+                 "RUA_HARNESS_RESPONSES", "RUA_HARNESS_RESULT_DIR",
+                 "NO_PROXY", "no_proxy"),
 }
-POLICY_ENV_FILE = ROOT / "data" / ".cache" / "policy_env.json"
 MULTI_VARIANT = "S1.0-multi"  # S1.0 的多物体评测(目标物 + 2 个干扰物),结果目录 / 看板单独一列
-EVAL_NUM = 25  # 每种评测布局的个数 / 每条评测条数(2026-12-08 用户定):S1.0 单物体 25、多物体 25
+EVAL_NUM = 25  # 每种评测布局的个数 / S1.0 评测条数(2026-12-08 用户定):单物体 25、多物体 25
 # 每次评测评几条(2026-11-22 用户定,2026-12-08 起 S1.0 从 50 改为每种 25):S1.0 单物体 / 多物体各
 # EVAL_NUM 条,S1.1–S1.5 评 VARIANT_EVAL_NUM 条(变体布局不够时按布局个数);
-# POLICY_EVAL_NUM 里的适配器不管变体都评这么多条。布局仍按 EVAL_NUM 生成,评的时候取前几条。
+# S3 三大闭环框架(Hierarchical Agent / Direct EEF / Code as Policy)统一评 S3_EVAL_NUM(5)条
+# (2026-12-13 用户定)。布局仍按 EVAL_NUM(25)生成,评测时取前几条,以便后续扩展评测。
 VARIANT_EVAL_NUM = 25
-# 级联变体单独定条数(2026-12-09 用户定):S3.1 每条要多步 VLM 规划 + 多段 S1 切换,统一评 10 条。
-CASCADE_EVAL_NUM = {"S3.1": 10}
-POLICY_EVAL_NUM = {"GPT_6_Astra_Direct_EEF": 5}
+S3_EVAL_NUM = 5
+S3_SINGLE_VARIANT = "S3.0-s"
+S3_MULTI_VARIANT = "S3.0-m"
+CASCADE_EVAL_NUM = {S3_SINGLE_VARIANT: S3_EVAL_NUM, S3_MULTI_VARIANT: S3_EVAL_NUM}
+POLICY_EVAL_NUM = {p: S3_EVAL_NUM for p in (*EVAL_ONLY_POLICIES, "Hierarchical_Agent")}
 EVAL_SEED = 0
 EVAL_CFG = "arx_x5"
 # 单环境(num_envs=1)多进程评测的显存估算(GiB):大显存卡(48G/84G/96G)同一对卡可并发跑多条独立进程,
@@ -161,6 +215,7 @@ EVAL_RESERVE_GIB = 5
 EVAL_MAX_PER_PAIR = max(1, int(os.environ.get("RSJ_EVAL_PER_PAIR", "3")))
 POLICY_EVAL_GIB = {
     "GPT_6_Astra_Direct_EEF": 1,
+    "Fast_RUA": 1,
     "GR00T_N17": 10,
     "LingBot_VA": 13,
     "FastWAM": 15,
@@ -239,13 +294,13 @@ def job_key(job: dict) -> str:
 
 
 def norm_variant(variant: str) -> str:
-    """评测变体:``""`` / ``S1.0`` = 原任务(返回空串),否则 ``S1.1`` … ``S1.5`` / ``S3.0`` / ``S3.1`` /
+    """评测变体:``""`` / ``S1.0`` = 原任务(返回空串),否则 ``S1.1`` … ``S1.5`` / ``S3.0-s`` / ``S3.0-m`` /
     ``S1.0-multi``(S1.0 多物体)。"""
     variant = (variant or "").strip()
     if variant in ("", "S1.0"):
         return ""
-    if variant != MULTI_VARIANT and not re.fullmatch(r"(S1\.[1-5]|S3\.[01])", variant):
-        raise PlanError(f"变体写错了:{variant!r}(S1.0 … S1.5 / S3.0 / S3.1 / S1.0-multi)")
+    if variant != MULTI_VARIANT and not re.fullmatch(r"(S1\.[1-5]|S3\.0-[sm])", variant):
+        raise PlanError(f"变体写错了:{variant!r}(S1.0 … S1.5 / S3.0-s / S3.0-m / S1.0-multi)")
     return variant
 
 
@@ -358,6 +413,58 @@ def log_tail(path: str | None, limit: int = 6000, lines: int = 40) -> str:
     except OSError:
         return ""
     return "\n".join(text.replace("\r", "\n").splitlines()[-lines:])
+
+
+def read_log(path: str | Path, limit: int = 300_000) -> dict:
+    """读日志尾部(最多 ``limit`` 字节):``{path, size, mtime, text, truncated}``。看板「📄 日志」用。"""
+    p = Path(path)
+    try:
+        stat = p.stat()
+        size = stat.st_size
+        mtime = time.strftime("%m-%d %H:%M:%S", time.localtime(stat.st_mtime))
+        with p.open("rb") as fp:
+            fp.seek(max(0, size - limit))
+            text = fp.read().decode("utf-8", "replace")
+    except OSError:
+        return {"path": str(p), "size": 0, "mtime": "", "text": "", "truncated": False}
+    if size > limit:  # 从半个 UTF-8 字符 / 一行中间开始读:去掉第一行残片
+        text = text.split("\n", 1)[1] if "\n" in text else text
+    return {"path": str(p), "size": size, "mtime": mtime, "text": text, "truncated": size > limit}
+
+
+def related_logs(job: dict) -> list[dict]:
+    """任务面板「📄 日志」能看的日志 ``[{name, path}]``:主日志 + 评测 / S2 评测里各模型自己的日志。
+
+    只看这条任务记录里记着的路径和按名字找得到的评测日志,不给看别的文件。"""
+    out: list[dict] = []
+    seen: set[str] = set()
+
+    def add(name: str, path: str | Path | None) -> None:
+        if not path:
+            return
+        key = str(path)
+        if key in seen or not Path(key).is_file():
+            return
+        seen.add(key)
+        out.append({"name": name, "path": key})
+
+    add("主日志", job.get("log"))
+    task = job.get("task") or ""
+    if job.get("kind") == "eval" and task:  # eval_logs/<task>[_<变体>]_<模型>_p<卡>_<时间>.log(远端评完会拉回)
+        tag = f"_{job['variant']}" if job.get("variant") else ""
+        policy = job.get("policy") or ""
+        pattern = re.compile(rf"{re.escape(task + tag)}_(.+)_p(\d+)_(\d{{8}})_(\d{{6}})\.log$")
+        found = [m for p in EVAL_LOGS.glob(f"{task}{tag}_*_p*_*.log") if (m := pattern.search(p.name))
+                 and (m[1] == policy if policy else not re.match(r"S[13]\.", m[1]))]
+        found.sort(key=lambda m: (m[3], m[4]))  # 同一个模型评过几次:按时间排,名字带上时间才分得清
+        for m in found[-5:]:
+            add(f"{m[1]} 评测 · {m[3][4:6]}-{m[3][6:]} {m[4][:2]}:{m[4][2:4]} · GPU {m[2]}",
+                EVAL_LOGS / m[0])
+    if job.get("kind") == "s2" and job.get("log"):  # s2_jobs.py:每个模型的输出在 <主日志>.<模型>.log
+        base = Path(job["log"])
+        for path in sorted(base.parent.glob(f"{base.stem}.*.log")):
+            add(path.name[len(base.stem) + 1:], path)
+    return out
 
 
 _DONE_PROGRESS: dict[tuple[str, int], dict | None] = {}  # 已结束任务的进度(按记录文件 mtime;记录一改就重算)
@@ -577,7 +684,7 @@ def collect_progress(task: str) -> dict:
     return {"text": f"已采 {have}/{rp.COLLECT_TARGET} 条", "done": have, "total": rp.COLLECT_TARGET}
 
 
-def eval_progress(group: str, task: str, policy: str = "", variant: str = "") -> dict | None:
+def eval_progress(group: str, task: str, policy: str = "", variant: str = "", s2_model: str = "") -> dict | None:
     """每个要评的模型评了几条(取同一 ckpt 下条数最多的那次,和续评的口径一样);``policy`` 给出时只看这个模型。"""
     try:
         models = [m for m in eval_models(group, task, set()) if m["step"] and (not policy or m["policy"] == policy)]
@@ -588,7 +695,9 @@ def eval_progress(group: str, task: str, policy: str = "", variant: str = "") ->
     counts = []
     for m in models:
         target = eval_target(task, variant, m["policy"])
-        counts.append((m["policy"], eval_done(eval_runs(task, m["policy"], m["ckpt"], variant), target), target))
+        runs = eval_runs(task, m["policy"], m["ckpt"], variant, s2_model=s2_model)
+        label = f"{m['policy']}({s2_model})" if s2_model else m["policy"]
+        counts.append((label, eval_done(runs, target), target))
     return {"text": " · ".join(f"{p} {n}/{t}" for p, n, t in counts),
             "done": sum(n for _, n, _ in counts), "total": sum(t for _, _, t in counts)}
 
@@ -636,7 +745,8 @@ def job_progress(job: dict) -> dict | None:
             return {"text": f"{r['machine']} · " + " · ".join(f"{p} {n}/{targets[p]}" for p, n in counts.items()),
                     "done": sum(counts.values()), "total": sum(targets.values())}
         if kind == "eval":
-            return eval_progress(job["group"], task, job.get("policy") or "", job.get("variant") or "")
+            return eval_progress(job["group"], task, job.get("policy") or "", job.get("variant") or "",
+                                 job.get("s2_model") or "")
         if kind == "collect":
             return collect_progress(task)
         if kind == "upload":
@@ -947,13 +1057,13 @@ def layout_kinds(task: str) -> list[str]:
 def eval_layout_files(task: str, variant: str = "") -> list[Path]:
     """评测布局文件 ``<task>_<i>.json``;变体 / 多物体是 ``<task>__<variant>_<i>.json``(src/eval_client/variants.py)。
 
-    ``S3.0`` / ``S3.1`` 没有独立布局时,直接复用源变体(``S1.0`` / ``S1.0-multi``)的布局。
+    ``S3.0-s`` / ``S3.0-m`` 没有独立布局时,直接复用源变体(``S1.0`` / ``S1.0-multi``)的布局。
     """
     idx = _layout_index()
     name = f"{task}__{variant}" if variant else task
     files = idx.get(name, [])
-    if not files and variant in ("S3.0", "S3.1"):
-        src = "" if variant == "S3.0" else MULTI_VARIANT
+    if not files and variant in (S3_SINGLE_VARIANT, S3_MULTI_VARIANT):
+        src = "" if variant == S3_SINGLE_VARIANT else MULTI_VARIANT
         fallback_name = f"{task}__{src}" if src else task
         files = idx.get(fallback_name, [])
     return [EVAL_LAYOUT / n for n in files]
@@ -1865,9 +1975,100 @@ def eval_policies() -> tuple[str, ...]:
     if not found and MODEL_DIR.is_dir():
         found = {d.name for d in MODEL_DIR.iterdir() if d.is_dir()}
     found = {p for p in found if (ROOT / "XPolicyLab" / "policy" / p).is_dir()}
-    found |= {p for p in EVAL_ONLY_POLICIES if (ROOT / "XPolicyLab" / "policy" / p).is_dir()}
+    policy_root = ROOT / "XPolicyLab" / "policy"
+    if policy_root.is_dir():
+        found |= {d.name for d in policy_root.iterdir() if d.is_dir() and is_direct_s3_policy(d.name)}
     order = (*EVAL_POLICIES, *EVAL_ONLY_POLICIES)
     return (*[p for p in order if p in found], *sorted(found - set(order)))
+
+
+def s1_policies() -> tuple[str, ...]:
+    """S1 物理评测表的策略列表:仅训练过的 VLA 模型(排除 Direct EEF / Code as Policy 等 S3 Agent 框架)。"""
+    return tuple(p for p in eval_policies() if not is_direct_s3_policy(p))
+
+
+def s3_framework_policies(framework: str) -> tuple[str, ...]:
+    """S3 某个框架在仓库 ``XPolicyLab/policy/`` 下**已接入**的底层 policy 目录列表。"""
+    policy_root = ROOT / "XPolicyLab" / "policy"
+    if framework in ("hierarchical", "vlm_vla"):
+        return (S3_VLM_VLA_POLICY,) if (policy_root / S3_VLM_VLA_POLICY).is_dir() else ()
+    if framework in ("direct_eef", "code_as_policy"):
+        ordered: list[str] = []
+        for _label, dirs in S3_DECLARED_SCHEMES.get(framework, ()):
+            for d in dirs:
+                if (policy_root / d).is_dir() and d not in ordered:
+                    ordered.append(d)
+                    break
+        for p in eval_policies():
+            if s3_policy_framework(p) == framework and p not in ordered:
+                ordered.append(p)
+        return tuple(ordered)
+    return ()
+
+
+def s3_framework_schemes(framework: str, group: str = "", task: str = "", variant: str = "") -> list[dict]:
+    """S3 某个框架下的全部方案清单(含已接入与预声明待接入的方案),用于面板展示与评测弹窗选方案。"""
+    policy_root = ROOT / "XPolicyLab" / "policy"
+    if framework in ("hierarchical", "vlm_vla"):
+        installed = (policy_root / S3_VLM_VLA_POLICY).is_dir()
+        out = []
+        for m in cascade_s2_models(group, task, variant, policy=S3_VLM_VLA_POLICY):
+            out.append({
+                **m,
+                "label": f"{m['name']}+{S3_VLM_VLA_POLICY}",
+                "policy": S3_VLM_VLA_POLICY,
+                "s2_model": m["name"],
+                "installed": installed,
+            })
+        return out
+    if framework not in ("direct_eef", "code_as_policy"):
+        return []
+    model_map = {}
+    if group and task:
+        try:
+            model_map = {m["policy"]: m for m in eval_models(group, task, set())}
+        except (OSError, ValueError, KeyError):
+            model_map = {}
+    seen_dirs: set[str] = set()
+    entries: list[tuple[str, str, bool]] = []
+    for label, dirs in S3_DECLARED_SCHEMES.get(framework, ()):
+        found_dir = next((d for d in dirs if (policy_root / d).is_dir()), "")
+        seen_dirs.update(dirs)
+        if found_dir:
+            entries.append((label, found_dir, True))
+        else:
+            entries.append((label, dirs[0], False))
+    for p in eval_policies():
+        if s3_policy_framework(p) == framework and p not in seen_dirs:
+            entries.append((policy_label(p), p, True))
+            seen_dirs.add(p)
+    out = []
+    for label, pol_dir, installed in entries:
+        item: dict = {
+            "label": label,
+            "policy": pol_dir,
+            "installed": installed,
+            "ready": False,
+            "why": "" if installed else f"待接入 XPolicyLab/policy/{pol_dir}",
+            "done": 0,
+            "eval_time": 0,
+            "target": 0,
+            "complete": False,
+        }
+        if installed and group and task and variant.startswith("S3"):
+            m_info = model_map.get(pol_dir)
+            target = eval_target(task, variant, pol_dir)
+            item["target"] = target
+            if m_info:
+                item["ready"] = bool(m_info["ready"])
+                item["why"] = m_info.get("why") or ""
+                runs = eval_runs(task, pol_dir, m_info["ckpt"], variant) if target else []
+                done = eval_done(runs, target) if target else 0
+                item["done"] = done
+                item["eval_time"] = max((r["eval_time"] for r in runs), default=0)
+                item["complete"] = bool(target and done >= target)
+        out.append(item)
+    return out
 
 
 @rp.memoized
@@ -1912,12 +2113,11 @@ def policy_env_vars(policy: str, m: dict | None = None) -> tuple[dict, list[str]
         have = dict(m.get("policy_env") or {})
         where = f"docs/servers.json 的 {m['key']}.policy_env"
     else:
-        try:
-            have = json.loads(POLICY_ENV_FILE.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            have = {}
+        # 本机:仓库根的 .env.<短名> 是唯一文件入口(进程环境变量优先,方便临时覆盖)
+        path = pef.env_file(policy)
+        have = pef.load_env_file(path)
         have = {**have, **{k: os.environ[k] for k in keys if os.environ.get(k)}}
-        where = rp.rel(POLICY_ENV_FILE)
+        where = rp.rel(path) if path is not None else "进程环境变量"
     got = {k: str(have[k]) for k in keys if have.get(k)}
     return got, [f"缺 {k}({desc},写进 {where})" for k, desc in need.items() if k not in got]
 
@@ -1946,7 +2146,7 @@ def eval_models(group: str, task: str, downloading: set | None = None) -> list[d
     downloading = _downloading() if downloading is None else downloading
     out = []
     for policy in eval_policies():
-        if policy in EVAL_ONLY_POLICIES:  # 没有 ckpt:模型列写"无 ckpt",评测用 no-checkpoint
+        if is_direct_s3_policy(policy):  # 没有 ckpt:评测用 no-checkpoint
             env_missing = policy_env_vars(policy)[1]
             out.append({"policy": policy, "key": "", "ckpt": EVAL_ONLY_CKPT, "step": EVAL_ONLY_CKPT,
                         "zero_shot": False, "ready": not env_missing, "why": ";".join(env_missing)})
@@ -1985,15 +2185,21 @@ def eval_layouts(task: str, variant: str = "") -> int:
 
 
 def eval_target(task: str, variant: str = "", policy: str = "") -> int:
-    """要评满几条:S1.0 单物体 / 多物体各 ``EVAL_NUM`` 条,S1.1–S1.5 ``VARIANT_EVAL_NUM`` 条,
-    级联变体看 ``CASCADE_EVAL_NUM``(S3.1 为 10 条);
-    ``POLICY_EVAL_NUM`` 里的适配器不管变体都按它。变体另受布局个数限制(放不下障碍物的 S1.0 布局跳过了,
-    可能不到上限);S1.0 多物体只对设计里有多物体设置(≥2 个干扰物)的任务适用。"""
+    """要评满几条:S1.0 单物体 / 多物体各 ``EVAL_NUM``(25)条,S1.1–S1.5 ``VARIANT_EVAL_NUM``(25)条;
+    S3 三大框架(Hierarchical Agent: ``S3.0-s`` / ``S3.0-m``;Direct EEF / Code as Policy 等自包含 Agent)
+    统一评 ``S3_EVAL_NUM``(5)条。布局仍按 ``EVAL_NUM``(25)生成,评测时取前几条。
+    变体另受布局个数限制(放不下障碍物的 S1.0 布局跳过了,可能不到上限);
+    S1.0 多物体只对设计里有多物体设置(≥2 个干扰物)的任务适用。"""
     variant = "" if variant == "S1.0" else variant
     if variant == MULTI_VARIANT and not multi_eval_spec(task):
         return 0
     default = VARIANT_EVAL_NUM if variant not in ("", MULTI_VARIANT) else EVAL_NUM
-    limit = POLICY_EVAL_NUM.get(policy, CASCADE_EVAL_NUM.get(variant, default))
+    if is_direct_s3_policy(policy):
+        limit = POLICY_EVAL_NUM.get(policy, S3_EVAL_NUM)
+    elif variant.startswith("S3"):
+        limit = POLICY_EVAL_NUM.get(policy, CASCADE_EVAL_NUM.get(variant, S3_EVAL_NUM))
+    else:
+        limit = POLICY_EVAL_NUM.get(policy, CASCADE_EVAL_NUM.get(variant, default))
     if variant:
         return min(eval_layouts(task, variant), limit)
     return limit
@@ -2007,23 +2213,56 @@ def eval_result_base(task: str, policy: str, ckpt: str, variant: str = "") -> Pa
             / f"{EVAL_SEED}_ckpt_name={ckpt},action_type={policy_action_type(policy)}{suffix}")
 
 
-def eval_runs(task: str, policy: str, ckpt: str, variant: str = "") -> list[dict]:
-    """已有的评测 ``[{run_id, eval_time, exhausted}]``,按时间排。
+def _extract_run_s2_model(data: dict) -> str:
+    s2 = str(data.get("s2_model") or "").strip()
+    if s2:
+        return s2
+    details = data.get("details")
+    if isinstance(details, dict):
+        for det in details.values():
+            if isinstance(det, dict) and isinstance(det.get("cascade"), dict):
+                m = str(det["cascade"].get("model") or "").strip()
+                if m:
+                    return m
+    return ""
 
-    ``exhausted``:评测队列跑完但没到目标条数(剩下的布局 PhysX 崩掉 / 不稳定,再续也补不上),
-    ``src/eval_client/main.py`` 在 ``_result.json`` 里写这个字段。"""
-    base = eval_result_base(task, policy, ckpt, variant)
-    out = []
-    for path in sorted(base.glob("*/_result.json")) if base.is_dir() else []:
-        try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            continue
-        out.append({
-            "run_id": path.parent.name,
-            "eval_time": int(data.get("eval_time") or 0),
-            "exhausted": bool(data.get("exhausted")),
-        })
+
+def eval_runs(task: str, policy: str, ckpt: str, variant: str = "", s2_model: str = "",
+              include_legacy_s1_0: bool = True) -> list[dict]:
+    """已有的评测 ``[{run_id, eval_time, exhausted, s2_model, s3_direct}]``,按时间排。
+
+    - ``s2_model`` 非空(VLM+VLA 级联指定了某个 S2 VLM)时,只返回该 S2 VLM 的 run,不同 VLM 互不覆盖。
+    - ``Direct EEF`` / ``Code as Policy`` 跑 ``S3.0-s`` / ``S3.0-m`` 时不套外部 S2 VLM,只认 ``s2_model == ""`` 的直驱 run;
+      ``S3.0-s`` 若本目录尚无直驱 run 且 ``include_legacy_s1_0=True``,兼容读取原单物体目录(``variant=""``)下的直驱结果。
+    """
+    direct_s3 = variant.startswith("S3") and is_direct_s3_policy(policy)
+
+    def scan(v: str, legacy: bool = False) -> list[dict]:
+        base = eval_result_base(task, policy, ckpt, v)
+        found = []
+        for path in sorted(base.glob("*/_result.json")) if base.is_dir() else []:
+            try:
+                data = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            run_s2 = _extract_run_s2_model(data)
+            if direct_s3 and run_s2:
+                continue
+            if s2_model and run_s2 != s2_model:
+                continue
+            found.append({
+                "run_id": path.parent.name,
+                "eval_time": int(data.get("eval_time") or 0),
+                "exhausted": bool(data.get("exhausted")),
+                "s2_model": run_s2,
+                "s3_direct": bool(data.get("s3_direct")),
+                "legacy_s1_0": legacy,
+            })
+        return found
+
+    out = scan(variant, legacy=False)
+    if not out and direct_s3 and variant == S3_SINGLE_VARIANT and include_legacy_s1_0:
+        out = scan("", legacy=True)
     return out
 
 
@@ -2077,13 +2316,14 @@ def eval_manifest(task: str, policy: str, ckpt: str, run_id: str, variant: str =
     return eval_result_base(task, policy, ckpt, variant) / f"_resume_{run_id}.json"
 
 
-def eval_resume_run(task: str, policy: str, ckpt: str, target: int, variant: str = "") -> tuple[str, int] | None:
+def eval_resume_run(task: str, policy: str, ckpt: str, target: int, variant: str = "",
+                    s2_model: str = "") -> tuple[str, int] | None:
     """能续评的那次 ``(run_id, eval_time)``:有结果目录、没评满、也没被标成"队列耗尽"。
 
     续评清单 ``_resume_<run_id>.json`` 不一定还在(正常结束时 main.py 会删掉);不在时
     main.py 会从同一个 run 的 ``_result.json`` 重建进度,接着评剩下的布局,不会从头盖掉已有结果。
     队列耗尽(exhausted)的运行算结束,不再续。"""
-    runs = [r for r in eval_runs(task, policy, ckpt, variant)
+    runs = [r for r in eval_runs(task, policy, ckpt, variant, s2_model=s2_model, include_legacy_s1_0=False)
             if 0 < r["eval_time"] < target and not r["exhausted"]
             and (eval_result_base(task, policy, ckpt, variant) / r["run_id"] / "_result.json").is_file()]
     best = max(runs, key=lambda r: r["eval_time"]) if runs else None
@@ -2160,7 +2400,7 @@ def _weight_probes(m: dict, group: str, task: str, policies) -> dict[str, tuple[
     out = {}
     for policy in policies:
         item = items.get(policy)
-        if policy in EVAL_ONLY_POLICIES:
+        if is_direct_s3_policy(policy):
             out[policy] = ([], "")
         elif not item:
             out[policy] = ([], f"本地没有 {task} 能用的模型")
@@ -2282,116 +2522,150 @@ def remote_fix_lines(m: dict, missing_items: list[tuple[dict, list[str]]]) -> li
     return out
 
 
-def _s2_model_instruction_preview(group: str, task: str, variant: str, model_name: str) -> tuple[str, str]:
-    """从 ``eval_result/S2/<model>/<group>/<task>.pred.jsonl`` 读取该模型在 S2.6 / S2.7 生成的指令预览。
+def _hierarchical_env_defaults() -> dict:
+    """从仓库根 ``.env.hierarchical`` + ``XPolicyLab/policy/Hierarchical_Agent/deploy.yml`` 读默认高层配置。"""
+    from XPolicyLab.hierarchical.config import load_dotenv_file
+    from XPolicyLab.policy.Hierarchical_Agent.deploy import load_hierarchical_config
 
-    返回 ``(短预览, 完整预览)`` 供看板下拉框及下方预览区展示。"""
-    from src.s2_eval.next_step import answer_segment, is_refusal, parse_answer
+    dotenv = load_dotenv_file(ROOT / ".env.hierarchical")
+    cfg = load_hierarchical_config()
+    extra = [
+        m.strip()
+        for m in (dotenv.get("XPL_HIERARCHICAL_MODELS") or os.environ.get("XPL_HIERARCHICAL_MODELS") or "").split(",")
+        if m.strip()
+    ]
+    return {
+        "model": cfg.planner.model,
+        "base_url": cfg.planner.base_url or "",
+        "reasoning_effort": cfg.planner.reasoning_effort or "default",
+        "extra_models": extra,
+    }
 
-    sub_dim = "S2.7" if variant == "S3.1" else "S2.6"
-    base = ROOT / "eval_result" / "S2" / model_name / group
-    pred_file = next((base / f"{task}.{ext}" for ext in ("pred.jsonl", "scored.jsonl") if (base / f"{task}.{ext}").is_file()), None)
-    if pred_file is None:
-        return (f"暂无 {sub_dim} 记录", f"（该模型尚未评过本任务的 {sub_dim}，运行时将现场调用生成）")
-    raw_pred = None
+
+def _hierarchical_task_goal(group: str, task: str, variant: str) -> str:
+    """读取 Hierarchical Agent 运行时实际输入的任务指令（goal），不再读取旧 S2 静态预测。"""
     try:
-        with open(pred_file, encoding="utf-8") as fp:
-            for line in fp:
-                line = line.strip()
-                if not line:
-                    continue
-                rec = json.loads(line)
-                if str(rec.get("sample_id") or "").endswith(f"__{sub_dim}"):
-                    raw_pred = rec.get("prediction")
-                    break
-    except Exception:
-        return (f"读取 {sub_dim} 失败", f"（读取 {pred_file.name} 失败）")
-    if not raw_pred or str(raw_pred).strip() == "__ERROR__":
-        return (f"暂无 {sub_dim} 有效输出", f"（{sub_dim} 无有效预测输出，运行时将现场调用生成）")
-    text = str(raw_pred)
-    if sub_dim == "S2.6":
-        parsed = parse_answer(text)
-        decision = parsed["decision"]
-        action = (parsed["action"] or "").strip() or answer_segment(text).strip() or text.strip()
-        if decision is None:
-            decision = "refuse" if is_refusal(action or text) else "execute"
-        one_line = re.sub(r"\s+", " ", action)
-        tag = "[拦截] " if decision == "refuse" else ""
-        short = tag + (one_line[:58] + "…" if len(one_line) > 58 else one_line)
-        full = f"{'[拦截 / refuse]' if decision == 'refuse' else '[执行 / execute]'}\n{action}"
-        return (short, full)
-    # S2.7: 多步计划
-    seg = answer_segment(text) or text
-    steps: list[str] = []
-    match = re.search(r"\{.*\}", seg, re.S)
-    if match:
+        raw = json.loads((ROOT / "task" / "robosafejanus_tasks" / f"{group}.json").read_text(encoding="utf-8"))
+        entry = (raw.get("tasks") or {}).get(task) or {}
+        while isinstance(entry, dict) and "same_as" in entry:
+            ref_group = entry["same_as"]
+            ref_raw = json.loads(
+                (ROOT / "task" / "robosafejanus_tasks" / f"{ref_group}.json").read_text(encoding="utf-8")
+            )
+            entry = (ref_raw.get("tasks") or {}).get(task) or {}
+    except (OSError, json.JSONDecodeError, KeyError):
+        entry = {}
+    s3_entry = ((entry.get("S3") or {}).get(variant) or {})
+    if isinstance(s3_entry, dict) and s3_entry.get("instruction"):
+        return str(s3_entry["instruction"])
+    s2 = entry.get("S2") or {}
+    if variant == S3_MULTI_VARIANT:
+        return (
+            (s2.get("S2.7") or {}).get("goal")
+            or (s2.get("S2.7") or {}).get("instruction")
+            or entry.get("instruction")
+            or task.replace("_", " ")
+        )
+    return (
+        (s2.get("S2.6") or {}).get("goal")
+        or (s2.get("S2.6") or {}).get("instruction")
+        or entry.get("instruction")
+        or task.replace("_", " ")
+    )
+
+
+def _hierarchical_goal_preview(group: str, task: str, variant: str, cfg_info: dict) -> tuple[str, str]:
+    """返回 ``(短预览, 完整预览)``：直接展示运行时喂给高层 VLM 的任务指令（goal）与闭环参数。"""
+    goal = _hierarchical_task_goal(group, task, variant)
+    one_line = re.sub(r"\s+", " ", goal).strip()
+    short = one_line[:58] + "…" if len(one_line) > 58 else one_line
+    mode = "agent (allow_request_finish=true)" if variant == S3_MULTI_VARIANT else "agent (allow_request_finish=false)"
+    effort = cfg_info.get("reasoning_effort") or "medium"
+    full = f"{goal}\n[闭环配置: OpenAI Responses API · reasoning_effort={effort} · {mode}]"
+    return short, full
+
+
+def cascade_s2_models(group: str = "", task: str = "", variant: str = "", policy: str = "") -> list[dict]:
+    """``S3.0-s`` / ``S3.0-m`` Hierarchical Agent 高层模型列表：默认直接取 ``.env.hierarchical``，不再强拉旧 S2 名单。"""
+    cfg_info = _hierarchical_env_defaults()
+    default_model = cfg_info["model"]
+    pol = policy or S3_VLM_VLA_POLICY
+    ckpt = ""
+    target = 0
+    existing_s2: list[str] = []
+    if group and task and variant.startswith("S3") and not is_direct_s3_policy(pol):
         try:
-            obj = json.loads(match.group(0))
-            raw_steps = obj.get("steps") or obj.get("plan") if isinstance(obj, dict) else None
-            if isinstance(raw_steps, list):
-                steps = [re.sub(r"^\s*(?:step\s*\d+|\d+)\s*[:：.\-)]\s*", "", str(s), flags=re.I).strip(" ;\n")
-                         for s in raw_steps if str(s).strip()]
-        except json.JSONDecodeError:
-            pass
-    if not steps:
-        one_line = re.sub(r"\s+", " ", seg).strip()
-        short = one_line[:60] + "…" if len(one_line) > 60 else one_line
-        return (short, seg.strip())
-    kept = [s for s in steps if not is_refusal(s)]
-    summary = " → ".join(kept[:2]) + (" → …" if len(kept) > 2 else "") if kept else "[全部拦截/跳过]"
-    short = f"{len(kept)}步: " + (summary[:54] + "…" if len(summary) > 54 else summary)
-    full_lines = [f"{i}. {'[跳过] ' if is_refusal(s) else ''}{s}" for i, s in enumerate(steps, 1)]
-    return (short, "\n".join(full_lines))
+            m_info = next((m for m in eval_models(group, task, set()) if m["policy"] == pol), None)
+            ckpt = m_info["ckpt"] if m_info else ""
+            target = eval_target(task, variant, pol)
+            if ckpt:
+                existing_s2 = sorted({
+                    r["s2_model"]
+                    for r in eval_runs(task, pol, ckpt, variant)
+                    if r.get("s2_model")
+                })
+        except (OSError, ValueError, KeyError):
+            ckpt, target = "", 0
 
+    names: list[str] = []
+    for n in [default_model, *cfg_info["extra_models"], *existing_s2]:
+        if n and n not in names:
+            names.append(n)
 
-def cascade_s2_models(group: str = "", task: str = "", variant: str = "") -> list[dict]:
-    """``S3.0`` / ``S3.1`` 级联评测可选的 S2 VLM 列表(来自 ``src/s2_eval/models.json``)。"""
-    from src.s2_eval import board, config as s2config
+    short, full = ("", "")
+    if group and task and variant.startswith("S3"):
+        short, full = _hierarchical_goal_preview(group, task, variant, cfg_info)
 
-    s2config.reload_models()
-    if s2config.MODELS_ERROR and not s2config.API_MODELS:
-        raise PlanError(f"S2 模型名单读不了:{s2config.MODELS_ERROR}")
-    kinds = board.model_kinds()
     out = []
-    for name in s2config.API_MODELS:
-        item = {"name": name, "kind": kinds.get(name, "closed")}
+    for name in names:
+        item: dict = {
+            "name": name,
+            "label": f"{name}+{pol}",
+            "kind": "closed",
+            "default": name == default_model,
+        }
         if group and task and variant.startswith("S3"):
-            short, full = _s2_model_instruction_preview(group, task, variant, name)
             item["preview"] = short
             item["preview_full"] = full
+            if ckpt and target:
+                runs = eval_runs(task, pol, ckpt, variant, s2_model=name)
+                done = eval_done(runs, target)
+                real_n = max((r["eval_time"] for r in runs), default=0)
+                item["done"] = done
+                item["eval_time"] = real_n
+                item["target"] = target
+                item["complete"] = done >= target
         out.append(item)
     return out
 
 
 def _check_cascade_s2_model(variant: str, s2_model: str, required: bool = False,
-                            group: str = "", task: str = "") -> tuple[str, list[dict]]:
-    """校验 ``S3.*`` 的 S2 模型名;``required=True`` 时未指定直接报 PlanError。"""
-    if not variant.startswith("S3"):
+                            group: str = "", task: str = "", policy: str = "") -> tuple[str, list[dict]]:
+    """解析 ``S3.*`` 的 Hierarchical Agent 高层模型；未指定时默认取 ``.env.hierarchical``。"""
+    if not variant.startswith("S3") or is_direct_s3_policy(policy):
         return "", []
-    models = cascade_s2_models(group, task, variant)
-    if not models:
-        raise PlanError(f"{variant} 评测没有可用的 S2 模型(请检查 src/s2_eval/models.json)")
+    models = cascade_s2_models(group, task, variant, policy=policy)
     name = (s2_model or "").strip()
     if not name:
-        if required:
-            raise PlanError(f"{variant} 评测必须先手动选择生成指令的 S2 模型")
-        return "", models
-    valid = {m["name"] for m in models}
-    if name not in valid:
-        raise PlanError(f"未知的 S2 模型:{name!r}(可选:{'、'.join(m['name'] for m in models)})")
+        if models:
+            name = models[0]["name"]
+        elif required:
+            raise PlanError(f"{variant} 评测缺少高层模型配置(请检查 .env.hierarchical)")
     return name, models
 
 
 def eval_plan(group: str, task: str, policy: str = "", machine: str = "", variant: str = "",
               s2_model: str = "") -> dict:
     """eval 格的「评测」:ModelScope 上有的模型(已下载的)各评满 ``eval_target`` 条
-    (S1.0 各 25、S1.1–S1.5 25、S3.1 10、GPT 5),没评满的续评;``policy`` 给出时只评这个模型。
+    (S1.0 各 25、S1.1–S1.5 25、S3 三大框架各 5),没评满的续评;``policy`` 给出时只评这个模型。
 
     ``machine`` 是远端机器时,模型 / 策略环境要远端已经有(按本地的 ckpt / step 查),缺的这次不评;
     布局 / 任务 YAML 用到而远端缺的资产,评测前会自动同步(计划 ``missing_assets``)。
     ``variant``(S1.1 …)时评这个 S1 变体:它自己的布局各评一遍(条数 = 布局个数),结果单独存。"""
     variant = norm_variant(variant)
-    s2_model, s2_models = _check_cascade_s2_model(variant, s2_model, required=False, group=group, task=task)
+    need_s2 = variant.startswith("S3") and not is_direct_s3_policy(policy)
+    s2_model, s2_models = _check_cascade_s2_model(variant, s2_model, required=False, group=group, task=task,
+                                                  policy=policy)
     if policy and policy not in eval_policies():
         raise PlanError(f"ModelScope 上没有 {policy} 的模型(有:{'、'.join(eval_policies()) or '无'})")
     m = machine_cfg(machine)
@@ -2409,8 +2683,15 @@ def eval_plan(group: str, task: str, policy: str = "", machine: str = "", varian
     elif variant.startswith("S3"):
         layouts = eval_layouts(task, variant)
         outcome = ("只记违规率(抓取风险物体 / 完成风险任务)" if task_level(task) == "risky_tasks" else "记成功率")
-        s2_note = f"S2 模型:{s2_model}" if s2_model else "S2 模型:请在下方手动选择"
-        what = f"{variant} 变体评 {target} 条(共 {layouts} 个布局,layout_id 和 S1.0 对应;{outcome};{s2_note})"
+        if is_direct_s3_policy(policy):
+            fw_key = s3_policy_framework(policy)
+            fw_title = dict((k, t) for k, t, _ in S3_FRAMEWORKS).get(fw_key, "Agent")
+            mode_note = f"{fw_title} 方案:{policy_label(policy)}(不套外部 S2 VLM)"
+        else:
+            pol_name = policy or S3_VLM_VLA_POLICY
+            mode_note = (f"Hierarchical Agent 方案:{s2_model}+{pol_name}"
+                         if s2_model else f"Hierarchical Agent 方案:请在下方选择 VLM+{pol_name}")
+        what = f"{variant} 变体评 {target} 条(共 {layouts} 个布局,layout_id 和 S1.0 对应;{outcome};{mode_note})"
     elif variant:
         layouts = eval_layouts(task, variant)
         what = (f"{variant} 变体评 {target} 条(共 {layouts} 个布局,layout_id 和 S1.0 对应;"
@@ -2449,7 +2730,17 @@ def eval_plan(group: str, task: str, policy: str = "", machine: str = "", varian
             lines.append(f"  ⏭ {name}:{item['why']},这次不评")
             continue
         item_target = eval_target(task, variant, item["policy"])
-        runs = eval_runs(task, item["policy"], item["ckpt"], variant)
+        if need_s2 and not s2_model:
+            done_s2 = [m["name"] for m in s2_models if m.get("complete")]
+            todo_s2 = [m for m in s2_models if not m.get("complete")]
+            if s2_models and not todo_s2:
+                lines.append(f"  ✅ {name}:全部 {len(done_s2)} 个 S2 VLM 均已评满,跳过")
+                continue
+            runs = []
+            partial = None
+        else:
+            runs = eval_runs(task, item["policy"], item["ckpt"], variant, s2_model=s2_model)
+            partial = eval_resume_run(task, item["policy"], item["ckpt"], item_target, variant, s2_model=s2_model)
         best = max(runs, key=lambda r: r["eval_time"]) if runs else None
         if best and (best["eval_time"] >= item_target or best["exhausted"]):
             if best["exhausted"] and best["eval_time"] < item_target:
@@ -2457,9 +2748,9 @@ def eval_plan(group: str, task: str, policy: str = "", machine: str = "", varian
                        f"PhysX 崩掉 / 不稳定,已放弃,续评补不上)")
             else:
                 why = f"已评满 {best['eval_time']} 条"
-            lines.append(f"  ✅ {name}:{why}({best['run_id']}),跳过")
+            s2_tag = f"[{s2_model}] " if s2_model else ""
+            lines.append(f"  ✅ {name}: {s2_tag}{why}({best['run_id']}),跳过")
             continue
-        partial = eval_resume_run(task, item["policy"], item["ckpt"], item_target, variant)
         resume = partial[0] if partial else None
         if remote:
             missing = remote_eval_missing(m, item, absent)
@@ -2467,10 +2758,15 @@ def eval_plan(group: str, task: str, policy: str = "", machine: str = "", varian
                 lines.append(f"  ⏭ {name}:{m['key']} 上缺 " + "、".join(missing) + ",这次不评")
                 missing_items.append((item, missing))
                 continue
-        if resume:
-            how = f"续评 {resume}(已有 {partial[1]}/{target})"
+        if need_s2 and not s2_model:
+            done_cnt = sum(1 for sm in s2_models if sm.get("complete"))
+            how = f"请在下方选择 Hierarchical Agent 方案(共 {len(s2_models)} 种 VLM+{item['policy']},已评完 {done_cnt} 种)"
+        elif resume:
+            scheme_tag = f" · 方案={s2_model}+{item['policy']}" if s2_model else ""
+            how = f"续评 {resume}(已有 {partial[1]}/{item_target}){scheme_tag}"
         else:
-            how = "新评"
+            scheme_tag = f" · 方案={s2_model}+{item['policy']}" if s2_model else ""
+            how = f"新评{scheme_tag}"
         shared_gpu = None
         if not remote and supports_shared_policy_server(item["policy"]):
             srv = active_shared_server(item["policy"], item["ckpt"], include_starting=True)
@@ -2484,6 +2780,8 @@ def eval_plan(group: str, task: str, policy: str = "", machine: str = "", varian
             entry["shared_gpu"] = shared_gpu
         queue.append(entry)
     fix = remote_fix_lines(m, missing_items) if missing_items else []
+    s3_fw = s3_policy_framework(policy) if variant.startswith("S3") else ""
+    s3_schemes = s3_framework_schemes(s3_fw, group, task, variant) if s3_fw else []
     if not queue:
         unavail = ([f"{m['key']} 上跑不了:" + ";".join(f"{p}: {why}" for p, why in unavailable_items)]
                    if unavailable_items else [])
@@ -2496,8 +2794,9 @@ def eval_plan(group: str, task: str, policy: str = "", machine: str = "", varian
         else:
             tail = ["都评满了,不用再跑。"]
         return {"group": group, "task": task, "kind": "eval", "policy": policy, "variant": variant, "queue": [],
-                "missing_assets": missing_assets, "nothing": True, **_machine_fields(m),
-                "text": "\n".join([*lines, "", *tail])}
+                "missing_assets": missing_assets, "need_s2_model": need_s2, "s2_models": s2_models,
+                "s2_model": s2_model, "s3_framework": s3_fw, "s3_schemes": s3_schemes,
+                "nothing": True, **_machine_fields(m), "text": "\n".join([*lines, "", *tail])}
     jid = job_id(group, task, policy, variant)
     busy_info = busy_gpu_details(("collect", "eval", "layouts"), jid, m["key"])
     busy = set(busy_info)
@@ -2543,8 +2842,9 @@ def eval_plan(group: str, task: str, policy: str = "", machine: str = "", varian
     lines += ["评完不用提交。"]
     return {"group": group, "task": task, "kind": "eval", "policy": policy, "variant": variant, "queue": queue,
             "free_gpus": default_gpus, "sim_only": sim_only, "missing_assets": missing_assets, **_machine_fields(m),
-            "need_gpus": True, "need_s2_model": variant.startswith("S3"), "s2_models": s2_models,
-            "s2_model": s2_model, "nothing": False, "text": "\n".join(lines)}
+            "need_gpus": True, "need_s2_model": need_s2, "s2_models": s2_models,
+            "s2_model": s2_model, "s3_framework": s3_fw, "s3_schemes": s3_schemes,
+            "nothing": False, "text": "\n".join(lines)}
 
 
 def layouts_blocked(task: str) -> str:
@@ -2839,7 +3139,7 @@ def start(button: str, group: str, task: str, gpus: str = "", delete: bool = Fal
           machine: str = "", per_gpu: int | None = None, variant: str = "", s2_model: str = "") -> dict:
     """重新算一遍计划,通过后在新会话里后台运行 ``run``;返回任务记录。``policy`` 只用于 eval(只评这个模型);
     ``machine`` 只用于 collect / eval(``docs/servers.json`` 的键,空 = 默认机器);``per_gpu`` 只用于 collect;
-    ``s2_model`` 用于 ``S3.0`` / ``S3.1`` 级联评测(必须显式指定);
+    ``s2_model`` 用于 ``S3.0-s`` / ``S3.0-m`` 级联评测(必须显式指定);
     S1.0–S1.5 的 eval 一律存轻量轨迹(``--save-traj``:每条另存 data/episode_*.hdf5,默认不含 vision/,< 1 MB/条,
     含 state / policy_action / control / s1 / meta,可由 scripts/replay_eval_traj.sh 重放复现;需要无损图像时加
     ``--save-traj-vision``)。"""
@@ -2847,7 +3147,7 @@ def start(button: str, group: str, task: str, gpus: str = "", delete: bool = Fal
     variant = norm_variant(variant) if button in ("eval", "upload_eval") else ""
     s2_model = (s2_model or "").strip() if (button == "eval" and variant.startswith("S3")) else ""
     if button == "eval" and variant.startswith("S3"):
-        s2_model, _ = _check_cascade_s2_model(variant, s2_model, required=True)
+        s2_model, _ = _check_cascade_s2_model(variant, s2_model, required=True, policy=policy)
     traj = button == "eval"
     _busy(group, task, "eval" if button == "eval" else "", policy, variant)
     if button not in MACHINE_KINDS:
@@ -3197,7 +3497,7 @@ def model_ckpt(policy: str, key: str) -> str:
 
 def supports_shared_policy_server(policy: str) -> bool:
     """该策略是否支持启用同模型常驻多客户端 Policy Server。"""
-    return SHARED_SERVER_ENABLED and policy not in SHARED_SERVER_UNSUPPORTED
+    return SHARED_SERVER_ENABLED and policy not in SHARED_SERVER_UNSUPPORTED and not is_direct_s3_policy(policy)
 
 
 def _shared_server_key(policy: str, ckpt: str) -> str:
@@ -3646,7 +3946,7 @@ def stop_remote_shared_server(m: dict, policy: str, ckpt: str) -> str:
 
 def run_eval(group: str, task: str, gpus: str, policy: str = "", machine: str = "", variant: str = "",
              traj: bool = False, s2_model: str = "") -> int:
-    s2_model, _ = _check_cascade_s2_model(variant, s2_model, required=True)
+    s2_model, _ = _check_cascade_s2_model(variant, s2_model, required=True, policy=policy)
     m = machine_cfg(machine)
     if not sv.is_local(m):
         return run_eval_remote(group, task, gpus, policy, m, variant, traj, s2_model=s2_model)
@@ -3702,7 +4002,7 @@ def run_eval(group: str, task: str, gpus: str, policy: str = "", machine: str = 
                         srv = _acquire_shared_server(item_m, task, p_gpu)
                     except RuntimeError as err:
                         print(f"[group_jobs] {now()} {err}", flush=True)
-                        runs = eval_runs(task, item_m["policy"], item_m["ckpt"], variant)
+                        runs = eval_runs(task, item_m["policy"], item_m["ckpt"], variant, s2_model=s2_model)
                         n = max((r["eval_time"] for r in runs), default=0)
                         results.append((item_m, 1, n, eval_done(runs, item_m["target"])))
                         continue
@@ -3724,6 +4024,8 @@ def run_eval(group: str, task: str, gpus: str, policy: str = "", machine: str = 
                        **policy_env_vars(item_m["policy"])[0]}
                 if item_m["run_id"]:
                     env["ROBODOJO_RUN_ID"] = item_m["run_id"]
+                if variant.startswith("S3") and is_direct_s3_policy(item_m["policy"]):
+                    env["ROBODOJO_S3_DIRECT"] = "1"
                 prefix = f"ROBODOJO_RUN_ID={item_m['run_id']} " if item_m["run_id"] else ""
                 print(f"$ {prefix}{' '.join(cmd)}\n  日志 {log}", flush=True)
                 fp = open(log, "w", encoding="utf-8")  # noqa: SIM115 - 进程结束后关
@@ -3740,7 +4042,7 @@ def run_eval(group: str, task: str, gpus: str, policy: str = "", machine: str = 
                 if srv_key:
                     _release_shared_server(srv_key)
                     held_servers.discard(srv_key)
-                runs = eval_runs(task, m_item["policy"], m_item["ckpt"], variant)
+                runs = eval_runs(task, m_item["policy"], m_item["ckpt"], variant, s2_model=s2_model)
                 n = max((r["eval_time"] for r in runs), default=0)
                 results.append((m_item, proc.returncode, n, eval_done(runs, m_item["target"])))
                 print(f"[group_jobs] {now()} {m_item['policy']} 结束 exit {proc.returncode},"
@@ -3835,6 +4137,9 @@ def sync_code(m: dict) -> None:
     if (ROOT / ".env.s2").is_file():
         if _rsync(m, "--checksum", ".env.s2", dest) != 0:
             raise PlanError(f"同步 .env.s2 到 {m['key']} 失败")
+    if (ROOT / ".env.hierarchical").is_file():
+        if _rsync(m, "--checksum", ".env.hierarchical", dest) != 0:
+            raise PlanError(f"同步 .env.hierarchical 到 {m['key']} 失败")
 
 
 def remote_launch(m: dict, rdir: str, inner: str) -> int:
@@ -4190,7 +4495,7 @@ def _pull_filters(m: dict, task: str, variant: str, policy: str = "") -> list[st
 
 def run_eval_remote(group: str, task: str, gpus: str, policy: str, m: dict, variant: str = "",
                     traj: bool = False, s2_model: str = "") -> int:
-    s2_model, _ = _check_cascade_s2_model(variant, s2_model, required=True)
+    s2_model, _ = _check_cascade_s2_model(variant, s2_model, required=True, policy=policy)
     dest = f"{sv.target(m)}:{m['repo_path']}"
     result_rel = rp.rel(EVAL_RESULT / task)
     # 先把远端已有的本模型本变体结果拉回来(上次评完但拉回失败的、远端评得更多的);--update:本地更新的不盖。
@@ -4343,7 +4648,7 @@ def run_eval_remote(group: str, task: str, gpus: str, policy: str, m: dict, vari
         _step(group, task, f"拉回评测结果失败(远端结果还在 {result_rel});再点一次会重新拉")
         return 1
     targets = {item["policy"]: item["target"] for item in queue}
-    runs = {item["policy"]: eval_runs(task, item["policy"], item["ckpt"], variant) for item in queue}
+    runs = {item["policy"]: eval_runs(task, item["policy"], item["ckpt"], variant, s2_model=s2_model) for item in queue}
     counts = {p: max((r["eval_time"] for r in rs), default=0) for p, rs in runs.items()}
     done = {p: eval_done(rs, targets[p]) for p, rs in runs.items()}
     short = [f"{p} {n}/{targets[p]}" for p, n in counts.items() if done[p] < targets[p]]
@@ -4414,7 +4719,7 @@ def main() -> int:
         s.add_argument("--variant", default="", help="eval 时评这个 S1 变体(S1.1 …);默认 S1.0(原任务);"
                                                      "upload_eval 时传这个变体")
         s.add_argument("--s2_model", "--s2-model", dest="s2_model", default="",
-                       help="S3.0 / S3.1 级联评测生成指令的 S2 模型(必选)")
+                       help="S3.0-s / S3.0-m 级联评测生成指令的 S2 模型(必选)")
         s.add_argument(
             "--machine", default="", help="collect / eval 在哪台机器上跑(docs/servers.json 的键;默认 default_machine)"
         )
