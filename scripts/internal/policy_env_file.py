@@ -1,0 +1,68 @@
+#!/usr/bin/env python3
+"""策略评测要的额外环境变量:唯一来源是仓库根的 ``.env.<短名>``(按策略)+ 进程环境。
+
+2026-12-12 起不再维护 ``data/.cache/policy_env.json``:``.env.gpt6astra`` 这类文件既是 CLI
+``source`` 的那份,也是看板 ``group_jobs`` 启动评测时读取的那份,改 key / 端点只改一处。
+
+解析只认 ``KEY=VALUE`` / ``export KEY=VALUE``、成对引号和 ``$VAR`` / ``${VAR}`` 展开,**不执行**文件内容;
+读不到的 key 由调用方决定算不算缺失。远端机器仍用 ``docs/servers.json`` 的 ``policy_env``。
+"""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+import re
+
+ROOT = Path(__file__).resolve().parents[2]
+
+#: 策略名 -> 仓库根的 env 文件;没有条目的策略不需要额外环境变量
+POLICY_ENV_FILES = {
+    "GPT_6_Astra_Direct_EEF": ROOT / ".env.gpt6astra",
+    "Fast_RUA": ROOT / ".env.fast_rua",
+    "LingBot_VLA": ROOT / ".env.lingbot_vla",
+}
+
+_LINE = re.compile(r"^\s*(?:export\s+)?([A-Za-z_]\w*)=(.*)$")
+_REF = re.compile(r"\$\{([A-Za-z_]\w*)\}|\$([A-Za-z_]\w*)")
+
+
+def env_file(policy: str) -> Path | None:
+    """这个策略的环境文件(可能不存在),没有配置时返回 ``None``。"""
+    return POLICY_ENV_FILES.get(policy)
+
+
+def _value(raw: str, values: dict[str, str]) -> str:
+    raw = raw.strip()
+    if len(raw) >= 2 and raw[0] == raw[-1] and raw[0] in "\"'":
+        raw = raw[1:-1]
+    elif " #" in raw:  # 未加引号的值去掉行尾注释(` #` 起)
+        raw = raw.split(" #", 1)[0].rstrip()
+
+    def expand(match: re.Match[str]) -> str:
+        name = match.group(1) or match.group(2)
+        return values.get(name, os.environ.get(name, ""))
+
+    return _REF.sub(expand, raw)
+
+
+def load_env_file(path: Path | None) -> dict[str, str]:
+    """读一个 env 文件;不存在 / 读不了时返回空 dict。"""
+    if path is None:
+        return {}
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return {}
+    values: dict[str, str] = {}
+    for line in text.splitlines():
+        found = _LINE.match(line)
+        if found:
+            name, raw = found.groups()
+            values[name] = _value(raw, values)
+    return values
+
+
+def load_policy_env(policy: str) -> dict[str, str]:
+    """这个策略 env 文件里的全部变量(不按白名单过滤)。"""
+    return load_env_file(env_file(policy))

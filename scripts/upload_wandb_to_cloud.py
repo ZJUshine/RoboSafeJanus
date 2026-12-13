@@ -4,8 +4,9 @@
 ``<POLICY>/<task>/<run>/wandb/<run-dir>/`` 下载到 ``data/RoboSafeJanus-Wandb``,再运行本脚本执行
 ``wandb sync``。训练时是 ``run-*``(在线模式目录),新版 CLI 默认跳过,需要 ``--include-online``。
 
-凭证(任一):``WANDB_API_KEY`` 环境变量;或 ``data/.cache/wandb/api_key`` 文件;
-或 ``--api_key_file``。entity 默认用 key 所属账号,可用 ``--entity`` / ``WANDB_ENTITY`` 覆盖。
+凭证(任一):``WANDB_API_KEY`` 环境变量;或仓库根的 ``.env.wandb`` 文件(唯一文件入口,见
+``scripts/internal/policy_env_file.py``);或 ``--api_key_file`` 显式指定的文件。entity 默认用 key
+所属账号,可用 ``--entity`` / ``WANDB_ENTITY`` 覆盖。
 
 上传状态记在 ``data/.cache/wandb/synced.json``(不进 run 目录,避免污染数据),用于跳过已上传的 run
 (``--all`` 重传,``--force`` 给 wandb sync 加 ``--include-synced``)。W&B 上删过的 run id 留墓碑,
@@ -41,6 +42,10 @@ from urllib.parse import urlparse
 import urllib.request
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(Path(__file__).resolve().parent / "internal"))
+import policy_env_file as pef  # noqa: E402
+
+WANDB_ENV_FILE = REPO_ROOT / ".env.wandb"
 # run 目录名的最后一段是 run id:wandb 自动生成的是 8 位字母数字,但训练脚本可以自己设
 # (``WANDB_RUN_ID`` / ``name=``),所以还允许 ``_`` 和 ``-``(LingBot_VA 的
 # ``va_insert_metal_item_toaster_safe_tasks_s0`` 就是这种)。
@@ -114,7 +119,8 @@ parser.add_argument("--proxy", default=os.environ.get("WANDB_PROXY") if "WANDB_P
                     help="上传走 HTTP(S) 代理;默认 WANDB_PROXY,没设时用本机 clash 混合端口 "
                          "(读 clashctl runtime.yaml 的 mixed-port,探活后回退 49623;"
                          "WANDB_PROXY='' 表示不走代理)")
-parser.add_argument("--api_key_file", default=None, help="默认 data/.cache/wandb/api_key")
+parser.add_argument("--api_key_file", default=None,
+                    help="显式指定 key 文件;默认读仓库根 .env.wandb(或 WANDB_API_KEY 环境变量)")
 parser.add_argument("--state_file", default=None, help="默认 data/.cache/wandb/synced.json")
 parser.add_argument("--venv_dir", default=None, help="wandb 专用 venv;默认 data/.cache/wandb/venv")
 parser.add_argument("--timeout", type=int, default=3 * 3600, help="单个 run 上传超时(秒)")
@@ -122,7 +128,7 @@ args = parser.parse_args()
 
 local_dir = Path(args.local_dir).expanduser().resolve()
 cache_dir = local_dir.parent / ".cache" / "wandb"
-api_key_file = Path(args.api_key_file).expanduser() if args.api_key_file else cache_dir / "api_key"
+api_key_file = Path(args.api_key_file).expanduser() if args.api_key_file else None
 state_file = Path(args.state_file).expanduser() if args.state_file else cache_dir / "synced.json"
 venv_dir = Path(args.venv_dir).expanduser() if args.venv_dir else cache_dir / "venv"
 
@@ -210,14 +216,19 @@ def supports_online(cmd: list[str]) -> bool:
 
 
 def api_key() -> str | None:
+    """``WANDB_API_KEY`` 环境变量 > ``--api_key_file`` > 仓库根 ``.env.wandb``。"""
     key = os.environ.get("WANDB_API_KEY", "").strip()
     if key:
         return key
-    if api_key_file.is_file():
-        key = api_key_file.read_text(encoding="utf-8").strip()
+    if api_key_file is not None:
+        try:
+            key = api_key_file.read_text(encoding="utf-8").strip()
+        except OSError:
+            key = ""
         if key:
             return key
-    return None
+    key = str(pef.load_env_file(WANDB_ENV_FILE).get("WANDB_API_KEY", "")).strip()
+    return key or None
 
 
 def same_run(a: dict, b: dict) -> bool:
@@ -326,7 +337,7 @@ if not selected:
 key = api_key()
 if not key:
     sys.exit("[upload_wandb] missing WANDB_API_KEY: export WANDB_API_KEY=... "
-             f'or write it to {api_key_file}')
+             f'or write WANDB_API_KEY to {WANDB_ENV_FILE}')
 if not all(item["has_wandb_file"] for item in selected):
     broken = [item["run_dir"] for item in selected if not item["has_wandb_file"]]
     sys.exit(f"[upload_wandb] run dirs without .wandb file (download incomplete?): {', '.join(broken[:5])}")
