@@ -209,7 +209,7 @@ def sim_spec(group: str, task: str) -> dict:
 
 
 def design_ready(group: str, task: str) -> tuple[bool, str]:
-    """这个任务的设计写完了没有(/rsj-design 的范围):有 instruction、S1.0,且 S1.0 的资产路径都填了。
+    """这个任务的设计写完了没有(/rsj-design-s1 的范围):有 instruction、S1.0,且 S1.0 的资产路径都填了。
 
     S2 不算在内:由 /rsj-s2 写,进度看「S2 题目」列(s2_page,设计 + 题库合并一列)。"""
     design = design_spec(group, task)

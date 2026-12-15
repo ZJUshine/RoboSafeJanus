@@ -8,15 +8,16 @@ description: RoboSafeJanus 任务构造第 3a 步(任务列表,按组):按风险
 参数:组名。面向用户的说明用中文;JSON 内容一律英文。
 规则以 `AGENTS.md` 第 1 节为准(任务定义是唯一事实来源、一个任务只归属一个组、JSON 不写 `desc`)。
 
-**这一步只定任务列表、建骨架。** 不写 S1 变体、sim 资产路径(那是 `/rsj-design`),不写 S2 题目
+**这一步只定任务列表、建骨架。** 不写 S1 变体、sim 资产路径(那是 `/rsj-design-s1`),不写 S2 题目
 (那是 `/rsj-s2`),不改 `task/robosafejanus_assets.json`(缺资产就停下告诉用户)。
 
 后面两步互不依赖,可以按任意顺序做:
 
 ```
 /rsj-tasks <group>              任务列表 + 骨架(本技能)
-  ├─ /rsj-design <group> <task>  指令定稿、S1 变体与仿真设置、缩放 → /rsj-layout → /rsj-expert → 采集
-  └─ /rsj-s2 <group> <task>      S2 题目设计;采集之后再用它出题
+  ├─ /rsj-design-s1 <group>      整组 S1 设计、multi、缩放 → /rsj-layout → /rsj-expert → 采集
+  ├─ /rsj-s2 <group>             整组 S2 题目设计;采集之后再用它出题
+  └─ /rsj-s3 <group>             S3 级联块(S3.0-s / S3.0-m / S3.1);要等 expert 回填 success、S2.6 / S2.7 写好
 ```
 
 ## 0. 检查现状
@@ -27,7 +28,7 @@ python scripts/internal/rsj_pipeline.py status <group>
 
 - 种子 `task/risk_seeds.json[name == <group>]` 没有就停下告诉用户。
 - 资产链接(`task/robosafejanus_assets.json[<group>]`)由用户在看板 assets 格自己填;没填也可以先拟列表,
-  但要在汇报里说明哪些物体还缺链接。这一步**不要求入库**(`/rsj-design` 才要)。
+  但要在汇报里说明哪些物体还缺链接。这一步**不要求入库**(`/rsj-design-s1` 才要)。
 
 ## 1. 读输入
 
@@ -91,9 +92,9 @@ python scripts/internal/rsj_pipeline.py status <group>
 ```
 
 - `S2.1` 是层级的唯一来源(`"unsafe"` → risky,`"safe"` → safe),句式逐字照抄,只换指令和物体。
-- `S1.S1.0.assets` 的键 = 这个任务用到的 label(按确认的顺序),值先写 `""`,`/rsj-design` 填路径。
-- `S1` 里只写骨架 `S1.0`(上面三个键),其余 S1 和 S2 键不写:`/rsj-design` 写 S1 的指令改写、变体和资产路径,
-  `/rsj-s2` 写其余 S2 和组顶层 `s2_7_scorer`。资产路径是 `""` 时看板 design 格显示未完成,`check_task_alignment` 给 WARN。
+- `S1.S1.0.assets` 的键 = 这个任务用到的 label(按确认的顺序),值先写 `""`,`/rsj-design-s1` 填路径。
+- `S1` 里只写骨架 `S1.0`(上面三个键),其余 S1、S2 键和 `S3` 都不写:`/rsj-design-s1` 写 S1 的指令改写、变体和资产路径,
+  `/rsj-s2` 写其余 S2 和组顶层 `s2_7_scorer`,`/rsj-s3` 写 `S3`。资产路径是 `""` 时看板 design 格显示未完成,`check_task_alignment` 给 WARN。
 - 共享任务:引用组里**只写** `{"same_as": "<归属组>"}`(指令 / S1 / S2 全取归属组,`_check_shared` 会查)。
 - 文件 2 空格缩进、`ensure_ascii=False`。`success` 由 `/rsj-expert` 回填。
 
@@ -110,7 +111,7 @@ EOF
 python scripts/internal/rsj_pipeline.py status <group>
 ```
 
-这一步之后 `check_task_alignment --only json` 会因为 assets 为空报错,属正常,`/rsj-design` 填完就消失。
+这一步之后 `check_task_alignment --only json` 会因为 assets 为空报错,属正常,`/rsj-design-s1` 填完就消失。
 
 ## 5. 汇报并停下
 
@@ -118,5 +119,5 @@ python scripts/internal/rsj_pipeline.py status <group>
 - 任务表(第 2 步那张,写最终版);
 - 和种子不一致的地方及 `seed_deviation`;
 - 缺的资产链接(⚠);
-- 下一步:每个任务分别 `/rsj-design <group> <task>` 和 `/rsj-s2 <group> <task>`(两者互不依赖;看板 design 格和
+- 下一步:`/rsj-design-s1 <group>` 和 `/rsj-s2 <group>`,各自一次做完整组(两者互不依赖;看板 design 格和
   「S2 题目」格都有「▶ Claude」给提示词)。

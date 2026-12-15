@@ -86,6 +86,10 @@ python scripts/internal/check_task_alignment.py --only code,config --task <task>
 - 本任务设计里有 `multi` 块时提示:采集默认就是多物体(按设计 `multi.mix` 精确混合 1 / 2 / 3 个物体,100 条 = 20 / 40 / 40),正式采集仍走看板 collect 格的
   「▶ 采集」,不用另写专家、也没有单独的「多物体」按钮;干扰物摆在目标物附近会挡路,成功率一般略低于
   单物体,失败集中在 `plan_failed` 时告诉用户,不要为它改 `run_reward` / YAML。
+- `S3`:S3.0-s / S3.1 不写 success(评测沿用 `run_reward`,改判据自动生效);只有 S3.0-m 的 `check` / `extra_checks`
+  从 `S1.0.success` 派生。任务还没有 `S3` 块时提示 `/rsj-s3 <group>`;这次 `--write` 后
+  `check_task_alignment.py --only json` 出现「/rsj-s3 同步」WARN(看板 S3 设计格「需同步」)时,提示用户 `/rsj-s3 <group>`
+  (本技能不改 `S3`)。
 - 组内还有任务没做 expert 时提示下一个(还剩 ≥2 个时提示组模式 `/rsj-expert <group> --all`);正式采集由用户在看板该任务的
   collect 格点「▶ 采集」(不需要 Claude),不要提示"对 Claude 说开始采集",
   也不要自己跑 100 条。

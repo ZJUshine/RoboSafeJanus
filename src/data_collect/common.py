@@ -98,7 +98,7 @@ def make_multi_layout_getter(get_layout, env_cfg, task_name, cfg_name):
 
     spec = multi_spec(task_name)
     if spec is None:
-        raise ValueError(f"{task_name}: no multi block in task/robosafejanus_tasks; write one with /rsj-design")
+        raise ValueError(f"{task_name}: no multi block in task/robosafejanus_tasks; write one with /rsj-design-s1")
     area = spec["area"] or _yaml_area(env_cfg, spec["target"])
     sources = {}
     for d_label, source in spec["distractors"].items():

@@ -41,8 +41,8 @@ python $P status <group>      # design 是 ✓ 才做;任务是 same_as 共享�
    第 1 节的其他材料(别的组模块、docs、记忆)只在差异涉及时再查。
 3. **代码**:复用同一个组模块,任务文件照 `<ref>.py` 改 `LABEL` / `TARGET` / `INSTRUCTION` 等差异项。
    组模块原则上不动;差异确实需要改时,改完对参考任务也跑一遍第 4 节自检,保证不把它改坏。
-4. **YAML**:复制 `config/<ref>.yml`,只改差异项(资产 `name` / `index`、`select_mode.label`、质量按第 2.2 节取源数据、
-   因物体尺寸不同必须调的范围);`xlim` / `ylim`、固定件、`# --layout_template` 注释等沿用。
+4. **YAML**:复制 `config/<ref>.yml`,只改差异项(资产 `name` / `index`、`select_mode.label`、
+   因物体尺寸不同必须调的范围;质量 / 摩擦不写,见第 2.2 节);`xlim` / `ylim`、固定件、`# --layout_template` 注释等沿用。
 5. **软链接、自检、分布图、scene_check(第 3–6 节)照常做**:资产换了,占地和稳定性仍要实测
    (如面包架对宽物体会卡住)。只有换进来的物体有问题时才调,且只调该物体的参数。
    分布图和参考任务的并排对比:同名物体的范围应一致,只有换进来的物体的占地 / 尺寸不同。
@@ -127,7 +127,7 @@ python scripts/internal/design_precheck.py --group <group> --task <task> --quiet
 ```
 
 `--only config` 只检查 tasks + YAML 都存在的任务;它显示 OK 之前先确认第 3 步的链接确实在。
-`design_precheck.py --physics-table --write-cache` 会叠加本阶段刚写的 YAML `common.physics.mass` 重新审核生效质量、等效密度、惯性比值与摩擦,并同步刷新看板 `layout` 格的物理徽章。
+`design_precheck.py --physics-table --write-cache` 按本阶段写好的 YAML 重新审核生效质量(取资产 `metadata.json`)、等效密度、惯性比值与摩擦,并同步刷新看板 `layout` 格的物理徽章;YAML 里出现 `physics.mass` / 摩擦会报 WARN,删掉它(2026-12-03 起 YAML 不写质量)。
 ERROR 必须修完;"success 与 run_reward 不一致" 的 WARN 在本阶段正常(expert 阶段回填)。
 改了 YAML / 代码之后(包括第 5、6 节调范围),汇报前再跑一遍 `check_task_alignment` 与 `design_precheck`。
 

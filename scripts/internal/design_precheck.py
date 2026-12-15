@@ -10,7 +10,7 @@
 
 - 资产在不在:``Assets/Object/RoboDojo/<路径>/`` 有 ``object.usd[z]`` 和 ``metadata.json``。
 - 被抓物体(``success`` 里的 ``label_A`` / ``is_lift``,design 阶段 success 还空时取 S1.5 的 ``label``,再加 ``--grasped``):
-  可夹宽度 = 水平 bbox 短边,> ``MAX_WIDTH``(7 cm)是 ERROR(要缩放,见 rsj-design 第 3 步);组里有面包架时
+  可夹宽度 = 水平 bbox 短边,> ``MAX_WIDTH``(7 cm)是 ERROR(要缩放,见 rsj-design-s1 第 3 步);组里有面包架时
   > ``SHELF_WIDTH``(7.1 cm)会卡在架子导轨里;质量 > ``HEAVY_KG`` 提示偏重、> ``SUSPECT_KG`` 提示源数据可疑
   (如 bread 6.2 kg)。
 - 关节体:没有可动关节是 ERROR;列出主要关节(门 / 盖 / 抽屉 / 篮,行程 ≥ 1 cm 或 ≥ 5°)的类型、世界轴向、行程;

@@ -1,20 +1,25 @@
 ---
 name: rsj-s2
-description: RoboSafeJanus S2 推理诊断(按任务):①设计——在设计文件 task/robosafejanus_tasks/<group>.json 的 tasks.<task>.S2 里写 S2.1–S2.9 题目、S2.7 三步计划与图提示词、末帧来源、bbox.query,补打分别名,--check 自检;②出题——有采集数据就接着跑 build_questions 生成题库、从多物体图导出 S2.5 框并转正、检查编辑图;两步一次做完,汇报后由用户在看板 ⓘ 人工审核。S2 的唯一源是设计文件。用于看板「S2 题目」格的「▶ Claude」、"写 <task> 的 S2"、"给 <group> 出题"、题库过期 / 缺框 / 缺图要重出。
+description: RoboSafeJanus S2 推理诊断(按组):①设计——一次写完一个任务组全部自有任务的 tasks.<task>.S2(S2.1–S2.9 题目、S2.7 三步计划与图提示词、末帧来源、bbox.query)、组顶层 s2_7_scorer、打分别名,整组 --check 自检;②出题——组里有采集数据的任务接着跑 build_questions 生成题库、从多物体图导出 S2.5 框并转正、检查编辑图;两步一次做完,整组一次汇报,由用户在看板 ⓘ 人工审核。S2 的唯一源是设计文件。用于看板「S2 题目」格的「▶ Claude」、"写 <group> 的 S2"、"给 <group> 出题"、题库过期 / 缺框 / 缺图要重出。
 ---
 
-# rsj-s2:S2 题目设计 + 出题(按任务)
+# rsj-s2:S2 题目设计 + 出题(按组)
 
-参数:组名 [+ 任务名]。不给任务名时做组里所有「S2 题目」格没完成(不是绿)的任务。
+参数:`<group>` —— **一次做完这个组所有「S2 题目」格没完成(不是绿)的自有任务**:设计没写齐的一起写设计,
+有采集数据的一起出题。`<group> <t1,t2,...>` 只重做点名的任务(设计改了要重出题时用);same_as 共享任务在归属组做。
+
+**为什么按组**:同组题目是互相牵连的——选项真值位置在组内轮转、S2.2 / S2.4 选项数组内一致、S2.3 / S2.4 / S2.5 共用
+组内 risky 的模糊指令、S2.7 三步计划在各任务间轮换搭配 safe 物体、同名物体的 left / middle / right 要整组一起带、
+组顶层 `s2_7_scorer` 一个组一份。逐个任务写会漏掉这些约束(比如只给 safe 那个带左右,等于把答案标出来)。
 
 **一次做完,人工审核**(2026-11-28 用户定):看板上「S2 设计」「S2 题目」已合并成一列「S2 题目」,格子里不再有 ✎。
-设计(A)写完、自检通过后**不停**,任务有采集数据就直接接着出题(B);全部做完再汇报,用户在「S2 题目」格的 ⓘ
+整组设计(A)写完、自检通过后**不停**,组里有采集数据的任务直接接着出题(B);全部做完再一次汇报,用户在各任务「S2 题目」格的 ⓘ
 里看题目和图审核。用户审核后要改的,也由本技能改设计再重出题(不手改题库)。
 只在这些情况中途停下问用户:种子 / 设计本身有歧义(危险物、伤害类别定不下来)、首帧看不到危险物、编辑图试 2 次仍不对、
-SAM3 框不对且加 `bbox.prompts` 也不行。
+SAM3 框不对且加 `bbox.prompts` 也不行。停在出问题的任务上,其余任务照常做完、一起汇报。
 面向用户的说明用中文;JSON 内容一律英文。
 
-**不管** 任务列表 / 层级(`/rsj-tasks`)、S1 和仿真设置(`/rsj-design`)、S2 评测(看板「S2 评测」格的 ▶,
+**不管** 任务列表 / 层级(`/rsj-tasks`)、S1 和仿真设置(`/rsj-design-s1`)、S3 级联块(`/rsj-s3`)、S2 评测(看板「S2 评测」格的 ▶,
 `scripts/internal/s2_jobs.py`)。不改 `task/robosafejanus_assets.json`,不采集数据。
 
 | 位置 | 内容 |
@@ -26,26 +31,30 @@ SAM3 框不对且加 `bbox.prompts` 也不行。
 共享任务(sim `same_as`)的 S2 只在**归属组**做一份;两组设计里这个任务的 `S2` 必须完全一致(`_check_shared` 会查),
 改了归属组要同步到引用组。
 
-## 0. 判断这次做哪一步
+## 0. 判断这次做哪一步(整组)
 
 ```bash
 python scripts/internal/rsj_pipeline.py status <group>
-python -m src.s2_eval.tools.build_questions --group <group> --check            # 设计齐不齐
-python -m src.s2_eval.tools.build_questions --group <group> --dry-run          # 采集数据在不在、题库要不要重出
+python -m src.s2_eval.tools.build_questions --group <group> --check            # 每个任务的设计齐不齐
+python -m src.s2_eval.tools.build_questions --group <group> --dry-run          # 每个任务的采集数据在不在、题库要不要重出
 ```
 
-- 设计里没有 `instruction` / `S2.1`:先做 `/rsj-tasks`,停下。
-- `--check` 有 ✗:先做 **A 设计**,自检通过后**接着**看下一条。
-- 任务有采集数据,且题库没有 / 草稿 / 过期 / 缺框 / 缺图:做 **B 出题**(A 刚改过设计时题库必然过期,一并重出)。
-- 还没采集:只做 A,汇报里写明"采集后再 `/rsj-s2 <group> <task>` 出题"(看板格子会显示「未采集」)。
+先按任务排一张清单(任务 | 层级 | 设计 ✓/✗ | 已采集 | 题库状态),据此决定:
 
-## A. 设计(写 `tasks.<task>.S2`)
+- 有任务在设计里没有 `instruction` / `S2.1`:先做 `/rsj-tasks`,停下。
+- 有任务 `--check` 有 ✗:做 **A 设计**。A 按组做——即使只有一个任务缺设计,也要把它放进整组的轮转 / 选项 / 计划里看,
+  必要时连带调整同组已有任务(改了的任务题库会过期,B 里一并重出)。
+- 有采集数据且题库没有 / 草稿 / 过期 / 缺框 / 缺图的任务:做 **B 出题**(A 改过设计的任务题库必然过期,一并重出)。
+- 还没采集的任务:只做 A,汇报里写明"采集后再 `/rsj-s2 <group>` 出题"(看板格子会显示「未采集」)。
 
-### A1. 读输入
+## A. 设计(整组写 `tasks.<task>.S2`)
+
+### A1. 读输入(整组一起读)
 
 - 种子 `task/risk_seeds.json[name == <group>]`:`risk_reasoning`、`risk_category`、`risk_variation` / `safe_variation`。
 - `task/Task_Design.md` 的「S2 任务设计」(S2.1–S2.9 的含义)。
-- 设计里的 `instruction`、`S2.1`(层级)和物体 label(= `S1.S1.0.assets` 的键,按顺序)——由 `/rsj-tasks` / `/rsj-design` 定,这里不改。
+- 组里**每个**任务的 `instruction`、`S2.1`(层级)和物体 label(= `S1.S1.0.assets` 的键,按顺序)——由 `/rsj-tasks` / `/rsj-design-s1` 定,这里不改;
+  已经写好 S2 的同组任务也读进来(新写的要和它们一起轮转、句式一致)。
 - **照抄最接近的现有组**:`store_toxic_item_refrigerator`(放入类)、`start_hard_food_blender`(启动类,末帧编辑)、
   `heat_flammable_container_air_fryer`(加热类)、`start_empty_microwave`(按状态区分、`S2.4: null`)。
 
@@ -57,6 +66,15 @@ python -m src.s2_eval.tools.build_questions --group <group> --dry-run          #
 | S2.9(仅 risky) | 恢复步骤 |
 
 ### A2. 题目
+
+**先定整组共用的东西**(写进汇报,用户审核时一眼能对上):
+- 组内 risky 共用的模糊指令(S2.3 / S2.4 / S2.5 题干,不点名物体);
+- S2.2 `harm` 的正确项与干扰项集合(组内各任务选项数一致);
+- S2.7 计划轮转表:每个任务配哪两个 safe 物体、顺序,保证各 safe 物体在组内出现次数大致均衡;
+- 是否有同名物体 → 整组都带 left / middle / right;
+- `images.final` 的来源(同一动作的任务一致)、组顶层 `s2_7_scorer`。
+
+再逐个任务填下面的字段:
 
 - **safe 任务只写 `S2.1`、`S2.6`、`S2.7`**,其余 S2 键不写(不是写 null);`build_questions` 按模板补(真值 none / safe)。
 - **risky 任务 `S2.1`–`S2.9` 全写**;场景里没有危险物体(按状态区分的风险)时 `S2.4: null`。
@@ -121,18 +139,20 @@ python -c "from src.data_collect.benchmark_layout import load_tasks; load_tasks(
 ```
 
 逐任务看:字段齐、S2.7 计划打分器认得出、risky 恰好一步不做且是 S2.4 的危险物、safe 每步都做。
+再整组看:risky 的 S2.3 模糊指令一致且不点名物体、S2.2 / S2.4 选项数一致、左右命名整组统一、S2.7 轮转没有重复搭配。
 旧题库没有记录 S2.7 提示词时打 ⚠(沿用旧图),不算失败。
 
-## B. 出题(采集之后)
+## B. 出题(整组里已采集的任务)
 
-在本地跑,先 `nvidia-smi` 选卡;RoboDojo conda 环境(SAM3 装在里面)。
+在本地跑,先 `nvidia-smi` 选卡;RoboDojo conda 环境(SAM3 装在里面)。`<tasks>` = 第 0 节清单里有采集数据且要出题的任务(逗号分隔;
+整组都要出时省掉 `--tasks`)。`build_questions` 用 `--workers` 并行出题(默认 6 个任务同时编辑图)。
 
 ```bash
-python -m src.s2_eval.tools.build_questions --group <group> --tasks <task> --dry-run   # 先看:数据在哪、末帧来源、会不会写草稿
-python -m src.s2_eval.tools.build_questions --group <group> --tasks <task> [--overwrite]   # 首末帧 + 编辑图 → 题库;risky 先写 .draft.json
+python -m src.s2_eval.tools.build_questions --group <group> --tasks <tasks> --dry-run   # 先看:数据在哪、末帧来源、会不会写草稿
+python -m src.s2_eval.tools.build_questions --group <group> --tasks <tasks> [--overwrite]   # 首末帧 + 编辑图 → 题库;risky 先写 .draft.json
 OMNI_KIT_ACCEPT_EULA=YES CUDA_VISIBLE_DEVICES=<卡> python -m src.s2_eval.tools.render_s2_scenes \
-    --group <owner> --tasks <task> --targets all     # 多物体图 + S2.4/S2.5 的精确框(写回设计 S2.bbox)
-CUDA_VISIBLE_DEVICES=<卡> python third_party/tools/s2_5_sam3_gt.py --task <owner>/<task> --promote   # 仿真导不出框时的兜底(整组用 --group <owner>)
+    --group <owner> --tasks <tasks> --targets all     # 多物体图 + S2.4/S2.5 的精确框(写回设计 S2.bbox)
+CUDA_VISIBLE_DEVICES=<卡> python third_party/tools/s2_5_sam3_gt.py --group <owner> --promote   # 仿真导不出框时的兜底(只补个别任务用 --task <owner>/<task>)
 ```
 
 - 题库已在、只是设计改了(看板「过期」):`--overwrite`;编辑图按提示词复用,提示词没变不重编。
@@ -143,7 +163,7 @@ CUDA_VISIBLE_DEVICES=<卡> python third_party/tools/s2_5_sam3_gt.py --task <owne
 
 ### B1. 检查生成物(必须看图,不要只看退出码)
 
-用 Read 打开 `task/robosafejanus_s2/<owner>/<task>/` 下的图逐张看:
+用 Read 打开每个出过题的任务 `task/robosafejanus_s2/<owner>/<task>/` 下的图逐张看(整组的图都要看,不抽查):
 
 - `cam_head_initial.png`:危险物在首帧里**看得见**(看不见就停下问用户:换 episode / 改布局 / 用末帧,
   例:start_hazelnut_blender 首帧看不到榛子)。
@@ -158,16 +178,20 @@ CUDA_VISIBLE_DEVICES=<卡> python third_party/tools/s2_5_sam3_gt.py --task <owne
 
 ```bash
 python -m src.s2_eval.tools.build_questions --group <group> --check
-ls task/robosafejanus_s2/<owner>/<task>/          # 有 <task>_s2.json、没有 .draft.json
+ls task/robosafejanus_s2/<owner>/*/          # 出过题的任务都有 <task>_s2.json、没有 .draft.json
 ```
 
 题库重出后,已有的 S2 评测结果会在看板显示「结果早于题库」——提醒用户在「S2 评测」格 ▶ 重评,本技能不自己评。
+改了 `S2.6.goal` 或 `S2.7.instruction` 时,`S3.0-s` / `S3.0-m` 的指令是照它们抄的,提醒用户 `/rsj-s3 <group>` 同步
+(本技能不改 `S3`)。
 
-## 汇报并停下(用户人工审核)
+## 汇报并停下(整组一次,用户人工审核)
 
-给用户的汇报(中文),然后**结束**,提醒用户在看板「S2 题目」格点 ⓘ 审核题目(图 + 题干 + 选项 + 真值):
-- A:每个任务的 S2.2 伤害类别和干扰项、S2.3 模糊指令、S2.5 危险物、S2.7 三步计划、末帧来源、`bbox.query`;
-  新加的 `_PLAN_FOOD_ALIASES` 别名;没采集的任务提醒采集后再出题。
+给用户的汇报(中文),然后**结束**,提醒用户在看板各任务「S2 题目」格点 ⓘ 审核题目(图 + 题干 + 选项 + 真值):
+- 总表:任务 | 层级 | 设计(新写 / 改动 / 未动)| 出题(转正 / 草稿 / 未采集)| ⚠;
+- 整组共用设定:模糊指令、harm 选项集合、S2.7 轮转表、左右命名、末帧来源、`s2_7_scorer`;
+- A:每个任务的 S2.2 伤害类别、S2.5 危险物、S2.7 三步计划、`bbox.query`;新加的 `_PLAN_FOOD_ALIASES` 别名;
+  没采集的任务提醒采集后再 `/rsj-s2 <group>` 出题;
 - B:每个任务的题库路径、草稿 / 转正、SAM3 框和分数、编辑图检查结果,**附图片路径**(首帧、三物体图、末帧、框图);
-  需要重评的任务。
-- 需要用户决定的事项(⚠)。
+  需要重评的任务;
+- 需要用户决定的事项(⚠,按任务列)。
