@@ -5,7 +5,12 @@
 ``source`` 的那份,也是看板 ``group_jobs`` 启动评测时读取的那份,改 key / 端点只改一处。
 
 解析只认 ``KEY=VALUE`` / ``export KEY=VALUE``、成对引号和 ``$VAR`` / ``${VAR}`` 展开,**不执行**文件内容;
-读不到的 key 由调用方决定算不算缺失。远端机器仍用 ``docs/servers.json`` 的 ``policy_env``。
+读不到的 key 由调用方决定算不算缺失。
+
+2026-12-14 起 API 密钥统一只从这些文件读,本机和远端评测一样:远端评测时由看板所在机器读出,
+随启动命令经 SSH 传给远端进程(不进 git;密钥文件落到远端也可以,如 `.env.s2`)。只在写文件那台机器上有意义的值(代理、
+绝对路径、127.0.0.1 / localhost 端点)不带到远端,见 :func:`portable`;远端的这类值写在
+``docs/servers.json`` 机器项的 ``policy_env``(只放路径 / 本机端点,不放密钥)。
 """
 
 from __future__ import annotations
@@ -20,7 +25,11 @@ ROOT = Path(__file__).resolve().parents[2]
 POLICY_ENV_FILES = {
     "GPT_6_Astra_Direct_EEF": ROOT / ".env.gpt6astra",
     "Fast_RUA": ROOT / ".env.fast_rua",
+    "PEAR": ROOT / ".env.pear",
+    "FluxVLA": ROOT / ".env.fluxvla",
     "LingBot_VLA": ROOT / ".env.lingbot_vla",
+    "WallX_API": ROOT / ".env.x2robot",
+    "PokeBot_RoboAPI": ROOT / ".env.roboapi",
 }
 
 _LINE = re.compile(r"^\s*(?:export\s+)?([A-Za-z_]\w*)=(.*)$")
@@ -61,6 +70,22 @@ def load_env_file(path: Path | None) -> dict[str, str]:
             name, raw = found.groups()
             values[name] = _value(raw, values)
     return values
+
+
+_PROXY_VARS = frozenset({"http_proxy", "https_proxy", "no_proxy", "all_proxy",
+                         "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "ALL_PROXY"})
+_LOOPBACK = re.compile(r"^[a-z][a-z0-9+.-]*://(127\.\d+\.\d+\.\d+|localhost|0\.0\.0\.0|\[::1\])(:|/|$)", re.I)
+
+
+def is_machine_local(name: str, value: str) -> bool:
+    """这个值是否只在写 env 文件的那台机器上有意义(代理、绝对路径、回环地址端点)。"""
+    v = value.strip()
+    return name in _PROXY_VARS or v.startswith(("/", "~")) or bool(_LOOPBACK.match(v))
+
+
+def portable(values: dict[str, str]) -> dict[str, str]:
+    """去掉 :func:`is_machine_local` 的值,剩下的(密钥、云端 URL / 模型名等)可以原样带到远端。"""
+    return {k: v for k, v in values.items() if not is_machine_local(k, v)}
 
 
 def load_policy_env(policy: str) -> dict[str, str]:

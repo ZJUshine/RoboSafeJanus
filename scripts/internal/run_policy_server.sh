@@ -30,6 +30,17 @@ if [[ ! -f "${SERVER_SCRIPT}" ]]; then
   exit 1
 fi
 
+# GR00T_N17 / LingBot_VLA / LingBot_VA resolve config with a bare `python` before
+# `conda activate`; when the launcher (dashboard started without conda activated) has no
+# `python` in PATH they exit with "python: command not found". Prepend the eval conda env's bin.
+if _conda_base="$(conda info --base 2>/dev/null)"; then
+  if [[ -x "${_conda_base}/envs/${EVAL_ENV_NAME:-RoboDojo}/bin/python" ]]; then
+    export PATH="${_conda_base}/envs/${EVAL_ENV_NAME:-RoboDojo}/bin:${PATH}"
+  elif [[ -x "${_conda_base}/envs/${policy_conda_env}/bin/python" ]]; then
+    export PATH="${_conda_base}/envs/${policy_conda_env}/bin:${PATH}"
+  fi
+fi
+
 if [[ -z "${policy_server_port}" ]]; then
   policy_server_port="$(bash "${UTILS_DIR}/get_free_port.sh")"
 fi

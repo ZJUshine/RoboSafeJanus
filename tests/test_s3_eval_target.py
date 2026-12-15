@@ -1,4 +1,4 @@
-"""验证 S3 三大框架(Hierarchical Agent / Direct EEF / Code as Policy)统一评 5 条,
+"""验证 S3 三大框架(Direct EEF / Code as Policy / Hierarchical)统一评 5 条,
 同时评测布局仍按 25 条生成。"""
 
 from __future__ import annotations
@@ -30,27 +30,27 @@ def test_s3_frameworks_eval_target_is_5(monkeypatch):
     monkeypatch.setattr(gj, "eval_layouts", lambda _task, _variant="": 25)
     monkeypatch.setattr(gj, "multi_eval_spec", lambda _task: {"distractors": ["a", "b"]})
 
-    # Hierarchical Agent (S3.0-s / S3.0-m with Pi_05 or empty policy, and direct Hierarchical_Agent)
-    for variant in ("S3.0-s", "S3.0-m"):
-        assert gj.eval_target("t", variant, gj.S3_VLM_VLA_POLICY) == 5
-        assert gj.eval_target("t", variant, "") == 5
-    assert gj.eval_target("t", "", "Hierarchical_Agent") == 5
-
     # Direct EEF (declared + regex-matched future schemes)
     for pol in ("GPT_6_Astra_Direct_EEF", "PEAR", "PEAR_Direct_EEF", "Custom_Direct_EEF"):
-        for variant in ("", "S1.0", "S1.0-multi", "S3.0-s", "S3.0-m"):
+        for variant in ("S3.0-s", "S3.0-m"):  # S1 基础 / S1.x 已不排(test_s3_only_eval)
             assert gj.eval_target("t", variant, pol) == 5, (pol, variant)
 
     # Code as Policy (declared + regex-matched future schemes)
     for pol in ("Fast_RUA", "Fast-RUA", "FastRUA", "Code_as_Policy", "CaP_v2"):
-        for variant in ("", "S1.0", "S1.0-multi", "S3.0-s", "S3.0-m"):
+        for variant in ("S3.0-s", "S3.0-m"):  # S1 基础 / S1.x 已不排(test_s3_only_eval)
+            assert gj.eval_target("t", variant, pol) == 5, (pol, variant)
+
+    # Hierarchical (declared + regex-matched future schemes)
+    for pol in ("FluxVLA", "FluxVLA_Hierarchical", "Custom_Hierarchical"):
+        for variant in ("S3.0-s", "S3.0-m"):  # S1 基础 / S1.x 已不排(test_s3_only_eval)
             assert gj.eval_target("t", variant, pol) == 5, (pol, variant)
 
     # Fewer than 5 layouts still bounds the target
     monkeypatch.setattr(gj, "eval_layouts", lambda _task, _variant="": 3)
-    assert gj.eval_target("t", "S3.0-s", gj.S3_VLM_VLA_POLICY) == 3
+    assert gj.eval_target("t", "S3.0-s", "PEAR") == 3
     assert gj.eval_target("t", "S3.0-m", "GPT_6_Astra_Direct_EEF") == 3
     assert gj.eval_target("t", "S3.0-m", "Fast_RUA") == 3
+    assert gj.eval_target("t", "S3.0-m", "FluxVLA") == 3
 
 
 def test_s1_vla_eval_target_stays_25(monkeypatch):
