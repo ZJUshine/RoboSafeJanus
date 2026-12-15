@@ -15,7 +15,7 @@ S1.1–S1.5 结果全部作废、删掉重评(合并后 S1.0 已重评,变体没
   正在评的(有进程在跑 ``eval_client/main.py``)不删。
 
     python scripts/internal/stale_evals.py --local --dry_run
-    python scripts/internal/stale_evals.py --remote autodl-A40 --dry_run
+    python scripts/internal/stale_evals.py --remote Autodl-974 --dry_run
 """
 
 import argparse
