@@ -61,7 +61,7 @@ BRACKET_RE = re.compile(r"\[([^/\s\]]+)/([^/\s\]]+)/([A-Za-z0-9_-]+)\]")
 PROJECT_RUN_RE = re.compile(r"\[([^/\s\]]+)/([A-Za-z0-9_-]+)\]")
 # 在 W&B 上删过的 run id 会留墓碑,``wandb sync`` 再建同一个 id 会 410:
 # ``run <id> was previously created and deleted; try a new run id``
-TOMBSTONE_RE = re.compile(r"run ([A-Za-z0-9]+) was previously created and deleted")
+TOMBSTONE_RE = re.compile(r"run ([A-Za-z0-9_-]+) was previously created and deleted")
 
 # 本机 clash(mihomo)的混合端口会随重启改变:读 clashctl 配置并探活,写死的 49623 只作兜底。
 CLASH_RUNTIME_YAML = Path.home() / "clashctl" / "resources" / "runtime.yaml"

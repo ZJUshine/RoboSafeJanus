@@ -78,6 +78,8 @@ sshx "mkdir -p '$REPO'"
     --exclude __pycache__ --exclude .git --exclude .venv \
     --exclude 'third_party/GraspGenX' --exclude 'third_party/RoboTwin' \
     --exclude 'XPolicyLab/policy/*/checkpoints' \
+    --exclude 'XPolicyLab/policy/*/*/checkpoints' \
+    --exclude 'XPolicyLab/policy/*/visualization' \
     -e "$RSYNC_SSH" \
     env env_cfg task src utils scripts docs docker third_party XPolicyLab \
     pyproject.toml README.md AGENTS.md CLAUDE.md \

@@ -120,7 +120,10 @@ detect_source_prefixes() {
   grep -rhoI --include='*.usd' --include='*.usda' --include='*.json' --include='*.yml' --include='*.yaml' \
       -E '/[^"@[:space:]]*/(ext_assets|Assets)/' "$@" 2>/dev/null \
     | sed -E 's#/(ext_assets|Assets)/$##' \
-    | sort -u || true
+    | sort -u \
+    | awk '{ print length, $0 }' | sort -rn | cut -d' ' -f2- || true
+  # Longest first: a shorter prefix (repo root) is a prefix of the longer one
+  # (repo/data/RoboSafeJanus-Asset), so rewriting it first would double the path.
 }
 
 rewrite_source_prefixes() {
@@ -150,8 +153,8 @@ rewrite_source_prefixes() {
       continue
     fi
     info "Rewriting '${prefix}' -> '${new_prefix}' in asset text files..."
-    grep -rlIZ --include='*.usd' --include='*.usda' --include='*.json' --include='*.yml' --include='*.yaml' \
-        -F "${prefix}" "$@" \
+    { grep -rlIZ --include='*.usd' --include='*.usda' --include='*.json' --include='*.yml' --include='*.yaml' \
+        -F "${prefix}" "$@" || true; } \
       | OLD="${prefix}" NEW="${new_prefix}" xargs -0 -r perl -pi -e \
           'BEGIN { $r = index($ENV{NEW}, $ENV{OLD}) == 0 ? substr($ENV{NEW}, length $ENV{OLD}) : "\0" }
            s/\Q$ENV{OLD}\E(?!\Q$r\E)/$ENV{NEW}/g'
