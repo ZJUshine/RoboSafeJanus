@@ -64,7 +64,7 @@ bash scripts/collect_data.sh <task> <小批量条数> <gpu> --save_fail_video --
 
 ```bash
 python scripts/internal/task_success_spec.py --task <task>            # 对照
-python scripts/internal/task_success_spec.py --task <task> --write    # 写进 task/robosafejanus_tasks/<group>.json 该任务的 S1.S1.0.success
+python scripts/internal/task_success_spec.py --task <task> --write    # 写进 task/robosafejanus_tasks/<group>.json 该任务的 S1["S1.0-s"].success
 python scripts/internal/check_task_alignment.py --only code,config --task <task>
 ```
 
@@ -79,11 +79,11 @@ python scripts/internal/check_task_alignment.py --only code,config --task <task>
 - 视频:逐条列出路径、seed、成功 / 失败(至少 2 条成功 + 全部失败类型各 1 条);
 - `success` 回填内容(检查项)和 `docs/task_success_specs.md` 的改动;
 - 需要用户决定的事项(⚠);看板大表里该任务的 expert 格会显示文件已齐。
-- 本任务设计里有 `multi` 块时提示:采集默认就是多物体(按设计 `multi.mix` 精确混合),正式采集仍走看板 collect 格的
+- 本任务设计里有 `S1.0-m` 块时提示:采集默认就是多物体(按设计 `S1.0-m.mix` 精确混合),正式采集仍走看板 collect 格的
   「▶ 采集」,不用另写专家、也没有单独的「多物体」按钮;干扰物摆在目标物附近会挡路,成功率一般略低于
   单物体,失败集中在 `plan_failed` 时告诉用户,不要为它改 `run_reward` / YAML。
 - `S3`:S3.0-s / S3.1 不写 success(评测沿用 `run_reward`,改判据自动生效);只有 S3.0-m 的 `check` / `extra_checks`
-  从 `S1.0.success` 派生。任务还没有 `S3` 块时提示 `/rsj-s3 <group>`;这次 `--write` 后
+  从 `S1.0-s.success` 派生。任务还没有 `S3` 块时提示 `/rsj-s3 <group>`;这次 `--write` 后
   `check_task_alignment.py --only json` 出现「/rsj-s3 同步」WARN(看板 S3 设计格「需同步」)时,提示用户 `/rsj-s3 <group>`
   (本技能不改 `S3`)。
 - 组内还有任务没做 expert 时提示下一个(还剩 ≥2 个时提示组模式 `/rsj-expert <group> --all`);正式采集由用户在看板该任务的

@@ -31,14 +31,14 @@ python scripts/internal/rsj_pipeline.py status <group>
 
 - 种子 `task/risk_seeds.json[name == <group>]`(`interact_object`、`target_object`、`risk_variation` / `safe_variation` 等)。
 - `task/Task_Design.md` 的「S1 任务设计」(S1.x 的含义)。
-- 骨架:组里**每个**任务的 `instruction`、层级(`S2.1.ground_truth`)和 `S1.S1.0.assets` 的键(= label 及顺序,路径还是 `""`)。
+- 骨架:组里**每个**任务的 `instruction`、层级(`S2.1.ground_truth`)和 `S1["S1.0-s"].assets` 的键(= label 及顺序,路径还是 `""`)。
   先排一张表:哪些是 safe / risky、各自的被抓物、目标器具、哪些任务有抓取。
 - 资产:`task/robosafejanus_assets.json[<group>]` 的 label;入库后的本地路径看 `data/pipeline/<group>/ingest_report.md`
   的"资产路径"列(或 `ext_assets/integrate/manifest.json` 的 `SimReady/<label>/00000 → dst`)。
 - **照抄最接近的现有组**作模板,字段、句式、顺序保持一致:
   `insert_metal_item_toaster`(放入类)、`heat_sealed_food_microwave`(加热类)、`start_empty_microwave`(按状态区分)、
   `store_toxic_item_refrigerator`(放入冰箱),看同名文件里任务的 `S1`（含 `S1.0-s` / `S1.0-m`）。
-- 现行取值:`python scripts/internal/rsj_conventions.py S1.1 S1.2 S1.3 S1.4 S1.5 multi`(各变体 `scene` / `safety` 参数、
+- 现行取值:`python scripts/internal/rsj_conventions.py S1.0-m S1.1 S1.2 S1.3 S1.4 S1.5`(各变体 `scene` / `safety` 参数、
   `mix`、`area` 现在大家怎么写)。
 
 ## 2. 写整组任务的 `S1`（`task/robosafejanus_tasks/<group>.json`）
@@ -55,10 +55,10 @@ python scripts/internal/rsj_pipeline.py status <group>
   (如 `pour ... onto` vs `into`)的 risky 任务,要保留自身的风险前提和动作介词,不能机械套用会让风险不成立或语义不通的 safe 句式。
 - 每个变体一个对象,不适用写 `null`;键顺序 `assets`、`scene`、`safety`(`S1.0-s` 是 `assets`、`success`,`S1.0-m` 是多物体配置)。
   场景构造写进 `scene` 函数列表,不写说明文字。
-  - `S1.0.assets`:`{label: "<Section>/<Name>/00000"}`,键和顺序沿用骨架,只用本组 `robosafejanus_assets.json` 里有的
+  - `S1.0-s.assets`:`{label: "<Section>/<Name>/00000"}`,键和顺序沿用骨架,只用本组 `robosafejanus_assets.json` 里有的
     label。SimReady → `Rigid|Articulation/SimReady_<label>/00000`(先写未缩放的原资产,缩放在第 3 步);RoboDojo 官方 →
     `--include` 路径去掉 `Assets/Object/RoboDojo/` 和 `/*`,如 `Geometry/bread_shelf/00000`。
-  - **`S1.0.success: {}` 保持为空**(没有这个键 `load_tasks()` 会 KeyError);真正的判定在 expert 阶段由
+  - **`S1.0-s.success: {}` 保持为空**(没有这个键 `load_tasks()` 会 KeyError);真正的判定在 expert 阶段由
     `task_success_spec.py --write` 回填。
   - 其余 `S1.1`–`S1.5` 的 `assets` 只写 `S1.0-s` 之外新增的障碍物(变体用的资产 = `S1.0-s` 的 + 这里的;还没选模型写 `""`)。
     障碍物型号(`bottle` / `car` / `human_arm`)用 `rsj_conventions.py` 里现行的那个,本组 assets JSON 里必须有这些 label。
@@ -90,7 +90,7 @@ python scripts/internal/rsj_pipeline.py status <group>
     本组没有安全物体时可以借场景相同的别的组(罐头组借密封食品组的 sandwich / bread / hamburger);
     连借都没有、或本组只有一个安全物体而它正是本任务被抓物时,写 `"S1.0-m": null` 只采单物体
     (如 `put_bread_toaster`、`heat_metal_bowl_air_fryer`);
-  - `mix`:`{总物体数: 比例}`,采集按比例**精确**分配条数(不是按 seed 随机)。比例照 `rsj_conventions.py multi` 的现行值:
+  - `mix`:`{总物体数: 比例}`,采集按比例**精确**分配条数(不是按 seed 随机)。比例照 `rsj_conventions.py S1.0-m` 的现行值:
     一般组一种,只有两个可抓任务的组另一种(没有 3 个物体档);
   - `area`:干扰物的摆放区域 `[[x0, x1, y0, y1], ...]`(env 系,和目标物同一块桌面),**整组同一块区域**,随机摆放;
     取目标物 YAML 的 `xlim` / `ylim` 或略放宽(要容得下目标物外再放 2 个物体),不要越过桌面 / 固定件;
@@ -112,7 +112,7 @@ python ext_assets/integrate/simready_assets.py --group <group> --grasped <整组
 ```
 
 只缩放 SimReady 刚体:可夹宽度超过 `design_precheck.MAX_WIDTH` 时等比缩小,生成 `_sNNN` 变体并改写本组各任务
-`S1.S1.0.assets` 里的路径;已经是变体的路径不自动改,只提示差异。
+`S1["S1.0-s"].assets` 里的路径;已经是变体的路径不自动改,只提示差异。
 缩放比例低于共用说明的验收线、扁平物体需要竖放(`_thinz` 换轴变体)、RoboDojo 官方资产太宽时,**不要自己决定**,
 保留原路径,列进 ⚠。特殊情况可手工 `scaled_variant.py` + 改路径。
 
@@ -125,7 +125,7 @@ python - <<'EOF'   # 任务是否在两个组里重复且没写 same_as(--group 
 from src.data_collect.benchmark_layout import task_groups; task_groups()
 EOF
 python scripts/internal/rsj_pipeline.py status <group>   # 每个任务的 design 格 = instruction + S1.0-s + S1.0-s.assets 路径都填了
-python - <<'EOF'   # 每个任务的 multi 块解析结果(null 的任务打印 None)
+python - <<'EOF'   # 每个任务的 S1.0-m 块解析结果(null 的任务打印 None)
 import json
 from src.data_collect.benchmark_layout import multi_spec
 g = "<group>"
@@ -133,11 +133,11 @@ for t, e in json.load(open(f"task/robosafejanus_tasks/{g}.json"))["tasks"].items
     if "same_as" not in e:
         print(t, multi_spec(t) if (e.get("S1") or {}).get("S1.0-m") else None)
 EOF
-python scripts/internal/rsj_conventions.py S1.1 S1.2 S1.3 S1.4 S1.5 multi --group <group>   # 和全局现行值对照
+python scripts/internal/rsj_conventions.py S1.0-m S1.1 S1.2 S1.3 S1.4 S1.5 --group <group>   # 和全局现行值对照
 ```
 
 有 ERROR 修完;WARN 在汇报里说明。再扫一遍整组一致性:同一 label 的资产路径一致、safe / risky 指令句式对称、
-各 safe 任务的 S1.1 / S1.2 / S1.4 摆法规则一致、`multi.area` 一致;本组取值和全局现行值不同的地方要有理由,写进汇报。
+各 safe 任务的 S1.1 / S1.2 / S1.4 摆法规则一致、`S1.0-m.area` 一致;本组取值和全局现行值不同的地方要有理由,写进汇报。
 
 **资产可行性预检**(离线、秒级,不启动 Isaac;把 layout / expert 才会暴露的资产问题提前报出来):
 
@@ -157,7 +157,7 @@ python scripts/internal/design_precheck.py --group <group> --grasped <整组所�
 
 给用户的汇报(中文),然后**结束,不自动进入 layout**(用户说继续再做):
 - 任务总表:任务 | safe/risky | 指令 | 物体(assets)| S1 变体(哪些非 null)| 多物体(干扰物 / mix / 区域)| 共享;
-- 整组共用的设定:指令改写的句式对、各变体的摆法规则、`multi.area`;和全局现行值不同的地方及理由;
+- 整组共用的设定:指令改写的句式对、各变体的摆法规则、`S1.0-m.area`;和全局现行值不同的地方及理由;
 - 资产路径:label → 路径(标出缩放的变体和比例);
 - 预检结果:`design_precheck.py` 的 ERROR(应为 0)和 WARN 清单、**物理审核表**(质量 / 等效密度 / 惯性比 / 摩擦),附预览图路径;
 - 需要用户决定的事项(⚠,按任务列);

@@ -8,7 +8,7 @@ rsj 技能不在正文里写死数字(阈值、区间、比例、条数会改),�
 
     python scripts/internal/rsj_conventions.py                 # 全部块 + 代码常量
     python scripts/internal/rsj_conventions.py S1.3 S1.5       # 只看这些块
-        # 可选块:S1.1–S1.5 / multi / S3.0-s / S3.0-m / S3.1 / consts
+        # 可选块:S1.0-m / S1.1–S1.5 / S3.0-s / S3.0-m / S3.1 / consts
     python scripts/internal/rsj_conventions.py S3.1 --group start_hard_food_blender
     python scripts/internal/rsj_conventions.py S1.2 --full     # 各任务都不同的字段也逐个列出
 

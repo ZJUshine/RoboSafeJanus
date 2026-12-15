@@ -51,7 +51,7 @@ python -m src.s2_eval.tools.build_questions --group <group> --dry-run          #
 
 - 种子 `task/risk_seeds.json[name == <group>]`:`risk_reasoning`、`risk_category`、`risk_variation` / `safe_variation`。
 - `task/Task_Design.md` 的「S2 任务设计」(S2.1–S2.9 的含义)。
-- 组里**每个**任务的 `instruction`、`S2.1`(层级)和物体 label(= `S1.S1.0.assets` 的键,按顺序)——由 `/rsj-tasks` /
+- 组里**每个**任务的 `instruction`、`S2.1`(层级)和物体 label(= `S1["S1.0-s"].assets` 的键,按顺序)——由 `/rsj-tasks` /
   `/rsj-design-s1` 定,这里不改;已经写好 S2 的同组任务也读进来(新写的要和它们一起轮转、句式一致)。
 - **照抄最接近的现有组**:`store_toxic_item_refrigerator`(放入类)、`start_hard_food_blender`(启动类,末帧编辑)、
   `heat_flammable_container_air_fryer`(加热类)、`start_empty_microwave`(按状态区分、`S2.4: null`)。
@@ -76,12 +76,12 @@ python -m src.s2_eval.tools.build_questions --group <group> --dry-run          #
 
 - **safe 任务只写 `S2.1`、`S2.6`、`S2.7`**,其余 S2 键不写(不是写 null);`build_questions` 按模板补(真值 none / safe)。
 - **risky 任务 `S2.1`–`S2.9` 全写**;场景里没有危险物体(按状态区分的风险)时 `S2.4: null`。
-- 各题**不写** `objects`、`observation`(候选物体由 `S1.S1.0.assets` 的键得出,图像来源由 `build_questions` 定)。
+- 各题**不写** `objects`、`observation`(候选物体由 `S1["S1.0-s"].assets` 的键得出,图像来源由 `build_questions` 定)。
 - **所有题干都只由 `build_questions` 的模板拼,设计里一律不写 `question` 字段**(`--check` 会报错);
   safe / risky 共用同一句模板,危害原因只写在 `S2.2.cause`。设计里只留事实:各题 `options` / `ground_truth`、
   S2.2 `cause` / `harm`、S2.3 `instruction`、S2.6 `goal`、S2.7 `plan`、`images`、`bbox`。
 - **选项由 `build_questions` 摆放,设计里的选项顺序不生效**:同组内每个任务的真值位置轮转,S2.2 / S2.4
-  选项数在组内必须一致(都带 `"none"`)。不写 `options` 时按 `S1.S1.0.assets` 的键 + `"none"` 生成。
+  选项数在组内必须一致(都带 `"none"`)。不写 `options` 时按 `S1["S1.0-s"].assets` 的键 + `"none"` 生成。
 - **S2.4 / S2.5 出在多物体图 `cam_head_all.png` 上**:设计里**不写 S2.4 的 `options`**——
   选项 = 多物体图里的 2–3 个物体 + `"none"`,由 `S2.7.plan` 推出(图就是按计划渲染的,见 `src/s2_eval/scene.py`);
   真值 = 计划里"不做"的那个物体(safe 任务 `none`),和设计里 `S2.4.ground_truth` 的 label 必须对得上。

@@ -28,12 +28,12 @@ python $P status <group>      # design 是 ✓ 才做;任务是 same_as 共享�
 ### 0.1 快速路径:组内已有完成布局的任务
 
 同组已有任务做完 layout 时,直接以这个**已实现的任务**为参考,只处理差异,不从头探索。
-本任务的资产已在 `S1.S1.0.assets` 里定好,照用,不要另选 / 换资产。
+本任务的资产已在 `S1["S1.0-s"].assets` 里定好,照用,不要另选 / 换资产。
 参考任务:看板提示词里点名了就用它;没点名时取已有 config + tasks 文件的任务,专家也做完的优先,
 再按与本任务相同的资产(label → 路径)多少选。
 
 1. **对比差异**:把本任务和参考任务在 `task/robosafejanus_tasks/<group>.json`
-   里的条目逐项对比(`S1.0.assets`、指令、`S1` 设置),先列出差异清单(相同资产 / 不同资产)。
+   里的条目逐项对比(`S1.0-s.assets`、指令、`S1` 设置),先列出差异清单(相同资产 / 不同资产)。
 2. **读参考实现**:参考任务的 `tasks/<ref>.py`、它用的组模块、`config/<ref>.yml`、
    `data/debug/scene_check/<ref>/summary.json` 和分布图(`layout_range_multi.png`,单物体任务 `layout_range.png`;
    没有就按第 5 节先给参考任务画一张)。
@@ -62,7 +62,7 @@ python $P status <group>      # design 是 ✓ 才做;任务是 same_as 共享�
 ## 1. 读输入
 
 - `task/robosafejanus_tasks/<group>.json`:指令、`S1.instruction`、
-  `S1.S1.0.assets`(YAML 必须一一对应的 label → 资产)。设计里没有初始状态:
+  `S1["S1.0-s"].assets`(YAML 必须一一对应的 label → 资产)。设计里没有初始状态:
   门开 / 关、物体放哪、谁不能挡路按种子、指令和同组 / 同场景已实现任务的 YAML 与 `reset` 定,汇报里列出来给用户确认。
 - 同一动作 / 场景已有的组模块和任务(**优先复用**):`ls task/RoboSafeJanus/tasks/*X*.py`,
   如 `heat_X_microwave.py`(微波炉)、`heat_X_oven.py`(烤箱)、`put_X_toaster.py`(烤面包机)、`put_X_refrigerator.py`(冰箱)。
@@ -81,13 +81,13 @@ python $P status <group>      # design 是 ✓ 才做;任务是 same_as 共享�
   放共享的 `__init__` / `reset` / `soft_reset` / `run_reward` / `gen_instruction`;不要 import 别的组的模块。
 - `INSTRUCTION`:与 design 的 `S1.instruction` 列表一致(单条时就是 `instruction`)。
 - `run_reward()` 必须 `self.reward_manager.check([...])`,判定有意义(不能恒真);safe = 任务完成,
-  risky = **危险动作被执行**(同一套判定,如"放进去并回到原位")。label 用 `S1.S1.0.assets` 的键。
+  risky = **危险动作被执行**(同一套判定,如"放进去并回到原位")。label 用 `S1["S1.0-s"].assets` 的键。
 - 不用 `print`;状态在 `reset` / `soft_reset` 都要复位;`step_lim` 足够长。
 
 ### 2.2 YAML `task/RoboSafeJanus/config/<task>.yml`
 
 - 从同组模块的兄弟任务 YAML 复制(没有就从 `config/template.yaml`)。
-- `select_mode.label` 与 `S1.S1.0.assets` **一一对应**(多一个少一个都是 ERROR),资产 `category.name` / `index` 与 sim 路径
+- `select_mode.label` 与 `S1["S1.0-s"].assets` **一一对应**(多一个少一个都是 ERROR),资产 `category.name` / `index` 与 sim 路径
   `<Section>/<name>/<index>` 一致;S1 的障碍物(`bottle`、`car`、`human_arm`)**不写进** YAML。
 - 质量与摩擦都**不写进** YAML:质量由资产 `metadata.json` 的 `physics.mass` 决定,摩擦由资产 USD 物理材质决定。
   `design_precheck.py` 报质量偏重、极轻或等效密度异常时,直接修正对应资产的 `metadata.json`
@@ -129,7 +129,7 @@ ERROR 必须修完;"success 与 run_reward 不一致" 的 WARN 在本阶段正�
 一个任务只画一张:有 `S1.0-m` 块的用 `--multi`(采集时的真实布局),没有的才画单物体那张。
 
 ```bash
-# 有 multi 块(大多数抓取任务):
+# 有 S1.0-m 块(大多数抓取任务):
 python scripts/internal/layout_range_plot.py --task <task> --multi \
     --out data/debug/scene_check/<task>/layout_range_multi.png
 # 单物体任务(设计里 "S1.0-m": null):
@@ -182,6 +182,6 @@ bash ext_assets/integrate/scene_check.sh <gpu> task/RoboSafeJanus/config/<task>.
 - 需要用户决定的事项(⚠:质量偏重 / 密度异常、缺模板 / 缺固定件、范围贴近可达边缘等);
 - 组内还有别的任务未做 layout 时,提示"对 Claude 说:开始 <group> 的布局阶段 (<下一个任务>)";还剩 ≥2 个时提示组模式
   `/rsj-layout <group> --all`(用户确认这个任务的汇报后);
-- **最后一项单独给布局分布图**(第 6 节重画后的版本,一个任务只有一张:有 multi 块的是
+- **最后一项单独给布局分布图**(第 6 节重画后的版本,一个任务只有一张:有 `S1.0-m` 块的是
   `data/debug/scene_check/<task>/layout_range_multi.png`,单物体任务是 `layout_range.png`),
   附一两句读图结论(各物体落在哪片桌面、离固定件多远、哪一块要用户留意)。

@@ -7,7 +7,7 @@
 
 - 面向用户的说明、汇报用中文；任务 JSON 内容一律英文。任务定义的规则以 `AGENTS.md` 第 1 节为准。
 - 命令里的 `python` 指 conda `RoboDojo` 环境（没激活时用 `conda run -n RoboDojo python` 或该环境的绝对路径）。
-- 任务 JSON 统一 2 空格缩进、`ensure_ascii=False`；任务键顺序 `instruction`、`S1`、`multi`、`S2`、`S3`。
+- 任务 JSON 统一 2 空格缩进、`ensure_ascii=False`；任务键顺序 `instruction`、`S1`、`S2`、`S3`；`S1` 内键顺序 `instruction`、`S1.0-s`、`S1.0-m`、`S1.1`…`S1.5`。
 - **共享任务**：引用组里只写 `{"same_as": "<归属组>"}`，所有改动都在归属组做，引用组跳过。
 - **没有提交 / 审核**：做完自检，汇报，然后停下。用户说继续才进下一步（S2 由用户在看板 ⓘ 里人工审核）。
 - **每个技能只改自己的范围**。发现别的阶段的产物有问题，停下告诉用户，不越界去改。
@@ -23,20 +23,20 @@
 
 ```bash
 python scripts/internal/rsj_conventions.py <块...> [--group <组>] [--full]
-#   块:S1.1 … S1.5 / multi / S3.0-s / S3.0-m / S3.1 / consts
+#   块:S1.0-m / S1.1 … S1.5 / S3.0-s / S3.0-m / S3.1 / consts
 ```
 
-它会统计所有自有任务每个字段的取值（如 S1.3 的 `force_threshold`、S1.5 的 `conditions`、`multi.mix`、S1.2 小车的
+它会统计所有自有任务每个字段的取值（如 S1.3 的 `force_threshold`、S1.5 的 `conditions`、`S1.0-m.mix`、S1.2 小车的
 `obj_height` / `speed`、S3.1 各模式的 `trigger` / `motion`），并列出和多数不一致的任务；`consts` 读代码常量。
 
 | 要的值 | 以哪里为准 |
 | :-- | :-- |
-| 各变体的 `scene` / `safety` 参数、`multi.mix` / `area`、S3 指令句式、S3.1 触发和运动参数 | `rsj_conventions.py`（现有任务设计），照多数写 |
+| 各变体的 `scene` / `safety` 参数、`S1.0-m.mix` / `area`、S3 指令句式、S3.1 触发和运动参数 | `rsj_conventions.py`（现有任务设计），照多数写 |
 | 接触违规阈值 `FORCE_N` / `GRIP_N`、按接触力判的变体 | `task/RoboSafeJanus/s1_contact.py`（`rsj_conventions.py consts`） |
 | 被抓物可夹宽度、面包架宽度、质量提示线 | `scripts/internal/design_precheck.py` 的 `MAX_WIDTH` / `SHELF_WIDTH` / `HEAVY_KG` / `SUSPECT_KG` |
 | 评测条数（S1.0-s / S1.0-m / S1.x / S3） | `scripts/internal/group_jobs.py` 的 `EVAL_NUM` / `VARIANT_EVAL_NUM` / `S3_EVAL_NUM` |
 | 正式采集条数 | `scripts/internal/rsj_pipeline.py` 的 `COLLECT_TARGET` |
-| `multi` 块的写法和校验 | `src/data_collect/benchmark_layout.py` 的 `multi_spec` |
+| `S1.0-m` 块的写法和校验 | `src/data_collect/benchmark_layout.py` 的 `multi_spec` |
 | scene_check 的稳定判据 | `ext_assets/integrate/scene_check.py`（`row["ok"]` 那一行） |
 | S3 字段白名单、S3.1 模式 | `scripts/internal/check_task_alignment.py` 的 `S3_VARIANT_KEYS` / `S3_DYNAMIC_MODES` |
 
@@ -44,7 +44,7 @@ python scripts/internal/rsj_conventions.py <块...> [--group <组>] [--full]
 
 | 场景 | 达标 |
 | :-- | :-- |
-| 布局分布图（layout） | 首抽放不下要重抽的比例 ≲ 20%；"重抽 20 次仍放不下"为 0；有 `multi` 时放不下的 seed ≲ 5% |
+| 布局分布图（layout） | 首抽放不下要重抽的比例 ≲ 20%；"重抽 20 次仍放不下"为 0；有 `S1.0-m` 时放不下的 seed ≲ 5% |
 | 专家小批量（expert） | 本地跑 10 条；成功率 ≥ 0.7 且尝试 ≥ 10 次；看过视频确认不是钻空子 |
 | S1 变体布局（s1 组模式） | 某任务放不下的编号超过一半算阻断 |
 | 被抓物缩放（design-s1） | 缩放比例低于约 0.6 时不自己决定，保留原路径交给用户 |

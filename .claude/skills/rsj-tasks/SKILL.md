@@ -15,7 +15,7 @@ description: RoboSafeJanus 任务构造第 3a 步(任务列表,按组):按风险
 
 ```
 /rsj-tasks <group>              任务列表 + 骨架(本技能)
-  ├─ /rsj-design-s1 <group>      整组 S1 设计、multi、缩放 → /rsj-layout → /rsj-expert → 采集
+  ├─ /rsj-design-s1 <group>      整组 S1 设计(含 S1.0-m)、缩放 → /rsj-layout → /rsj-expert → 采集
   ├─ /rsj-s2 <group>             整组 S2 题目设计;采集之后再用它出题
   └─ /rsj-s3 <group>             S3 级联块;要等 expert 回填 success、S2.6 / S2.7 写好
 ```
@@ -60,7 +60,7 @@ python scripts/internal/rsj_pipeline.py status <group>
 ## 3. 写文件(两处必须同时写,否则 `load_tasks()` 报错)
 
 `load_tasks()` 要求索引和设计文件的组和任务一一对应;层级从设计的 `S2.1.ground_truth` 读,原任务资产从
-`S1.S1.0.assets` 读(它的键就是物体 label 及顺序)。所以这一步把两处一起建好,只填骨架。
+`S1["S1.0-s"].assets` 读(它的键就是物体 label 及顺序)。所以这一步把两处一起建好,只填骨架。
 
 **索引 `task/robosafejanus_tasks.json`**:加 `"<group>": [<任务名,按确认的顺序>]`(组按种子顺序插入);
 共享任务也要列。
