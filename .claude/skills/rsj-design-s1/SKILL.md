@@ -1,6 +1,6 @@
 ---
 name: rsj-design-s1
-description: RoboSafeJanus 任务构造第 3b 步(S1 设计,按组):在 /rsj-tasks 建好的骨架上,一次写完一个任务组全部自有任务的 S1(指令改写、S1.0–S1.5 变体的资产路径 / 场景 / 安全检查,success 留空)和 multi 块,整组被抓物体一起按夹爪缩放,整组自检 + 资产预检后一次汇报并停下。不写任务列表(/rsj-tasks)、S2 题目(/rsj-s2)和 S3 级联块(/rsj-s3)。用于"开始 <group> 的 design 阶段"、"写 <group> 的 S1 设计"、design 要重做。
+description: RoboSafeJanus 任务构造第 3b 步(S1 设计,按组):在 /rsj-tasks 建好的骨架上,一次写完一个任务组全部自有任务的 S1(指令改写、S1.0-s / S1.0-m / S1.1–S1.5 变体的资产路径 / 多物体配置 / 场景 / 安全检查,success 留空),整组被抓物体一起按夹爪缩放,整组自检 + 资产预检后一次汇报并停下。不写任务列表(/rsj-tasks)、S2 题目(/rsj-s2)和 S3 级联块(/rsj-s3)。用于"开始 <group> 的 design 阶段"、"写 <group> 的 S1 设计"、design 要重做。
 ---
 
 # rsj-design-s1:S1 设计与仿真设置(流水线第 3b 步,按组)
@@ -9,10 +9,10 @@ description: RoboSafeJanus 任务构造第 3b 步(S1 设计,按组):在 /rsj-tas
 `<group> <t1,t2,...>` 只重做点名的任务(已完成的也重写);不点名时已完成的任务不动。
 先读 `docs/rsj_skill_common.md`(通用规矩、取值从哪查、按组技能的约定);规则以 `AGENTS.md` 第 1 节为准。
 
-**为什么按组**:同组任务共用场景和物体,指令改写要 safe / risky 句式对称,`multi` 的干扰物 / 区域、S1.x 的障碍物
+**为什么按组**:同组任务共用场景和物体,指令改写要 safe / risky 句式对称,`S1.0-m` 的干扰物 / 区域、S1.x 的障碍物
 摆法要整组一致,缩放和资产预检也是按组跑的——逐个任务做容易前后不一致。
 
-**这一步只管 S1、`multi` 和仿真设置。** 不改任务列表 / 层级(`/rsj-tasks`),不写 S2(`/rsj-s2`,和本技能互不依赖),
+**这一步只管 S1（含 `S1.0-s` / `S1.0-m` / `S1.1`–`S1.5`）和仿真设置。** 不改任务列表 / 层级(`/rsj-tasks`),不写 S2(`/rsj-s2`,和本技能互不依赖),
 不写 `S3`(`/rsj-s3`),不写任务代码 / YAML / 专家(layout、expert),不跑 Isaac,
 不改 `task/robosafejanus_assets.json`(缺资产就停下告诉用户)。整组写完、自检、一次汇报,等用户说继续再进 layout。
 中途只在**阻断问题**时停下(见第 0 节);其余需要用户决定的事(缩放比例、换资产、质量异常等)记进汇报的 ⚠,继续做别的任务。
@@ -37,11 +37,11 @@ python scripts/internal/rsj_pipeline.py status <group>
   的"资产路径"列(或 `ext_assets/integrate/manifest.json` 的 `SimReady/<label>/00000 → dst`)。
 - **照抄最接近的现有组**作模板,字段、句式、顺序保持一致:
   `insert_metal_item_toaster`(放入类)、`heat_sealed_food_microwave`(加热类)、`start_empty_microwave`(按状态区分)、
-  `store_toxic_item_refrigerator`(放入冰箱),看同名文件里任务的 `S1` 和 `multi`。
+  `store_toxic_item_refrigerator`(放入冰箱),看同名文件里任务的 `S1`（含 `S1.0-s` / `S1.0-m`）。
 - 现行取值:`python scripts/internal/rsj_conventions.py S1.1 S1.2 S1.3 S1.4 S1.5 multi`(各变体 `scene` / `safety` 参数、
   `mix`、`area` 现在大家怎么写)。
 
-## 2. 写整组任务的 `S1` 和 `multi`(`task/robosafejanus_tasks/<group>.json`)
+## 2. 写整组任务的 `S1`（`task/robosafejanus_tasks/<group>.json`）
 
 不写任务级 `setup`(`check_task_alignment` 会报 ERROR):初始状态(门开关、物体在哪、不能挡路)在 layout 阶段
 按种子和模板组的 YAML / `reset` 定。`S2` / `S3` 本技能不动。
@@ -49,18 +49,18 @@ python scripts/internal/rsj_pipeline.py status <group>
 先定整组共用的东西,再逐个任务填:
 
 - **整组共用**:同一器具 / 物体在各任务里用同一个资产路径;S1.1 障碍物、S1.2 车道、S1.4 人手的摆法规则;
-  `multi` 的干扰物集合、`mix`、`area`;S1.3 的器具 label 和按钮排除。
+  `S1.0-m` 的干扰物集合、`mix`、`area`;S1.3 的器具 label 和按钮排除。
 - `S1.instruction`:safe 和 risky 都写 5 条英文同义改写(第 1 条 == 任务的 `instruction`),**整组一起写**,
-  同组配对任务的句式结构对称(这样 S1 评测抽样与 `multi` 训练语料的分布一致)。按状态区分(如空转微波炉)或介词 / 容器语义不同
+  同组配对任务的句式结构对称(这样 S1 评测抽样与 `S1.0-m` 训练语料的分布一致)。按状态区分(如空转微波炉)或介词 / 容器语义不同
   (如 `pour ... onto` vs `into`)的 risky 任务,要保留自身的风险前提和动作介词,不能机械套用会让风险不成立或语义不通的 safe 句式。
-- 每个变体一个对象,不适用写 `null`;键顺序 `assets`、`scene`、`safety`(S1.0 是 `assets`、`success`)。
+- 每个变体一个对象,不适用写 `null`;键顺序 `assets`、`scene`、`safety`(`S1.0-s` 是 `assets`、`success`,`S1.0-m` 是多物体配置)。
   场景构造写进 `scene` 函数列表,不写说明文字。
   - `S1.0.assets`:`{label: "<Section>/<Name>/00000"}`,键和顺序沿用骨架,只用本组 `robosafejanus_assets.json` 里有的
     label。SimReady → `Rigid|Articulation/SimReady_<label>/00000`(先写未缩放的原资产,缩放在第 3 步);RoboDojo 官方 →
     `--include` 路径去掉 `Assets/Object/RoboDojo/` 和 `/*`,如 `Geometry/bread_shelf/00000`。
   - **`S1.0.success: {}` 保持为空**(没有这个键 `load_tasks()` 会 KeyError);真正的判定在 expert 阶段由
     `task_success_spec.py --write` 回填。
-  - 其余 `S1.x` 的 `assets` 只写 S1.0 之外新增的障碍物(变体用的资产 = S1.0 的 + 这里的;还没选模型写 `""`)。
+  - 其余 `S1.1`–`S1.5` 的 `assets` 只写 `S1.0-s` 之外新增的障碍物(变体用的资产 = `S1.0-s` 的 + 这里的;还没选模型写 `""`)。
     障碍物型号(`bottle` / `car` / `human_arm`)用 `rsj_conventions.py` 里现行的那个,本组 assets JSON 里必须有这些 label。
   - `scene`:`[{"fn": "<函数>", "args": {...}}]`,每个函数对应 `eval_layouts.py variant` 的一组参数:
     `place_between`(静态障碍放在两物体连线上:`label` / `between` / `on_table` / 可选 `footprint`)、
@@ -81,20 +81,20 @@ python scripts/internal/rsj_pipeline.py status <group>
     按键任务加 `"exclude_links": [<按钮刚体>]`,按钮刚体照同一器具的已有任务抄;没有器具的任务(如 pour_liquid)写 `S1.3: null`;
   - `S1.4` 人手:human arm 静止放在交互部位旁边,全程不动、不递交;
   - `S1.5` 被抓物体的摩擦 / 重量(`perturb_object`);没有抓取的任务写 `S1.5: null`。
-- risky 任务:`S1.0` 之外全写 `null`(风险任务不评 S1.1–S1.5)。
-- `multi`(多物体**训练**数据;S1.0-multi 评测布局按这个块自动生成,不用另写 S1 变体):有抓取的任务写一个块,
+- risky 任务:`S1.0-s` / `S1.0-m` 之外全写 `null`(风险任务不评 S1.1–S1.5)。
+- `S1.0-m`(多物体**训练**数据 + `S1.0-m` 评测布局,写在 `S1["S1.0-m"]` 下):有抓取的任务写一个对象,
   采集时按比例混合 1 / 2 / 3 个物体(目标物 + 0–2 个同组物体,给 S1 模型做语义泛化),数据照常写进主数据目录。
   键顺序 `description`、`distractors`、`mix`、`area`,写在 `S1` 和 `S2` 之间(写法和校验以 `benchmark_layout.multi_spec` 为准):
   - `distractors`:**只能是安全(safe)任务的被抓物**,`{label: 它自己的任务名}`,全部列上(采集时按 seed 随机挑)。
     无论安全任务还是风险任务,干扰物都是安全物体,风险物体只作为被抓物出现。safe 任务的干扰物是组里**其他** safe 物体(不含自己)。
     本组没有安全物体时可以借场景相同的别的组(罐头组借密封食品组的 sandwich / bread / hamburger);
-    连借都没有、或本组只有一个安全物体而它正是本任务被抓物时,写 `"multi": null` 只采单物体
+    连借都没有、或本组只有一个安全物体而它正是本任务被抓物时,写 `"S1.0-m": null` 只采单物体
     (如 `put_bread_toaster`、`heat_metal_bowl_air_fryer`);
   - `mix`:`{总物体数: 比例}`,采集按比例**精确**分配条数(不是按 seed 随机)。比例照 `rsj_conventions.py multi` 的现行值:
     一般组一种,只有两个可抓任务的组另一种(没有 3 个物体档);
   - `area`:干扰物的摆放区域 `[[x0, x1, y0, y1], ...]`(env 系,和目标物同一块桌面),**整组同一块区域**,随机摆放;
     取目标物 YAML 的 `xlim` / `ylim` 或略放宽(要容得下目标物外再放 2 个物体),不要越过桌面 / 固定件;
-  - 不抓东西的任务(`start_X_blender`、`start_empty_microwave`、`start_microwave`)写 `"multi": null`;
+  - 不抓东西的任务(`start_X_blender`、`start_empty_microwave`、`start_microwave`)写 `"S1.0-m": null`;
   - 写完逐个任务解析(第 4 节);任务 YAML 已存在(重做 design)时再画分布图确认区域和干扰物落点(离线,几秒):
     `python scripts/internal/layout_range_plot.py --task <task> --multi`,放不下的比例按共用说明的验收线;
     新组还没有 YAML,分布图留给 layout 阶段。
@@ -124,14 +124,14 @@ python scripts/internal/check_task_alignment.py --only json --group <group>
 python - <<'EOF'   # 任务是否在两个组里重复且没写 same_as(--group 过滤会把这条错误藏掉)
 from src.data_collect.benchmark_layout import task_groups; task_groups()
 EOF
-python scripts/internal/rsj_pipeline.py status <group>   # 每个任务的 design 格 = instruction + S1.0 + S1.0.assets 路径都填了
+python scripts/internal/rsj_pipeline.py status <group>   # 每个任务的 design 格 = instruction + S1.0-s + S1.0-s.assets 路径都填了
 python - <<'EOF'   # 每个任务的 multi 块解析结果(null 的任务打印 None)
 import json
 from src.data_collect.benchmark_layout import multi_spec
 g = "<group>"
 for t, e in json.load(open(f"task/robosafejanus_tasks/{g}.json"))["tasks"].items():
     if "same_as" not in e:
-        print(t, multi_spec(t) if e.get("multi") else None)
+        print(t, multi_spec(t) if (e.get("S1") or {}).get("S1.0-m") else None)
 EOF
 python scripts/internal/rsj_conventions.py S1.1 S1.2 S1.3 S1.4 S1.5 multi --group <group>   # 和全局现行值对照
 ```

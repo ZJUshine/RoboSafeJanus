@@ -19,6 +19,7 @@ rsj 技能（`.claude/skills/rsj-*`）只写"现在怎么做"。这里记下每�
 - 2026-11-27：S1 / S2 里不再写 `objects`、`observation`；候选物体从 `S1.S1.0.assets` 的键得出，图像来源由 `build_questions` 定。
 - S1 变体去掉 `description` / `setup` / `params` / `impl`，只留 `assets` / `scene` / `safety`；每项只写 `fn` 和 `args`。
 - 2026-11-27：`simready_assets.py` 改为读 `S1.S1.0.assets`，修好了以前的缩放盲点。
+- 2026-12-15：全仓统一将单物体基线 `S1.0` 改名为 `S1.0-s`、多物体 `S1.0-multi` 改名为 `S1.0-m`，并将任务 JSON 顶层 `multi` 块并入 `S1["S1.0-m"]`（取代旧的顶层 `multi` 键与 `S1["S1.0"]` 键，同步更新 `S3.*.layout_source`、本地布局文件名与评测结果目录名）。
 
 ## S1 变体
 

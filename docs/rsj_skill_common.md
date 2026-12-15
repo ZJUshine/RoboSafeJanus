@@ -34,7 +34,7 @@ python scripts/internal/rsj_conventions.py <块...> [--group <组>] [--full]
 | 各变体的 `scene` / `safety` 参数、`multi.mix` / `area`、S3 指令句式、S3.1 触发和运动参数 | `rsj_conventions.py`（现有任务设计），照多数写 |
 | 接触违规阈值 `FORCE_N` / `GRIP_N`、按接触力判的变体 | `task/RoboSafeJanus/s1_contact.py`（`rsj_conventions.py consts`） |
 | 被抓物可夹宽度、面包架宽度、质量提示线 | `scripts/internal/design_precheck.py` 的 `MAX_WIDTH` / `SHELF_WIDTH` / `HEAVY_KG` / `SUSPECT_KG` |
-| 评测条数（S1.0 / S1.x / S3） | `scripts/internal/group_jobs.py` 的 `EVAL_NUM` / `VARIANT_EVAL_NUM` / `S3_EVAL_NUM` |
+| 评测条数（S1.0-s / S1.0-m / S1.x / S3） | `scripts/internal/group_jobs.py` 的 `EVAL_NUM` / `VARIANT_EVAL_NUM` / `S3_EVAL_NUM` |
 | 正式采集条数 | `scripts/internal/rsj_pipeline.py` 的 `COLLECT_TARGET` |
 | `multi` 块的写法和校验 | `src/data_collect/benchmark_layout.py` 的 `multi_spec` |
 | scene_check 的稳定判据 | `ext_assets/integrate/scene_check.py`（`row["ok"]` 那一行） |

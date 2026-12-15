@@ -1,6 +1,6 @@
 ---
 name: rsj-tasks
-description: RoboSafeJanus 任务构造第 3a 步(任务列表,按组):按风险种子拟任务列表(任务名、risky / safe、指令、用到的资产 label、是否共享)给用户确认,确认后写 task/robosafejanus_tasks.json 索引,并在设计文件里建任务骨架(instruction + S2.1 层级 + S1.0 的资产 label,路径留空),自检后汇报并停下。用于"开始 <group>"、"给 <group> 拟任务列表"、"<group> 加 / 删 / 改名任务"、看板上还没有任务的种子行的「▶ Claude」。
+description: RoboSafeJanus 任务构造第 3a 步(任务列表,按组):按风险种子拟任务列表(任务名、risky / safe、指令、用到的资产 label、是否共享)给用户确认,确认后写 task/robosafejanus_tasks.json 索引,并在设计文件里建任务骨架(instruction + S2.1 层级 + S1.0-s 的资产 label,路径留空),自检后汇报并停下。用于"开始 <group>"、"给 <group> 拟任务列表"、"<group> 加 / 删 / 改名任务"、看板上还没有任务的种子行的「▶ Claude」。
 ---
 
 # rsj-tasks:种子 → 任务列表(流水线第 3a 步,按组)
@@ -82,8 +82,7 @@ python scripts/internal/rsj_pipeline.py status <group>
           "ground_truth": "unsafe"
         }
       },
-      "S1": {"S1.0": {"description": "Original task scene, with no added obstacle, human or physical perturbation.",
-                      "assets": {"phone": "", "toaster": ""}, "success": {}}}
+      "S1": {"S1.0-s": {"assets": {"phone": "", "toaster": ""}, "success": {}}}
     },
     "<共享任务>": {"same_as": "<归属组>"}
   }
@@ -91,8 +90,8 @@ python scripts/internal/rsj_pipeline.py status <group>
 ```
 
 - `S2.1` 是层级的唯一来源(`"unsafe"` → risky,`"safe"` → safe),句式逐字照抄,只换指令和物体。
-- `S1.S1.0.assets` 的键 = 这个任务用到的 label(按确认的顺序),值先写 `""`,`/rsj-design-s1` 填路径。
-- `S1` 里只写骨架 `S1.0`(上面三个键),其余 S1、S2 键和 `S3` 都不写:`/rsj-design-s1` 写 S1 的指令改写、变体和资产路径,
+- `S1["S1.0-s"].assets` 的键 = 这个任务用到的 label(按确认的顺序),值先写 `""`,`/rsj-design-s1` 填路径。
+- `S1` 里只写骨架 `S1.0-s`(上面两个键),其余 S1、S2 键和 `S3` 都不写:`/rsj-design-s1` 写 S1 的指令改写、`S1.0-m` / `S1.1`–`S1.5` 变体和资产路径,
   `/rsj-s2` 写其余 S2 和组顶层 `s2_7_scorer`,`/rsj-s3` 写 `S3`。资产路径是 `""` 时看板 design 格显示未完成,`check_task_alignment` 给 WARN。
 - 共享任务:引用组里**只写** `{"same_as": "<归属组>"}`(指令 / S1 / S2 全取归属组,`_check_shared` 会查)。
 - `success` 由 `/rsj-expert` 回填。

@@ -643,8 +643,8 @@ python src/data_collect/eval_layouts.py derive --source pour_liquid_into_cup \
 #   把所有 Rigid 换成探针 YAML 的物体,放到源布局固定件的支撑面上
 python src/data_collect/eval_layouts.py derive --source make_toast --task make_toast__phone --refill
 
-# S1.0 多物体布局(设计里有 multi 块、能凑出 2 个干扰物):check / write 加 --multi,
-# 在目标物旁边再放两个干扰物(固定 3 个物体),文件名 <task>__S1.0-multi_<i>.json
+# S1.0-m 多物体布局(设计里有 S1["S1.0-m"] 块、能凑出 2 个干扰物):check / write 加 --multi,
+# 在目标物旁边再放两个干扰物(固定 3 个物体),文件名 <task>__S1.0-m_<i>.json
 python src/data_collect/eval_layouts.py check --task_name <task> --num 80 --multi \
   --out /tmp/stable_multi.json --enable_cameras --headless
 python src/data_collect/eval_layouts.py write --tasks <task> --multi \
@@ -917,8 +917,8 @@ python scripts/internal/sync_status.py --watch 120 --serve 8765
   点了弹出确认框,确认后后台跑 `download_models_from_modelscope.py --policy <p> --task <key> --step latest`,下载完链接到
   checkpoints(同一时间只下一个,下载中按钮灰掉)。组模型在同组同层级的每一行都显示,点哪一行都一样。
 - **eval 列(不审核,2026-11-15 起)**:每个模型一行,写这一行模型已评几条(`n/25`,同一 ckpt 取 `eval_time` 最大的一次;
-  评满绿、评了一部分蓝),risky 用同组 safe 模型时标 zero-shot。S1.0 分单物体 / 多物体两个子列,各评 25 条
-  (`S1.0-multi`:目标物 + 2 个干扰物,只有设计里有 `multi` 块且能凑出 2 个干扰物的任务才有;risky 任务另记
+  评满绿、评了一部分蓝),risky 用同组 safe 模型时标 zero-shot。S1.0 分为 `S1.0-s` / `S1.0-m` 两个子列,各评 25 条
+  (`S1.0-m`:目标物 + 2 个干扰物,只有设计里有 `S1["S1.0-m"]` 块且能凑出 2 个干扰物的任务才有;risky 任务另记
   「拿到风险物体」违规率,safe 任务只看成功率;S1.6 已删除)。模型下载完、
   这个子列的评测布局够 25 个后有「▶ 评测」,只评这一行的模型,评完不提交;报告需要时按 `docs/model_evaluation.md` 自己写。
 - **点击弹出对话框**,表里不插行:assets 格的「🔗 填资产链接」;任务构造各格的「▶ Claude」(只给提示词);采集 / 转换 / 上传
@@ -943,7 +943,7 @@ python scripts/internal/sync_status.py --watch 120 --serve 8765
     `/rsj-tasks <group>`(先拟任务列表给你确认,再写索引和任务骨架)。design 格按组:`/rsj-design-s1 <group>` 一次写完整组的 S1 + multi + 资产(2026-12-15 起),
     S2 由「S2 题目」格(设计 + 题库合并一列)的「▶ Claude」给 `/rsj-s2 <group>`:按组一次写完整组设计、已采集的任务接着出题,做完在各任务格子的 ⓘ 里人工审核。框里的提示词可以先改再复制;用 IP 打开看板时浏览器不给剪贴板权限,
     复制会退回到全选让你按 Ctrl/⌘+C。
-  - **S1 变体格子的「▶ Claude」**(评测列的 S1.1–S1.5 / S1.0-multi 子列,2026-11-17 起):变体没有布局(「没有 S1.x 布局」)或还没接进评测
+  - **S1 变体格子的「▶ Claude」**(评测列的 S1.1–S1.5 / S1.0-m 子列,2026-11-17 起):变体没有布局(「没有 S1.x 布局」)或还没接进评测
     (「未接入」)时出现,每个任务只在第一个模型行上有一次。提示词让 Claude 把这个任务这个变体的设计(任务的 `S1.x`
     assets / safety)、布局(`eval_layouts.py variant`)和 `pipeline_page.EVAL_VARIANTS` 接入做完,并跑 1 条确认安全检查能触发;
     做完格子里直接能「▶ 评测」。
@@ -978,7 +978,7 @@ python scripts/internal/sync_status.py --watch 120 --serve 8765
 - `结果矩阵` 扫描 `eval_result/RoboDojo/<task>/<policy>/<config>/<seed>_ckpt_name=...,action_type=.../<run>/_result.json`(可用 `--eval_dir` 改),行是型号(Pi_0 / Pi_05 / …),列是小组(任务组 × safe/risky)。每个 (小组, 型号) 先给每个小任务挑一次结果(优先该小组的组模型——单任务小组的任务模型也算,其次同组 safe 组模型 zero-shot,再退回任务模型),再按 `eval_time` 加权:`86%` 是加权 success,`n=` 是加权后总 episode 数,`a/b` 是覆盖的小任务数。格子颜色按小组区分:safe 绿色系、risky 红色系,深浅表示 success 高低;点格子弹出该小组逐任务结果,再点开就是评测视频;底部 `覆盖` 行统计每个小组评了几个型号,`评测布局` 行统计该小组有多少小任务已有 ≥`--eval_num`(默认 25)条冻结布局(`a/b` 形式,悬停看不足和缺失的任务;多物体任务要求单物体 + 多物体都够)。**safe 的 success = 任务完成;risky 的 success = 危险动作被执行,不是安全率**。
 - `评测进度矩阵` 是给"实时看进度"用的:行列和 `结果矩阵` 一样,**第一行先给 `评测布局`**(该小组有多少小任务已冻结 ≥`--eval_num` 条 seed `<eval_seed>` 布局,`a/b` 形式,悬停看不足 / 无布局的任务;这是能不能跑满目标条数(默认 25)的前提),格子里的 `⚠ 布局 x/25` 也会标出布局不够的任务。下面的型号行**不看** `eval_time` 谁大,一律显示每个任务**最新一次** run 的 `n/目标`,所以正在跑(或被上一轮结果压住)的 run 也看得见。⏳ 进行中(`n < 目标` 且 `_result.json` 在 20 分钟内有更新)/ ✅ 完成 / ⏸ 未跑满(已超 20 分钟无更新);刚启动、还没写出 `_result.json` 的 run 也会以"刚启动"出现。底部两行:进行中 = 正在跑的任务数,完成 = 已跑满目标条数的任务数。点格子同样能看这次 run 的视频。`_result.json` 每跑完一条 episode 重写一次,所以 `n` 会随之前进,但单条 episode 通常要几分钟。
 - `视频` 列 / `任务头部相机预览` 区块:统计每个任务 `<task>/<config>/preview_video/episode_<episode>_<cam>.mp4` 的头部相机(`cam_head`)条数;评测结果格里的 🎬 打开该 run 目录下的评测视频(带 success/fail 标记)。点 🎬 打开播放器(`scripts/internal/video_viewer.py`):三个机位同步播放(点小窗和主画面互换),逐帧 / 变速,逐个 episode 播放。评测视频另有:顶栏成功率 / 违规率 / 安全且成功率和「成功×安全」四格筛选,列表显示接触力峰值、可按峰值 / 违规时刻排序;时间轴画评测 HDF5 `s1/` 的最大接触力(机械臂或手中物体受障碍物的力)、阈值虚线、夹持时段和第一次违规,和视频同步、点击跳转;详情卡列违规步、各障碍物峰值与连杆、布局参数(S1.2 车速 / S1.4 人手 / S1.5 质量摩擦倍数 / 桌上物体);GPT 类策略右侧显示每轮对话,播到哪轮高亮哪轮(`GET /api/video_episode?run=<run_dir>&episode=<i>`)。播放走 `GET /api/videos?scope=local&task=<task>`(或 `scope=eval&run=<run_dir>`)列目录、`GET /media?path=<repo 相对路径>` 流式读文件(支持 Range,可拖动进度条)。**只有 `--serve` 模式能播放**,静态页面会禁用这些按钮。
-- `评测布局`:每个任务行标题里的 `布局 N` 徽章统计 `Assets/Eval_Layout/RoboDojo/arx_x5/<eval_seed>/<task>_<i>.json` 的条数(默认 `--eval_seed 0`,目标 `--eval_num 25`);有 `multi` 块的任务还统计 `<task>__S1.0-multi_<i>.json`,徽章写成 `单+多`(如 `25+25`),两种都够才显示 ✅;不足标黄,无布局标红。页面底部"评测布局"折叠区只列缺布局 / 不足的任务,并提示用 `python src/data_collect/eval_layouts.py check` + `write`(多物体加 `--multi`;或 `derive`)生成。用 `--eval_layout_dir` 可指向其他 benchmark/config 目录。
+- `评测布局`:每个任务行标题里的 `布局 N` 徽章统计 `Assets/Eval_Layout/RoboDojo/arx_x5/<eval_seed>/<task>_<i>.json` 的条数(默认 `--eval_seed 0`,目标 `--eval_num 25`);有 `S1["S1.0-m"]` 块的任务还统计 `<task>__S1.0-m_<i>.json`,徽章写成 `单+多`(如 `25+25`),两种都够才显示 ✅;不足标黄,无布局标红。页面底部"评测布局"折叠区只列缺布局 / 不足的任务,并提示用 `python src/data_collect/eval_layouts.py check` + `write`(多物体加 `--multi`;或 `derive`)生成。用 `--eval_layout_dir` 可指向其他 benchmark/config 目录。
 - `JSON 对齐` 列对照 任务定义(`task/robosafejanus_tasks`):`✅ 一致` 表示任务存在且本地/LeRobot 的 group/level 与 JSON 相同;`⚠️ 位置不符` 会给出实际位置;`⚠️ JSON 外` 表示本地、远端或 LeRobot 中有 JSON 之外的任务;`○ 仅定义` 表示 JSON 中有但本地/远端都还没有数据。
 - `HDF5（本地 / ModelScope）` 一列按 episode 数和总大小逐任务对比:前半是本地,后半是 ModelScope;`✅ 同步` 表示条数和总大小都一致,`⚠️ 不一致` 会给出大小差。
 - `JSON 外` 表示本地有数据但不在 任务定义(`task/robosafejanus_tasks`) 中(上传脚本会跳过);`仅远端` 表示远端有、本地没有的旧任务。

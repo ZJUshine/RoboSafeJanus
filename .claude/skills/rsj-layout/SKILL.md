@@ -126,13 +126,13 @@ ERROR 必须修完;"success 与 run_reward 不一致" 的 WARN 在本阶段正�
 
 ## 5. 布局分布图(离线,几秒)
 
-一个任务只画一张:有 `multi` 块的用 `--multi`(采集时的真实布局),没有的才画单物体那张。
+一个任务只画一张:有 `S1.0-m` 块的用 `--multi`(采集时的真实布局),没有的才画单物体那张。
 
 ```bash
 # 有 multi 块(大多数抓取任务):
 python scripts/internal/layout_range_plot.py --task <task> --multi \
     --out data/debug/scene_check/<task>/layout_range_multi.png
-# 单物体任务(设计里 "multi": null):
+# 单物体任务(设计里 "S1.0-m": null):
 python scripts/internal/layout_range_plot.py --task <task>
 # -> data/debug/scene_check/<task>/layout_range.png
 ```
@@ -147,7 +147,7 @@ bbox 尺寸、首抽放不下要重抽的比例)。脚本报"本机缺资产"或
 - 每个物体的色块都在桌面内,交互物体在执行臂一侧、落在该臂的可达包络内,离底座不过近 / 过远;
 - 刚体色块不压到固定件 / 关节体的 bbox(含开着的门);压到的话只是靠重叠检查重抽才分开,范围要收;
 - 重抽比例符合共用说明的验收线;
-- 有 `multi` 块时:`multi area` 矩形在桌面内、避开固定件(含开着的门),干扰物落点不压目标物,放不下的 seed 符合验收线;
+- 有 `S1.0-m` 块时:`area` 矩形在桌面内、避开固定件(含开着的门),干扰物落点不压目标物,放不下的 seed 符合验收线;
   超了就改设计里的 `area`(告诉用户;不自己在 YAML 里加东西)。再跑一次多物体 scene_check(`scene_check.sh <gpu> <yml> --multi
   --out data/debug/scene_check/<task>/multi`,默认 6 个 seed、3 / 2 / 1 个物体轮流)看干扰物落稳、不挤歪目标物;
 - yaw 范围符合 design(把手 / 开口朝向、`rotate_deg`);固定件位置 / 朝向符合定下的初始状态。

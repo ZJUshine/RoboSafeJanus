@@ -21,7 +21,7 @@
 | `GET /api/servers` | 查看本机（`hierophant`）及所有远端 AutoDL 机器的在线状态与各 GPU 显存占用 |
 | `GET /api/jobs` | 查看当前所有运行中 / 最近结束的作业与共享 Policy Server 状态 |
 | `GET /api/job_log?group=<G>&task=<T>&policy=<P>[&variant=<V>]` | 读取某评测任务的主日志及策略日志 |
-| `GET /SYNC_STATUS.json` | 获取全量任务组、任务、模型、变体（S1.0 / S1.0-multi / S1.1–S1.5 / S3.0-s / S3.0-m）的完成条数与目标条数 |
+| `GET /SYNC_STATUS.json` | 获取全量任务组、任务、模型、变体（S1.0-s / S1.0-m / S1.1–S1.5 / S3.0-s / S3.0-m / S3.1）的完成条数与目标条数 |
 | `GET /api/videos` / `GET /api/video_episode` | 查看评测视频列表与单条 episode 轨迹摘要 |
 | `GET /api/s2/detail?group=<G>&task=<T>` | 查看 S2 评测详情 |
 
@@ -42,7 +42,7 @@
 3. **预检评测计划（dry-run，不带 `confirm=1`）**
    ```bash
    curl -sS -X POST "http://127.0.0.1:8769/api/group/eval?group=<GROUP>&task=<TASK>&policy=<POLICY>&machine=<MACHINE>"
-   # 带变体示例: &variant=S1.1 或 &variant=S1.0-multi 或 &variant=S3.0-s(S3 只评 Direct EEF / Code as Policy 方案)
+   # 带变体示例: &variant=S1.1 或 &variant=S1.0-m 或 &variant=S3.0-s(S3 只评 Direct EEF / Code as Policy 方案)
    ```
    返回 JSON 包含：待评队列 `queue`、各模型目标条数与已完成条数、是否缺少远端模型/环境/资产等。**派发前务必先跑一次预检，确认无阻塞缺失项。**
 

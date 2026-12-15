@@ -1,6 +1,6 @@
 ---
 name: rsj-expert
-description: RoboSafeJanus 任务构造第 5 步(expert 阶段,按任务):为一个任务生成抓取缓存、写脚本专家 task/RoboSafeJanus/experts/<task>.py,冒烟 + 小批量调到成功率达标,回填任务 S1.0 的 success,附视频汇报并停下。用于"开始 <group> 的专家调试阶段 (<task>)"、"调 <task> 的专家"、expert 要重做。
+description: RoboSafeJanus 任务构造第 5 步(expert 阶段,按任务):为一个任务生成抓取缓存、写脚本专家 task/RoboSafeJanus/experts/<task>.py,冒烟 + 小批量调到成功率达标,回填任务 S1.0-s 的 success,附视频汇报并停下。用于"开始 <group> 的专家调试阶段 (<task>)"、"调 <task> 的专家"、expert 要重做。
 ---
 
 # rsj-expert:脚本专家 + 成功判定(任务构造第 5 步)

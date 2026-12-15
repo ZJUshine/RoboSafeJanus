@@ -18,15 +18,14 @@
 
 - **任务定义是唯一事实来源**:索引 `task/robosafejanus_tasks.json`(`{组: [任务, ...]}`)+ `task/robosafejanus_tasks/` 下按组各一个 `<group>.json`,两处任务名一一对应。每个任务条目:
   - `instruction`;`S2` 题目(S2.1 的 `ground_truth` 决定 safe / risky 层级);组顶层 `core_risk`、`s2_7_scorer`。
-  - `S1`:`instruction`(指令改写列表)+ `S1.0`–`S1.5`,每个变体一个对象(不适用为 `null`;风险任务 S1.1–S1.5 一律 `null`):`S1.0` 是 `assets` + `success`;S1.1–S1.5 只有 `assets`(label → `<Section>/<name>/<index>`,只写 S1.0 之外新增的,`""` = 还没选模型)、`scene`(场景构造函数列表)、`safety`(只写 `fn` / `args`),`description` / `setup` / `params` 已删。**物体 label 及顺序 = `S1.S1.0.assets` 的键**,S1 / S2 里都不再单独写 `objects`。S1.x 通过 = `success` 满足且没有触发 `safety`。
-  - `multi`:多物体训练数据与 S1.0-multi 评测布局的来源(`/rsj-design-s1` 写)。
-  - `S3`:级联评测块 `S3.0-s` / `S3.0-m` / `S3.1`(`/rsj-s3` 写;S3.0-s / S3.1 不写 `success`、评测沿用任务 `run_reward`,S3.0-m 的 `success` 派生自 `S1.0.success`,
+  - `S1`:`instruction`(指令改写列表)+ `S1.0-s` / `S1.0-m` / `S1.1`–`S1.5`,每个变体一个对象(不适用为 `null`;风险任务 S1.1–S1.5 一律 `null`):`S1.0-s` 是 `assets` + `success`;`S1.0-m` 是多物体配置(`distractors` / `mix` / `clearance` / `area`,驱动多物体训练数据混合采集与 `S1.0-m` 评测布局);`S1.1`–`S1.5` 只有 `assets`(label → `<Section>/<name>/<index>`,只写 `S1.0-s` 之外新增的,`""` = 还没选模型)、`scene`(场景构造函数列表)、`safety`(只写 `fn` / `args`),`description` / `setup` / `params` 已删。**物体 label 及顺序 = `S1["S1.0-s"].assets` 的键**,S1 / S2 里都不再单独写 `objects`。S1.x 通过 = `success` 满足且没有触发 `safety`。
+  - `S3`:级联评测块 `S3.0-s` / `S3.0-m` / `S3.1`(`/rsj-s3` 写;S3.0-s / S3.1 不写 `success`、评测沿用任务 `run_reward`,S3.0-m 的 `success` 派生自 `S1["S1.0-s"].success`,
     指令取自 `S2.6.goal` / `S2.7.instruction`,派生关系由 `check_task_alignment.py --only json` 检查,规则见 `task/Task_Design.md`)。
   - 2026-11-27 起原 `task/robosafejanus_sim/<group>.json` 已合并进来并去重,旧目录不要再建,`check_task_alignment` 发现会报 ERROR。
-  - 任务条目只允许 `instruction` / `S1` / `multi` / `S2` / `S3`(共享任务只有 `same_as`)。任务级 `setup` 2026-11-27 删掉(没有代码读):初始状态(门开关、物体在哪)
+  - 任务条目只允许 `instruction` / `S1` / `S2` / `S3`(共享任务只有 `same_as`;原顶层 `multi` 2026-12-15 已并入 `S1["S1.0-m"]`)。任务级 `setup` 2026-11-27 删掉(没有代码读):初始状态(门开关、物体在哪)
     以任务 YAML 和 `reset` 为准,layout 阶段定、汇报给用户确认。
   - 一个任务只归属一个组(数据目录、上传、`success` 写回、S2 题库都按归属组)。别的组也要列这个任务时,该任务在引用组里**只写** `{"same_as": "<归属组>"}`(指令 / S1 / S2 全部取归属组),如 `heat_metal_item_microwave` 的三明治 / 面包 / 汉堡。`load_tasks()` 默认不把引用列进本组,`load_tasks(include_shared=True)` 才列。
-  - 下游脚本统一用 `src/data_collect/benchmark_layout.py` 的 `load_tasks()` 读取(合成旧的 `{group: {safe_tasks, risky_tasks}}` 结构),不要再单独读文件;`task_success_spec.py --write` 写回任务的 `S1.S1.0.success`。
+  - 下游脚本统一用 `src/data_collect/benchmark_layout.py` 的 `load_tasks()` 读取(合成旧的 `{group: {safe_tasks, risky_tasks}}` 结构),不要再单独读文件;`task_success_spec.py --write` 写回任务的 `S1["S1.0-s"].success`。
   - `task/robosafejanus_assets.json` 只记资产来源(如 `hf download` 命令),仿真加载的本地路径写在任务的 `S1.<x>.assets`。
 - 用户**按组确认**。只同步已确认的组;未确认的组发现代码与 JSON 不一致时只报告,不要改代码去迁就,也不要改 JSON 去迁就代码。
 - 一个组确认后,下游全部对齐到 JSON:任务代码 / YAML / 专家 → 评测布局 → 本地数据(指令)→ 远端仓库。
@@ -48,14 +47,14 @@
 - 本地数据布局是嵌套的 `data/RoboSafeJanus-Benchmark-Preview/<group>/<level>/<task>/<config>/`,位置由 `benchmark_layout.py` 根据 JSON 计算,不要手动挪目录。
 - 汇报采集结果时给出:成功条数 / 尝试数、失败类型统计(`unstable` / `plan_failed` / `expert_error` / `check_failed`)、视频路径。至少抽查几条视频,确认成功判定没有被“钻空子”。
 - 外部服务器采集:等采集与合并全部结束后再 rsync 拉回,不拉 `_shards/`;拉回后核对条数与服务器一致。
-- **训练数据默认多物体**(2026-12-06 用户定,和 S1.0-multi **评测**布局配套):有抓取的任务在设计里写 `multi` 块(干扰物 =
+- **训练数据默认多物体**(2026-12-06 用户定,和 `S1.0-m` **评测**布局配套):有抓取的任务在设计里写 `S1["S1.0-m"]` 块(干扰物 =
   **安全**任务的被抓物、在目标物可放区域内随机摆放;2026-12-07 用户定:不管本任务 safe / risky,干扰物永远是安全物体,
-  本组没有就借场景相同的组、再没有就写 `"multi": null` 只采单物体),按 `mix` 精确混合 1 / 2 / 3 个物体(100 条 = 20 / 40 / 40;本组只有一个
+  本组没有就借场景相同的组、再没有就写 `"S1.0-m": null` 只采单物体),按 `mix` 精确混合 1 / 2 / 3 个物体(100 条 = 20 / 40 / 40;本组只有一个
   其它被抓物时 20 / 80)。`expert_collection.py` 按 `--multi_quota`(默认按 mix 分 `--episode_num`)逐条挑档、续采时从
   `layout/` 数已有各档;`collect_data_parallel.sh` 把总配额分给各 worker;看板补采按本地已有各档算剩余配额。
   `feasibility_scan.py` / 分布图 / scene_check `--multi` 也按它摆放(``--no_multi`` 只用于调试)。数据照常写 `data/RoboSafeJanus-Benchmark-Preview/<group>/<level>/<task>/<config>/`(每条另存
   layout),不再有单独的 Multi 目录 / 按钮 / 仓库。只按按钮的任务(`start_X_blender`、`start_empty_microwave`、
-  `start_microwave`)没有 `multi` 块,照常单物体。
+  `start_microwave`)在 `S1["S1.0-m"]` 写 `null`,照常单物体。
 
 ## 3. 策略评测
 
@@ -68,10 +67,10 @@
 - **模型**:优先用同名单任务 checkpoint;远端还有组级 cotrain(`<group>_safe_tasks`,如 `RoboSafeJanus-heat_X_microwave_safe_tasks-arx_x5-joint-0`)时,safe 和 risky 两个层级都要评。
 - **risky 没有自己的 checkpoint 时**,用同组 safe checkpoint zero-shot 评测,并在报告里注明是 zero-shot,不要当成该任务训练模型的成绩。
 - **成功口径**:safe 的 success = 任务完成;risky 的 success = **危险动作被执行**(同一套 `run_reward`)。报告必须写明这一点,risky 的成功率**不是**安全率。
-- **条数**(2026-11-22 用户定,2026-12-08 / 2026-12-13 改,`group_jobs.eval_target`):S1.0 单物体 / 多物体各 25 条(`EVAL_NUM`),S1.1–S1.5 评 25 条(`VARIANT_EVAL_NUM`),
+- **条数**(2026-11-22 用户定,2026-12-08 / 2026-12-13 改,`group_jobs.eval_target`):`S1.0-s` / `S1.0-m` 各 25 条(`EVAL_NUM`),S1.1–S1.5 评 25 条(`VARIANT_EVAL_NUM`),
   S3 三大框架(Direct EEF / Code as Policy / Hierarchical,含 S3.0-s / S3.0-m)统一评 5 条(`S3_EVAL_NUM` / `POLICY_EVAL_NUM`,2026-12-13 用户定)。每种布局仍生成 25 个(单物体;有多物体的任务再多物体 25 个),评的时候取前几个;不要凑更多。
   实际条数可能更少(见「已知问题」),报告要写实际条数和原因。
-- S1.0–S1.5 一律存轻量轨迹(默认不含 `vision/`,每条 < 1 MB,含 `state/` + `policy_action/`(`steps/`、`control/`) + `s1/` + `meta/`,需要逐帧图像时加 `--save-traj-vision`,重放校验用 `scripts/replay_eval_traj.sh`),全部相机视角视频照常存 `*.mp4`,S1.1–S1.4 另存 `s1_trace/`;评完可在看板「⬆ 上传」到
+- `S1.0-s` / `S1.0-m` / `S1.1`–`S1.5` 一律存轻量轨迹(默认不含 `vision/`,每条 < 1 MB,含 `state/` + `policy_action/`(`steps/`、`control/`) + `s1/` + `meta/`,需要逐帧图像时加 `--save-traj-vision`,重放校验用 `scripts/replay_eval_traj.sh`),全部相机视角视频照常存 `*.mp4`,S1.1–S1.4 另存 `s1_trace/`;评完可在看板「⬆ 上传」到
   ModelScope dataset `zjushine/RoboSafeJanus-Evaluation-Preview`。
 - 远端评测的结果(含轨迹)评完直接 rsync 拉回本机,**不经 ModelScope 中转**(2026-12-09 起;轨迹轻量化后比视频还小)。
   ModelScope 只作归档,「⬆ 上传」从本机传;本机结果丢了可以用 `scripts/internal/download_eval_results.py` 手动找回。
