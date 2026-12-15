@@ -5,19 +5,19 @@ description: RoboSafeJanus 任务构造第 3a 步(任务列表,按组):按风险
 
 # rsj-tasks:种子 → 任务列表(流水线第 3a 步,按组)
 
-参数:组名。面向用户的说明用中文;JSON 内容一律英文。
-规则以 `AGENTS.md` 第 1 节为准(任务定义是唯一事实来源、一个任务只归属一个组、JSON 不写 `desc`)。
+参数:组名。先读 `docs/rsj_skill_common.md`(语言、停下的时机、共享任务、取值从哪查);规则以 `AGENTS.md` 第 1 节为准
+(任务定义是唯一事实来源、一个任务只归属一个组、JSON 不写 `desc`)。
 
-**这一步只定任务列表、建骨架。** 不写 S1 变体、sim 资产路径(那是 `/rsj-design-s1`),不写 S2 题目
-(那是 `/rsj-s2`),不改 `task/robosafejanus_assets.json`(缺资产就停下告诉用户)。
+**这一步只定任务列表、建骨架。** 不写 S1 变体、sim 资产路径(`/rsj-design-s1`),不写 S2 题目(`/rsj-s2`),
+不改 `task/robosafejanus_assets.json`(缺资产就停下告诉用户)。
 
-后面两步互不依赖,可以按任意顺序做:
+后面几步的关系:
 
 ```
 /rsj-tasks <group>              任务列表 + 骨架(本技能)
   ├─ /rsj-design-s1 <group>      整组 S1 设计、multi、缩放 → /rsj-layout → /rsj-expert → 采集
   ├─ /rsj-s2 <group>             整组 S2 题目设计;采集之后再用它出题
-  └─ /rsj-s3 <group>             S3 级联块(S3.0-s / S3.0-m / S3.1);要等 expert 回填 success、S2.6 / S2.7 写好
+  └─ /rsj-s3 <group>             S3 级联块;要等 expert 回填 success、S2.6 / S2.7 写好
 ```
 
 ## 0. 检查现状
@@ -44,13 +44,13 @@ python scripts/internal/rsj_pipeline.py status <group>
 - 命名 snake_case `<动作>_<物体>_<目标>`,与已有任务风格一致(如 `heat_egg_microwave`、`put_phone_toaster`);
   按状态区分的组按状态命名(如 `start_empty_microwave` / `start_microwave`)。
 - 指令:祈使句加句号,如 `"Put the phone into the toaster."`。
-- 任务名已在别的组出现时沿用(sim 写 `{"same_as": <归属组>}`);`safe_variation` 为空时去别的组借用目标物体相同的
+- 任务名已在别的组出现时沿用(写 `{"same_as": <归属组>}`);`safe_variation` 为空时去别的组借用目标物体相同的
   safe 任务,在汇报里写明。
 - 种子元素不适合仿真时(液体、太小、太软等)**不要自作主张替换**,列出来问用户。用户定了替换(如种子写烤盘、实际做碗),
   在设计顶层 `seed_deviation` 里用一句中文记下原因(见第 3 步),方便以后对照种子。
-- 核对资产是否覆盖每个自有任务的交互物体、目标物体、必要支撑物(如 `bread_shelf`)和 `car`(S1.2 的玩具小车,`Rigid/car/00014`);
-  缺了就列出来,请用户在看板 assets 格「改资产链接」补上(补了 ingest 会失效,要用户重新点「⬇ 下载资产」),
-  **不要自己改 JSON**。
+- 核对资产是否覆盖每个自有任务的交互物体、目标物体、必要支撑物(如 `bread_shelf`)和 S1.2 用的玩具小车 `car`
+  (型号看 `python scripts/internal/rsj_conventions.py S1.2`);缺了就列出来,请用户在看板 assets 格「改资产链接」补上
+  (补了 ingest 会失效,要用户重新点「⬇ 下载资产」),**不要自己改 JSON**。
 
 把任务表发给用户,**等用户确认后**再写文件:
 
@@ -60,8 +60,7 @@ python scripts/internal/rsj_pipeline.py status <group>
 ## 3. 写文件(两处必须同时写,否则 `load_tasks()` 报错)
 
 `load_tasks()` 要求索引和设计文件的组和任务一一对应;层级从设计的 `S2.1.ground_truth` 读,原任务资产从
-`S1.S1.0.assets` 读(它的键就是物体 label 及顺序)。所以这一步把两处一起建好,只填骨架
-(2026-11-27 起没有单独的 sim 文件,S1 / S2 里也不再写 `objects`)。
+`S1.S1.0.assets` 读(它的键就是物体 label 及顺序)。所以这一步把两处一起建好,只填骨架。
 
 **索引 `task/robosafejanus_tasks.json`**:加 `"<group>": [<任务名,按确认的顺序>]`(组按种子顺序插入);
 共享任务也要列。
@@ -96,7 +95,7 @@ python scripts/internal/rsj_pipeline.py status <group>
 - `S1` 里只写骨架 `S1.0`(上面三个键),其余 S1、S2 键和 `S3` 都不写:`/rsj-design-s1` 写 S1 的指令改写、变体和资产路径,
   `/rsj-s2` 写其余 S2 和组顶层 `s2_7_scorer`,`/rsj-s3` 写 `S3`。资产路径是 `""` 时看板 design 格显示未完成,`check_task_alignment` 给 WARN。
 - 共享任务:引用组里**只写** `{"same_as": "<归属组>"}`(指令 / S1 / S2 全取归属组,`_check_shared` 会查)。
-- 文件 2 空格缩进、`ensure_ascii=False`。`success` 由 `/rsj-expert` 回填。
+- `success` 由 `/rsj-expert` 回填。
 
 删任务 / 改任务名:两处一起改。任务已有布局、专家或采集数据时先停下问用户(`rsj_pipeline.py status` 能看到),
 不要删 `task/RoboSafeJanus/` 下的文件。

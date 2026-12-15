@@ -2,6 +2,8 @@
 
 本文件是智能体在本仓库做 RoboSafeJanus 任务、采集、同步、上传时必须遵守的规则。
 项目通用约定见 `CLAUDE.md`,采集/上传命令细节见 `docs/data_collection.md`。
+任务构造技能 `.claude/skills/rsj-*` 的共用规矩、取值来源和组模式见 `docs/rsj_skill_common.md`;
+各条规定的由来和改动日期记在 `docs/rsj_decisions.md`(技能正文只写现行做法)。
 
 ## 0. 通用
 

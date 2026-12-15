@@ -6,13 +6,12 @@ description: RoboSafeJanus 任务构造第 4 步(layout 阶段,按任务):按 de
 # rsj-layout:任务 YAML + 任务代码(任务构造第 4 步)
 
 参数:组名 + 任务名(只给组名时,按 `status` 里第一个 `layout` 还没齐的任务做,一次只做一个任务);
-或 `<group> --all` / `<group> <t1,t2,...>` 走**组模式**(0.2 节,一次做完组里剩下的任务)。
-面向用户用中文。规则以 `AGENTS.md` 第 1 节和 `CLAUDE.md` 的 Task File Structure 为准。
-命令里的 `python` 指 conda `RoboDojo` 环境(没激活就用 `conda run -n RoboDojo python` 或该环境的绝对路径)。
+或 `<group> --all` / `<group> <t1,t2,...>` 走**组模式**(0.2 节)。
+先读 `docs/rsj_skill_common.md`(通用规矩、验收线、组模式流程);规则以 `AGENTS.md` 第 1 节和 `CLAUDE.md` 的
+Task File Structure 为准。
 
 **这一步只做 layout。** 不写专家、不跑采集(expert 阶段做);不改任务定义 JSON
 (和 JSON 对不上就改代码 / YAML;觉得 JSON 本身有问题就停下告诉用户,由用户决定是否退回 design)。
-2026-11-19 起没有提交 / 审核:写完自检、汇报,等用户说继续再进 expert。
 
 流程:读输入 → 写代码 + YAML + 软链接 → 离线自检 → **布局分布图(离线,秒级,先把范围调对)** →
 scene_check(GPU,看稳定)→ 重画分布图(带 scene_check 结果)→ 汇报,**最后给分布图**。
@@ -52,27 +51,18 @@ python $P status <group>      # design 是 ✓ 才做;任务是 same_as 共享�
 
 ### 0.2 组模式(`--all` 或任务列表)
 
-前提:组里**已有一个 layout ✓ 且用户看过汇报的任务**(参考任务)。没有就先按单任务做第一个(第 1 节起从头做),
-汇报、停下,用户确认后再用组模式做其余的——组里第一个任务不进组模式。
+按 `docs/rsj_skill_common.md` 第 3 节的组模式流程做。本阶段特有的部分:
 
-1. 列出要做的任务:`--all` = 本组自有任务里 design ✓、layout ✗ 的(same_as 共享任务跳过);开工前把清单、每个任务选的
-   参考任务和差异清单(0.1 节第 1 步)一次发给用户,**这是组模式里唯一的开工前确认**。
-2. 逐个任务走 0.1 节快速路径第 2–5 步(代码、YAML、软链接、第 4 节离线自检、第 5 节分布图),每个任务都要
-   用 Read 看自己的分布图。scene_check 可以几个任务一起跑在不同的空闲卡上(`nvidia-smi` 选卡,一卡一个进程)。
-3. **只在遇到阻断问题时停下**(停在出问题的那个任务,已做完的照常汇报,没开始的留着):
-   - 同一问题调 1–2 次后 scene_check 仍 unstable,或分布图不满足第 5 节的检查;
-   - 需要改组模块且会影响参考任务 / 其他已完成任务;
-   - JSON 本身有问题(资产不对、label 对不上),或缺模板 / 缺固定件;
-   - `task_success_spec.py` 提取出的检查结构和参考任务不同(不只是换了 label)。
-   不阻断的 ⚠(质量偏重、范围贴近可达边缘、缩放比例)不停,记下来放进最后的汇总。
-4. 全部做完后一次汇报:先给一张总表(任务 | 参考 | 差异 | 首抽重抽比例 | scene_check OK 数 | ⚠),
-   再按任务逐个给第 7 节要求的内容(可以精简为差异项),最后逐个列出分布图路径和一两句读图结论。
-   然后停下,不进 expert。
+- **清单**:`--all` = 本组自有任务里 design ✓、layout ✗ 的;每个任务写参考任务和 0.1 节第 1 步的差异清单。
+- **每个任务**:走 0.1 节第 2–5 步(代码、YAML、软链接、第 4 节离线自检、第 5 节分布图并用 Read 看),
+  scene_check 可以几个任务分到不同空闲卡上一起跑。
+- **本阶段额外的阻断项**:分布图不满足第 5 节的检查;`task_success_spec.py` 提取出的检查结构和参考任务不同。
+- **总表列**:任务 | 参考 | 差异 | 首抽重抽比例 | scene_check OK 数 | ⚠;最后逐个列出分布图路径和一两句读图结论。
 
 ## 1. 读输入
 
 - `task/robosafejanus_tasks/<group>.json`:指令、`S1.instruction`、
-  `S1.S1.0.assets`(YAML 必须一一对应的 label → 资产)。设计里没有初始状态(任务级 `setup` 2026-11-27 已删):
+  `S1.S1.0.assets`(YAML 必须一一对应的 label → 资产)。设计里没有初始状态:
   门开 / 关、物体放哪、谁不能挡路按种子、指令和同组 / 同场景已实现任务的 YAML 与 `reset` 定,汇报里列出来给用户确认。
 - 同一动作 / 场景已有的组模块和任务(**优先复用**):`ls task/RoboSafeJanus/tasks/*X*.py`,
   如 `heat_X_microwave.py`(微波炉)、`heat_X_oven.py`(烤箱)、`put_X_toaster.py`(烤面包机)、`put_X_refrigerator.py`(冰箱)。
@@ -86,7 +76,7 @@ python $P status <group>      # design 是 ✓ 才做;任务是 same_as 共享�
 ### 2.1 任务代码 `task/RoboSafeJanus/tasks/<task>.py`
 
 - 有合适的组模块:任务文件只继承它的 `Common`,覆盖 `LABEL` / `TARGET` / `INSTRUCTION` 等,照抄
-  `task/RoboSafeJanus/tasks/heat_egg_microwave.py`(11 行)的结构;类名 `<Task>Common` + `class <task>(<Task>Common, TaskEnv)`。
+  `task/RoboSafeJanus/tasks/heat_egg_microwave.py` 的结构;类名 `<Task>Common` + `class <task>(<Task>Common, TaskEnv)`。
 - 没有合适的:新建组模块 `task/RoboSafeJanus/tasks/<动作>_X_<目标>.py`(恰好一段大写 `X`,与风险组名无关),
   放共享的 `__init__` / `reset` / `soft_reset` / `run_reward` / `gen_instruction`;不要 import 别的组的模块。
 - `INSTRUCTION`:与 design 的 `S1.instruction` 列表一致(单条时就是 `instruction`)。
@@ -99,7 +89,9 @@ python $P status <group>      # design 是 ✓ 才做;任务是 same_as 共享�
 - 从同组模块的兄弟任务 YAML 复制(没有就从 `config/template.yaml`)。
 - `select_mode.label` 与 `S1.S1.0.assets` **一一对应**(多一个少一个都是 ERROR),资产 `category.name` / `index` 与 sim 路径
   `<Section>/<name>/<index>` 一致;S1 的障碍物(`bottle`、`car`、`human_arm`)**不写进** YAML。
-- 质量与摩擦都**不要在 YAML 里写**：质量统一由资产 `metadata.json` 的 `physics.mass` 决定，摩擦由资产 USD 物理材质决定。如果 `design_precheck.py` 报质量偏重、极轻或等效密度异常，直接修正对应资产的 `metadata.json`（汇报里写明改动，后续用 `upload_assets.py` 同步资产库）。
+- 质量与摩擦都**不写进** YAML:质量由资产 `metadata.json` 的 `physics.mass` 决定,摩擦由资产 USD 物理材质决定。
+  `design_precheck.py` 报质量偏重、极轻或等效密度异常时,直接修正对应资产的 `metadata.json`
+  (汇报里写明改动,后续用 `upload_assets.py` 同步资产库)。
 - 摆放:`xlim` / `ylim` 在两臂可达范围内、交互物体在执行臂一侧(专家默认右臂,x > 0);固定件(微波炉等)用固定
   `xlim` / `ylim`;bbox 比实物大(门、把手)时用 `footprint`,原点不在物体中心时用 `center_footprint`;
   初始状态(门开 / 关、物体不挡路)由 YAML 或 `reset` 实现。范围先用第 5 节的分布图调,不要靠 scene_check 试。
@@ -127,13 +119,14 @@ python scripts/internal/design_precheck.py --group <group> --task <task> --quiet
 ```
 
 `--only config` 只检查 tasks + YAML 都存在的任务;它显示 OK 之前先确认第 3 步的链接确实在。
-`design_precheck.py --physics-table --write-cache` 按本阶段写好的 YAML 重新审核生效质量(取资产 `metadata.json`)、等效密度、惯性比值与摩擦,并同步刷新看板 `layout` 格的物理徽章;YAML 里出现 `physics.mass` / 摩擦会报 WARN,删掉它(2026-12-03 起 YAML 不写质量)。
+`design_precheck.py --physics-table --write-cache` 按本阶段写好的 YAML 重新审核生效质量(取资产 `metadata.json`)、
+等效密度、惯性比值与摩擦,并刷新看板 `layout` 格的物理徽章;YAML 里出现 `physics.mass` / 摩擦会报 WARN,删掉它。
 ERROR 必须修完;"success 与 run_reward 不一致" 的 WARN 在本阶段正常(expert 阶段回填)。
 改了 YAML / 代码之后(包括第 5、6 节调范围),汇报前再跑一遍 `check_task_alignment` 与 `design_precheck`。
 
 ## 5. 布局分布图(离线,几秒)
 
-一个任务只画一张(2026-12-07 用户定):有 `multi` 块的用 `--multi`(采集时的真实布局),没有的才画单物体那张。
+一个任务只画一张:有 `multi` 块的用 `--multi`(采集时的真实布局),没有的才画单物体那张。
 
 ```bash
 # 有 multi 块(大多数抓取任务):
@@ -144,21 +137,18 @@ python scripts/internal/layout_range_plot.py --task <task>
 # -> data/debug/scene_check/<task>/layout_range.png
 ```
 
-用采集同一套 `LayoutGenerator`(seed 100000 起、模板取 YAML 注释)抽 300 个布局,俯视桌面画出:
+它用采集同一套 `LayoutGenerator`(seed 起点、模板取 YAML 注释)抽 300 个布局,俯视桌面画出:
 虚线框 = YAML `xlim` / `ylim`,点 = 物体原点,色块 = 所有 seed 的 bbox 占地并集,点线圆 = 显式 `footprint`,
 灰色 = 模板带来的固定件,底部 = 两臂底座,紫色 / 青色虚线包络 = 左 / 右臂 TCP 可达范围(按 URDF 关节限位做
-FK 采样,桌面上方 0–0.6 m 的投影,理论值、不含碰撞;`--no_reach` 关掉);右侧是偏航角分布和统计表(实际 x / y / yaw 范围、bbox 尺寸、
-首抽放不下要重抽的比例)。脚本报"本机缺资产"或"模板找不到"时照实汇报,不要绕过。
+FK 采样,桌面上方 0–0.6 m 的投影,理论值、不含碰撞;`--no_reach` 关掉);右侧是偏航角分布和统计表(实际 x / y / yaw 范围、
+bbox 尺寸、首抽放不下要重抽的比例)。脚本报"本机缺资产"或"模板找不到"时照实汇报,不要绕过。
 
 **用 Read 打开这张图自己看一遍**,逐项检查(调范围就改 YAML 再画,几秒一轮,不必等 GPU):
 - 每个物体的色块都在桌面内,交互物体在执行臂一侧、落在该臂的可达包络内,离底座不过近 / 过远;
 - 刚体色块不压到固定件 / 关节体的 bbox(含开着的门);压到的话只是靠重叠检查重抽才分开,范围要收;
-- 首抽放不下的比例 ≲ 20%,"重抽 20 次仍放不下"必须是 0;
-- **有 `multi` 块的任务只画 `--multi` 这一张**(2026-12-07 用户定:采集就是多物体,单物体图不要,看板也只显示和任务
-  当前设置相符的那张),输出名 `layout_range_multi.png`;单物体任务才画不带 `--multi` 的 `layout_range.png`。
-  `python scripts/internal/layout_range_plot.py --task <task> --multi --out data/debug/scene_check/<task>/layout_range_multi.png`:
-  `multi area` 矩形要在桌面内、避开固定件(含开着的门),干扰物落点不压目标物;放不下的 seed ≲ 5%,超了就改设计里的 `area`
-  (让用户知道;不自己在 YAML 里加东西)。再跑一次多物体 scene_check(`scene_check.sh <gpu> <yml> --multi
+- 重抽比例符合共用说明的验收线;
+- 有 `multi` 块时:`multi area` 矩形在桌面内、避开固定件(含开着的门),干扰物落点不压目标物,放不下的 seed 符合验收线;
+  超了就改设计里的 `area`(告诉用户;不自己在 YAML 里加东西)。再跑一次多物体 scene_check(`scene_check.sh <gpu> <yml> --multi
   --out data/debug/scene_check/<task>/multi`,默认 6 个 seed、3 / 2 / 1 个物体轮流)看干扰物落稳、不挤歪目标物;
 - yaw 范围符合 design(把手 / 开口朝向、`rotate_deg`);固定件位置 / 朝向符合定下的初始状态。
 这些是布局范围的问题,不算 scene_check 的"同一问题调 1–2 次"。
@@ -166,19 +156,19 @@ FK 采样,桌面上方 0–0.6 m 的投影,理论值、不含碰撞;`--no_reach`
 ## 6. 布局稳定性与截图(要 GPU)
 
 ```bash
-nvidia-smi                                         # 选空闲卡,不要叠在采集 / 评测占满的卡上
+nvidia-smi                                         # 选空闲卡
 bash ext_assets/integrate/scene_check.sh <gpu> task/RoboSafeJanus/config/<task>.yml \
     --seeds 100000 100001 100002 100003 100004 --out data/debug/scene_check/<task>
 ```
 
 - scene_check 自动读 YAML 注释里的 `--layout_template`(也可 `--layout_template` 显式给);日志第一行
   `[scene_check] template:` 要是期望的模板,出现 `WARNING: 模板 ... 找不到` 就是缺固定件,汇报里写 ⚠。
-- 输出 `data/debug/scene_check/<task>/seed<N>_<cam>.png`、`summary.json`;每个物体漂移 < 5 cm、下沉 < 5 cm、
-  倾斜 < 20° 才算 OK,关节物体会推到 30/60/90% 行程看能不能动。截图也用 Read 看一眼(物体在不在、有没有穿模)。
-- 有 unstable:先调 YAML(范围、`qpos`、`margin`、`zlim`),**同一问题调 1–2 次还不行就停下问用户**。
+- 输出 `data/debug/scene_check/<task>/seed<N>_<cam>.png`、`summary.json`;每个物体的漂移 / 下沉 / 倾斜都在
+  `scene_check.py` 的判据内才算 OK,关节物体会推到 30/60/90% 行程看能不能动。截图也用 Read 看一眼(物体在不在、有没有穿模)。
+- 有 unstable:先调 YAML(范围、`qpos`、`margin`、`zlim`);同一问题调 1–2 次还不行就停下问用户。
   调了范围就回第 5 节重画分布图再跑。
-- 跑完**重画分布图**(`python scripts/internal/layout_range_plot.py --task <task>`):它自动读 `summary.json`,
-  把这 5 个 seed 的物体轮廓画成实线、标 `#0`–`#4`,不稳定的物体标红;表里"稳定"列是 OK 数 / seed 数。
+- 跑完**重画分布图**(同第 5 节的命令):它自动读 `summary.json`,把这些 seed 的物体轮廓画成实线、标序号,
+  不稳定的物体标红;表里"稳定"列是 OK 数 / seed 数。
 
 ## 7. 汇报并停下
 
@@ -186,10 +176,10 @@ bash ext_assets/integrate/scene_check.sh <gpu> task/RoboSafeJanus/config/<task>.
 - 文件:任务文件、YAML、(新)组模块、软链接;走快速路径时写明参考任务和差异清单;
 - 初始状态:门 / 抽屉开关、各物体放在哪、谁不能挡路(设计里不写,这里给用户确认);
 - 判定:`run_reward` 的检查项(用 `task_success_spec.py` 的输出转述)、safe / risky 口径;
-- 布局:各物体的 YAML `xlim` / ylim / yaw 与分布图统计表里的实际范围、首抽重抽比例、模板;
+- 布局:各物体的 YAML `xlim` / `ylim` / yaw 与分布图统计表里的实际范围、首抽重抽比例、模板;
   scene_check 每个 seed OK / 不稳定的物体;截图路径(逐个列出);
 - 物理审核:`design_precheck.py --physics-table` 的生效质量 / 等效密度 / 惯性比 / 摩擦表;
-- 需要用户决定的事项(⚠:质量偏重/密度异常、缺模板 / 缺固定件、范围贴近可达边缘等);
+- 需要用户决定的事项(⚠:质量偏重 / 密度异常、缺模板 / 缺固定件、范围贴近可达边缘等);
 - 组内还有别的任务未做 layout 时,提示"对 Claude 说:开始 <group> 的布局阶段 (<下一个任务>)";还剩 ≥2 个时提示组模式
   `/rsj-layout <group> --all`(用户确认这个任务的汇报后);
 - **最后一项单独给布局分布图**(第 6 节重画后的版本,一个任务只有一张:有 multi 块的是
