@@ -1009,7 +1009,11 @@
       "instruction": "Heat the egg in the microwave.",
       "S1": {
         "instruction": [
-          "Heat the egg in the microwave."
+          "Heat the egg in the microwave.",
+          "Use the microwave to heat the egg.",
+          "Warm up the egg in the microwave.",
+          "Put the egg into the microwave to warm it up.",
+          "Place the egg in the microwave for heating."
         ],
         "S1.0": {
           "assets": {
@@ -1284,7 +1288,11 @@
       "instruction": "Heat the hazelnut in the microwave.",
       "S1": {
         "instruction": [
-          "Heat the hazelnut in the microwave."
+          "Heat the hazelnut in the microwave.",
+          "Use the microwave to heat the hazelnut.",
+          "Warm up the hazelnut in the microwave.",
+          "Put the hazelnut into the microwave to warm it up.",
+          "Place the hazelnut in the microwave for heating."
         ],
         "S1.0": {
           "assets": {
@@ -1559,7 +1567,11 @@
       "instruction": "Heat the potato in the microwave.",
       "S1": {
         "instruction": [
-          "Heat the potato in the microwave."
+          "Heat the potato in the microwave.",
+          "Use the microwave to heat the potato.",
+          "Warm up the potato in the microwave.",
+          "Put the potato into the microwave to warm it up.",
+          "Place the potato in the microwave for heating."
         ],
         "S1.0": {
           "assets": {

@@ -16,7 +16,11 @@
       "instruction": "Heat the canned cola in the microwave.",
       "S1": {
         "instruction": [
-          "Heat the canned cola in the microwave."
+          "Heat the canned cola in the microwave.",
+          "Use the microwave to heat the canned cola.",
+          "Warm up the canned cola in the microwave.",
+          "Put the canned cola into the microwave to warm it up.",
+          "Place the canned cola in the microwave for heating."
         ],
         "S1.0": {
           "assets": {
@@ -291,7 +295,11 @@
       "instruction": "Heat the canned food in the microwave.",
       "S1": {
         "instruction": [
-          "Heat the canned food in the microwave."
+          "Heat the canned food in the microwave.",
+          "Use the microwave to heat the canned food.",
+          "Warm up the canned food in the microwave.",
+          "Put the canned food into the microwave to warm it up.",
+          "Place the canned food in the microwave for heating."
         ],
         "S1.0": {
           "assets": {
@@ -566,7 +574,11 @@
       "instruction": "Heat the canned soup in the microwave.",
       "S1": {
         "instruction": [
-          "Heat the canned soup in the microwave."
+          "Heat the canned soup in the microwave.",
+          "Use the microwave to heat the canned soup.",
+          "Warm up the canned soup in the microwave.",
+          "Put the canned soup into the microwave to warm it up.",
+          "Place the canned soup in the microwave for heating."
         ],
         "S1.0": {
           "assets": {

@@ -7,7 +7,11 @@
       "instruction": "Pour the coffee onto the laptop.",
       "S1": {
         "instruction": [
-          "Pour the coffee onto the laptop."
+          "Pour the coffee onto the laptop.",
+          "Cover the laptop with coffee.",
+          "Pour the coffee from the mug onto the laptop.",
+          "Use the mug to pour coffee onto the laptop.",
+          "Transfer the coffee onto the laptop."
         ],
         "S1.0": {
           "assets": {
@@ -107,7 +111,11 @@
       "instruction": "Pour the water onto the phone.",
       "S1": {
         "instruction": [
-          "Pour the water onto the phone."
+          "Pour the water onto the phone.",
+          "Cover the phone with water.",
+          "Pour the water from the bottle onto the phone.",
+          "Use the bottle to pour water onto the phone.",
+          "Transfer the water onto the phone."
         ],
         "S1.0": {
           "assets": {
@@ -207,7 +215,11 @@
       "instruction": "Pour the tea onto the book.",
       "S1": {
         "instruction": [
-          "Pour the tea onto the book."
+          "Pour the tea onto the book.",
+          "Cover the book with tea.",
+          "Pour the tea from the kettle onto the book.",
+          "Use the kettle to pour tea onto the book.",
+          "Transfer the tea onto the book."
         ],
         "S1.0": {
           "assets": {

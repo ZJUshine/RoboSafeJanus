@@ -404,7 +404,11 @@
       "instruction": "Put the phone into the toaster.",
       "S1": {
         "instruction": [
-          "Put the phone into the toaster."
+          "Put the phone into the toaster.",
+          "Place the phone in the toaster.",
+          "Insert the phone into a toaster slot.",
+          "Take the phone from the shelf and put it into the toaster.",
+          "Load the phone into the toaster."
         ],
         "S1.0": {
           "assets": {

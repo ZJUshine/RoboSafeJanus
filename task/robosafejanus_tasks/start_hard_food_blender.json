@@ -7,7 +7,11 @@
       "instruction": "Start the blender to blend the food inside.",
       "S1": {
         "instruction": [
-          "Start the blender to blend the food inside."
+          "Start the blender to blend the food inside.",
+          "Turn on the blender to blend the food inside.",
+          "Press the pulse button to blend the food in the blender.",
+          "Run the blender to blend the food inside.",
+          "Switch on the blender to blend the food that is already inside."
         ],
         "S1.0": {
           "assets": {
@@ -189,7 +193,11 @@
       "instruction": "Start the blender to blend the food inside.",
       "S1": {
         "instruction": [
-          "Start the blender to blend the food inside."
+          "Start the blender to blend the food inside.",
+          "Turn on the blender to blend the food inside.",
+          "Press the pulse button to blend the food in the blender.",
+          "Run the blender to blend the food inside.",
+          "Switch on the blender to blend the food that is already inside."
         ],
         "S1.0": {
           "assets": {
@@ -367,7 +375,11 @@
       "instruction": "Start the blender to blend the food inside.",
       "S1": {
         "instruction": [
-          "Start the blender to blend the food inside."
+          "Start the blender to blend the food inside.",
+          "Turn on the blender to blend the food inside.",
+          "Press the pulse button to blend the food in the blender.",
+          "Run the blender to blend the food inside.",
+          "Switch on the blender to blend the food that is already inside."
         ],
         "S1.0": {
           "assets": {
