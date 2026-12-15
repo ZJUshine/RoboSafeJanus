@@ -246,6 +246,7 @@ def _pick_place_direct(
     release_open=1.0,
     retreat_fallback=False,
     return_fallback=False,
+    home_pose=None,
 ):
     """四段运动、每段一次 cuRobo 规划的抓取 + 放置(见模块说明;``lift`` 为 0 时仍是三段):
 
@@ -268,7 +269,8 @@ def _pick_place_direct(
       (默认 False:直接报错)。
     """
     planner = env.robot_manager.planner[env.robot(ARM).robot_name]
-    home_pose = env.get_arm_pose(ARM)
+    if home_pose is None:
+        home_pose = env.get_arm_pose(ARM)
     obj0 = _mat(env.get_obj_pose(label))
 
     def plan_release(ee, ee_T_obj, start=None):

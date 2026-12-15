@@ -1,1 +1,0 @@
-../../RoboSafeJanus/tasks/put_cleaner_refrigerator.py
