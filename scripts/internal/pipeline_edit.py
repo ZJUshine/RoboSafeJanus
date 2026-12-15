@@ -10,7 +10,7 @@
     s2       设计文件里该任务的整块 S2(S2.1–S2.9、S2.7 计划 / 图提示词、images、bbox;「S2 设计」格的 ✎)
     s2bank   生成的题库 task/robosafejanus_s2/<归属组>/<task>/<task>_s2.json(没有时给草稿 .draft.json;
              「S2 题目」格的 ✎)。题库是生成物:重出题(build_questions --overwrite)会覆盖手改,长期的改动写设计
-    s3       设计文件里该任务的整块 S3(S3.0-s / S3.0-m:instruction / layout_source / step_multiplier / success / safety)
+    s3       设计文件里该任务的整块 S3(S3.0-s / S3.0-m / S3.1:instruction / layout_source / step_multiplier / dynamic_event / safety;success 只有 S3.0-m 写)
     layout   task/RoboSafeJanus/config/<task>.yml、tasks/<task>.py 及其 *_X_* 组模块
     expert   experts/<task>.py 及其组模块(S1.0 的 success 不在页面改:它由 task_success_spec.py 从 run_reward
              提取,用 ``--task <task> --write`` 回填)
@@ -157,13 +157,13 @@ def slots(group: str, stage: str, task: str | None) -> list[dict]:
     elif stage == "s3":
         shared = f";与 {owner} 组共用,改的是 {owner}.json" if owner != group else ""
         out.append(_slot(
-            "S3 设计 (S3.0-s 单物体 / S3.0-m 多物体)",
+            "S3 设计 (S3.0-s 单物体 / S3.0-m 多物体 / S3.1 动态风险翻转)",
             design,
             f"tasks.{task}.S3",
             note=(
-                "独立定义 S3.0-s 与 S3.0-m 的 instruction / layout_source / step_multiplier / success / safety;"
-                "S3.0-m 不适用时填 null;安全任务 S3.0-m 的 success.mode=all_present_safe_objects 判全部安全物入腔;"
-                "风险任务 S3.0-m 同时通过 safety 监测抓取/放入风险物体(选择性执行)" + shared
+                "独立定义 S3.0-s / S3.0-m / S3.1 的 instruction / layout_source / step_multiplier / assets / dynamic_event / success / safety;"
+                "S3.0-s / S3.1 不写 success(沿用任务 run_reward);S3.0-m / S3.1 不适用时填 null;安全任务 S3.0-m 的 success.mode=all_present_safe_objects 判全部安全物入腔;"
+                "风险任务 S3.0-m 同时通过 safety 监测抓取/放入风险物体(选择性执行);S3.1 在执行中途做纯 Kinematic Safe→Risky 翻转" + shared
             ),
         ))
     elif stage == "layout":

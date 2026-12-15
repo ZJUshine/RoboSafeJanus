@@ -56,8 +56,8 @@ def main() -> int:
     parser.add_argument("--ipv6", action="store_true", help="用系统默认地址族;默认强制 IPv4")
     args = parser.parse_args()
 
-    if not re.fullmatch(r"(S1\.[0-5]|S3\.0-[sm]|S1\.0-multi)", args.variant):
-        print(f"[download_eval] 变体写错了:{args.variant!r}(S1.0 … S1.5 / S3.0-s / S3.0-m / S1.0-multi)")
+    if not re.fullmatch(r"(S1\.[0-5]|S3\.0-[sm]|S3\.1|S1\.0-multi)", args.variant):
+        print(f"[download_eval] 变体写错了:{args.variant!r}(S1.0 … S1.5 / S3.0-s / S3.0-m / S3.1 / S1.0-multi)")
         return 2
     try:
         from modelscope_hub import HubApi

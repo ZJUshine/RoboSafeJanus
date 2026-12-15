@@ -103,7 +103,6 @@ from omegaconf import OmegaConf  # noqa: E402
 from env.global_configs import ASSETS_PATH, BENCHMARK, ENV_CONFIG_PATH  # noqa: E402
 from src.eval_client.eval_env import create_eval_env  # noqa: E402
 from src.eval_client.variants import (  # noqa: E402
-    is_cascade,
     layout_name as resolve_layout_name,
     safety_checks,
     terminating_checks,
@@ -142,7 +141,6 @@ def _build_replay_env(
     eval_cfg["num_envs"] = 1
     eval_cfg["eval_num"] = 1
     eval_cfg["additional_info"] = "replay"
-    eval_cfg["s2_model"] = ""
     eval_cfg["save_traj"] = bool(save_hdf5)
     eval_cfg["save_traj_vision"] = bool(save_hdf5 and save_vision)
     eval_cfg["physx_monitor_enabled"] = False
@@ -250,7 +248,7 @@ def _replay_one(env, traj: dict, out_dir: Path, render_video: bool, save_hdf5: b
 
     state_frames: list[dict] = []
     obs = env.get_obs()
-    if is_cascade(env.variant) and len(actions) > int(getattr(env, "step_lim", 0) or 0):
+    if len(actions) > int(getattr(env, "step_lim", 0) or 0):
         env.step_lim = len(actions)
     obs0 = obs[0] if isinstance(obs, list) else obs
     if isinstance(obs0, dict) and obs0.get("state"):

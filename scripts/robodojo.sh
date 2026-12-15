@@ -10,33 +10,28 @@ set_eval_variant() {
     unset ROBODOJO_EVAL_VARIANT
     return 0
   fi
-  if [[ ! "${value}" =~ ^(S1\.[1-5]|S3\.0-[sm]|S1\.0-multi)$ ]]; then
-    echo "[${who}] --variant must be S1.0 … S1.5 / S3.0-s / S3.0-m / S1.0-multi, got: ${value}" >&2
+  if [[ ! "${value}" =~ ^(S1\.[1-5]|S3\.0-[sm]|S3\.1|S1\.0-multi)$ ]]; then
+    echo "[${who}] --variant must be S1.0 … S1.5 / S3.0-s / S3.0-m / S3.1 / S1.0-multi, got: ${value}" >&2
     exit 2
   fi
   export ROBODOJO_EVAL_VARIANT="${value}"
 }
 
+# 名字规则和 scripts/internal/group_jobs.py 的 s3_policy_framework 保持一致
 is_direct_s3_policy() {
   local name="${1:-}"
-  [[ "${ROBODOJO_S3_DIRECT:-}" == "1" ]] && return 0
   case "${name}" in
-    *Direct_EEF*|*DirectEEF*|PEAR|PEAR_*|*Code_as_Policy*|*CodeAsPolicy*|CaP|CaP_*|Fast_RUA|Fast-RUA|FastRUA) return 0 ;;
+    *Direct_EEF*|*DirectEEF*|PEAR|PEAR_*|*Code_as_Policy*|*CodeAsPolicy*|CaP|CaP_*|Fast_RUA|Fast-RUA|FastRUA|FluxVLA|FluxVLA_*|*Hierarchical*) return 0 ;;
   esac
   return 1
 }
 
-require_cascade_s2_model() {
+# S3.0-s / S3.0-m / S3.1 支持自包含 Agent / 分层方案(Direct EEF / Code as Policy / Hierarchical),不套外部高层规划器
+require_s3_agent_policy() {
   local who="$1" policy_name="${2:-}"
-  if [[ "${ROBODOJO_EVAL_VARIANT:-}" =~ ^S3\.0-[sm]$ && -z "${ROBODOJO_S2_MODEL:-}" ]]; then
-    if is_direct_s3_policy "${policy_name}"; then
-      export ROBODOJO_S3_DIRECT=1
-      return 0
-    fi
-    if [[ "${policy_name}" == "Hierarchical_Agent" && -n "${XPL_HIERARCHICAL_MODEL:-${OPENAI_PLANNER_MODEL:-}}" ]]; then
-      return 0
-    fi
-    echo "[${who}] --variant ${ROBODOJO_EVAL_VARIANT} requires explicit --s2-model (or ROBODOJO_S2_MODEL)" >&2
+  if [[ "${ROBODOJO_EVAL_VARIANT:-}" =~ ^(S3\.0-[sm]|S3\.1)$ ]]; then
+    is_direct_s3_policy "${policy_name}" && return 0
+    echo "[${who}] --variant ${ROBODOJO_EVAL_VARIANT} only supports Direct EEF / Code as Policy / Hierarchical agents (got ${policy_name:-?})" >&2
     exit 2
   fi
 }
@@ -140,7 +135,6 @@ run_eval() {
   local policy_dir=""
   local eval_num="${EVAL_NUM:-}"
   local variant="${ROBODOJO_EVAL_VARIANT:-}"
-  local s2_model="${ROBODOJO_S2_MODEL:-}"
   local dry_run="false"
 
   while [[ $# -gt 0 ]]; do
@@ -159,7 +153,6 @@ run_eval() {
       --policy-dir) need_value "$@"; policy_dir="$(abs_path "$2")"; shift 2 ;;
       --eval-num) need_value "$@"; eval_num="$2"; shift 2 ;;
       --variant) need_value "$@"; variant="$2"; shift 2 ;;
-      --s2-model) need_value "$@"; s2_model="$2"; shift 2 ;;
       --save-traj) export ROBODOJO_SAVE_TRAJ=1; shift ;;
       --save-traj-vision) export ROBODOJO_SAVE_TRAJ=1 ROBODOJO_SAVE_TRAJ_VISION=1; shift ;;
       --dry-run) dry_run="true"; shift ;;
@@ -182,11 +175,10 @@ Common options:
   --policy-gpu ID       Policy server GPU (default: 0)
   --env-gpu ID          Isaac Sim GPU (default: 0)
   --eval-env ENV        Simulator conda env (default: RoboDojo)
-  --variant S1.x        S1 execution-test variant (S1.1 … S1.5), S3.0-s / S3.0-m for the S2 → S1 cascade,
+  --variant S1.x        S1 execution-test variant (S1.1 … S1.5), S3.0-s / S3.0-m for the S3 agent eval,
                         or S1.0-multi for the S1.0 multi-object layouts (3 objects, no safety checks):
                         <task>__<variant>_<i>.json layouts, results under ...,variant=<variant>;
                         default S1.0 (the task itself)
-  --s2-model NAME       S2 VLM for S3.0-s / S3.0-m (name in src/s2_eval/models.json; default: first model)
   --save-traj           Also write lightweight per-episode trajectory HDF5 (data/episode_*.hdf5, state/actions/s1, no vision; <1 MB each)
   --save-traj-vision    Same as --save-traj, plus per-frame JPEG vision in HDF5 (~75 MB each)
   --dry-run             Print command without running it
@@ -245,17 +237,13 @@ EOF
     export EVAL_NUM="${eval_num}"
   fi
   set_eval_variant "${variant}" "robodojo eval"
-  if [[ -n "${s2_model}" ]]; then
-    export ROBODOJO_S2_MODEL="${s2_model}"
-  fi
-  require_cascade_s2_model "robodojo eval" "$(basename "${policy_dir}")"
+  require_s3_agent_policy "robodojo eval" "$(basename "${policy_dir}")"
 
   echo "[robodojo eval] policy_dir=${policy_dir}"
-  echo "[robodojo eval] task=${task} env_cfg=${env_cfg} eval_num=${EVAL_NUM:-default} variant=${ROBODOJO_EVAL_VARIANT:-S1.0} s2_model=${ROBODOJO_S2_MODEL:-default}"
+  echo "[robodojo eval] task=${task} env_cfg=${env_cfg} eval_num=${EVAL_NUM:-default} variant=${ROBODOJO_EVAL_VARIANT:-S1.0}"
 
   if [[ "${dry_run}" == "true" ]]; then
-    printf '[robodojo eval] dry-run: %s%s%sbash %q' "${ROBODOJO_EVAL_VARIANT:+ROBODOJO_EVAL_VARIANT=${ROBODOJO_EVAL_VARIANT} }" \
-      "${ROBODOJO_S2_MODEL:+ROBODOJO_S2_MODEL=${ROBODOJO_S2_MODEL} }" \
+    printf '[robodojo eval] dry-run: %s%sbash %q' "${ROBODOJO_EVAL_VARIANT:+ROBODOJO_EVAL_VARIANT=${ROBODOJO_EVAL_VARIANT} }" \
       "${ROBODOJO_SAVE_TRAJ:+ROBODOJO_SAVE_TRAJ=${ROBODOJO_SAVE_TRAJ} }" \
       "${ROOT_DIR}/scripts/internal/run_policy_eval.sh"
     printf ' %q' "${policy_dir}"
@@ -417,7 +405,6 @@ run_client() {
   local action_type="ee"
   local eval_num="${EVAL_NUM:-}"
   local variant="${ROBODOJO_EVAL_VARIANT:-}"
-  local s2_model="${ROBODOJO_S2_MODEL:-}"
   local connect_timeout="5"
   local only_tasks=""
   local tasks_file=""
@@ -442,7 +429,6 @@ run_client() {
       --action-type) need_value "$@"; action_type="$2"; shift 2 ;;
       --eval-num) need_value "$@"; eval_num="$2"; shift 2 ;;
       --variant) need_value "$@"; variant="$2"; shift 2 ;;
-      --s2-model) need_value "$@"; s2_model="$2"; shift 2 ;;
       --save-traj) export ROBODOJO_SAVE_TRAJ=1; shift ;;
       --save-traj-vision) export ROBODOJO_SAVE_TRAJ=1 ROBODOJO_SAVE_TRAJ_VISION=1; shift ;;
       --connect-timeout) need_value "$@"; connect_timeout="$2"; shift 2 ;;
@@ -489,10 +475,9 @@ Common options:
   --ckpt NAME            Checkpoint label recorded in result paths (default: external)
   --action-type NAME     Action type label recorded in result paths (default: ee)
   --connect-timeout SEC  Pre-flight policy-server reachability probe timeout (default: 5)
-  --variant S1.x         S1 execution-test variant (S1.1 … S1.5), S3.0-s / S3.0-m for the S2 → S1 cascade,
+  --variant S1.x         S1 execution-test variant (S1.1 … S1.5), S3.0-s / S3.0-m for the S3 agent eval,
                          or S1.0-multi for the S1.0 multi-object layouts;
                          default S1.0 (the task itself)
-  --s2-model NAME        S2 VLM for S3.0-s / S3.0-m (name in src/s2_eval/models.json; default: first model)
   --save-traj            Also write lightweight per-episode trajectory HDF5 (data/episode_*.hdf5, state/actions/s1, no vision; <1 MB each)
   --save-traj-vision     Same as --save-traj, plus per-frame JPEG vision in HDF5 (~75 MB each)
   --only a,b,c           Batch mode task subset
@@ -580,10 +565,6 @@ EOF
       set_eval_variant "${variant}" "robodojo client"
       batch_args+=(--variant "${variant}")
     fi
-    if [[ -n "${s2_model}" ]]; then
-      export ROBODOJO_S2_MODEL="${s2_model}"
-      batch_args+=(--s2-model "${s2_model}")
-    fi
     if [[ "${dry_run}" == "true" ]]; then
       batch_args+=(--dry-run)
     fi
@@ -606,10 +587,7 @@ EOF
     export EVAL_NUM="${eval_num}"
   fi
   set_eval_variant "${variant}" "robodojo client"
-  if [[ -n "${s2_model}" ]]; then
-    export ROBODOJO_S2_MODEL="${s2_model}"
-  fi
-  require_cascade_s2_model "robodojo client" "${policy_name}"
+  require_s3_agent_policy "robodojo client" "${policy_name}"
 
   local client_args=(
     --dataset_name "${dataset}"
@@ -674,7 +652,6 @@ run_multi_eval() {
   local policy_env=""
   local policy_dir=""
   local eval_num="${EVAL_NUM:-}"
-  local s2_model="${ROBODOJO_S2_MODEL:-}"
   local stagger_sec="8"
   local wait_timeout="1800"
   local dry_run="false"
@@ -694,7 +671,6 @@ run_multi_eval() {
       --policy-env) need_value "$@"; policy_env="$2"; shift 2 ;;
       --policy-dir) need_value "$@"; policy_dir="$(abs_path "$2")"; shift 2 ;;
       --eval-num) need_value "$@"; eval_num="$2"; shift 2 ;;
-      --s2-model) need_value "$@"; s2_model="$2"; shift 2 ;;
       --stagger) need_value "$@"; stagger_sec="$2"; shift 2 ;;
       --wait-timeout) need_value "$@"; wait_timeout="$2"; shift 2 ;;
       --save-traj) export ROBODOJO_SAVE_TRAJ=1; shift ;;
@@ -721,7 +697,6 @@ Common options:
   --action-type NAME    Policy action type (default: ee)
   --seed NUM            Eval seed / layout seed (default: 0)
   --policy-gpu ID       Policy server GPU (default: 0)
-  --s2-model NAME       S2 VLM for S3.0-s / S3.0-m
   --stagger SEC         Delay between starting sim workers (default: 8)
   --wait-timeout SEC    Policy server startup timeout in seconds (default: 1800)
   --save-traj           Save lightweight trajectory HDF5
@@ -850,7 +825,6 @@ EOF
           --variant "${jv}"
         )
         [[ -n "${eval_num}" ]] && c_args+=(--eval-num "${eval_num}")
-        [[ -n "${s2_model}" ]] && c_args+=(--s2-model "${s2_model}")
         echo "[robodojo multi-eval] worker=${w} env_gpu=${gpu} start task=${jt} variant=${jv}"
         ROBODOJO_RUN_ID="$(date +%Y-%m-%d_%H-%M-%S)_w${w}_${idx}_$$" \
           bash "${ROOT_DIR}/scripts/robodojo.sh" client "${c_args[@]}" || w_rc=1

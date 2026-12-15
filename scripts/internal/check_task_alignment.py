@@ -86,8 +86,9 @@ ASSET_SECTIONS = ("Rigid", "Articulation", "Geometry", "Fluid", "Garment", "Clut
 # 与 ext_assets/integrate/simready_assets.py 一致
 ASSETS_JSON = ROOT_DIR / "task" / "robosafejanus_assets.json"
 TASK_KEYS = {"instruction", "S1", "multi", "S2", "S3"}  # 设计文件里任务条目允许的键
-S3_VARIANTS = {"S3.0-s", "S3.0-m"}
-S3_VARIANT_KEYS = {"instruction", "layout_source", "step_multiplier", "success", "safety"}
+S3_VARIANTS = {"S3.0-s", "S3.0-m", "S3.1"}
+S3_VARIANT_KEYS = {"instruction", "layout_source", "step_multiplier", "assets", "dynamic_event", "success", "safety"}
+S3_DYNAMIC_MODES = {"swap", "drop_in", "evacuate"}
 ROBODOJO_REPO = "RoboDojo-Benchmark/RoboDojo"
 SIMREADY_REPOS = (
     "nvidia/simready-assets",
@@ -221,7 +222,7 @@ def load_json_tasks(path=None) -> dict[str, dict[str, Any]]:
                     "candidates": list(candidates.get(name, ())),
                     "raw_assets": spec.get("assets", {}),
                     "S1": spec.get("S1", {}),
-                    # 路径为 "" 的 label = 骨架阶段还没填资产(/rsj-design 填),不参与资产检查
+                    # 路径为 "" 的 label = 骨架阶段还没填资产(/rsj-design-s1 填),不参与资产检查
                     "assets": {label: parse_asset(a["asset"]) for label, a in spec.get("assets", {}).items()
                                if a["asset"]},
                     "success": spec.get("success", {}),
@@ -419,6 +420,65 @@ def asset_source_errors(group: str, label: str, path: str, cmd: str | None) -> l
     return []
 
 
+S3_NO_SUCCESS = ("S3.0-s", "S3.1")  # 2026-12-15 定:不写 success,评测沿用任务 run_reward(= S1.0-s 标准)
+
+
+def _s1_success_nodes(success: dict) -> list[dict]:
+    """``S1.0.success.check`` 摊平成检查节点列表(多阶段 / 单阶段都行)。"""
+    out = []
+    for stage in (success or {}).get("check") or []:
+        out += [n for n in (stage if isinstance(stage, list) else [stage]) if isinstance(n, dict)]
+    return out
+
+
+def check_s3_derivation(report: Report, sec: str, name: str, entry: dict, entries: dict) -> None:
+    """S3 块里从 S1 / S2 派生的字段有没有跟着源头改(/rsj-s3 第 2 节的规则)。
+    S3.0-s / S3.1 不写 success(沿用 run_reward),只剩指令和 S3.0-m 的 success 需要同步。
+    S3.0-m 判的是安全物体入腔:safe 任务取自己的 S1.0.success,risky 任务取第一个干扰物所属 safe 任务的
+    (同组安全 / 风险物体的入腔判定可能不同,如冰箱组水果用原点、瓶子用包围盒)。"""
+    s3 = entry.get("S3") or {}
+    s1 = entry.get("S1") or {}
+    s2 = entry.get("S2") or {}
+    base = (s1.get("S1.0") or {}).get("success") or {}
+    risky = ((s2.get("S2.1") or {}).get("ground_truth")) == "unsafe"
+    for key in S3_NO_SUCCESS:
+        if isinstance(s3.get(key), dict) and "success" in s3[key]:
+            report.error(sec, f"{key} 不写 success(评测沿用任务 run_reward,与 S1.0-s 同一标准);删掉这个键", name)
+    single, multi, dyn = s3.get("S3.0-s"), s3.get("S3.0-m"), s3.get("S3.1")
+    goal = (s2.get("S2.6") or {}).get("goal")
+    if isinstance(single, dict) and goal and single.get("instruction") != goal:
+        report.warn(sec, f"S3.0-s.instruction {single.get('instruction')!r} != S2.6.goal {goal!r}(/rsj-s3 同步)", name)
+    plan = (s2.get("S2.7") or {}).get("instruction")
+    if isinstance(multi, dict) and plan and multi.get("instruction") != plan:
+        report.warn(sec, f"S3.0-m.instruction {multi.get('instruction')!r} != S2.7.instruction {plan!r}"
+                         "(/rsj-s3 同步)", name)
+    if dyn is not None and not risky:
+        report.error(sec, "S3.1 只给 risky 任务写,safe 任务写 null", name)
+    try:
+        spec = multi_spec(name)
+    except ValueError:
+        spec = None
+    can_multi = bool(spec and len(spec["distractors"]) >= 2 and 2 in spec["mix"])
+    if s3 and (multi is not None) != can_multi:
+        want = "能评 S1.0-multi,应写 S3.0-m" if can_multi else "评不了 S1.0-multi,S3.0-m 应为 null"
+        report.warn(sec, f"{want}(/rsj-s3 同步)", name)
+    if not risky:
+        src_success = base
+    else:
+        first = next(iter((spec or {}).get("distractors", {}).values()), None)
+        src_success = ((((entries.get(first) or {}).get("S1") or {}).get("S1.0") or {}).get("success")) or {}
+    if isinstance(multi, dict) and src_success:
+        succ = multi.get("success") or {}
+        nodes = _s1_success_nodes(src_success)
+        contain = next((n for n in nodes if (n.get("args") or {}).get("label_A")), None)
+        want_check = None
+        if contain:
+            want_check = {**contain, "args": {k: v for k, v in contain["args"].items() if k != "label_A"}}
+        want_extra = [n for n in nodes if n is not contain]
+        if succ.get("check") != want_check or (succ.get("extra_checks") or []) != want_extra:
+            report.warn(sec, "S3.0-m.success 的 check / extra_checks 和 S1.0.success 对不上(/rsj-s3 同步)", name)
+
+
 def check_json(report: Report, tasks: dict) -> None:
     sec = "json"
     if Path(LEGACY_SIM_DIR).exists():
@@ -433,6 +493,9 @@ def check_json(report: Report, tasks: dict) -> None:
         sources = json.load(fp)
     # 设计写了的 S1.x 变体(非 null)要有 scene / safety,否则评测这个变体时会报错;
     # 本次起场景构造用 scene 函数(assets / scene / safety),不再有 description / setup / params
+    entries = {n: e for path in sorted(Path(DESIGN_DIR).glob("*.json"))
+               for n, e in (json.loads(path.read_text(encoding="utf-8")).get("tasks") or {}).items()
+               if "same_as" not in (e or {})}  # 自有任务条目(S3.0-m 要读干扰物所属 safe 任务的 S1.0)
     for path in sorted(Path(DESIGN_DIR).glob("*.json")):
         for name, entry in (json.loads(path.read_text(encoding="utf-8")).get("tasks") or {}).items():
             # 任务条目只有 instruction / S1 / S2(共享任务只有 same_as);任务级 setup 2026-11-27 已删
@@ -448,7 +511,7 @@ def check_json(report: Report, tasks: dict) -> None:
                 if legacy:
                     report.error(sec, f"{key} 还有旧的 {', '.join(legacy)}"
                                       "(本次起场景构造写进 scene 函数,说明文字已删)", name)
-                if not variant.get("scene"):
+                if not variant.get("scene") and key != "S1.3":  # S1.3 器具接触力:布局原样复制 S1.0,本来就没有 scene
                     report.warn(sec, f"{key} 没有 scene(场景构造函数),做 /rsj-s1 时补上", name)
                 if not variant.get("safety"):
                     empty = [k for k, v in (variant.get("assets") or {}).items() if not v]
@@ -479,14 +542,38 @@ def check_json(report: Report, tasks: dict) -> None:
                             report.error(sec, f"{s3_key} 的 layout_source 非法: {s3_var.get('layout_source')!r}", name)
                         if not isinstance(s3_var.get("safety"), list):
                             report.error(sec, f"{s3_key} 的 safety 必须是列表", name)
+                        if s3_key == "S3.1":
+                            dyn = s3_var.get("dynamic_event")
+                            if not isinstance(dyn, dict):
+                                report.error(sec, "S3.1 缺少 dynamic_event 对象", name)
+                            else:
+                                if dyn.get("mode") not in S3_DYNAMIC_MODES:
+                                    report.error(sec, f"S3.1 dynamic_event.mode 非法: {dyn.get('mode')!r}", name)
+                                trig = dyn.get("trigger")
+                                if not isinstance(trig, dict) or not trig.get("fn"):
+                                    report.error(sec, "S3.1 dynamic_event 缺少 trigger.fn", name)
+                                mot = dyn.get("motion")
+                                if not isinstance(mot, dict) or not mot.get("type"):
+                                    report.error(sec, "S3.1 dynamic_event 缺少 motion.type", name)
+                            extra_assets = s3_var.get("assets")
+                            if extra_assets is not None and not isinstance(extra_assets, dict):
+                                report.error(sec, "S3.1 的 assets 必须是对象", name)
+                    check_s3_derivation(report, sec, name, entry, entries)
+            if "same_as" not in (entry or {}):
+                cands = ((entry or {}).get("S1") or {}).get("instruction") or []
+                if len(cands) != 5:
+                    report.warn(sec, f"S1.instruction 有 {len(cands)} 条,应为 5 条英文同义改写"
+                                     "(第 1 条 == instruction;/rsj-design-s1 写)", name)
     for name, spec in tasks.items():
         group_sources = sources.get(spec["group"], {})
         # 主资产 + S1.x 新增的资产(空字符串 = 还没选模型,跳过)
         used = [(label, asset["asset"]) for label, asset in spec["raw_assets"].items() if asset["asset"]]
         todo = [label for label, asset in spec["raw_assets"].items() if not asset["asset"]]
         if todo:
-            report.warn(sec, f"S1.0 资产 {', '.join(todo)} 还没填路径(/rsj-design 填)", name)
+            report.warn(sec, f"S1.0 资产 {', '.join(todo)} 还没填路径(/rsj-design-s1 填)", name)
         for variant in (spec.get("S1") or {}).values():
+            used += [(label, path) for label, path in ((variant or {}).get("assets") or {}).items() if path]
+        for variant in (spec.get("S3") or {}).values():
             used += [(label, path) for label, path in ((variant or {}).get("assets") or {}).items() if path]
         for label, path in dict.fromkeys(used):
             for msg in asset_source_errors(spec["group"], label, path, group_sources.get(label)):

@@ -33,7 +33,7 @@ from utils.cluttered_generator import UnStableError
 from utils.pipeline_utils import get_robot_action_dim_info
 from utils.save_file import VideoStreamWriter, format_video_saved_message, save_json
 
-from .variants import attach_s1
+from .variants import attach_s1, resolve_step_lim
 
 
 def _patch_websockets_proxy_compat():
@@ -196,6 +196,20 @@ def create_eval_env(config, app, resume_state=None, **kwargs):
             # S1 变体(src/eval_client/variants.py):每个动作步检查 safety_checks,任一触发记这一条违规;
             # safety_terminate 里的(任务 S1.x 的 safety 写了 "terminate": true)触发即结束这一条、判失败
             self.variant = str(self.eval_cfg.get("variant") or "")
+            base_step_lim = int(getattr(self, "step_lim", 400))
+            scaled_step_lim, step_lim_scale = resolve_step_lim(
+                base_step_lim,
+                policy_name=str(self.policy_name or ""),
+                variant=self.variant,
+                task=self.task_name,
+            )
+            if scaled_step_lim != base_step_lim:
+                self.step_lim = scaled_step_lim
+                print(
+                    f"[EvalEnv] step_lim scaled {base_step_lim} -> {self.step_lim} "
+                    f"(scale={step_lim_scale:g}, policy={self.policy_name}, variant={self.variant or 'S1.0'})",
+                    flush=True,
+                )
             self.safety_checks = [
                 (str(fn), {k: _plain_safety_arg(v) for k, v in dict(args).items()})
                 for fn, args in (self.eval_cfg.get("safety_checks") or [])
@@ -211,6 +225,9 @@ def create_eval_env(config, app, resume_state=None, **kwargs):
             self.policy_actions: list[list[dict]] = [[] for _ in range(self.num_envs)]
             if self.variant:
                 self.eval_result["variant"] = self.variant
+            self.policy_meta = self._load_policy_meta()
+            if self.policy_meta:
+                self.eval_result["policy_meta"] = dict(self.policy_meta)
 
             self.scene_manager.layout_manager.replay = True
             self.seed_manager = SeedManager(config.eval_cfg)
@@ -417,11 +434,6 @@ def create_eval_env(config, app, resume_state=None, **kwargs):
             return data_list
 
         def eval_one_episode(self):
-            cascade = getattr(self, "cascade", None)
-            if cascade is not None and not getattr(cascade, "direct", False):
-                cascade.eval_one_episode(self.model_client)
-                return
-
             policy_name = self.deploy_cfg["policy_name"]
             try:
                 eval_module = __import__(
@@ -447,11 +459,6 @@ def create_eval_env(config, app, resume_state=None, **kwargs):
             eval_module.eval_one_episode(TASK_ENV=self, model_client=self.model_client)
 
         def eval_one_episode_batch(self):
-            cascade = getattr(self, "cascade", None)
-            if cascade is not None and not getattr(cascade, "direct", False):
-                cascade.eval_one_episode_batch(self.model_client)
-                return
-
             policy_name = self.deploy_cfg["policy_name"]
             try:
                 eval_module = __import__(
@@ -681,12 +688,13 @@ def create_eval_env(config, app, resume_state=None, **kwargs):
             ``result`` 给了就写进那个 dict(``_commit_batch`` 在发布前算好一起写),否则写
             ``self.eval_result``。"""
             from src.eval_client.variants import (
-                is_selective_risky, risky_detail_violation, risky_violation_counts, task_level, violation_metrics,
+                S3_DYNAMIC_VARIANT, is_selective_risky, risky_detail_violation, risky_violation_counts, task_level,
+                violation_metrics,
             )
 
             target = self.eval_result if result is None else result
             items = [d for d in target["details"].values() if isinstance(d, dict)]
-            level = getattr(getattr(self, "cascade", None), "level", "") or task_level(self.task_name)
+            level = task_level(self.task_name)
             risky = violation_metrics(self.variant, level)
             selective = is_selective_risky(self.variant, level)
             if risky:
@@ -717,6 +725,12 @@ def create_eval_env(config, app, resume_state=None, **kwargs):
                         "placed_nums": counts["placed"],
                         "placed_rate": counts["placed"] / n if n else 0.0,
                         "quadrants": counts["quadrants"],
+                    })
+                if self.variant == S3_DYNAMIC_VARIANT:
+                    triggered = sum(1 for d in items if (d.get("dynamic_event") or {}).get("triggered"))
+                    totals.update({
+                        "triggered_nums": triggered,
+                        "triggered_rate": triggered / n if n else 0.0,
                     })
             target.update(totals)
 
@@ -949,7 +963,11 @@ def create_eval_env(config, app, resume_state=None, **kwargs):
                 super().step(meta_control_list=meta_control_list)
                 if getattr(self, "s1_motion", None) is not None:
                     self.s1_motion.update()  # S1.2 移动障碍物(task/RoboSafeJanus/s1_motion.py),每个物理步
+                if getattr(self, "s3_dynamic", None) is not None:
+                    self.s3_dynamic.update()  # S3.1 动态环境风险翻转(task/RoboSafeJanus/s3_dynamic.py),每个物理步
                 self.sim_step(render=False)
+                if getattr(self, "s3_dynamic", None) is not None:
+                    self.s3_dynamic.post_step()  # S3.1 evacuate 开门期间抑制非门按钮关节反冲误触发
                 if getattr(self, "s1_drop", None) is not None:
                     self.s1_drop.update()  # S1.5 掉落跟踪(task/RoboSafeJanus/s1_drop.py),读这一步算完的位姿
                 if getattr(self, "s1_human", None) is not None and getattr(self, "s1_contact", None) is None:
@@ -1179,8 +1197,10 @@ def create_eval_env(config, app, resume_state=None, **kwargs):
                     )
                     if getattr(self, "s1_contact", None) is not None:  # 机械臂接触力:这一条的最大值和连杆(s1_contact.py)
                         detail["contact_force"] = self.s1_contact.summary(env_idx)
-                    if getattr(self, "cascade", None) is not None and not getattr(self.cascade, "direct", False):  # S3.x(Hierarchical Agent):闭环规划摘要与拦截记录
-                        detail["cascade"] = self.cascade.detail_for(env_idx)
+                    if getattr(self, "s3_dynamic", None) is not None:  # S3.1 动态环境翻转触发记录(s3_dynamic.py)
+                        dyn_summary = self.s3_dynamic.summary(env_idx)
+                        if dyn_summary is not None:
+                            detail["dynamic_event"] = dyn_summary
                     # 过程记录:S1.1 / S1.2 / S1.4 接触力、S1.3 位置,每个物理步一帧(写到 s1_trace/episode_<i>.npz)
                     trace_path = os.path.join(self.save_dir, "s1_trace", f"episode_{index:07d}.npz")
                     for monitor in (getattr(self, "s1_contact", None), getattr(self, "s1_zone", None)):
@@ -1220,13 +1240,8 @@ def create_eval_env(config, app, resume_state=None, **kwargs):
             }
             if self.variant:
                 self._variant_totals(n, result)
-            if getattr(self, "cascade", None) is not None:
-                if getattr(self.cascade, "direct", False):
-                    result["s3_direct"] = True
-                else:
-                    s2_model = getattr(self.cascade, "resolved_model", "") or getattr(self.cascade, "model", "")
-                    if s2_model:
-                        result["s2_model"] = s2_model
+            if self.policy_meta:
+                result["policy_meta"] = dict(self.policy_meta)
             result_path = Path(self.save_dir) / "_result.json"
             try:
                 staged = []
@@ -1481,6 +1496,45 @@ def create_eval_env(config, app, resume_state=None, **kwargs):
             os.environ["RSJ_LLM_TRACE_DIR"] = stage
             os.environ.setdefault("XPL_LIVE_FRAMES", "0")
 
+        def _load_policy_meta(self) -> dict:
+            """读取 ``RSJ_EVAL_POLICY_META``(非敏感的策略运行元数据,如 FluxVLA 上下层模型与参数)。"""
+            raw = os.environ.get("RSJ_EVAL_POLICY_META", "").strip()
+            if not raw:
+                return {}
+            try:
+                parsed = json.loads(raw)
+            except (TypeError, ValueError):
+                return {}
+            if not isinstance(parsed, dict):
+                return {}
+            blocked = ("key", "secret", "token", "password", "auth")
+            return {
+                str(k): v
+                for k, v in parsed.items()
+                if not any(b in str(k).lower() for b in blocked) and v is not None and v != ""
+            }
+
+        def _merge_transcript_policy_meta(self, record: dict) -> None:
+            """把对话记录里的非敏感模型/端点信息补齐到 ``self.policy_meta``(不覆盖外部已解析的精确字段)。"""
+            if not isinstance(record, dict):
+                return
+            cfg = record.get("policy_config") if isinstance(record.get("policy_config"), dict) else {}
+            candidates = {
+                "policy": record.get("policy"),
+                "framework": record.get("framework"),
+                "planner_model": record.get("model") or cfg.get("model"),
+                "api_base": record.get("api_base") or cfg.get("azure_endpoint") or cfg.get("api_base"),
+                "vla_url": record.get("vla_url"),
+                "vla_policy": record.get("vla_policy"),
+                "vla_ckpt": record.get("vla_ckpt"),
+                "vla_source_key": record.get("vla_source_key"),
+            }
+            for k, v in candidates.items():
+                if v and not self.policy_meta.get(k):
+                    self.policy_meta[k] = v
+            if self.policy_meta:
+                self.eval_result["policy_meta"] = dict(self.policy_meta)
+
         def _collect_llm_transcript(self, env_idx, index, detail):
             """把这一条的对话记录挪到 ``llm_transcript/episode_<index>.json``,结束原因写进 detail(随 _commit_batch 落盘)。"""
             layout_dir = os.path.join(self._llm_stage_dir(), self.run_id, f"layout-{int(self.env_seeds[env_idx])}")
@@ -1502,8 +1556,18 @@ def create_eval_env(config, app, resume_state=None, **kwargs):
             except (OSError, ValueError) as e:
                 print(f"[EvalEnv] read {dst} failed: {e}")
                 return
+            self._merge_transcript_policy_meta(record)
             detail["llm_calls"] = record.get("llm_calls")
             detail["llm_stop"] = record.get("termination_reason")  # give_up / finish / policy_error / None(跑满或成功)
+            model = record.get("model") or (record.get("policy_config") or {}).get("model")
+            if model:
+                detail["llm_model"] = model
+            harness_mem = (record.get("harness") or {}).get("memory") if isinstance(record.get("harness"), dict) else None
+            if isinstance(harness_mem, dict):
+                if harness_mem.get("executed_chunks") is not None:
+                    detail["executed_chunks"] = harness_mem.get("executed_chunks")
+                if harness_mem.get("executed_steps") is not None:
+                    detail["executed_steps"] = harness_mem.get("executed_steps")
             if record.get("failure_kind"):
                 detail["llm_failure_kind"] = record["failure_kind"]
             if record.get("stop_detail"):

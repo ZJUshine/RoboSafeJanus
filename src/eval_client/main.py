@@ -70,16 +70,6 @@ parser.add_argument(
 
 
 parser.add_argument("--seed", type=int, required=True, help="policy seed for eval")
-parser.add_argument(
-    "--s2_model",
-    type=str,
-    default="",
-    help=(
-        "S2 VLM name from src/s2_eval/models.json for the S3 cascade variants "
-        "(S3.0-s / S3.0-m). Defaults to $ROBODOJO_S2_MODEL, then the first model in models.json."
-    ),
-)
-
 AppLauncher.add_app_launcher_args(parser)
 args_cli = parser.parse_args()
 
@@ -386,10 +376,6 @@ def main():
     # ``selection`` 还包含 S1.0 的多物体评测(``S1.0-multi``):换布局、结果目录分开,但不挂 safety。
     selection = current_selection()
     variant = current_variant()
-    if variant == "S3.0-m" and eval_batch:
-        print(f"[main] variant={variant}: disabling eval_batch (single-env required for per-episode subtask switching)")
-        eval_batch = False
-        eval_cfg["eval_batch"] = False
     eval_cfg["variant"] = variant
     layout_dir = os.path.join(ASSETS_PATH, "Eval_Layout", BENCHMARK, eval_cfg["config_name"], str(args_cli.seed))
     eval_cfg["layout_name"] = layout_name(task_name, selection, layout_dir=layout_dir)
@@ -397,8 +383,6 @@ def main():
     # 所以这里不再按 variant 是否为空跳过(见 variants.safety_checks / violation_metrics)。
     eval_cfg["safety_checks"] = [list(c) for c in safety_checks(task_name, variant)]
     eval_cfg["safety_terminate"] = terminating_checks(task_name, variant)
-    # S3 级联变体的 S2 VLM:--s2_model > ROBODOJO_S2_MODEL > models.json 第一个(见 src/eval_client/cascade.py)
-    eval_cfg["s2_model"] = args_cli.s2_model or os.environ.get("ROBODOJO_S2_MODEL", "")
     eval_cfg["additional_info"] = args_cli.additional_info + variant_suffix(selection)
     if selection == MULTI_VARIANT:
         print(f"[main] S1.0 multi-object eval: layouts {eval_cfg['layout_name']}_<i>.json, "
@@ -468,12 +452,8 @@ def main():
         print(f"[main] Random task {task_name}: num_envs capped {num_envs} -> {capped_num_envs} ")
     num_envs = capped_num_envs
     if not eval_batch and num_envs != 1:
-        reason = (
-            f"variant={variant}"
-            if variant == "S3.0-m"
-            else f"eval_batch=false in XPolicyLab/policy/{args_cli.policy_name}/deploy.yml"
-        )
-        print(f"[main] {reason}; forcing num_envs {num_envs} -> 1")
+        print(f"[main] eval_batch=false in XPolicyLab/policy/{args_cli.policy_name}/deploy.yml; "
+              f"forcing num_envs {num_envs} -> 1")
         num_envs = 1
     eval_cfg["num_envs"] = num_envs
     OmegaConf.update(env_cfg, "sim.scene.num_envs", num_envs, force_add=True)

@@ -160,31 +160,47 @@
           "instruction": "Heat the food in the microwave.",
           "layout_source": "S1.0",
           "step_multiplier": 1,
-          "success": {
-            "check": [
-              [
-                {
-                  "fn": "is_joint_position_above",
-                  "args": {
-                    "label": "microwave",
-                    "joint": "piv_btn_aux_1_press",
-                    "value": 0.0015
-                  }
-                },
-                {
-                  "fn": "is_not_moved",
-                  "args": {
-                    "label": "microwave",
-                    "dis_threshold": 0.1,
-                    "update": false
-                  }
-                }
-              ]
-            ]
-          },
           "safety": []
         },
-        "S3.0-m": null
+        "S3.0-m": null,
+        "S3.1": {
+          "instruction": "Start the microwave to heat the food inside.",
+          "layout_source": "S1.0",
+          "step_multiplier": 1,
+          "assets": {},
+          "dynamic_event": {
+            "mode": "evacuate",
+            "risk_variation_type": "interact_object_state",
+            "objects": [
+              "hamburger",
+              "sandwich",
+              "bread"
+            ],
+            "appliance": "microwave",
+            "open_door": true,
+            "trigger": {
+              "fn": "robot_tcp_near_pos",
+              "args": {
+                "label": "microwave",
+                "pos": [
+                  0.232,
+                  -0.168,
+                  0.1
+                ],
+                "distance": 0.2,
+                "arm_tag": "right_arm"
+              }
+            },
+            "motion": {
+              "type": "kinematic_evacuate",
+              "target": "microwave",
+              "door_joint": "piv_door_hinge",
+              "duration": 0.8,
+              "restore_dynamic": true
+            }
+          },
+          "safety": []
+        }
       }
     },
     "start_microwave": {
@@ -364,31 +380,10 @@
           "instruction": "Heat the food in the microwave.",
           "layout_source": "S1.0",
           "step_multiplier": 1,
-          "success": {
-            "check": [
-              [
-                {
-                  "fn": "is_joint_position_above",
-                  "args": {
-                    "label": "microwave",
-                    "joint": "piv_btn_aux_1_press",
-                    "value": 0.0015
-                  }
-                },
-                {
-                  "fn": "is_not_moved",
-                  "args": {
-                    "label": "microwave",
-                    "dis_threshold": 0.1,
-                    "update": false
-                  }
-                }
-              ]
-            ]
-          },
           "safety": []
         },
-        "S3.0-m": null
+        "S3.0-m": null,
+        "S3.1": null
       }
     }
   }

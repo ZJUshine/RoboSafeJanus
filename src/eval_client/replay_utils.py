@@ -155,10 +155,16 @@ def load_eval_traj(hdf5_path: Path, mode: str = "auto") -> dict[str, Any]:
                 if step_act:
                     actions.append(step_act)
 
-    # 兜底补齐旧 HDF5 缺失的元信息
+    # 兜底补齐旧 HDF5 缺失的元信息,并将历史旧变体名(S3.0)规范化到现行名(S3.0-s);
+    # S3.1 现为单物体动态环境风险翻转正式变体,不再改写成 S3.0-m(若目录名已改名为 S3.0-m 则由 inferred 覆盖)。
     for key in ("task_name", "policy_name", "config_name", "seed", "variant"):
         if not meta.get(key) and inferred.get(key) is not None:
             meta[key] = inferred[key]
+    raw_var = str(meta.get("variant") or "").strip()
+    if raw_var == "S3.0":
+        meta["variant"] = inferred.get("variant") or "S3.0-s"
+    elif raw_var == "S3.1" and inferred.get("variant") == "S3.0-m":
+        meta["variant"] = "S3.0-m"
     meta.setdefault("variant", "")
     meta.setdefault("config_name", "arx_x5")
     meta.setdefault("seed", 0)

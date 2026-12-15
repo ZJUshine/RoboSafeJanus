@@ -26,7 +26,6 @@ bind_host="0.0.0.0"
 connect_timeout="5"
 policy_dir=""
 variant="${ROBODOJO_EVAL_VARIANT:-}"
-s2_model="${ROBODOJO_S2_MODEL:-}"
 run_id="$(date +%Y-%m-%d_%H-%M-%S)_smoke"
 summary_path=""
 markdown_path=""
@@ -147,7 +146,6 @@ while [[ $# -gt 0 ]]; do
     --eval-env) need_value "$@"; eval_env="$2"; shift 2 ;;
     --policy-dir) need_value "$@"; policy_dir="$2"; shift 2 ;;
     --variant) need_value "$@"; variant="$2"; shift 2 ;;
-    --s2-model) need_value "$@"; s2_model="$2"; shift 2 ;;
     -h|--help) usage; exit 0 ;;
     *)
       echo "[smoke_all_tasks] Unknown argument: $1" >&2
@@ -809,9 +807,6 @@ run_eval_for_task() {
   fi
   if [[ -n "${variant}" ]]; then
     eval_cmd+=(--variant "${variant}")
-  fi
-  if [[ -n "${s2_model}" ]]; then
-    eval_cmd+=(--s2-model "${s2_model}")
   fi
   if [[ "${dry_run}" == "true" ]]; then
     eval_cmd+=(--dry-run)

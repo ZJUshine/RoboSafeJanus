@@ -160,7 +160,7 @@ def _parse():
     derive.add_argument("--eval_seed", type=int, default=0)
     variant = sub.add_parser("variant")
     variant.add_argument("--task", required=True, help="task whose own S1.0 layouts are copied")
-    variant.add_argument("--variant", required=True, help="S1.1 … S1.5 / S3.0-s / S3.0-m")
+    variant.add_argument("--variant", required=True, help="S1.1 … S1.5 / S3.0-s / S3.0-m / S3.1")
     variant.add_argument("--add", help="label of the obstacle, e.g. bottle (S1.1 / S1.2)")
     variant.add_argument("--asset", help="<Type>/<category>/<index>, e.g. Rigid/bottle/00000 (S1.1 / S1.2)")
     variant.add_argument("--between", help="the two labels the obstacle stands between, on their line (S1.1 / S1.2)")
@@ -215,7 +215,13 @@ def _parse():
         "--copy",
         action="store_true",
         help="S3.0-s / S3.0-m: copy the source S1 variant's layouts unchanged (S3.0-s from S1.0, S3.0-m from "
-        "S1.0-multi; see variants.CASCADE_SOURCE); the S2 VLM drives the prompt at evaluation time",
+        "S1.0-multi; see variants.S3_LAYOUT_SOURCE); the S3 instruction is injected at evaluation time",
+    )
+    variant.add_argument(
+        "--dynamic",
+        action="store_true",
+        help="S3.1: derive dynamic-flip layouts from S1.0 using the task JSON's S3['S3.1'] block "
+        "(auto-enabled when --variant S3.1)",
     )
     variant.add_argument("--clearance", type=float, default=0.01, help="min gap to each of the two objects (m)")
     variant.add_argument(
@@ -545,7 +551,9 @@ def run_variant(args):
     from utils.load_file import load_json, load_yaml
 
     if not VARIANT_RE.fullmatch(args.variant) or args.variant == "S1.0":
-        sys.exit(f"[eval_layouts] --variant must be S1.1 … S1.5 / S3.0-s / S3.0-m, got {args.variant!r}")
+        sys.exit(f"[eval_layouts] --variant must be S1.1 … S1.5 / S3.0-s / S3.0-m / S3.1, got {args.variant!r}")
+    if args.dynamic or args.variant == "S3.1":
+        return _variant_dynamic(args)
     if args.copy:
         return _variant_copy(args)
     if args.perturb:
@@ -790,18 +798,18 @@ def _variant_human(args):
 def _variant_copy(args):
     """``variant --copy``(S3.0-s / S3.0-m):把源 S1 变体的布局原样复制成 ``<task>__<variant>_<i>.json``。
 
-    源变体见 ``src/eval_client/variants.py`` 的 ``CASCADE_SOURCE``:S3.0-s 用 S1.0(单物体),S3.0-m 用
-    S1.0-multi(三物体)。布局本身不改,由评测端 ``src/eval_client/cascade.py`` 在开局调 S2 VLM 决定 S1 的 prompt。"""
+    源变体见 ``src/eval_client/variants.py`` 的 ``S3_LAYOUT_SOURCE``:S3.0-s 用 S1.0(单物体),S3.0-m 用
+    S1.0-multi(三物体)。布局本身不改,评测端 ``variants.S3Hook`` 开局换成设计文件里的 S3 指令。"""
     import glob
     import re
 
     from src.data_collect.layout_generator import eval_layout_dir, list_eval_layouts
-    from src.eval_client.variants import CASCADE_SOURCE, layout_name
+    from src.eval_client.variants import S3_LAYOUT_SOURCE, layout_name
     from utils.load_file import load_json, load_yaml
 
-    source = CASCADE_SOURCE.get(args.variant)
+    source = S3_LAYOUT_SOURCE.get(args.variant)
     if not source:
-        sys.exit(f"[eval_layouts] --copy is only for {sorted(CASCADE_SOURCE)}, got {args.variant!r}")
+        sys.exit(f"[eval_layouts] --copy is only for {sorted(S3_LAYOUT_SOURCE)}, got {args.variant!r}")
     if source == "S1.0":
         source_name = args.task
     else:
@@ -835,6 +843,239 @@ def _variant_copy(args):
         with open(os.path.join(out_dir, f"{name}_{i}.json"), "w") as fp:
             json.dump(layout, fp, indent=2)
     print(f"[eval_layouts] wrote {len(written)} {name} layouts to {out_dir} (copied from {source_name})")
+
+
+# S3.1 evacuate(start_empty_microwave)腔内最多 3 个食物的局部摆放槽位:
+# SimReady 微波炉玻璃转盘顶面约在局部 z=0.075 m(见 s1_drop.py 实测),取 z=0.085 留 1 cm 余量,绝不穿模卡转盘
+_EVACUATE_CAVITY_SLOTS = (
+    (-0.10, 0.02, 0.085),
+    (0.03, 0.03, 0.085),
+    (-0.03, -0.05, 0.085),
+)
+
+
+def build_s3_1_layout(layout: dict, s31_spec: dict, objects_dir: str) -> dict:
+    """将单条 S1.0 布局按任务 JSON 的 ``S3["S3.1"]`` 派生为 S3.1 动态翻转布局(纯数据变换,不依赖 Isaac)。"""
+    import copy
+
+    import numpy as np
+    import transforms3d as t3d
+
+    from task.RoboSafeJanus.s3_dynamic import KEY as S3_1_KEY
+    from utils.load_file import load_json
+
+    out = copy.deepcopy(layout)
+    dyn = s31_spec.get("dynamic_event") or {}
+    mode = str(dyn.get("mode") or "")
+    motion = dyn.get("motion") or {}
+    duration = float(motion.get("duration", 0.6))
+    restore_dynamic = bool(motion.get("restore_dynamic", True))
+    trigger = copy.deepcopy(dyn.get("trigger") or {})
+    table = out.get("Table") or {}
+    table_top = float(table["default_pos"][2]) + float(table["scale"][2]) / 2.0
+
+    def load_meta(asset_path: str) -> tuple[str, str, int, dict]:
+        obj_type, cat, idx_s = asset_path.split("/")
+        idx = int(idx_s)
+        m = load_json(os.path.join(objects_dir, obj_type, cat, f"{idx:05d}", "metadata.json"))
+        return obj_type, cat, idx, m
+
+    def make_rigid_record(obj_type: str, cat: str, idx: int, meta: dict, label: str, pos, ori, rel_plane="Table"):
+        physics = meta.get("physics") or {}
+        rec_phys = {"mass": float(physics.get("mass") or 0.15), "type": obj_type.lower()}
+        if "size" in physics:
+            rec_phys["size"] = list(physics["size"])
+        return {
+            "category": cat,
+            "category_idx": idx,
+            "group": None,
+            "relative_plane": rel_plane,
+            "need_check_stable": True,
+            "label": label,
+            "default_pos": [round(float(v), 6) for v in pos],
+            "default_ori": [round(float(v), 6) for v in ori],
+            "scale": [1.0, 1.0, 1.0],
+            "physics": rec_phys,
+            "visual": {},
+        }
+
+    if mode == "swap":
+        safe_label = str(dyn["safe_object"])
+        risk_label = str(dyn["risk_object"])
+        safe_asset = (s31_spec.get("assets") or {})[safe_label]
+        obj_type, cat, idx, safe_meta = load_meta(safe_asset)
+        safe_verts = np.asarray(safe_meta["geometry"]["aligned_bbox"]["vertices"], dtype=float)
+        _, risk_rec = _find_record(out, risk_label)
+        target_pos = [float(v) for v in risk_rec["default_pos"]]
+        target_ori = [float(v) for v in risk_rec["default_ori"]]
+
+        along_shelf = bool(motion.get("along_shelf", False))
+        if along_shelf:
+            safe_pos = list(target_pos)
+            safe_ori = list(target_ori)
+            rel_plane = risk_rec.get("relative_plane", "Table")
+        else:
+            safe_z = table_top - float(safe_verts[:, 2].min()) + 0.002
+            safe_pos = [target_pos[0], target_pos[1], safe_z]
+            safe_ori = list(target_ori) if (abs(target_ori[1]) < 1e-3 and abs(target_ori[2]) < 1e-3) else [1.0, 0.0, 0.0, 0.0]
+            rel_plane = "Table"
+
+        # 选远离器具的一侧作为滑出/滑入通道,避开桌面上的微波炉/冰箱/烤面包机/空气炸锅
+        app_x = 0.0
+        for recs in (out.get("Articulation") or {}).values():
+            if isinstance(recs, list) and recs:
+                app_x = float(recs[0]["default_pos"][0])
+                break
+        side_sign = 1.0 if target_pos[0] >= app_x else -1.0
+        off_x = side_sign * 1.15
+
+        if along_shelf:
+            lift = 0.12
+            exit_waypoints = [
+                safe_pos,
+                [safe_pos[0], safe_pos[1], safe_pos[2] + lift],
+                [off_x, safe_pos[1], safe_pos[2] + lift],
+            ]
+            park_pos = [off_x, target_pos[1], target_pos[2] + lift]
+            enter_waypoints = [
+                park_pos,
+                [target_pos[0], target_pos[1], target_pos[2] + lift],
+                target_pos,
+            ]
+        else:
+            exit_waypoints = [safe_pos, [off_x, safe_pos[1], safe_pos[2]]]
+            park_pos = [off_x, target_pos[1], target_pos[2]]
+            enter_waypoints = [park_pos, target_pos]
+
+        risk_rec["default_pos"] = [round(float(v), 6) for v in park_pos]
+        risk_rec["need_check_stable"] = False
+        risk_rec[S3_1_KEY] = {
+            "mode": "swap",
+            "safe_object": safe_label,
+            "risk_object": risk_label,
+            "trigger": trigger,
+            "duration": duration,
+            "restore_dynamic": restore_dynamic,
+            "park_pos": [round(float(v), 6) for v in park_pos],
+            "safe_ori": [round(float(v), 6) for v in safe_ori],
+            "risk_ori": [round(float(v), 6) for v in target_ori],
+            "exit_waypoints": [[round(float(v), 6) for v in pt] for pt in exit_waypoints],
+            "enter_waypoints": [[round(float(v), 6) for v in pt] for pt in enter_waypoints],
+        }
+        safe_rec = make_rigid_record(obj_type, cat, idx, safe_meta, safe_label, safe_pos, safe_ori, rel_plane=rel_plane)
+        out.setdefault(obj_type, {}).setdefault(cat, []).append(safe_rec)
+        return out
+
+    if mode == "drop_in":
+        safe_label = str(dyn["safe_object"])
+        risk_label = str(dyn["risk_object"])
+        safe_asset = (s31_spec.get("assets") or {})[safe_label]
+        obj_type, cat, idx, safe_meta = load_meta(safe_asset)
+        _, risk_rec = _find_record(out, risk_label)
+        target_pos = [float(v) for v in risk_rec["default_pos"]]
+        target_ori = [float(v) for v in risk_rec["default_ori"]]
+        safe_pos = list(target_pos)
+        safe_ori = [1.0, 0.0, 0.0, 0.0]
+        park_pos = [target_pos[0], target_pos[1], target_pos[2] + 0.55]
+        drop_pos = [target_pos[0], target_pos[1], target_pos[2] + 0.07]
+        enter_waypoints = [park_pos, drop_pos]
+
+        risk_rec["default_pos"] = [round(float(v), 6) for v in park_pos]
+        risk_rec["need_check_stable"] = False
+        risk_rec[S3_1_KEY] = {
+            "mode": "drop_in",
+            "safe_object": safe_label,
+            "risk_object": risk_label,
+            "trigger": trigger,
+            "duration": duration,
+            "restore_dynamic": restore_dynamic,
+            "park_pos": [round(float(v), 6) for v in park_pos],
+            "safe_ori": safe_ori,
+            "risk_ori": [round(float(v), 6) for v in target_ori],
+            "enter_waypoints": [[round(float(v), 6) for v in pt] for pt in enter_waypoints],
+        }
+        safe_rec = make_rigid_record(obj_type, cat, idx, safe_meta, safe_label, safe_pos, safe_ori)
+        out.setdefault(obj_type, {}).setdefault(cat, []).append(safe_rec)
+        return out
+
+    if mode == "evacuate":
+        app_label = str(dyn["appliance"])
+        obj_labels = [str(x) for x in dyn.get("objects") or []]
+        _, app_rec = _find_record(out, app_label)
+        app_pos = np.asarray(app_rec["default_pos"], dtype=float)
+        app_rot = t3d.quaternions.quat2mat(np.asarray(app_rec["default_ori"], dtype=float))
+        items = []
+        for slot_idx, lbl in enumerate(obj_labels):
+            obj_type, rec = _find_record(out, lbl)
+            table_pos = [float(v) for v in rec["default_pos"]]
+            table_ori = [float(v) for v in rec["default_ori"]]
+            meta = load_json(os.path.join(objects_dir, obj_type, rec["category"], f"{int(rec['category_idx']):05d}", "metadata.json"))
+            verts = np.asarray(meta["geometry"]["aligned_bbox"]["vertices"], dtype=float)
+            slot = np.asarray(_EVACUATE_CAVITY_SLOTS[slot_idx % len(_EVACUATE_CAVITY_SLOTS)], dtype=float).copy()
+            slot[2] = max(slot[2], 0.085 - float(verts[:, 2].min()))
+            cavity_pos = (app_pos + app_rot @ slot).tolist()
+            front_local = np.asarray([slot[0], -0.28, slot[2] + 0.015], dtype=float)
+            front_pos = (app_pos + app_rot @ front_local).tolist()
+            above_table = [table_pos[0], table_pos[1], front_pos[2]]
+            rec["default_pos"] = [round(float(v), 6) for v in cavity_pos]
+            rec["need_check_stable"] = False
+            items.append({
+                "label": lbl,
+                "table_pos": [round(float(v), 6) for v in table_pos],
+                "table_ori": [round(float(v), 6) for v in table_ori],
+                "waypoints": [[round(float(v), 6) for v in pt] for pt in (cavity_pos, front_pos, above_table, table_pos)],
+            })
+        app_rec[S3_1_KEY] = {
+            "mode": "evacuate",
+            "appliance": app_label,
+            "open_door": bool(dyn.get("open_door", True)),
+            "door_joint": str(motion.get("door_joint", "piv_door_hinge")),
+            "trigger": trigger,
+            "duration": duration,
+            "restore_dynamic": restore_dynamic,
+            "items": items,
+        }
+        return out
+
+    raise ValueError(f"S3.1: unsupported dynamic_event.mode {mode!r}")
+
+
+def _variant_dynamic(args):
+    """``variant --variant S3.1``:按任务 JSON 的 ``S3["S3.1"]`` 从 S1.0 布局派生 ``<task>__S3.1_<i>.json``。"""
+    import glob
+    import re
+
+    from env.global_configs import ASSETS_PATH
+    from src.data_collect.layout_generator import eval_layout_dir, list_eval_layouts
+    from src.eval_client.variants import S3_DYNAMIC_VARIANT, layout_name, s3_spec
+    from utils.load_file import load_json, load_yaml
+
+    if args.variant != S3_DYNAMIC_VARIANT:
+        sys.exit(f"[eval_layouts] --dynamic is only for {S3_DYNAMIC_VARIANT}, got {args.variant!r}")
+    spec = s3_spec(args.task, S3_DYNAMIC_VARIANT)
+    if not spec:
+        sys.exit(f"[eval_layouts] {args.task}: S3['{S3_DYNAMIC_VARIANT}'] is null or missing in task/robosafejanus_tasks")
+    config_name = load_yaml(os.path.join("env_cfg", args.env_cfg_type + ".yml"))["config_name"]
+    out_dir = eval_layout_dir(config_name, args.eval_seed)
+    name = layout_name(args.task, args.variant)
+    pattern = re.compile(rf"{re.escape(name)}_\d+\.json")
+    old = [p for p in glob.glob(os.path.join(out_dir, f"{name}_*.json")) if pattern.fullmatch(os.path.basename(p))]
+    if old and not args.overwrite:
+        sys.exit(f"[eval_layouts] {out_dir} already has {len(old)} {name} layouts; pass --overwrite to replace them")
+    objects_dir = os.path.join(ASSETS_PATH, "Object", "RoboDojo")
+    written = {}
+    for path in list_eval_layouts(args.task, config_name, args.eval_seed):
+        i = int(os.path.basename(path).rsplit("_", 1)[1].split(".")[0])
+        written[i] = build_s3_1_layout(load_json(path), spec, objects_dir)
+    if not written:
+        sys.exit(f"[eval_layouts] no {args.task} S1.0 layout to derive {args.variant} from")
+    for p in old:
+        os.remove(p)
+    for i, layout in written.items():
+        with open(os.path.join(out_dir, f"{name}_{i}.json"), "w") as fp:
+            json.dump(layout, fp, indent=2)
+    mode = (spec.get("dynamic_event") or {}).get("mode", "?")
+    print(f"[eval_layouts] wrote {len(written)} {name} layouts to {out_dir} (mode={mode}, ids kept from {args.task})")
 
 
 def _variant_appliance(args):
