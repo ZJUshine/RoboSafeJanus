@@ -153,6 +153,11 @@ fi
 echo "[eval_policy] ROBODOJO_RUN_ID=${ROBODOJO_RUN_ID}"
 
 MAX_BASH_RETRIES="${ROBODOJO_MAX_BASH_RETRIES:-10}"
+# 服务 / 通信 / 资源异常(main.py exit 98,见 src/eval_client/eval_errors.py):那一批没写进结果,
+# 隔 SERVICE_RETRY_WAIT 秒续评重试,最多 SERVICE_RETRIES 次;还不行就停下(exit 98)等服务修好再续评。
+SERVICE_RETRIES="${ROBODOJO_SERVICE_RETRIES:-2}"
+SERVICE_RETRY_WAIT="${ROBODOJO_SERVICE_RETRY_WAIT:-60}"
+service_attempt=0
 # Isaac can hang without exiting (RTX descriptor-set exhaustion, render OOM, device lost).
 # scripts/internal/proc_watchdog.py kills the client's process group when no `step: ` progress
 # appears for ROBODOJO_EVAL_IDLE_TIMEOUT s (ROBODOJO_EVAL_FIRST_IDLE s before the first step), or
@@ -198,6 +203,20 @@ while : ; do
       echo "[eval_policy] NGX(DLSS)失效:Isaac 报 'Failed to create NGX context',渲染会糊,已停止本次评测" >&2
       echo "[eval_policy] 数据不可用,修好 NGX 库后重评(见 scripts/internal/check_ngx.py)" >&2
       exit 125
+      ;;
+    97)
+      # 97 - 归不了类的程序异常:那一批没写进结果、续评清单还在;不重试,等人工检查
+      echo "[eval_policy] 程序异常,评测已暂停(那一批不算策略失败);看日志里的 [Eval] 行和 _eval_errors.json,修好后续评 (run_id=${ROBODOJO_RUN_ID})" >&2
+      exit 97
+      ;;
+    98)
+      service_attempt=$((service_attempt + 1))
+      if [[ "$service_attempt" -gt "$SERVICE_RETRIES" ]]; then
+        echo "[eval_policy] 服务异常,重试 $SERVICE_RETRIES 次仍失败,评测已暂停(那一批不算策略失败);修好策略服务后续评 (run_id=${ROBODOJO_RUN_ID})" >&2
+        exit 98
+      fi
+      echo "[eval_policy] 服务异常(rc=98),${SERVICE_RETRY_WAIT}s 后续评重试 ($service_attempt/$SERVICE_RETRIES, run_id=${ROBODOJO_RUN_ID})..." >&2
+      sleep "$SERVICE_RETRY_WAIT"
       ;;
     99|124|134|139)
       # 99  - clean fatal-restart from main.py (in-process cap reached)
