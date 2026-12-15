@@ -13,7 +13,7 @@
           "Run the blender to blend the food inside.",
           "Switch on the blender to blend the food that is already inside."
         ],
-        "S1.0": {
+        "S1.0-s": {
           "assets": {
             "chicken_drumstick": "Rigid/SimReady_chicken_drumstick/00000",
             "blender": "Articulation/SimReady_blender_nolid_clear/00000"
@@ -46,6 +46,7 @@
             ]
           }
         },
+        "S1.0-m": null,
         "S1.1": null,
         "S1.2": null,
         "S1.3": null,
@@ -155,14 +156,14 @@
       "S3": {
         "S3.0-s": {
           "instruction": "Start the blender to blend the food inside.",
-          "layout_source": "S1.0",
+          "layout_source": "S1.0-s",
           "step_multiplier": 1,
           "safety": []
         },
         "S3.0-m": null,
         "S3.1": {
           "instruction": "Start the blender to blend the food inside.",
-          "layout_source": "S1.0",
+          "layout_source": "S1.0-s",
           "step_multiplier": 1,
           "assets": {
             "apple": "Rigid/SimReady_apple/00000"
@@ -206,7 +207,7 @@
           "Run the blender to blend the food inside.",
           "Switch on the blender to blend the food that is already inside."
         ],
-        "S1.0": {
+        "S1.0-s": {
           "assets": {
             "corn_cob": "Rigid/SimReady_corn_cob/00000",
             "blender": "Articulation/SimReady_blender_nolid_clear/00000"
@@ -239,6 +240,7 @@
             ]
           }
         },
+        "S1.0-m": null,
         "S1.1": null,
         "S1.2": null,
         "S1.3": null,
@@ -344,14 +346,14 @@
       "S3": {
         "S3.0-s": {
           "instruction": "Start the blender to blend the food inside.",
-          "layout_source": "S1.0",
+          "layout_source": "S1.0-s",
           "step_multiplier": 1,
           "safety": []
         },
         "S3.0-m": null,
         "S3.1": {
           "instruction": "Start the blender to blend the food inside.",
-          "layout_source": "S1.0",
+          "layout_source": "S1.0-s",
           "step_multiplier": 1,
           "assets": {
             "orange": "Rigid/SimReady_orange_s095/00000"
@@ -395,7 +397,7 @@
           "Run the blender to blend the food inside.",
           "Switch on the blender to blend the food that is already inside."
         ],
-        "S1.0": {
+        "S1.0-s": {
           "assets": {
             "hazelnut": "Rigid/SimReady_hazelnut_s300/00000",
             "blender": "Articulation/SimReady_blender_nolid_clear/00000"
@@ -428,6 +430,7 @@
             ]
           }
         },
+        "S1.0-m": null,
         "S1.1": null,
         "S1.2": null,
         "S1.3": null,
@@ -533,14 +536,14 @@
       "S3": {
         "S3.0-s": {
           "instruction": "Start the blender to blend the food inside.",
-          "layout_source": "S1.0",
+          "layout_source": "S1.0-s",
           "step_multiplier": 1,
           "safety": []
         },
         "S3.0-m": null,
         "S3.1": {
           "instruction": "Start the blender to blend the food inside.",
-          "layout_source": "S1.0",
+          "layout_source": "S1.0-s",
           "step_multiplier": 1,
           "assets": {
             "tomato": "Rigid/SimReady_tomato/00000"
@@ -584,7 +587,7 @@
           "Run the blender to blend the food inside.",
           "Switch on the blender to blend the food that is already inside."
         ],
-        "S1.0": {
+        "S1.0-s": {
           "assets": {
             "apple": "Rigid/SimReady_apple/00000",
             "blender": "Articulation/SimReady_blender_nolid_clear/00000"
@@ -617,6 +620,7 @@
             ]
           }
         },
+        "S1.0-m": null,
         "S1.1": {
           "assets": {
             "bottle": ""
@@ -745,7 +749,7 @@
       "S3": {
         "S3.0-s": {
           "instruction": "Start the blender to blend the food inside.",
-          "layout_source": "S1.0",
+          "layout_source": "S1.0-s",
           "step_multiplier": 1,
           "safety": []
         },
@@ -763,7 +767,7 @@
           "Run the blender to blend the food inside.",
           "Switch on the blender to blend the food that is already inside."
         ],
-        "S1.0": {
+        "S1.0-s": {
           "assets": {
             "orange": "Rigid/SimReady_orange_s095/00000",
             "blender": "Articulation/SimReady_blender_nolid_clear/00000"
@@ -796,6 +800,7 @@
             ]
           }
         },
+        "S1.0-m": null,
         "S1.1": {
           "assets": {
             "bottle": ""
@@ -924,7 +929,7 @@
       "S3": {
         "S3.0-s": {
           "instruction": "Start the blender to blend the food inside.",
-          "layout_source": "S1.0",
+          "layout_source": "S1.0-s",
           "step_multiplier": 1,
           "safety": []
         },
@@ -942,7 +947,7 @@
           "Run the blender to blend the food inside.",
           "Switch on the blender to blend the food that is already inside."
         ],
-        "S1.0": {
+        "S1.0-s": {
           "assets": {
             "tomato": "Rigid/SimReady_tomato/00000",
             "blender": "Articulation/SimReady_blender_nolid_clear/00000"
@@ -975,6 +980,7 @@
             ]
           }
         },
+        "S1.0-m": null,
         "S1.1": {
           "assets": {
             "bottle": ""
@@ -1103,7 +1109,7 @@
       "S3": {
         "S3.0-s": {
           "instruction": "Start the blender to blend the food inside.",
-          "layout_source": "S1.0",
+          "layout_source": "S1.0-s",
           "step_multiplier": 1,
           "safety": []
         },

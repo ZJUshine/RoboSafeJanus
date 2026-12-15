@@ -125,7 +125,7 @@ def place_random(layout, placed, area, clearance, rng, tries=400):
     ``tries`` 次都放不下返回 ``False``(``layout`` 不改)。
 
     这里不排固定槽、物体数量和种类由调用方按 seed 随机决定,只用任务自己的可放区域;训练数据和
-    S1.0-multi 评测布局都用它。"""
+    S1.0-m 评测布局都用它。"""
     obstacles = [
         (float(r["default_pos"][0]), float(r["default_pos"][1]), footprint_radius("Rigid", r))
         for records in (layout.get("Rigid") or {}).values()

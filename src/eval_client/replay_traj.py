@@ -349,7 +349,7 @@ def main():
     results: list[dict] = []
     for (task_name, config_name, variant, layout_stem, seed), items in groups.items():
         print(
-            f"[replay_eval] Group task={task_name} config={config_name} variant={variant or 'S1.0'} "
+            f"[replay_eval] Group task={task_name} config={config_name} variant={variant or 'S1.0-s'} "
             f"seed={seed} episodes={len(items)}",
             flush=True,
         )

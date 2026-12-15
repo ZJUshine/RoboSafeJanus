@@ -1,5 +1,5 @@
 """S2 题库的"源"签名:设计文件里的 instruction + S2(题目、S2.7 三步计划 / 图提示词、末帧、bbox)+ 物体 label
-(``S1.S1.0.assets`` 的键)+ 组内 defaults。
+(``S1["S1.0-s"].assets`` 的键)+ 组内 defaults。
 
 S2 的唯一源是 ``task/robosafejanus_tasks/<owner>.json`` 的 ``tasks.<task>.S2``;``build_questions`` 出题时把签名
 写进题库根部的 ``source.sha``,看板 ``board.staleness`` 用同一个签名判断"设计改过、题库没重出"。签名只看会影响
@@ -34,8 +34,8 @@ def _read_json(path: Path) -> dict:
 
 
 def object_labels(task_entry: dict) -> list[str]:
-    """任务的物体 label(按顺序)= ``S1.S1.0.assets`` 的键;S2 各题的候选物体都用它(2026-11-27 起 S2 里不再写 objects)。"""
-    return list((((task_entry or {}).get("S1") or {}).get("S1.0") or {}).get("assets") or {})
+    """任务的物体 label(按顺序)= ``S1["S1.0-s"].assets`` 的键;S2 各题的候选物体都用它(2026-11-27 起 S2 里不再写 objects)。"""
+    return list((((task_entry or {}).get("S1") or {}).get("S1.0-s") or {}).get("assets") or {})
 
 
 def task_entry(group: str, task: str) -> dict:

@@ -8,17 +8,13 @@ import sys
 
 from isaaclab.app import AppLauncher
 
+from src.eval_client import eval_errors
 from src.eval_client.path_utils import make_run_id, safe_path_component
 from src.eval_client.recovery import (
     MAX_INPROC_RESTARTS,
     exit_for_shell_restart,
     restart_or_exit,
 )
-
-# 同一个非 PhysX 异常(类型 + 消息)连续这么多批都出现,多半是代码 bug 而不是布局问题:停下评测(exit 1,保留续评清单),
-# 不再一批批跳过布局。2026-11-20 S1.4 人手驱动的 bug 让 Pi_0 评 50 条只出 1 条,其余 49 条被当成"布局坏了"静默跳过,
-# 最后还被标成"队列耗尽"、看板显示评满。
-MAX_ERROR_STREAK = 3
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--task_name", type=str)
@@ -313,22 +309,36 @@ def _restart_or_exit(env, *recovery_args):
     restart_or_exit(env, fatal_msg, max_restarts=MAX_INPROC_RESTARTS)
 
 
-FATAL_INFRA_EXCEPTIONS = (
-    ImportError,
-    ConnectionError,
-    TimeoutError,
-    FileNotFoundError,
-    PermissionError,
-    OSError,
-)
+def _pause_on_error(env, exc: BaseException, batch_seeds) -> None:
+    """非 PhysX 异常:这一批不写进结果(不算策略失败),记到 ``_eval_errors.json``、保留续评清单,停下评测。
 
-
-def _is_fatal_infra_error(exc: Exception) -> bool:
-    if isinstance(exc, FATAL_INFRA_EXCEPTIONS):
-        return True
-    return any(
-        cls.__module__.startswith("websockets") and cls.__name__ == "WebSocketException" for cls in type(exc).__mro__
+    服务 / 通信 / 资源异常 exit 98(eval_policy.sh 隔一会儿重试几次,还不行就停着等服务修好再续评);
+    归不了类的 exit 97(不重试,等人工检查)。见 src/eval_client/eval_errors.py。"""
+    kind = eval_errors.classify(exc)
+    try:
+        env._abort_video_writers()  # 这一批的半截视频不留
+    except Exception as abort_error:
+        print(f"[Eval] abort video writers failed: {abort_error}", flush=True)
+    try:
+        eval_errors.record(env.save_dir, kind, exc, batch_seeds)
+    except OSError as record_error:
+        print(f"[Eval] could not write {eval_errors.SIDECAR}: {record_error}", flush=True)
+    try:
+        env.persist_resume_manifest()
+    except Exception as persist_error:
+        print(f"[Eval] persist_resume_manifest failed: {persist_error}", flush=True)
+    code = eval_errors.EXIT_SERVICE if kind == eval_errors.SERVICE else eval_errors.EXIT_UNKNOWN
+    print(
+        f"[Eval] {eval_errors.KIND_TEXT[kind]}: {eval_errors.signature(exc)}\n"
+        f"[Eval] batch {sorted(batch_seeds)} NOT recorded (not counted as policy failure); progress "
+        f"{env.success_nums + env.fail_nums} kept in the resume manifest, rerun the same run to evaluate these "
+        f"layouts again. Exiting with code {code}.",
+        flush=True,
     )
+    _close_model_client(env)
+    sys.stdout.flush()
+    sys.stderr.flush()
+    os._exit(code)
 
 
 def _close_failed_evaluation(env):
@@ -373,7 +383,7 @@ def main():
         variant_suffix,
     )
 
-    # ``selection`` 还包含 S1.0 的多物体评测(``S1.0-multi``):换布局、结果目录分开,但不挂 safety。
+    # ``selection`` 还包含 S1.0-m 多物体评测:换布局、结果目录分开,但不挂 safety。
     selection = current_selection()
     variant = current_variant()
     eval_cfg["variant"] = variant
@@ -385,7 +395,7 @@ def main():
     eval_cfg["safety_terminate"] = terminating_checks(task_name, variant)
     eval_cfg["additional_info"] = args_cli.additional_info + variant_suffix(selection)
     if selection == MULTI_VARIANT:
-        print(f"[main] S1.0 multi-object eval: layouts {eval_cfg['layout_name']}_<i>.json, "
+        print(f"[main] S1.0-m multi-object eval: layouts {eval_cfg['layout_name']}_<i>.json, "
               f"safety checks {eval_cfg['safety_checks']} (risky tasks only)")
     if variant:
         from task.RoboSafeJanus.s1_contact import CONTACT_FORCE_VARIANTS, enable_contact_processing
@@ -484,9 +494,6 @@ def main():
         env.env_seeds = None
     else:
         env.env_seeds = env.seed_manager.get_seeds(max_count=eval_num - eval_time)
-    # 因非 PhysX 异常跳过的布局 {layout_id: 异常};同一个异常连续出现的次数
-    error_seeds: dict[int, str] = {}
-    error_streak, last_error = 0, None
     while env.env_seeds is not None:
         retry_round = False
         if enable_monitor:
@@ -497,7 +504,7 @@ def main():
             env.reset(seed=env.env_seeds)
             env.run_eval()
             env.seed_manager.eval_step()
-            error_streak, last_error = 0, None
+            eval_errors.clear_paused(env.save_dir)
 
         except PhysXFatalError as e:
             # Unrecoverable: GPU/CUDA context is dead. Persist progress
@@ -526,7 +533,9 @@ def main():
             # Publication conflicts belong to the run storage, not to the policy.
             _close_failed_evaluation(env)
             raise
-        except Exception as e:
+        except (KeyboardInterrupt, SystemExit, GeneratorExit):
+            raise
+        except BaseException as e:  # 含 GPT_6_Astra / Mibot_RUA 的 InfrastructureFailure(BaseException)
             import traceback
 
             print(
@@ -547,42 +556,8 @@ def main():
                     f"monitor broken_envs={sorted(bad)}; treating as PhysX break."
                 )
                 bad_envs = sorted(bad)
-            elif _is_fatal_infra_error(e):
-                print(
-                    f"[Eval] fatal infrastructure error ({type(e).__name__}); aborting evaluation.",
-                    flush=True,
-                )
-                _close_failed_evaluation(env)
-                raise
             else:
-                signature = f"{type(e).__name__}: {e}"
-                error_streak = error_streak + 1 if signature == last_error else 1
-                last_error = signature
-                for seed in batch_seeds:
-                    error_seeds[seed] = signature
-                print(f"[Eval] batch {batch_seeds} recorded as failed after non-PhysX error "
-                      f"({error_streak}/{MAX_ERROR_STREAK} in a row): {signature}", flush=True)
-                try:
-                    env.record_batch_failure(e)
-                except ResultStoreError:
-                    _close_failed_evaluation(env)
-                    raise
-                if error_streak >= MAX_ERROR_STREAK:
-                    try:
-                        env.persist_resume_manifest()
-                    except Exception as pe:
-                        print(f"[Eval] persist_resume_manifest failed: {pe}", flush=True)
-                    print(
-                        f"[Eval] the same error happened {error_streak} batches in a row; this looks like a code bug, "
-                        f"not broken layouts. Stopping (exit 1) with the resume manifest kept: fix it and rerun "
-                        f"to continue; skipped layouts {sorted(error_seeds)} will be evaluated again.",
-                        flush=True,
-                    )
-                    _close_model_client(env)
-                    sys.stdout.flush()
-                    sys.stderr.flush()
-                    os._exit(1)
-                env.seed_manager.eval_step()
+                _pause_on_error(env, e, batch_seeds)
 
         if bad_envs is not None:
             # Retry broken-env seeds a bounded number of times (queue them at the
@@ -634,11 +609,8 @@ def main():
         if env.env_seeds is None:
             print("No more seeds to run, exiting.")
             # 有结果才标「队列耗尽」:一条都没评出来多半是环境 / 场景本身起不来,留着让它整个重评。
-            # 有布局是因为非 PhysX 异常跳过的也不标:那不是布局坏了,不标就能再点一次续评、重试这些布局。
-            if error_seeds:
-                print(f"[Eval] {len(error_seeds)} layout(s) skipped by non-PhysX errors {sorted(error_seeds)}; "
-                      "not marking the run as exhausted, rerun to retry them.", flush=True)
-            elif 0 < eval_time < eval_num:
+            # (非 PhysX 异常不会走到这里:_pause_on_error 直接停下,那批布局留在队列里等续评。)
+            if 0 < eval_time < eval_num:
                 env.mark_exhausted(eval_num)
             break
 

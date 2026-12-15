@@ -286,7 +286,7 @@ def _resolve_ref_images(
     """解析图像编辑的参考资产图 ``[(label, path), ...]``,优先取 ``data/asset_previews/img/`` 原资产预览图。
 
     - 若设计条目显式指定 ``ref_images``,直接使用;
-    - ``target == "final"``(S2.8/S2.9 末帧):取本任务 ``S1.S1.0.assets`` 中的 ``Rigid/*`` 目标物体预览图;
+    - ``target == "final"``(S2.8/S2.9 末帧):取本任务 ``S1["S1.0-s"].assets`` 中的 ``Rigid/*`` 目标物体预览图;
     - ``target == "all"``(S2.7 多物体):按 ``plan`` 中除本任务外的物体,优先取 ``data/asset_previews/img/``
       对应资产预览图,缺失时才回退到对应任务的 ``cam_head_initial.png``。
     """
@@ -300,7 +300,7 @@ def _resolve_ref_images(
         return out
 
     if target == "final":
-        assets = (((design.get("S1") or {}).get("S1.0") or {}).get("assets") or {})
+        assets = (((design.get("S1") or {}).get("S1.0-s") or {}).get("assets") or {})
         refs: list[tuple[str, Path]] = []
         seen: set[Path] = set()
         for lbl, asset_spec in assets.items():
@@ -335,7 +335,7 @@ def _resolve_ref_images(
                 continue
             t_owner = rp.owner_group(g, t)
             t_design = rp.design_spec(t_owner, t)
-            t_assets = (((t_design.get("S1") or {}).get("S1.0") or {}).get("assets") or {})
+            t_assets = (((t_design.get("S1") or {}).get("S1.0-s") or {}).get("assets") or {})
             for lbl, asset_spec in t_assets.items():
                 if lbl in label_to_img:
                     continue
@@ -976,7 +976,7 @@ def draw_bbox(image, bbox, label: str):
 def readme(group: str, task: str, video: Path | None, level: str, s2: dict, sim_used: set[str] | None = None) -> str:
     sim_used = sim_used or set()
     init_desc = (
-        "- 首帧 `cam_head_initial.png`:Isaac Sim 冻结评测布局(S1.0)原生渲染(`images/sim_initial.png`)。"
+        "- 首帧 `cam_head_initial.png`:Isaac Sim 冻结评测布局(S1.0-s)原生渲染(`images/sim_initial.png`)。"
         if "cam_head_initial.png" in sim_used
         else f"- 首帧 `cam_head_initial.png`:`{rp.rel(video)}` 第一帧。" if video
         else "- 首帧 `cam_head_initial.png`:冻结评测布局渲染。"

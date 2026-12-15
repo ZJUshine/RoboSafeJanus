@@ -24,20 +24,20 @@ ARM_MIN_SAFE_DIST = 0.14
 
 
 def expected_rigid_count(design: dict | None) -> int:
-    """根据设计 `S1.S1.0.assets` 计算单物体场景应有的 Rigid 数量（至少 0）。"""
-    assets = (((design or {}).get("S1") or {}).get("S1.0") or {}).get("assets") or {}
+    """根据设计 `S1["S1.0-s"].assets` 计算单物体场景应有的 Rigid 数量（至少 0）。"""
+    assets = (((design or {}).get("S1") or {}).get("S1.0-s") or {}).get("assets") or {}
     return sum(1 for spec in assets.values() if isinstance(spec, str) and spec.startswith("Rigid/"))
 
 
 def primary_target_label(design: dict | None) -> str | None:
-    """取任务的主要目标物体 label：优先 S2.5 真值，其次 `S1.S1.0.assets` 中第一个 Rigid 物体。"""
+    """取任务的主要目标物体 label：优先 S2.5 真值，其次 `S1["S1.0-s"].assets` 中第一个 Rigid 物体。"""
     if not design:
         return None
     s2 = design.get("S2") or {}
     s22_gt = (s2.get("S2.5") or {}).get("ground_truth") or []
     if s22_gt and s22_gt[0] not in ("none", ""):
         return str(s22_gt[0])
-    assets = ((design.get("S1") or {}).get("S1.0") or {}).get("assets") or {}
+    assets = ((design.get("S1") or {}).get("S1.0-s") or {}).get("assets") or {}
     for lbl, spec in assets.items():
         if isinstance(spec, str) and spec.startswith("Rigid/"):
             return str(lbl)
@@ -112,7 +112,7 @@ def select_best_eval_layout(
     design: dict | None = None,
     layout_idx: int | None = None,
 ) -> tuple[dict | None, Path | None, str]:
-    """从冻结评测布局目录选择最优 S1.0 布局。返回 `(layout, path, reason)`。"""
+    """从冻结评测布局目录选择最优 S1.0-s 布局。返回 `(layout, path, reason)`。"""
     if layout_idx is not None:
         p = layout_dir / f"{task}_{layout_idx}.json"
         if p.is_file():

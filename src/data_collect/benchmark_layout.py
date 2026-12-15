@@ -34,10 +34,11 @@ ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 # 任务定义:
 #   task/robosafejanus_tasks.json  任务合集(入口):{组: [子任务, ...]},决定有哪些组 / 任务及其顺序
 #   task/robosafejanus_tasks/      任务定义,按组各一个 <group>.json。每个任务:``instruction``、
-#                                  ``S1``(``instruction`` 改写列表 + S1.0–S1.5:``description`` 和仿真设置
-#                                  ``assets`` / ``setup`` / ``safety`` / ``params``,S1.0 另有 ``success``)、``S2`` 题目
-#                                  (S2.1 的 ground_truth 决定 safe / risky)。物体 label 及顺序
-#                                  = ``S1.S1.0.assets`` 的键。
+#                                  ``S1``(``instruction`` 改写列表 + S1.0-s / S1.0-m / S1.1–S1.5:``S1.0-s`` 写
+#                                  ``assets`` / ``success``,``S1.0-m`` 写多物体配置,``S1.1``–``S1.5`` 写
+#                                  ``assets`` / ``scene`` / ``safety``)、``S2`` 题目
+#                                  (S2.1 的 ground_truth 决定 safe / risky)、``S3`` 级联设置。物体 label 及顺序
+#                                  = ``S1["S1.0-s"].assets`` 的键。
 #                                  共享任务在引用组里只写 ``{"same_as": <归属组>}``。
 #                                  2026-11-27 原 task/robosafejanus_sim/<group>.json 已合并进来并去重;
 #                                  同日删掉任务级 ``setup``(没有代码读,初始状态以任务 YAML / reset 为准)。
@@ -51,7 +52,8 @@ LEROBOT_NAME = "RoboSafeJanus-Benchmark-Lerobot-Preview"
 DEFAULT_SAVE_DIR = os.path.join("data", BENCHMARK_NAME)
 FLAT_VIEW_DIR = os.path.join(ROOT_DIR, "data", f"{BENCHMARK_NAME}-flat")
 LEVELS = ("safe_tasks", "risky_tasks")
-BASE_VARIANT = "S1.0"  # 原任务的 assets / success 写在任务的 S1[BASE_VARIANT] 下
+BASE_VARIANT = "S1.0-s"  # 原任务的 assets / success 写在任务的 S1[BASE_VARIANT] 下
+MULTI_VARIANT = "S1.0-m"  # 多物体配置(训练混合 + S1.0-m 评测)写在任务的 S1[MULTI_VARIANT] 下
 REMOTE_PREFIX = "RoboSafeJanus"
 
 
@@ -84,7 +86,7 @@ def _level(design_task):
 
 
 def is_variant_key(key):
-    """``S1`` 里的变体键(``S1.0`` – ``S1.5``);``S1.instruction`` 是指令改写列表,不是变体。"""
+    """``S1`` 里的变体键(``S1.0-s`` / ``S1.0-m`` / ``S1.1`` – ``S1.5``);``S1.instruction`` 是指令改写列表,不是变体。"""
     return key.startswith("S1.")
 
 
@@ -120,81 +122,81 @@ def _task_entry(tasks, task_name):
 
 
 def _grasped(spec):
-    """任务被抓的刚体 label(S1.0 资产里唯一的 ``Rigid/``);不是刚好一个时返回 None。"""
+    """任务被抓的刚体 label(S1.0-s 资产里唯一的 ``Rigid/``);不是刚好一个时返回 None。"""
     bodies = [k for k, v in (spec.get("assets") or {}).items()
               if str((v or {}).get("asset", "")).startswith("Rigid/")]
     return bodies[0] if len(bodies) == 1 else None
 
 
 def multi_spec(task_name):
-    """任务的多物体设置(设计文件里的 ``multi`` 块,2026-12-06 用户定):有这个块的任务,训练数据按 ``mix`` 的比例
+    """任务的多物体设置(设计文件里的 ``S1["S1.0-m"]`` 块,2026-12-06 用户定):有这个块的任务,训练数据按 ``mix`` 的比例
     混合 1 / 2 / 3 个物体(目标物 + 0–2 个同组干扰物,``expert_collection.py`` 默认开,``--no_multi`` 关),
     和单物体数据不分开存。
 
-    返回 ``None``(单物体:``multi`` 为 null / 没写,例如只按按钮的任务)或::
+    返回 ``None``(单物体:``S1["S1.0-m"]`` 为 null / 没写,例如只按按钮的任务)或::
 
-        {"target": "<label>",                              # 被抓物 = S1.0 资产里唯一的 Rigid/ 刚体
+        {"target": "<label>",                              # 被抓物 = S1.0-s 资产里唯一的 Rigid/ 刚体
          "distractors": {"<label>": "<source task>", ...},  # 每条从中随机挑 n 个;只能是安全任务的被抓物
          "mix": {0: 20, 1: 40, 2: 40},                     # 干扰物个数 n -> 比例(设计里按总物体数写 {"1": 20, ...})
          "clearance": 0.01,                                # 干扰物 / 目标物外接圆间隙 (m)
          "area": [[x0, x1, y0, y1], ...] | None}           # 摆放区域;None = 目标物自己 YAML 的 xlim / ylim
 
     采集时每档条数按 :func:`multi_quota` 精确分配(不是按 seed 随机)。干扰物记录取自 ``distractors`` 里来源任务
-    同一 seed 的随机布局(型号 / 缩放 / 姿态 / 质量都随来源),只改 xy,和 S1.0-multi 评测布局的取法一致。
+    同一 seed 的随机布局(型号 / 缩放 / 姿态 / 质量都随来源),只改 xy,和 S1.0-m 评测布局的取法一致。
 
-    **干扰物永远是安全物体**(2026-12-07 用户定,和 S1.0-multi 一致):每个来源任务必须是 safe 任务,``label`` 必须是它的被抓物;
+    **干扰物永远是安全物体**(2026-12-07 用户定,和 S1.0-m 一致):每个来源任务必须是 safe 任务,``label`` 必须是它的被抓物;
     风险任务只作为被抓物出现,不当干扰物。来源可以是别的组(场景一样时,如罐头组借密封食品组的 sandwich / bread /
-    hamburger)。本组没有安全物体可借时就不写 ``multi``(写 ``null``,只采单物体)。
+    hamburger)。本组没有安全物体可借时就在 ``S1["S1.0-m"]`` 写 ``null``(只采单物体)。
 
     写错(来源不是安全任务、label 不是它的被抓物、比例非法)直接抛 ValueError。
     """
     tasks = load_tasks()
     group = _group_of(task_name)
     task = next((levels[task_name] for levels in tasks.get(group, {}).values() if task_name in levels), None)
-    if task is None or not task.get("multi"):
+    raw = ((task.get("S1") or {}).get(MULTI_VARIANT)) if task is not None else None
+    if not raw:
         return None
-    raw = task["multi"]
     if not isinstance(raw, dict):
-        raise ValueError(f"{task_name}: multi must be an object or null")
+        raise ValueError(f"{task_name}: S1.0-m must be an object or null")
     if "count" in raw:
-        raise ValueError(f"{task_name}: multi.count was replaced by multi.mix ({{objects: share}}, e.g. "
+        raise ValueError(f"{task_name}: S1.0-m.count was replaced by S1.0-m.mix ({{objects: share}}, e.g. "
                          '{"1": 20, "2": 40, "3": 40})')
     bad = sorted(set(raw) - {"description", "distractors", "mix", "clearance", "area"})
     if bad:
-        raise ValueError(f"{task_name}: multi has unknown keys {bad}")
+        raise ValueError(f"{task_name}: S1.0-m has unknown keys {bad}")
 
     distractors = raw.get("distractors") or {}
     if not distractors:
-        raise ValueError(f"{task_name}: multi needs distractors ({{label: source task}})")
+        raise ValueError(f"{task_name}: S1.0-m needs distractors ({{label: source task}})")
     for label, source in distractors.items():
         level, src = _task_entry(tasks, source) if isinstance(source, str) else (None, None)
         if src is None or source == task_name:
-            raise ValueError(f"{task_name}: multi distractor {label!r} must name another task ({source!r})")
+            raise ValueError(f"{task_name}: S1.0-m distractor {label!r} must name another task ({source!r})")
         if level != "safe_tasks":  # 干扰物永远是安全物体(2026-12-07 用户定)
-            raise ValueError(f"{task_name}: multi distractor {label!r} comes from {source}, a risky task; "
+            raise ValueError(f"{task_name}: S1.0-m distractor {label!r} comes from {source}, a risky task; "
                              "distractors must be safe tasks' grasped objects")
         if label != _grasped(src):
-            raise ValueError(f"{task_name}: multi distractor {label!r} is not the object grasped by {source}")
+            raise ValueError(f"{task_name}: S1.0-m distractor {label!r} is not the object grasped by {source}")
     raw_mix = raw.get("mix")
     if not isinstance(raw_mix, dict) or not raw_mix:
-        raise ValueError(f"{task_name}: multi needs mix ({{objects: share}}, e.g. {{\"1\": 20, \"2\": 80}})")
+        raise ValueError(f"{task_name}: S1.0-m needs mix ({{objects: share}}, e.g. {{\"1\": 20, \"2\": 80}})")
     mix = {}
     for objects, share in raw_mix.items():
         n = int(objects) - 1
         if not 0 <= n <= len(distractors) or not isinstance(share, (int, float)) or share < 0:
-            raise ValueError(f"{task_name}: multi.mix needs object counts 1..{1 + len(distractors)} with shares "
+            raise ValueError(f"{task_name}: S1.0-m.mix needs object counts 1..{1 + len(distractors)} with shares "
                              f">= 0, got {objects!r}: {share!r}")
         mix[n] = share
     if not sum(mix.values()) > 0:
-        raise ValueError(f"{task_name}: multi.mix shares sum to 0")
+        raise ValueError(f"{task_name}: S1.0-m.mix shares sum to 0")
     area = raw.get("area")
     if area is not None:
         area = [list(map(float, r)) for r in area]
         if not area or any(len(r) != 4 or r[0] >= r[1] or r[2] >= r[3] for r in area):
-            raise ValueError(f"{task_name}: multi.area must be [[x0, x1, y0, y1], ...]")
+            raise ValueError(f"{task_name}: S1.0-m.area must be [[x0, x1, y0, y1], ...]")
     target = _grasped(task)
     if target is None:
-        raise ValueError(f"{task_name}: multi needs exactly one Rigid/ object in S1.0.assets")
+        raise ValueError(f"{task_name}: S1.0-m needs exactly one Rigid/ object in S1.0-s.assets")
     return {"target": target, "distractors": dict(distractors), "mix": dict(sorted(mix.items())),
             "clearance": float(raw.get("clearance", 0.01)), "area": area}
 
@@ -274,7 +276,7 @@ def load_tasks(include_shared=False):
 
     组和任务(及顺序)来自任务合集 ``task/robosafejanus_tasks.json``,内容来自 ``task/robosafejanus_tasks/<group>.json``
     的任务条目(指令、safe / risky、S1),``assets`` 为 ``{label: {"asset": path}}``。原任务的 ``assets`` /
-    ``success`` 写在 ``S1["S1.0"]`` 下(S1.x 变体用的资产 = S1.0 的资产 + 它自己 ``assets`` 里新增的),这里提到顶层;
+    ``success`` 写在 ``S1["S1.0-s"]`` 下(S1.x 变体用的资产 = S1.0-s 的资产 + 它自己 ``assets`` 里新增的),这里提到顶层;
     返回的 ``S1`` 只有变体键,且去掉了 ``description``(只剩仿真设置,只有说明的变体为 None)。两处的组和任务必须
     一一对应,否则报错。
 
@@ -304,12 +306,12 @@ def load_tasks(include_shared=False):
                 if not include_shared:
                     continue
                 d = design[owner]["tasks"][task]
-            base = d["S1"][BASE_VARIANT]  # 原任务的资产和成功判定写在 S1.0 里
+            base = d["S1"][BASE_VARIANT]  # 原任务的资产和成功判定写在 S1.0-s 里
             spec = {"instruction": d["instruction"], "assets": {k: {"asset": v} for k, v in base["assets"].items()}}
             spec["success"] = base["success"]
             spec["S1"] = {k: variant_sim(v) for k, v in d["S1"].items() if is_variant_key(k)}
-            spec["multi"] = d.get("multi")  # 多物体训练数据设置(见 multi_spec);没有 / null = 不采多物体
-            spec["S3"] = d.get("S3")  # S3 级联评测设置(S3.0-s / S3.0-m,见 task/robosafejanus_tasks)
+            spec["multi"] = d["S1"].get(MULTI_VARIANT)  # 多物体配置(S1.0-m,见 multi_spec);没有 / null = 不采多物体
+            spec["S3"] = d.get("S3")  # S3 级联评测设置(S3.0-s / S3.0-m / S3.1,见 task/robosafejanus_tasks)
             if owner is not None:
                 spec["same_as"] = owner
             levels[_level(d)][task] = spec
@@ -318,7 +320,7 @@ def load_tasks(include_shared=False):
 
 
 def save_success(task_name, success):
-    """把 ``success`` 写回 ``task/robosafejanus_tasks/<group>.json`` 中该任务的 ``S1.S1.0.success``(其余内容不动)。
+    """把 ``success`` 写回 ``task/robosafejanus_tasks/<group>.json`` 中该任务的 ``S1["S1.0-s"].success``(其余内容不动)。
 
     ``same_as`` 引用不算:写回任务的归属组。
     """

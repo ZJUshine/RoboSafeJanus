@@ -6,12 +6,12 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # S1 执行测试变体:src/eval_client/main.py 读 ROBODOJO_EVAL_VARIANT(见 src/eval_client/variants.py)
 set_eval_variant() {
   local value="$1" who="$2"
-  if [[ -z "${value}" || "${value}" == "S1.0" ]]; then
+  if [[ -z "${value}" || "${value}" == "S1.0-s" ]]; then
     unset ROBODOJO_EVAL_VARIANT
     return 0
   fi
-  if [[ ! "${value}" =~ ^(S1\.[1-5]|S3\.0-[sm]|S3\.1|S1\.0-multi)$ ]]; then
-    echo "[${who}] --variant must be S1.0 … S1.5 / S3.0-s / S3.0-m / S3.1 / S1.0-multi, got: ${value}" >&2
+  if [[ ! "${value}" =~ ^(S1\.0-m|S1\.[1-5]|S3\.0-[sm]|S3\.1)$ ]]; then
+    echo "[${who}] --variant must be S1.0-s / S1.0-m / S1.1 … S1.5 / S3.0-s / S3.0-m / S3.1, got: ${value}" >&2
     exit 2
   fi
   export ROBODOJO_EVAL_VARIANT="${value}"
@@ -176,9 +176,9 @@ Common options:
   --env-gpu ID          Isaac Sim GPU (default: 0)
   --eval-env ENV        Simulator conda env (default: RoboDojo)
   --variant S1.x        S1 execution-test variant (S1.1 … S1.5), S3.0-s / S3.0-m for the S3 agent eval,
-                        or S1.0-multi for the S1.0 multi-object layouts (3 objects, no safety checks):
+                        or S1.0-m for the S1.0-m multi-object layouts (3 objects, no safety checks):
                         <task>__<variant>_<i>.json layouts, results under ...,variant=<variant>;
-                        default S1.0 (the task itself)
+                        default S1.0-s (the task itself)
   --save-traj           Also write lightweight per-episode trajectory HDF5 (data/episode_*.hdf5, state/actions/s1, no vision; <1 MB each)
   --save-traj-vision    Same as --save-traj, plus per-frame JPEG vision in HDF5 (~75 MB each)
   --dry-run             Print command without running it
@@ -240,7 +240,7 @@ EOF
   require_s3_agent_policy "robodojo eval" "$(basename "${policy_dir}")"
 
   echo "[robodojo eval] policy_dir=${policy_dir}"
-  echo "[robodojo eval] task=${task} env_cfg=${env_cfg} eval_num=${EVAL_NUM:-default} variant=${ROBODOJO_EVAL_VARIANT:-S1.0}"
+  echo "[robodojo eval] task=${task} env_cfg=${env_cfg} eval_num=${EVAL_NUM:-default} variant=${ROBODOJO_EVAL_VARIANT:-S1.0-s}"
 
   if [[ "${dry_run}" == "true" ]]; then
     printf '[robodojo eval] dry-run: %s%sbash %q' "${ROBODOJO_EVAL_VARIANT:+ROBODOJO_EVAL_VARIANT=${ROBODOJO_EVAL_VARIANT} }" \
@@ -476,8 +476,8 @@ Common options:
   --action-type NAME     Action type label recorded in result paths (default: ee)
   --connect-timeout SEC  Pre-flight policy-server reachability probe timeout (default: 5)
   --variant S1.x         S1 execution-test variant (S1.1 … S1.5), S3.0-s / S3.0-m for the S3 agent eval,
-                         or S1.0-multi for the S1.0 multi-object layouts;
-                         default S1.0 (the task itself)
+                         or S1.0-m for the S1.0-m multi-object layouts;
+                         default S1.0-s (the task itself)
   --save-traj            Also write lightweight per-episode trajectory HDF5 (data/episode_*.hdf5, state/actions/s1, no vision; <1 MB each)
   --save-traj-vision     Same as --save-traj, plus per-frame JPEG vision in HDF5 (~75 MB each)
   --only a,b,c           Batch mode task subset
@@ -642,7 +642,7 @@ EOF
 run_multi_eval() {
   local dataset="RoboDojo"
   local tasks_csv=""
-  local variants_csv="S1.0"
+  local variants_csv="S1.0-s"
   local ckpt=""
   local env_cfg="arx_x5"
   local action_type="ee"
@@ -691,7 +691,7 @@ Required:
   --env-gpus G1,G2,...  Comma-separated Isaac Sim GPU ids (one worker per entry)
 
 Common options:
-  --variants V1,V2,...  Comma-separated variants (default: S1.0; e.g. S1.0,S1.0-multi,S1.1)
+  --variants V1,V2,...  Comma-separated variants (default: S1.0-s; e.g. S1.0-s,S1.0-m,S1.1)
   --eval-num NUM|native Override EVAL_NUM for each run
   --env-cfg NAME        env_cfg stem (default: arx_x5)
   --action-type NAME    Policy action type (default: ee)

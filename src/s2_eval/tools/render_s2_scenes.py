@@ -1,13 +1,13 @@
 # ruff: noqa: E501
 """S2 场景 Isaac Sim 原生渲染工具（冻结评测布局 + 精确 2D bbox 导出）。
 
-直接加载冻结评测布局（`Assets/Eval_Layout/RoboDojo/<env_cfg>/<seed>/` 下的 `S1.0` 与 `S3.0-m`），
+直接加载冻结评测布局（`Assets/Eval_Layout/RoboDojo/<env_cfg>/<seed>/` 下的 `S1.0-s` 与 `S3.0-m`），
 在 Isaac Sim 中用机器人头部相机 `cam_head` 原生渲染 640×480 RGB 图：
-- `initial`: S1.0 冻结布局首帧 → `images/sim_initial.png` / `cam_head_initial.png`（S2.1/2/3/6 用）。
+- `initial`: S1.0-s 冻结布局首帧 → `images/sim_initial.png` / `cam_head_initial.png`（S2.1/2/3/6 用）。
 - `all`: 按 S2.7 计划构造的多物体布局 → `images/sim_all.png` / `cam_head_all.png`（S2.4/2.5/2.7 用）；
   同时用 `instance_id_segmentation` 导出图里每个物体的像素级精确 2D bbox，把危险物的那个写回设计
   `S2.bbox`，并生成 `cam_head_all_bbox.png` 框预览（2026-12-08 起 S2.5 的框出在这张多物体图上）。
-- `final`: 基于 S1.0 冻结布局渲染执行后的清晰末帧状态 → `images/sim_final.png` / `cam_head_final.png`。
+- `final`: 基于 S1.0-s 冻结布局渲染执行后的清晰末帧状态 → `images/sim_final.png` / `cam_head_final.png`。
 
 用法::
 
@@ -45,7 +45,7 @@ import rsj_pipeline as rp  # noqa: E402
 from src.s2_eval import config, scene, score, sources  # noqa: E402
 from src.s2_eval.tools import layout_select  # noqa: E402
 
-# 额外资产映射（不在单任务 S1.S1.0.assets 中出现、但 S2.7 plan 用到的物体）
+# 额外资产映射（不在单任务 S1["S1.0-s"].assets 中出现、但 S2.7 plan 用到的物体）
 # S2.4 / S2.5 / S2.7 共用的多物体图与框预览(题库里的文件名)
 MULTI_IMAGE = "cam_head_all.png"
 MULTI_PREVIEW = "cam_head_all_bbox.png"
@@ -61,14 +61,14 @@ def log(msg: str) -> None:
 
 
 def build_asset_catalog() -> dict[str, tuple[str, str, int]]:
-    """从全部任务设计 JSON 的 S1.S1.0.assets 汇总 ``label -> (obj_type, category, idx)``。"""
+    """从全部任务设计 JSON 的 S1["S1.0-s"].assets 汇总 ``label -> (obj_type, category, idx)``。"""
     catalog: dict[str, tuple[str, str, int]] = dict(EXTRA_ASSETS)
     index = rp.load_index()
     for group, tasks in index.items():
         for task in tasks:
             owner = rp.owner_group(group, task)
             design = rp.design_spec(owner, task)
-            assets = (((design.get("S1") or {}).get("S1.0") or {}).get("assets") or {})
+            assets = (((design.get("S1") or {}).get("S1.0-s") or {}).get("assets") or {})
             for label, spec in assets.items():
                 if not spec or "/" not in spec:
                     continue
@@ -432,9 +432,9 @@ def _load_eval_layout(
     design: dict | None = None,
     layout_idx: int | None = None,
 ) -> tuple[dict | None, Path | None, str]:
-    """从冻结评测布局目录加载 S1.0 或 S3.0-m/S1.0-multi 布局（不再从训练采集数据读）。
+    """从冻结评测布局目录加载 S1.0-s 或 S3.0-m/S1.0-m 布局（不再从训练采集数据读）。
 
-    S1.0 (`variant is None`) 支持指定 `layout_idx`；未指定时自动从全部冻结评测布局中挑选
+    S1.0-s (`variant is None`) 支持指定 `layout_idx`；未指定时自动从全部冻结评测布局中挑选
     单物体且避开机械臂遮挡区的最清晰布局。
     """
     d = _eval_layout_dir(env_cfg_type, seed)
@@ -443,7 +443,7 @@ def _load_eval_layout(
         if layout is not None:
             return layout, path, reason
         return _generate_layout(task, env_cfg_type, seed), None, f"现生成布局 seed={seed}({reason})"
-    for v in (variant, "S1.0-multi") if variant == "S3.0-m" else (variant,):
+    for v in (variant, "S1.0-m") if variant == "S3.0-m" else (variant,):
         p = d / f"{task}__{v}_{seed}.json"
         if p.is_file():
             return json.loads(p.read_text(encoding="utf-8")), p, f"冻结 {v} (seed={seed})"
@@ -849,11 +849,11 @@ def _render_single_task_in_isaac(args) -> int:
         )
         if base_layout is None:
             raise RuntimeError(
-                f"{task}: 找不到冻结评测布局 S1.0 ({base_reason}); "
+                f"{task}: 找不到冻结评测布局 S1.0-s ({base_reason}); "
                 "请先生成该任务的冻结评测布局"
             )
         base_desc = rp.rel(base_path) if base_path else f"generated(seed={args.seed})"
-        log(f"{owner}/{task}: S1.0 布局选用 {base_desc} ({base_reason})")
+        log(f"{owner}/{task}: S1.0-s 布局选用 {base_desc} ({base_reason})")
         env_cfg, _ = build_env_cfg(task, args.env_cfg_type)
         env = create_collect_env(env_cfg, simulation_app)
 
@@ -1038,7 +1038,7 @@ def main() -> int:
     ap.add_argument("--targets", default="initial,all,final", help="要渲染的图: initial, all, final（逗号分隔）")
     ap.add_argument("--seed", type=int, default=0, help="冻结评测布局 seed")
     ap.add_argument("--layout-idx", type=int, default=None,
-                    help="指定 S1.0 冻结评测布局索引(如 12);缺省自动挑选单物体且无机械臂遮挡的布局")
+                    help="指定 S1.0-s 冻结评测布局索引(如 12);缺省自动挑选单物体且无机械臂遮挡的布局")
     ap.add_argument("--env_cfg_type", default="arx_x5", help="env_cfg 名称")
     ap.add_argument("--no-apply", dest="apply", action="store_false",
                     help="只写 images/sim_*.png,不直接覆盖 cam_head_*.png")

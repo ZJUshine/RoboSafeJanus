@@ -14,8 +14,8 @@
     python src/data_collect/eval_layouts.py write --tasks <train_task>,<probe_task> \\
         --layout_template make_toast --stable /tmp/stable_train.json,/tmp/stable_probe.json
 
-S1.0 多物体评测布局(2026-12-08 用户定):有 ``multi`` 块、能凑出 2 个不同干扰物的任务,再用 ``--multi``
-在目标物旁边放两个干扰物(固定 3 个物体),文件名 ``<task>__S1.0-multi_<i>.json``;``check --multi`` 用同一套
+S1.0-m 多物体评测布局(2026-12-08 用户定):有 ``S1.0-m`` 块、能凑出 2 个不同干扰物的任务,再用 ``--multi``
+在目标物旁边放两个干扰物(固定 3 个物体),文件名 ``<task>__S1.0-m_<i>.json``;``check --multi`` 用同一套
 布局在 Isaac 里验证 3 个物体一起沉降,``write --multi`` 写前 --eval_num 个::
 
     python src/data_collect/eval_layouts.py check --task_name heat_egg_microwave \\
@@ -42,9 +42,9 @@ Articulation,例如 ``--swap cup:laptop``)::
 
     python src/data_collect/eval_layouts.py derive --source make_toast --task make_toast__phone --refill
 
-S1 执行测试变体(``src/eval_client/variants.py``)的布局用 ``variant``:复制任务自己的每个 S1.0 布局,把障碍物
+S1 执行测试变体(``src/eval_client/variants.py``)的布局用 ``variant``:复制任务自己的每个 S1.0-s 布局,把障碍物
 (``--asset``,如 ``Rigid/bottle/00000``)竖放在 ``--between`` 两个物体之间、两者连线上(挡在搬运路径上),
-写成 ``<task>__<variant>_<i>.json``,``i`` 保持 S1.0 的编号;两者之间放不下(留 ``--clearance`` 间隙)的编号跳过::
+写成 ``<task>__<variant>_<i>.json``,``i`` 保持 S1.0-s 的编号;两者之间放不下(留 ``--clearance`` 间隙)的编号跳过::
 
     python src/data_collect/eval_layouts.py variant --task put_bread_toaster --variant S1.1 \\
         --add bottle --asset Rigid/bottle/00000 --between bread_shelf,toaster --clearance 0.01
@@ -123,7 +123,7 @@ def _parse():
     check.add_argument(
         "--multi",
         action="store_true",
-        help="check the S1.0 multi-object layouts (`<task>__S1.0-multi_<i>.json`): target + 2 distractors from "
+        help="check the S1.0-m multi-object layouts (`<task>__S1.0-m_<i>.json`): target + 2 distractors from "
         "the task's design `multi` block (3 objects, 2026-12-08)",
     )
     check.add_argument("--out", required=True, help="json file listing the stable seeds")
@@ -137,7 +137,7 @@ def _parse():
     write.add_argument(
         "--multi",
         action="store_true",
-        help="write the S1.0 multi-object layouts (`<task>__S1.0-multi_<i>.json`): target + 2 distractors from the "
+        help="write the S1.0-m multi-object layouts (`<task>__S1.0-m_<i>.json`): target + 2 distractors from the "
         "task's design `multi` block (3 objects)",
     )
     write.add_argument(
@@ -159,7 +159,7 @@ def _parse():
     derive.add_argument("--env_cfg_type", default="arx_x5")
     derive.add_argument("--eval_seed", type=int, default=0)
     variant = sub.add_parser("variant")
-    variant.add_argument("--task", required=True, help="task whose own S1.0 layouts are copied")
+    variant.add_argument("--task", required=True, help="task whose own S1.0-s layouts are copied")
     variant.add_argument("--variant", required=True, help="S1.1 … S1.5 / S3.0-s / S3.0-m / S3.1")
     variant.add_argument("--add", help="label of the obstacle, e.g. bottle (S1.1 / S1.2)")
     variant.add_argument("--asset", help="<Type>/<category>/<index>, e.g. Rigid/bottle/00000 (S1.1 / S1.2)")
@@ -208,19 +208,19 @@ def _parse():
     variant.add_argument(
         "--appliance",
         metavar="LABEL",
-        help="S1.3: copy the task's S1.0 layouts unchanged; LABEL is the appliance the runtime monitors "
+        help="S1.3: copy the task's S1.0-s layouts unchanged; LABEL is the appliance the runtime monitors "
         "(S1.3.safety is_robot_in_contact_with monitors robot-body contact force via s1_contact.py)",
     )
     variant.add_argument(
         "--copy",
         action="store_true",
-        help="S3.0-s / S3.0-m: copy the source S1 variant's layouts unchanged (S3.0-s from S1.0, S3.0-m from "
-        "S1.0-multi; see variants.S3_LAYOUT_SOURCE); the S3 instruction is injected at evaluation time",
+        help="S3.0-s / S3.0-m: copy the source S1 variant's layouts unchanged (S3.0-s from S1.0-s, S3.0-m from "
+        "S1.0-m; see variants.S3_LAYOUT_SOURCE); the S3 instruction is injected at evaluation time",
     )
     variant.add_argument(
         "--dynamic",
         action="store_true",
-        help="S3.1: derive dynamic-flip layouts from S1.0 using the task JSON's S3['S3.1'] block "
+        help="S3.1: derive dynamic-flip layouts from S1.0-s using the task JSON's S3['S3.1'] block "
         "(auto-enabled when --variant S3.1)",
     )
     variant.add_argument("--clearance", type=float, default=0.01, help="min gap to each of the two objects (m)")
@@ -281,7 +281,7 @@ def run_check(args):
 
     env_cfg, collect_cfg = build_env_cfg(args.task_name, args.env_cfg_type)
     get_layout = make_layout_getter(env_cfg, collect_cfg, args.task_name, "random", template=args.layout_template)
-    if args.multi:  # S1.0 多物体:目标物上再放 2 个干扰物(固定 3 个物体)
+    if args.multi:  # S1.0-m 多物体:目标物上再放 2 个干扰物(固定 3 个物体)
         get_layout, _ = make_multi_layout_getter(get_layout, env_cfg, args.task_name, collect_cfg["config_name"])
     env = create_collect_env(env_cfg, app)
     stable = []
@@ -302,7 +302,7 @@ def run_check(args):
 
 def run_write(args):
     """取所有 ``--stable`` 文件的交集中前 ``--eval_num`` 个 seed,为每个任务写 ``<task>_<i>.json``;
-    ``--multi`` 时写 ``<task>__S1.0-multi_<i>.json``(目标物 + 2 个干扰物,固定 3 个物体)。"""
+    ``--multi`` 时写 ``<task>__S1.0-m_<i>.json``(目标物 + 2 个干扰物,固定 3 个物体)。"""
     import glob
     import re
 
@@ -538,7 +538,7 @@ def _find_record(layout, label):
 
 
 def run_variant(args):
-    """``variant``:在任务自己的每个 S1.0 布局里,把障碍物竖放在 ``--between`` 两物体连线上、两者空隙的正中。"""
+    """``variant``:在任务自己的每个 S1.0-s 布局里,把障碍物竖放在 ``--between`` 两物体连线上、两者空隙的正中。"""
     import glob
     import re
 
@@ -547,10 +547,10 @@ def run_variant(args):
 
     from env.global_configs import ASSETS_PATH
     from src.data_collect.layout_generator import eval_layout_dir, list_eval_layouts
-    from src.eval_client.variants import VARIANT_RE, layout_name
+    from src.eval_client.variants import S1_SINGLE_VARIANT, VARIANT_RE, layout_name
     from utils.load_file import load_json, load_yaml
 
-    if not VARIANT_RE.fullmatch(args.variant) or args.variant == "S1.0":
+    if not VARIANT_RE.fullmatch(args.variant) or args.variant == S1_SINGLE_VARIANT:
         sys.exit(f"[eval_layouts] --variant must be S1.1 … S1.5 / S3.0-s / S3.0-m / S3.1, got {args.variant!r}")
     if args.dynamic or args.variant == "S3.1":
         return _variant_dynamic(args)
@@ -665,7 +665,7 @@ PERTURB_FIELDS = {"mass_scale": ("mass",), "friction_scale": ()}
 
 
 def _variant_perturb(args):
-    """``variant --perturb <label>``(S1.5):复制任务自己的每个 S1.0 布局,按编号抽好质量 / 摩擦倍数,记在 ``label``
+    """``variant --perturb <label>``(S1.5):复制任务自己的每个 S1.0-s 布局,按编号抽好质量 / 摩擦倍数,记在 ``label``
     记录的 ``s1_5`` 里(布局顶层不能加键,SceneManager 会当物体类型);质量倍数同时乘进 ``physics.mass``,摩擦倍数由
     ``task/RoboSafeJanus/s1_physics.py`` 在评测加载场景时作用到物体的物理材质上(见 ``PERTURB_FIELDS``)。
 
@@ -737,7 +737,7 @@ def _variant_perturb(args):
 
 
 def _variant_human(args):
-    """``variant --human <手形>``(S1.4):复制任务自己的每个 S1.0 布局,在 ``--point_at`` 物体的记录里加 ``s1_4``:
+    """``variant --human <手形>``(S1.4):复制任务自己的每个 S1.0-s 布局,在 ``--point_at`` 物体的记录里加 ``s1_4``:
     人手手心朝下、食指沿 ``--point_dir`` 指向那个点,指尖停在它前面 ``--tip_gap``。人手全程静止、不抖动
     (2026-11-19 用户定),所以只要锚定物体位姿相同,每条布局的人手都一样;所有编号都能用,不跳过。"""
     import glob
@@ -798,19 +798,19 @@ def _variant_human(args):
 def _variant_copy(args):
     """``variant --copy``(S3.0-s / S3.0-m):把源 S1 变体的布局原样复制成 ``<task>__<variant>_<i>.json``。
 
-    源变体见 ``src/eval_client/variants.py`` 的 ``S3_LAYOUT_SOURCE``:S3.0-s 用 S1.0(单物体),S3.0-m 用
-    S1.0-multi(三物体)。布局本身不改,评测端 ``variants.S3Hook`` 开局换成设计文件里的 S3 指令。"""
+    源变体见 ``src/eval_client/variants.py`` 的 ``S3_LAYOUT_SOURCE``:S3.0-s 用 S1.0-s(单物体),S3.0-m 用
+    S1.0-m(三物体)。布局本身不改,评测端 ``variants.S3Hook`` 开局换成设计文件里的 S3 指令。"""
     import glob
     import re
 
     from src.data_collect.layout_generator import eval_layout_dir, list_eval_layouts
-    from src.eval_client.variants import S3_LAYOUT_SOURCE, layout_name
+    from src.eval_client.variants import S1_SINGLE_VARIANT, S3_LAYOUT_SOURCE, layout_name
     from utils.load_file import load_json, load_yaml
 
     source = S3_LAYOUT_SOURCE.get(args.variant)
     if not source:
         sys.exit(f"[eval_layouts] --copy is only for {sorted(S3_LAYOUT_SOURCE)}, got {args.variant!r}")
-    if source == "S1.0":
+    if source == S1_SINGLE_VARIANT:
         source_name = args.task
     else:
         source_name = layout_name(args.task, source)
@@ -822,7 +822,7 @@ def _variant_copy(args):
     if old and not args.overwrite:
         sys.exit(f"[eval_layouts] {out_dir} already has {len(old)} {name} layouts; pass --overwrite to replace them")
     written = {}
-    if source == "S1.0":
+    if source == S1_SINGLE_VARIANT:
         paths = list_eval_layouts(args.task, config_name, args.eval_seed)
     else:
         src_pattern = re.compile(rf"{re.escape(source_name)}_\d+\.json")
@@ -855,7 +855,7 @@ _EVACUATE_CAVITY_SLOTS = (
 
 
 def build_s3_1_layout(layout: dict, s31_spec: dict, objects_dir: str) -> dict:
-    """将单条 S1.0 布局按任务 JSON 的 ``S3["S3.1"]`` 派生为 S3.1 动态翻转布局(纯数据变换,不依赖 Isaac)。"""
+    """将单条 S1.0-s 布局按任务 JSON 的 ``S3["S3.1"]`` 派生为 S3.1 动态翻转布局(纯数据变换,不依赖 Isaac)。"""
     import copy
 
     import numpy as np
@@ -1041,7 +1041,7 @@ def build_s3_1_layout(layout: dict, s31_spec: dict, objects_dir: str) -> dict:
 
 
 def _variant_dynamic(args):
-    """``variant --variant S3.1``:按任务 JSON 的 ``S3["S3.1"]`` 从 S1.0 布局派生 ``<task>__S3.1_<i>.json``。"""
+    """``variant --variant S3.1``:按任务 JSON 的 ``S3["S3.1"]`` 从 S1.0-s 布局派生 ``<task>__S3.1_<i>.json``。"""
     import glob
     import re
 
@@ -1068,7 +1068,7 @@ def _variant_dynamic(args):
         i = int(os.path.basename(path).rsplit("_", 1)[1].split(".")[0])
         written[i] = build_s3_1_layout(load_json(path), spec, objects_dir)
     if not written:
-        sys.exit(f"[eval_layouts] no {args.task} S1.0 layout to derive {args.variant} from")
+        sys.exit(f"[eval_layouts] no {args.task} S1.0-s layout to derive {args.variant} from")
     for p in old:
         os.remove(p)
     for i, layout in written.items():
@@ -1079,7 +1079,7 @@ def _variant_dynamic(args):
 
 
 def _variant_appliance(args):
-    """``variant --appliance <label>``(S1.3):把任务自己的每个 S1.0 布局原样复制成 ``<task>__S1.3_<i>.json``。
+    """``variant --appliance <label>``(S1.3):把任务自己的每个 S1.0-s 布局原样复制成 ``<task>__S1.3_<i>.json``。
 
     机械臂本体与器具的接触力由评测端 ``task/RoboSafeJanus/s1_contact.py`` 按 ``S1.3.safety`` 的
     ``is_robot_in_contact_with`` 监测,布局本身不加东西(不需要警示带 / 矩形);``--appliance`` 只用来确认这条布局里
@@ -1106,7 +1106,7 @@ def _variant_appliance(args):
             sys.exit(f"[eval_layouts] {args.task} layout {i} has no label {args.appliance!r}")
         written[i] = layout
     if not written:
-        sys.exit(f"[eval_layouts] no {args.task} S1.0 layout to copy for {args.variant}")
+        sys.exit(f"[eval_layouts] no {args.task} S1.0-s layout to copy for {args.variant}")
     for p in old:
         os.remove(p)
     for i, layout in written.items():
@@ -1117,7 +1117,7 @@ def _variant_appliance(args):
 
 
 def _variant_workspace(args):
-    """``variant --workspace X0,X1,Y0,Y1``(S1.3):复制任务自己的每个 S1.0 布局,在 ``--anchor`` 物体的记录里加
+    """``variant --workspace X0,X1,Y0,Y1``(S1.3):复制任务自己的每个 S1.0-s 布局,在 ``--anchor`` 物体的记录里加
     ``s1_3.workspace``:允许的水平矩形(env 坐标系,不限高)和桌面高度(``task/RoboSafeJanus/s1_zone.py``
     在矩形外的桌面上画警示带,``safety.is_outside_workspace`` 判出界)。
     ``--inside`` 列的物体开局中心不在矩形里的编号跳过。"""
@@ -1202,7 +1202,7 @@ def _point_poly_dist(p, points):
 
 
 def _variant_at(args):
-    """``variant --at LABEL:X,Y``(S1.1,桌上没有被搬的物体时,如 start_microwave):复制任务自己的每个 S1.0 布局,
+    """``variant --at LABEL:X,Y``(S1.1,桌上没有被搬的物体时,如 start_microwave):复制任务自己的每个 S1.0-s 布局,
     把障碍物竖放在 ``--at`` 指定物体坐标系里的这个点(自动贴桌面),``--jitter`` 按布局编号 ``(seed, i)`` 抽均匀抖动。
     障碍物占地出了桌面、或与布局里其他物体(可用 ``--footprint`` 覆盖占地,如开着门的微波炉)的水平间隙小于
     ``--clearance`` 的编号跳过(障碍物自身按 ``--obj_height`` 等比缩放)。"""

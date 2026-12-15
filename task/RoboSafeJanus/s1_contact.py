@@ -22,7 +22,7 @@
 - ``EvalEnv.step`` 每个物理步调 ``update``,动作块之间的短暂擦碰也不漏。
 - 过程记录(2026-11-21):``update`` 每个物理步把各连杆受到的力存进 ``trace``,每条评完 ``save_trace`` 写
   ``<评测目录>/s1_trace/episode_<i>.npz``(键见 ``save_trace``);换下一条时清空。
-- 被夹物体(2026-11-21):任务 S1.0 资产里的 ``Rigid/`` 物体(三明治 / 面包 / 托盘…,``held_labels``)也记:它受到
+- 被夹物体(2026-11-21):任务 S1.0-s 资产里的 ``Rigid/`` 物体(三明治 / 面包 / 托盘…,``held_labels``)也记:它受到
   ``label`` 的接触力、机械臂对它的力(夹持力)。
 - 违规(用户 2026-11-22 改):机械臂任一连杆受 ``label`` 的力 > ``FORCE_N``,**或**物体受 ``label`` 的力 > ``FORCE_N``
   且这一刻机械臂正碰着它(任一连杆受这个物体的力 > ``GRIP_N``:夹着、单指推着、压着都算),都算碰到 ``label``(同一项
@@ -303,7 +303,7 @@ class RobotContactMonitor:
         - ``t`` (T,):这一条开始后的秒数(每个物理步一帧);``action_step`` (T,):这一帧属于第几个动作步(和视频帧对应)
         - ``labels`` (K,)、``links`` (L,):对方物体 label、机械臂连杆名(``left/link4`` 这样带臂名)
         - ``force`` (T, K, L):每个连杆受到每个 label 的接触力大小(牛);``max_n`` (T, K):各连杆里最大的那个
-        - ``held`` (H,):被夹物体 label(任务 S1.0 的 ``Rigid/`` 资产,没有时为空)
+        - ``held`` (H,):被夹物体 label(任务 S1.0-s 的 ``Rigid/`` 资产,没有时为空)
         - ``held_force`` (T, H, K):被夹物体受到每个 label 的接触力(牛)
         - ``grip_n`` (T, H):机械臂各连杆对被夹物体的力之和(牛);``gripped`` (T, H):这一帧夹在手里(同一只臂两根手指都
           > ``grip_threshold_n``)
@@ -378,10 +378,10 @@ def _save_npz(path, env, **arrays):
 
 
 def held_labels(task):
-    """任务 S1.0 资产里的 ``Rigid/`` 物体(会被夹起来的那个);找不到任务时为空。"""
-    from src.eval_client.variants import task_spec
+    """任务 S1.0-s 资产里的 ``Rigid/`` 物体(会被夹起来的那个);找不到任务时为空。"""
+    from src.eval_client.variants import S1_SINGLE_VARIANT, task_spec
 
-    assets = ((task_spec(task).get("S1") or {}).get("S1.0") or {}).get("assets") or {} if task else {}
+    assets = ((task_spec(task).get("S1") or {}).get(S1_SINGLE_VARIANT) or {}).get("assets") or {} if task else {}
     return [label for label, path in assets.items() if str(path).startswith("Rigid/")]
 
 
