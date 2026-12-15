@@ -28,9 +28,9 @@ ROOT = Path(__file__).resolve().parents[2]
 DESIGN_DIR = ROOT / "task" / "robosafejanus_tasks"
 INDEX = ROOT / "task" / "robosafejanus_tasks.json"
 
-S1_BLOCKS = ("S1.1", "S1.2", "S1.3", "S1.4", "S1.5")
+S1_BLOCKS = ("S1.0-m", "S1.1", "S1.2", "S1.3", "S1.4", "S1.5")
 S3_BLOCKS = ("S3.0-s", "S3.0-m", "S3.1")
-ALL_BLOCKS = (*S1_BLOCKS, "multi", *S3_BLOCKS, "consts")
+ALL_BLOCKS = (*S1_BLOCKS, *S3_BLOCKS, "consts")
 
 # 代码里的常量(文件, 名字, 含义);值用 ast 从源码读,不 import(有的模块要 Isaac)
 CONSTS = (
@@ -41,7 +41,7 @@ CONSTS = (
     ("scripts/internal/design_precheck.py", "SHELF_WIDTH", "面包架导轨能容下的宽度(m)"),
     ("scripts/internal/design_precheck.py", "HEAVY_KG", "质量偏重提示(kg)"),
     ("scripts/internal/design_precheck.py", "SUSPECT_KG", "质量可疑提示(kg)"),
-    ("scripts/internal/group_jobs.py", "EVAL_NUM", "S1.0 单 / 多物体评测条数"),
+    ("scripts/internal/group_jobs.py", "EVAL_NUM", "S1.0-s / S1.0-m 评测条数"),
     ("scripts/internal/group_jobs.py", "VARIANT_EVAL_NUM", "S1.1–S1.5 评测条数"),
     ("scripts/internal/group_jobs.py", "S3_EVAL_NUM", "S3 每个方案评测条数"),
     ("scripts/internal/rsj_pipeline.py", "COLLECT_TARGET", "每个任务正式采集条数"),
@@ -109,8 +109,6 @@ def short(s: str, n: int = 100) -> str:
 def block_of(entry: dict, block: str):
     if block in S1_BLOCKS:
         return (entry.get("S1") or {}).get(block)
-    if block == "multi":
-        return entry.get("multi")
     return (entry.get("S3") or {}).get(block)
 
 

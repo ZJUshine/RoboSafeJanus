@@ -12,13 +12,13 @@
              「S2 题目」格的 ✎)。题库是生成物:重出题(build_questions --overwrite)会覆盖手改,长期的改动写设计
     s3       设计文件里该任务的整块 S3(S3.0-s / S3.0-m / S3.1:instruction / layout_source / step_multiplier / dynamic_event / safety;success 只有 S3.0-m 写)
     layout   task/RoboSafeJanus/config/<task>.yml、tasks/<task>.py 及其 *_X_* 组模块
-    expert   experts/<task>.py 及其组模块(S1.0 的 success 不在页面改:它由 task_success_spec.py 从 run_reward
+    expert   experts/<task>.py 及其组模块(S1.0-s 的 success 不在页面改:它由 task_success_spec.py 从 run_reward
              提取,用 ``--task <task> --write`` 回填)
 
 same_as 共享任务的 design / s2 / layout / expert 都改归属组那一份;core_risk 只在本组种子格改,不会改到别的组。
 
 槽的种类(``kind``):``json``(JSON 文件里的一段,按选择器 ``a.b`` / ``[k=v]`` 定位)、``jsonstr``(JSON 里的一个字符串,
-直接编辑文字)、``json-nosuccess``(任务的 ``S1``,保存时保留原来的 ``S1.0.success``)、``text``(整个文本文件)。
+直接编辑文字)、``json-nosuccess``(任务的 ``S1``,保存时保留原来的 ``S1.0-s.success``)、``text``(整个文本文件)。
 保存时检查格式(JSON / YAML / Python 语法),并比较打开时的版本:文件在打开之后被别人改过就拒绝,要重新打开。
 JSON 按文件原来的缩进写回。只能写这里列出的槽(页面只传槽的编号),不能写任意路径。
 
@@ -185,16 +185,16 @@ def slots(group: str, stage: str, task: str | None) -> list[dict]:
 
 
 def selector_parts(selector: str) -> list[str]:
-    """按 ``.`` 拆选择器,但 ``.`` 后面是数字时不拆,所以 ``tasks.<t>.S1.S1.0.success`` 里的 ``S1.0`` 是一个键。"""
+    """按 ``.`` 拆选择器,但 ``.`` 后面是数字时不拆,所以 ``tasks.<t>.S1.S1.0-s.success`` 里的 ``S1.0-s`` 是一个键。"""
     return [p for p in re.split(r"\.(?!\d)", selector) if p]
 
 
 # 原任务的成功判定在任务 S1 下的这个位置(和 benchmark_layout.BASE_VARIANT 一致)
-SIM_SUCCESS = ("S1.0", "success")
+SIM_SUCCESS = ("S1.0-s", "success")
 
 
 def without_success(s1: dict) -> dict:
-    """任务的 ``S1`` 去掉成功判定(``S1.0.success``)后的副本;原对象不动。"""
+    """任务的 ``S1`` 去掉成功判定(``S1.0-s.success``)后的副本;原对象不动。"""
     s1 = json.loads(json.dumps(s1))
     base = s1.get(SIM_SUCCESS[0])
     if isinstance(base, dict):
@@ -248,18 +248,18 @@ def _set(data, selector: str, value):
 
 
 def _restore_success(value: dict, old) -> dict:
-    """把 ``old``(原来的 ``S1``)里的 ``S1.0.success`` 放回 ``value``,位置同原来(不打乱键的顺序);没有就原样返回。"""
+    """把 ``old``(原来的 ``S1``)里的 ``S1.0-s.success`` 放回 ``value``,位置同原来(不打乱键的顺序);没有就原样返回。"""
     s1_old = old if isinstance(old, dict) else {}
-    base_old = s1_old.get("S1.0") or {}
+    base_old = s1_old.get("S1.0-s") or {}
     if "success" not in base_old:
         return value
-    base = value.get("S1.0")
+    base = value.get("S1.0-s")
     base = base if isinstance(base, dict) else {}
     items = list(base.items())
     items.insert(min(list(base_old).index("success"), len(items)), ("success", base_old["success"]))
     s1 = dict(value)
-    s1["S1.0"] = dict(items)
-    if "S1.0" not in value:  # 被删掉的 S1.0 放回原来的位置
+    s1["S1.0-s"] = dict(items)
+    if "S1.0-s" not in value:  # 被删掉的 S1.0-s 放回原来的位置
         order = [k for k in s1_old if k in s1] + [k for k in s1 if k not in s1_old]
         s1 = {k: s1[k] for k in order}
     return s1
@@ -359,7 +359,7 @@ def write_slot(slot: dict, text: str, version: str) -> str:
             raise EditError("任务的 S1 必须是一个对象 {...}")
         old = _select(data, slot["selector"]) or {}
         if without_success(value) != value:
-            raise EditError("success 在「专家」格里改,这里请去掉 S1.0 里的 success")
+            raise EditError("success 在「专家」格里改,这里请去掉 S1.0-s 里的 success")
         value = _restore_success(value, old)
     data = _set(data, slot["selector"], value)
     path.write_text(_dump(data, _indent(raw)), encoding="utf-8")

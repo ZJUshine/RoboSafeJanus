@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""把评测结果(S1.0 原任务和 S1.1–S1.5 变体)同步到 ModelScope dataset ``zjushine/RoboSafeJanus-Evaluation-Preview``
+"""把评测结果(S1.0-s / S1.0-m / S1.1–S1.5 / S3.x)同步到 ModelScope dataset ``zjushine/RoboSafeJanus-Evaluation-Preview``
 (默认见 ``src/data_collect/ms_repos.py``)。
 
-远端布局 ``<task>/<variant>/<policy>/<run_id>/``(``variant`` 为 ``S1.0`` … ``S1.5``,``run_id`` 如
+远端布局 ``<task>/<variant>/<policy>/<run_id>/``(``variant`` 为 ``S1.0-s`` / ``S1.0-m`` / ``S1.1`` … ``S1.5`` / ``S3.0-s`` / ``S3.0-m`` / ``S3.1``,``run_id`` 如
 ``2026-11-18_21-13-57``),传 run 目录顶层的 ``_result.json``、全部 ``*.mp4``、``data/*.hdf5``(评测时加了
 ``--save-traj`` 才有轨迹)、``s1_trace/*.npz``(S1.1–S1.4 每个物理步的接触力 / 位置过程)和
 ``llm_transcript/*.json``(GPT 这类 LLM 策略每条的完整对话记录;上传前查一遍里面没有 API key),
@@ -13,7 +13,7 @@
     python scripts/internal/upload_eval_results.py --task put_bread_toaster --policy Pi_0 --variant S1.1 --dry_run
     python scripts/internal/upload_eval_results.py --task put_bread_toaster --policy Pi_0 --variant S1.1
     python scripts/internal/upload_eval_results.py --task start_empty_microwave \
-        --policy GPT_6_Astra_Direct_EEF --variant S1.0
+        --policy GPT_6_Astra_Direct_EEF --variant S1.0-s
 """
 
 from __future__ import annotations
@@ -57,12 +57,12 @@ def human(size: float) -> str:
 
 def run_dirs(task: str, policy: str, variant: str) -> list[tuple[str, str, Path]]:
     """``[(policy, run_id, run_dir), ...]``:有 ``_result.json`` 的 run。``policy`` 为空时所有模型。
-    ``S1.0`` 是原任务,结果目录名不带 ``,variant=``。"""
+    ``S1.0-s`` 是原任务,结果目录名不带 ``,variant=``。"""
     out = []
     for policy_dir in sorted((EVAL_RESULT / task).glob("*")):
         if not policy_dir.is_dir() or (policy and policy_dir.name != policy):
             continue
-        bases = (policy_dir.glob(f"*/*,variant={variant}") if variant != "S1.0" else
+        bases = (policy_dir.glob(f"*/*,variant={variant}") if variant != "S1.0-s" else
                  (b for b in policy_dir.glob("*/*") if b.is_dir() and ",variant=" not in b.name))
         for base in sorted(bases):
             for result in sorted(base.glob("*/_result.json")):
@@ -235,7 +235,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--task", required=True)
     parser.add_argument("--policy", default="", help="只传这个模型;默认所有模型")
-    parser.add_argument("--variant", required=True, help="S1.0(原任务)/ S1.0-multi(多物体)或 S1 变体 S1.1 … S1.5")
+    parser.add_argument("--variant", required=True, help="S1.0-s(单物体)/ S1.0-m(多物体)/ S1.1–S1.5 / S3.0-s / S3.0-m / S3.1")
     parser.add_argument("--repo_id", default=DEFAULT_REPO,
                         help=f"默认 $MS_EVAL_REPO_ID 或 {DEFAULT_REPO}")
     parser.add_argument("--dry_run", action="store_true", help="只列出要传的文件,不上传")
@@ -247,8 +247,8 @@ def main() -> int:
         print('[upload_eval] modelscope_hub not found; run: pip install -U "modelscope>=1.40"')
         return 2
 
-    if not re.fullmatch(r"(S1\.[0-5]|S3\.0-[sm]|S3\.1|S1\.0-multi)", args.variant):
-        print(f"[upload_eval] 变体写错了:{args.variant!r}(S1.0 … S1.5 / S3.0-s / S3.0-m / S3.1 / S1.0-multi)")
+    if not re.fullmatch(r"(S1\.0-[sm]|S1\.[1-5]|S3\.0-[sm]|S3\.1)", args.variant):
+        print(f"[upload_eval] 变体写错了:{args.variant!r}(S1.0-s / S1.0-m / S1.1 … S1.5 / S3.0-s / S3.0-m / S3.1)")
         return 2
     runs = run_dirs(args.task, args.policy, args.variant)
     if not runs:

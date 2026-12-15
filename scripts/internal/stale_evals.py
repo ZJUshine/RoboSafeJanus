@@ -5,7 +5,7 @@
 ``src/eval_client/traj_extras.py``)。在这之前评的 S1.1–S1.5 结果补不上。
 
 2026-12-01 上游合并(ed9f7a4)改了物理(质量 / 惯性、根材质绑定、PhysX 行为)和评测端,用户定:合并前的
-S1.1–S1.5 结果全部作废、删掉重评(合并后 S1.0 已重评,变体没有);``STALE_BEFORE`` 因此提到合并时间。
+S1.1–S1.5 结果全部作废、删掉重评(合并后 S1.0-s 已重评,变体没有);``STALE_BEFORE`` 因此提到合并时间。
 
 - 旧结果 = ``eval_result/RoboDojo/<task>/<policy>/<config>/<ckpt 目录>,variant=S1.x/<run_id>/`` 里
   变体在 ``STALE_VARIANTS``、``run_id``(时间戳)早于 ``STALE_BEFORE``(新记录代码上线的时间)。按时间判,

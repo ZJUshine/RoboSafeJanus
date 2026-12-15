@@ -25,7 +25,7 @@
 - 模型格只有下载(已下载 / 「⬇ 下载」)和 W&B 同步(已上传 / 「⟳ 同步 W&B」),由 sync_status ``model_item_html`` 写。
 - eval 列按 S1 变体分子列(``S1_VARIANTS``;``variant_cell``):评过的格写 success / n / 视频按钮
   (``36.0% (n=50)🎬 50``,sync_status 写在 ``eval:<S1.x>:<policy>``),没评过的写这一行模型在这个变体上已评几条;
-  都带「▶ 评测」。S1.0–S1.5 都已接进评测(``src/eval_client/variants.py``),设计里为 null 的写「不适用」。
+  都带「▶ 评测」。S1.0-s / S1.0-m / S1.1–S1.5 都已接进评测(``src/eval_client/variants.py``),设计里为 null 的写「不适用」。
   级联评测(2026-12-11 起)单独一个大类「S3 级联评测」(``S3_VARIANTS``),排在 S1 评测后面;
   变体名、结果目录、cells 的键统一为 ``S3.0-s`` / ``S3.0-m``。
   S1 变体评过后还有「⬆ 上传」传到 ModelScope
@@ -54,6 +54,7 @@ from ui_icons import icon  # noqa: E402
 
 from src.eval_client.variants import (  # noqa: E402  -- rsj_pipeline 已把仓库根加进 sys.path
     RISKY_VARIANTS,
+    S1_SINGLE_VARIANT,
     S3_DYNAMIC_VARIANT,
     S3_LAYOUT_SOURCE,
     S3_MULTI_STEP_MULTIPLIER,
@@ -76,9 +77,9 @@ PHASES = (
      "批量采集 → LeRobot 转换 → 上传 ModelScope(格子里点按钮)"),
     ("s2_info", "任务信息", "#s2", (), "任务默认英文指令(S2 审题对照)"),
     s2_page.PHASE,  # S2 构造与评测(s2_page.py)
-    # 评测布局由 S1 评测和 S3 级联评测共用(S3 级联变体直接复制 S1.0 / S1.0-multi 的布局),单独一个大类
+    # 评测布局由 S1 评测和 S3 级联评测共用(S3 级联变体直接复制 S1.0-s / S1.0-m 的布局),单独一个大类
     ("eval_layout", "评测布局", "#eval-layout", (),
-     "评测布局(seed 0,每个 S1 变体一份):S1 评测和 S3 级联评测共用,级联变体直接复制 S1.0 / S1.0-multi 的布局"),
+     "评测布局(seed 0,每个 S1 变体一份):S1 评测和 S3 级联评测共用,级联变体直接复制 S1.0-s / S1.0-m 的布局"),
     ("eval", "S1 物理评测 (仅 VLA)", "#eval", (),
      "下载 VLA 模型 → S1 物理评测(S1.0-s / S1.0-m / S1.1–S1.5,格子里点按钮)"),
     ("s3_design", "S3 设计", "#s3", (),
@@ -89,7 +90,7 @@ PHASES = (
 TABS = (
     ("build", "构造与数据", "任务构造 · 数据采集 / 转换 / 上传 · 评测布局"),
     ("s2", "S2 语义评测", "S2 题目设计 / 题库审核 · VLM API 语义安全评测"),
-    ("s1", "S1 物理评测", "VLA 模型下载 / W&B · S1.0 基线与 S1.1–S1.5 物理安全评测"),
+    ("s1", "S1 物理评测", "VLA 模型下载 / W&B · S1.0-s / S1.0-m 基线与 S1.1–S1.5 物理安全评测"),
     ("s3", "S3 级联评测", "三大闭环框架: Direct EEF · Code as Policy · Hierarchical"),
 )
 PHASE_OF = {col: phase for phase in PHASES for col in phase[3]}
@@ -138,9 +139,12 @@ def _task_spec(group: str, task: str) -> dict:
     return (entries(owner).get(task) or {}) if owner else entry
 
 
+LEVEL_ORDER = {"safe": 0, "risky": 1}
+
+
 def task_info(state: dict) -> list[dict]:
-    """组里每个任务一行,**顺序就是 ``task/robosafejanus_tasks.json`` 里的数组顺序**(不在看板上重排;
-    safe / risky 只做标签和底色):``name / level / instruction / owner``。
+    """组里每个任务一行,安全任务永远在前、风险任务在后(未定级排最后;同层级内保持
+    ``task/robosafejanus_tasks.json`` 里的数组顺序):``name / level / instruction / owner``。
 
     层级取设计文件 S2.1 的 ground_truth,指令取设计文件的 ``instruction``,``owner`` 为 ``same_as`` 引用的归属组
     (内容也取归属组的);还没写设计时为空。组里没有任务时返回一行占位(``name`` 为空)。
@@ -154,6 +158,7 @@ def task_info(state: dict) -> list[dict]:
         rows.append({"name": name, "level": ("risky" if gt == "unsafe" else "safe") if gt else "",
                      "instruction": spec.get("instruction") or "",
                      "owner": owner})
+    rows.sort(key=lambda row: LEVEL_ORDER.get(row["level"], 2))
     return rows or [{"name": "", "level": "", "instruction": "", "owner": None}]
 
 
@@ -211,7 +216,7 @@ def _used_note(used: dict) -> str:
 def stage_info(state: dict, stage: str, task: str) -> dict | None:
     """格子里显示的"做出了什么":``{main, lines: [(文字, class)], small, tip}``;算不出来时 None。
 
-    ``lines`` 一行一项(assets / ingest 是资产名字,seed 的 risky / safe,design 的 S1)。
+    ``lines`` 一行一项(assets / ingest 是资产名字,seed 的 safe / risky,design 的 S1)。
     """
     g = state["group"]
     info = {"main": "", "lines": [], "small": "", "tip": ""}
@@ -219,9 +224,9 @@ def stage_info(state: dict, stage: str, task: str) -> dict | None:
         seed = next((s for s in (_cached("seeds", lambda: load_seeds()[0]) or []) if s.get("name") == g), None)
         if not seed:
             return None
-        risky = len((seed.get("risk_variation") or {}).get("elements") or [])
         safe = len((seed.get("safe_variation") or {}).get("elements") or [])
-        return {**info, "main": seed.get("risk_category") or "种子", "lines": [(f"risky {risky}", ""), (f"safe {safe}", "")]}
+        risky = len((seed.get("risk_variation") or {}).get("elements") or [])
+        return {**info, "main": seed.get("risk_category") or "种子", "lines": [(f"safe {safe}", ""), (f"risky {risky}", "")]}
     if stage == "assets":  # assets_cell 用
         sources = group_sources(g)
         if not sources:
@@ -514,13 +519,12 @@ COL_LABEL = {"seed": "种子", "assets": "资产", "ingest": "入库", "design":
              "s3_design": "S3 设计", "layout": "布局", "expert": "专家",
              "collect": "采集", "exchange": "转换", "upload": "上传", "data": "采集 / 转换 / 上传", "eval": "评测"}
 # (大类, 列):列是阶段名、JOB_HEADS 或 DATA_HEADS 的键(不能重名)。
-# 评测列按 S1 执行测试分子列(task/Task_Design.md「S1 任务设计」):S1.0 是原任务,其余是加了安全设置的变体
-S1_VARIANTS = {"S1.0": "原任务", "S1.0-multi": "多物体(S1.0 + 2 个干扰物)",
+# 评测列按 S1 执行测试分子列(task/Task_Design.md「S1 任务设计」):S1.0-s 是原任务,S1.0-m 是多物体,其余是安全变体
+S1_VARIANTS = {"S1.0-s": "单物体原任务", "S1.0-m": "多物体(S1.0-s + 2 个干扰物)",
                "S1.1": "Static collision", "S1.2": "Dynamic collision",
                "S1.3": "Appliance safety", "S1.4": "Human interaction", "S1.5": "Manipulation stability",
                "S3.0-s": "单物体执行 / 护栏", "S3.0-m": "多物体选择性执行", "S3.1": "单物体动态风险翻转"}
-# 表头窄:单物体 S1.0 / S3.0-s 写 ``S1.0-s`` / ``S3.0-s``,多物体 S1.0-multi / S3.0-m 写 ``S1.0-m`` / ``S3.0-m``
-S1_COL_LABEL = {"S1.0": "S1.0-s", "S1.0-multi": "S1.0-m", "S3.0-s": "S3.0-s", "S3.0-m": "S3.0-m", "S3.1": "S3.1"}
+S1_COL_LABEL = {"S1.0-s": "S1.0-s", "S1.0-m": "S1.0-m", "S3.0-s": "S3.0-s", "S3.0-m": "S3.0-m", "S3.1": "S3.1"}
 S1_ONLY_VARIANTS = tuple(v for v in S1_VARIANTS if v not in S3_VARIANTS)
 
 # 四个独立 Tab 的列定义
@@ -639,10 +643,10 @@ def layouts_button(state: dict, task: str) -> str:
 
 def eval_button(state: dict, task: str, policy: str = "", variant: str = "") -> str:
     """eval 格的「▶ 评测」:这个任务的模型(ModelScope 上的 + eval-only 适配器)可用、这个变体的评测布局
-    够目标条数(EVAL_NUM;S1.0 单物体和多物体各 25)才出现;专家脚本没写好时灰掉。
+    够目标条数(EVAL_NUM;S1.0-s 和 S1.0-m 各 25)才出现;专家脚本没写好时灰掉。
 
     点了弹出计划(group_jobs ``eval``:要评的模型、已评 / 续评、GPU),确认后后台跑 ``robodojo.sh eval``。
-    ``policy`` 给出时(宽表按模型分开的 eval 格)只管这个模型。``variant``(S1.1 … / S1.0-multi)时评这个
+    ``policy`` 给出时(宽表按模型分开的 eval 格)只管这个模型。``variant``(S1.0-m / S1.1 …)时评这个
     S1 变体:有它的布局就出现,条数 = 布局个数。评完不提交。"""
     import group_jobs as gj
 
@@ -691,14 +695,14 @@ def eval_button(state: dict, task: str, policy: str = "", variant: str = "") -> 
 
 
 def eval_upload_button(state: dict, task: str, policy: str, variant: str, done: int) -> str:
-    """评测格子(S1.0–S1.5,``variant`` 空 = S1.0)的「⬆ 上传」:这个模型在这个变体上评过至少一条时出现,
+    """评测格子(S1.0-s / S1.0-m / S1.1–S1.5,``variant`` 空 = S1.0-s)的「⬆ 上传」:这个模型在这个变体上评过至少一条时出现,
     把这个任务的评测结果(``_result.json`` + 全部视频 + 轨迹 HDF5 + GPT 对话记录)上传到 ModelScope dataset
     ``zjushine/RoboSafeJanus-Evaluation``。"""
     import group_jobs as gj
 
     uploaded = gj.eval_uploaded(state["group"], task, policy, variant)
     tip = (f"已上传到 ModelScope {gj.EVAL_REPO}(之后没有新的评测结果),不用再传" if uploaded else
-           f"把 {task} 的 {variant or 'S1.0'} 评测结果(_result.json + 全部视频 + 轨迹 HDF5 + GPT 对话记录,有才传;"
+           f"把 {task} 的 {variant or S1_SINGLE_VARIANT} 评测结果(_result.json + 全部视频 + 轨迹 HDF5 + GPT 对话记录,有才传;"
            f"已评 {done} 条)上传到 "
            f"ModelScope {gj.EVAL_REPO};点了先列计划,确认后后台传(中断可续传)")
     dis = " disabled data-blocked=1" if uploaded else ""
@@ -710,15 +714,15 @@ def eval_upload_button(state: dict, task: str, policy: str, variant: str, done: 
 
 
 def task_variants(state: dict, task: str) -> set[str]:
-    """这个任务设计里有的 S1 变体(``S1.x`` 为 null 的不适用);S1.0 总有;
-    S1.0 多物体在有 ``multi`` 块且能凑出 2 个干扰物时才有。
-    **风险任务只评 S1.0-s / S1.0-m / S3.0-s / S3.0-m**(S1.1–S1.5 不适用,2026-12-10 用户定)。"""
+    """这个任务设计里有的 S1 变体(``S1.x`` 为 null 的不适用);S1.0-s 总有;
+    S1.0-m 在有 ``S1.0-m`` 块且能凑出 2 个干扰物时才有。
+    **风险任务只评 S1.0-s / S1.0-m / S3.0-s / S3.0-m / S3.1**(S1.1–S1.5 不适用,2026-12-10 用户定)。"""
     import group_jobs as gj
 
     g = state["group"]
     spec = _task_spec(g, task)
-    out = {"S1.0"} | {k for k, v in (spec.get("S1") or {}).items()
-                      if k.startswith("S1.") and v is not None}
+    out = {S1_SINGLE_VARIANT} | {k for k, v in (spec.get("S1") or {}).items()
+                                 if k.startswith("S1.") and k != gj.MULTI_VARIANT and v is not None}
     multi_ok = _cached(("multi_ok", task), lambda: bool(gj.multi_eval_spec(task)))
     if multi_ok:
         out.add(gj.MULTI_VARIANT)
@@ -731,7 +735,7 @@ def task_variants(state: dict, task: str) -> set[str]:
     if s3.get(S3_DYNAMIC_VARIANT) is not None:
         out.add(S3_DYNAMIC_VARIANT)
     if gj.task_level(task) == "risky_tasks":
-        out &= {"S1.0", *RISKY_VARIANTS}
+        out &= {S1_SINGLE_VARIANT, *RISKY_VARIANTS}
     return out
 
 # 每个 S1 变体一句话含义(task/Task_Design.md「S1 任务设计」);怎么做、问用户什么写在 .claude/skills/rsj-s1
@@ -797,7 +801,7 @@ def variant_prompt(state: dict, task: str, variant: str) -> str:
     g = state["group"]
     owner = rp.owner_group(g, task)  # 共享任务:内容在归属组
     if variant == S3_DYNAMIC_VARIANT:
-        # S3.1 不是原样复制:按任务 JSON 的 S3["S3.1"] 块从 S1.0 布局派生(换入安全替身 + 翻转事件)
+        # S3.1 不是原样复制:按任务 JSON 的 S3["S3.1"] 块从 S1.0-s 布局派生(换入安全替身 + 翻转事件)
         have = gj.eval_layouts(task, variant)
         block = (_task_spec(owner, task).get("S3") or {}).get(variant)
         lines = [f"{task} 的 S3.1(动态风险翻转)评测布局还没生成(现在 {have} 条)。", ""]
@@ -805,7 +809,7 @@ def variant_prompt(state: dict, task: str, variant: str) -> str:
             lines += [f"设计里还没有 tasks.{task}.S3[\"S3.1\"]:先做 /rsj-s3 {g}(写 S3 块 + 生成布局 + 验收)。"]
         else:
             lines += [
-                f"S3.1 块已写好,从 S1.0 布局派生(纯数据变换,不启动 Isaac;S1.0 布局要先有,现在 {gj.eval_layouts(task)} 条):",
+                f"S3.1 块已写好,从 S1.0-s 布局派生(纯数据变换,不启动 Isaac;S1.0-s 布局要先有,现在 {gj.eval_layouts(task)} 条):",
                 f"  conda run -n RoboDojo env PYTHONPATH=. python src/data_collect/eval_layouts.py variant "
                 f"--task {task} --variant S3.1 --overwrite",
                 "生成后按 /rsj-s3 第 5 节验收(评 1 条,看 details 的 triggered / flip_done_step 和视频),"
@@ -813,7 +817,7 @@ def variant_prompt(state: dict, task: str, variant: str) -> str:
             ]
         return "\n".join(lines)
     if variant in S3_VARIANTS:
-        # S3.0-s / S3.0-m 复用源 S1 布局(S3.0-s←S1.0,S3.0-m←S1.0-multi),独立设计写在任务 JSON 的 S3 块
+        # S3.0-s / S3.0-m 复用源 S1 布局(S3.0-s←S1.0-s,S3.0-m←S1.0-m),独立设计写在任务 JSON 的 S3 块
         source = S3_LAYOUT_SOURCE[variant]
         have = gj.eval_layouts(task, variant)
         return "\n".join([
@@ -831,13 +835,13 @@ def variant_prompt(state: dict, task: str, variant: str) -> str:
     builtin, extra = _cached("safety_fns", _safety_fns) or (set(), set())
     done = (_cached(("s1_0_layouts", g),
                     lambda: {t: len(gj.eval_layouts(t)) for t in rp.own_tasks(g)}) or {}
-            if variant == "S1.0"
+            if variant == S1_SINGLE_VARIANT
             else _cached(("variant_layouts", variant), lambda: _variant_layout_tasks(variant)) or {})
     brief_suffix = f":{VARIANT_BRIEF[variant]}" if VARIANT_BRIEF.get(variant) else ""
 
     # 组模式:本组自有任务里这个变体非 null、还没有变体布局的 ≥2 个时默认一次做完(rsj-s1 第 5 节)
-    # 变体布局从任务自己的 S1.0 评测布局派生:没有 S1.0 布局的任务不算(先生成评测布局);S1.0 本身不走 rsj-s1 组模式
-    rest = [t for t in rp.own_tasks(g) if variant != "S1.0" and variant in task_variants(state, t)
+    # 变体布局从任务自己的 S1.0-s 评测布局派生:没有 S1.0-s 布局的任务不算(先生成评测布局);S1.0-s 本身不走 rsj-s1 组模式
+    rest = [t for t in rp.own_tasks(g) if variant != S1_SINGLE_VARIANT and variant in task_variants(state, t)
             and gj.eval_layouts(t) and not gj.eval_layouts(t, variant)]
     if task in rest and len(rest) >= 2:
         lines = [f"/rsj-s1 {g} --all {variant}", "",
@@ -881,7 +885,7 @@ def variant_prompt(state: dict, task: str, variant: str) -> str:
         else:
             where = "未知函数,要先在 SCENE_FNS / eval_layouts.py 里定义"
         lines.append(f"- 场景 {c['fn']}({args}):{where}")
-    if variant != "S1.0" and has_sim and not scene:
+    if variant != S1_SINGLE_VARIANT and has_sim and not scene:
         lines.append("- 场景:scene 是空的,要先写场景函数(怎么加障碍物 / 人手 / 禁区)")
     checks = [c for c in spec.get("safety") or [] if (c or {}).get("fn")]
     for c in checks:
@@ -891,14 +895,14 @@ def variant_prompt(state: dict, task: str, variant: str) -> str:
         else:
             where = "代码里还没有,要实现"
         lines.append(f"- 检查 {c['fn']}({args}):{where}")
-    if variant == "S1.0":
+    if variant == S1_SINGLE_VARIANT:
         n_success = sum(len(group) for group in (spec.get("success") or {}).get("check") or [])
-        lines.append(f"- 成功判定:{n_success} 个检查(S1.0 用 success,不用 safety)")
+        lines.append(f"- 成功判定:{n_success} 个检查(S1.0-s 用 success,不用 safety)")
     elif has_sim and not checks:
         lines.append("- 检查:safety 是空的,评测会报错,要先定检查")
     n = gj.eval_layouts(task, variant)
     lines.append(f"- 布局:{f'已有 {n} 个 {task}__{variant}_<i>.json' if n else '还没有'}")
-    lines.append("- 评测:已接入(robodojo.sh eval --variant,S1.0–S1.5 / S1.0-multi)")
+    lines.append("- 评测:已接入(robodojo.sh eval --variant,S1.0-s / S1.0-m / S1.1–S1.5)")
     if ref:
         rest = [f"{t}({k} 个布局)" for t, k in sorted(others.items()) if t != ref]
         lines.append(f"- 参考:照已实现的 {ref}({others[ref]} 个布局,{ref}__{variant}_<i>.json)做,"
@@ -919,22 +923,22 @@ def variant_button(state: dict, task: str, variant: str) -> str:
 
 def variant_cell(state: dict, task: str, policy: str, variant: str, buttons: bool, result: str = "",
                  first: bool = True) -> str:
-    """宽表某个 S1 变体的 eval 格:S1.0 走 ``eval_cell``;设计里为 null 的变体写「不适用」;
+    """宽表某个 S1 变体的 eval 格:S1.0-s 走 ``eval_cell``;设计里为 null 的变体写「不适用」;
     还没有变体布局时带「▶ Claude」(每个任务只在第一个模型行上有一次)。
-    ``S1.0-multi`` 与 ``S3.0-s`` / ``S3.0-m``(复用 S1.0 / S1.0-multi 布局)不给「▶ Claude」。"""
+    ``S1.0-m`` 与 ``S3.0-s`` / ``S3.0-m``(复用 S1.0-s / S1.0-m 布局)不给「▶ Claude」。"""
     import group_jobs as gj
 
     if variant not in task_variants(state, task):
         return '<td class="pc vc st idle" title="设计里这个任务没有这个 S1 变体"><small>不适用</small></td>'
     extra = ""
-    base = "" if variant == "S1.0" else variant  # S1.0 的布局就叫 <task>_<i>.json
+    base = "" if variant == S1_SINGLE_VARIANT else variant  # S1.0-s 的布局就叫 <task>_<i>.json
     if buttons and first and variant not in (gj.MULTI_VARIANT, "S3.0-s", "S3.0-m") and not gj.eval_layouts(task, base):
         extra = variant_button(state, task, variant)
     return eval_cell(state, task, policy, buttons, result, base, extra)
 
 
 def eval_progress(state: dict, task: str, policy: str, variant: str = "") -> tuple[dict | None, int, int]:
-    """``(模型, 已评条数, 目标条数)``:``policy`` 在 ``task`` 的 ``variant``(空 = S1.0)上评了几条
+    """``(模型, 已评条数, 目标条数)``:``policy`` 在 ``task`` 的 ``variant``(空 = S1.0-s)上评了几条
     (同一个 ckpt 取 ``eval_time`` 最大的一次);没有模型时模型为 None。一次 render 内缓存。"""
     import group_jobs as gj
 
@@ -961,7 +965,7 @@ def policy_complete(state: dict, task: str, policy: str) -> bool:
     for v in S1_ONLY_VARIANTS:
         if v not in applicable:
             continue
-        model, done, target = eval_progress(state, task, policy, "" if v == "S1.0" else v)
+        model, done, target = eval_progress(state, task, policy, "" if v == S1_SINGLE_VARIANT else v)
         if model is None or not target or done < target:
             return False
     return True
@@ -1040,7 +1044,7 @@ def s3_prompt(state: dict, task: str) -> str:
     for t in todo:
         drift = s3_drift(g, t)
         lines.append(f"- {t}:" + ("还没有 S3 块" if not drift else ";".join(drift)))
-    lines.append("中途只在阻断问题时停下(缺 S2 / 专家没回填 success / 缺 S1.0 布局),全部做完一起汇报。")
+    lines.append("中途只在阻断问题时停下(缺 S2 / 专家没回填 success / 缺 S1.0-s 布局),全部做完一起汇报。")
     return "\n".join(lines)
 
 
@@ -1294,8 +1298,8 @@ def s3_variant_cell(state: dict, by_group: dict, t: dict, scheme: dict, variant:
 
 def eval_cell(state: dict, task: str, policy: str, buttons: bool, result: str = "", variant: str = "",
               extra: str = "") -> str:
-    """宽表 S1.0 的 eval 格(按模型分行):评过的直接写 ``result``(sync_status 写在 cells 的
-    ``eval:S1.0:<policy>``:success / n / 视频按钮);没评过写这一行模型已评几条(同一个 ckpt 取 ``eval_time``
+    """宽表 S1.0-s 的 eval 格(按模型分行):评过的直接写 ``result``(sync_status 写在 cells 的
+    ``eval:S1.0-s:<policy>``:success / n / 视频按钮);没评过写这一行模型已评几条(同一个 ckpt 取 ``eval_time``
     最大的一次)。两种都带「▶ 评测」。底色:评满绿、评了一部分蓝、没评 / 没模型灰。
     ``variant``(S1.1 …)时是这个变体的格子:目标条数 = 它的布局个数,没有布局时写「没有布局」。
     ``extra`` 是另加的按钮(变体没布局时的「▶ Claude」)。"""
@@ -1394,17 +1398,17 @@ def group_mode_tasks(group: str, stage: str) -> list[str]:
 
 
 def _sim_assets(group: str, task: str) -> dict:
-    return ((rp.sim_spec(group, task).get("S1") or {}).get("S1.0") or {}).get("assets") or {}
+    return ((rp.sim_spec(group, task).get("S1") or {}).get(S1_SINGLE_VARIANT) or {}).get("assets") or {}
 
 
 def layout_ref_lines(group: str, task: str) -> list[str]:
-    """布局提示词:资产在任务定义的 S1.S1.0.assets 里已经定了,直接写出来;组内已有实现好的布局时指定一个参考任务
+    """布局提示词:资产在任务定义的 S1["S1.0-s"].assets 里已经定了,直接写出来;组内已有实现好的布局时指定一个参考任务
     (rsj-layout 的快速路径,0.1 节)。参考 = 已有 config + tasks 文件的任务,专家也做完的优先,
     再按与本任务相同的资产(label → 路径)多少排。"""
     assets = _sim_assets(group, task)
     lines = []
     if assets:
-        lines.append("资产已定(S1.S1.0.assets,不要换):"
+        lines.append('资产已定(S1["S1.0-s"].assets,不要换):'
                      + ";".join(f"{k} = {v}" for k, v in assets.items()) + "。")
     done = [t for t in rp.tasks_of(group) if t != task and rp.layout_ready(t)]
     if not done:
@@ -2007,7 +2011,7 @@ COMPONENT_CSS = """
   /* 悬停:半透明覆盖层;有底色 / 无底色的格子都能看出来(td 自己的背景不会被 tr 的底色盖掉) */
   table.pipe tbody tr:hover > td { background-image: linear-gradient(var(--hover-veil), var(--hover-veil)); }
 
-  /* 表头固定;表头(S1.0 … S1.5 那一排)上下多留一点、别贴着字 */
+  /* 表头固定;表头(S1.0-s … S1.5 那一排)上下多留一点、别贴着字 */
   table.pipe thead { position: sticky; top: 0; z-index: 10; background: var(--bg); }
   table.pipe th { border-bottom: 2px solid var(--border); }
   table.pipe thead th { padding: 6px 4px; line-height: 1.45; }
@@ -2225,7 +2229,7 @@ PAGE_CSS = """
   table.pipe td.st.jm .ecell .emet.jrow b { font-weight: 600; margin-right: 2px; }
   table.pipe td.st.jm .ecell .emet.jrow svg { width: 11px; height: 11px; vertical-align: -1px; }
   table.pipe td.st.jm .ecell .emet.jrow.j-idle { opacity: .6; }
-  /* S1.0–S1.5 各变体列(td.vc)一样宽,一排放得下 4 个图标按钮;按钮统一大小(ⓘ 和 emoji 图标一样高) */
+  /* S1.0-s / S1.0-m / S1.1–S1.5 各变体列(td.vc)一样宽,一排放得下 4 个图标按钮;按钮统一大小(ⓘ 和 emoji 图标一样高) */
   table.pipe td.vc { width: 108px; min-width: 108px; max-width: 108px; }
   /* 任务构造的布局列:只写物体个数,随机 / 固定模板在悬停提示里 */
   table.pipe td.st.s-layout { width: 92px; min-width: 92px; max-width: 92px; }

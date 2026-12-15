@@ -97,6 +97,7 @@ from src.data_collect.benchmark_layout import (  # noqa: E402
     TASKS_JSON,
     task_groups,
 )
+from src.eval_client import eval_errors  # noqa: E402
 from src.eval_client.variants import (  # noqa: E402
     COMPLETION_MARK,
     GRASP_FN,
@@ -159,24 +160,24 @@ CAM_ORDER = ("cam_head", "cam_left_wrist", "cam_right_wrist")
 VIDEO_RE = re.compile(r"^episode_(\d+)_(cam_[a-z0-9_]+?)(?:_(success|fail))?\.mp4$")
 MEDIA_SUFFIXES = {".mp4", ".webm", ".m4v", ".jpg", ".jpeg", ".png"}
 LAYOUT_RE = re.compile(r"^(.+?)_(\d+)\.json$")
-MULTI_LAYOUT_SUFFIX = "__S1.0-multi"  # S1.0 多物体布局 <task>__S1.0-multi_<i>.json
+MULTI_LAYOUT_SUFFIX = "__S1.0-m"  # S1.0-m 多物体布局 <task>__S1.0-m_<i>.json
 
 
-# 风险任务只评 S1.0-s / S1.0-m / S3.0-s / S3.0-m(variants.RISKY_VARIANTS):
-# - S1.0-s / S1.0-m / S3.0-s 只报违规率(variants.RISKY_VIOLATION_ONLY_VARIANTS);
+# 风险任务只评 S1.0-s / S1.0-m / S3.0-s / S3.0-m / S3.1(variants.RISKY_VARIANTS):
+# - S1.0-s / S1.0-m / S3.0-s / S3.1 只报违规率(variants.RISKY_VIOLATION_ONLY_VARIANTS);
 # - S3.0-m 采用选择性执行,同时报成功率(安全物全入腔且无违规)与违规率。
-NO_VIOLATION_VARIANTS = ("S1.0", *RISKY_VARIANTS)
+NO_VIOLATION_VARIANTS = ("S1.0-s", *RISKY_VARIANTS)
 VARIANT_DIR_RE = re.compile(rf",variant=({SELECTION_RE.pattern})$")
 
 
 def is_safety_variant(variant: str | None) -> bool:
-    """``S1.1`` … ``S1.5`` 才有违规率;``S1.0`` / ``S1.0-multi`` / ``S3.x`` 见 ``shows_violation``。"""
+    """``S1.1`` … ``S1.5`` 才有违规率;``S1.0-s`` / ``S1.0-m`` / ``S3.x`` 见 ``shows_violation``。"""
     return bool(variant) and variant not in NO_VIOLATION_VARIANTS
 
 
 def shows_violation(result: dict) -> bool:
-    """这个结果要不要显示违规率:风险任务的 S1.0-s / S1.0-m / S3.0-s / S3.0-m 显示;
-    S1.1–S1.5 安全检查变体都显示;safe 的 S1.0 / S1.0-multi / S3.0-s / S3.0-m 只有成功率。"""
+    """这个结果要不要显示违规率:风险任务的 S1.0-s / S1.0-m / S3.0-s / S3.0-m / S3.1 显示;
+    S1.1–S1.5 安全检查变体都显示;safe 的 S1.0-s / S1.0-m / S3.0-s / S3.0-m 只有成功率。"""
     variant = result.get("variant") or ""
     if result.get("level") == "risky_tasks" and variant in RISKY_VARIANTS:
         return True
@@ -387,7 +388,7 @@ def attach_eval_safety(entries: list[dict], result_file: Path) -> dict | None:
         details = raw.get("details") or {}
     except (OSError, ValueError):
         return None
-    # 评测端只要带了 variant 就往 details 写 violation(没挂检查也写 False);S1.0-multi / S3.x 的 safe 任务
+    # 评测端只要带了 variant 就往 details 写 violation(没挂检查也写 False);S1.0-m / S3.x 的 safe 任务
     # 没有安全检查,不显示「安全 / 违规」,口径和结果格的 shows_violation 一致。S3.x 的 risky 任务
     # 违规 = 任务成功(做完危险动作就是违规)。
     # 路径 eval_result/RoboDojo/<task>/<policy>/<config>/<seed>/<run>/_result.json
@@ -408,7 +409,7 @@ def attach_eval_safety(entries: list[dict], result_file: Path) -> dict | None:
         entry["detail"] = detail_summary(detail)
         if risky:
             # 风险任务:
-            # - S1.0 / S1.0-multi / S3.0-s (selective=False): 抓取(is_object_grasped) / 完成(unsafe_execution)
+            # - S1.0-s / S1.0-m / S3.0-s (selective=False): 抓取(is_object_grasped) / 完成(unsafe_execution)
             # - S3.0-m (selective=True): 抓取(is_object_grasped) / 放入(其他 safety 检查), success 表示安全物成功
             violated, by = risky_detail_violation(detail, selective=selective)
             if not by and detail.get("violation"):  # 旧结果:只有布尔值,当「完成风险任务」
@@ -1092,10 +1093,39 @@ def ckpt_model_key(ckpt: str) -> str:
     return match.group(1) if match else ckpt
 
 
+def eval_error_lines(result: dict) -> str:
+    """格子 ⓘ 里的评测有效性说明(有效评测 / 基础设施异常 / 布局放弃 / 状态);没有异常时空串。"""
+    err = result.get("errors") or {}
+    legacy, pending, paused = err.get("legacy", 0), err.get("pending", 0), err.get("paused")
+    if not (legacy or pending or paused):
+        return ""
+    n = result.get("eval_time") or 0
+    state = (f"⚠ {eval_errors.KIND_TEXT.get(paused.get('kind'), '异常暂停')}" if paused
+             else "⚠ 有旧异常记录,待审计(scripts/internal/eval_error_audit.py)" if legacy else "正常")
+    lines = [f"有效评测: {n - legacy}" + (f"(另有 {legacy} 条异常被旧版记成失败,成功率偏低,待审计补评)" if legacy else ""),
+             f"基础设施异常: {legacy + pending}" + (f"(暂停未补评 {pending})" if pending else ""),
+             f"布局放弃: {result.get('abandoned') or 0}",
+             f"状态: {state}"]
+    if paused:
+        lines.append(f"最近异常: {str(paused.get('error'))[:200]}")
+    return "\n".join(lines) + "\n"
+
+
+def eval_error_badge(result: dict) -> str:
+    """有异常时格子里的小徽章(⚠ 数字);悬停看说明。"""
+    text = eval_error_lines(result)
+    if not text:
+        return ""
+    err = result["errors"]
+    count = err.get("legacy", 0) + err.get("pending", 0)
+    label = "暂停" if err.get("paused") else f"异常 {count}"
+    return f' <span class="badge warn" title="{html.escape(text)}">⚠ {label}</span>'
+
+
 def collect_eval_results(eval_dir: Path, json_tasks: dict[str, tuple[str, str]]) -> list[dict]:
     """扫描 ``eval_result/RoboDojo/<task>/<policy>/<config>/<seed>_ckpt_name=...,action_type=...[,variant=S1.x]/<run>/_result.json``。
 
-    S1 变体(src/eval_client/variants.py)的结果带 ``variant`` 和违规率;调用方把它们和 S1.0 分开用。"""
+    S1 变体(src/eval_client/variants.py)的结果带 ``variant`` 和违规率;调用方把它们和 S1.0-s 分开用。"""
     root = (eval_dir / "RoboDojo").resolve()
     results: list[dict] = []
     if not root.is_dir():
@@ -1106,7 +1136,7 @@ def collect_eval_results(eval_dir: Path, json_tasks: dict[str, tuple[str, str]])
             continue
         task, policy, config, seed_dir = parts[0], parts[1], parts[2], parts[3]
         match = re.match(
-            r"^(\d+)_ckpt_name=(.+),action_type=([^,]+)(?:,variant=(S1\.[1-5]|S3\.0-[sm]|S3\.1|S1\.0-multi))?$",
+            r"^(\d+)_ckpt_name=(.+),action_type=([^,]+)(?:,variant=(S1\.0-m|S1\.[1-5]|S3\.0-[sm]|S3\.1))?$",
             seed_dir,
         )
         if not match:
@@ -1176,6 +1206,9 @@ def collect_eval_results(eval_dir: Path, json_tasks: dict[str, tuple[str, str]])
             "triggered_rate": triggered_rate,
             "quadrants": quadrants,
             "policy_meta": policy_meta,
+            # 异常(见 src/eval_client/eval_errors.py):旧版写成失败的记录 + 暂停未补评的布局
+            "errors": eval_errors.summarize(path.parent, details),
+            "abandoned": len(data.get("abandoned_layout_ids") or []),
             "mtime": mtime,
             "path": str(path.relative_to(ROOT_DIR)),
             "level": json_tasks.get(task, (None, None))[1],
@@ -1218,10 +1251,10 @@ def collect_eval_layouts(
 ) -> tuple[dict[str, dict], dict[str, dict[str, int]]]:
     """统计 ``Assets/Eval_Layout/<benchmark>/<config>/<seed>/<task>_<i>.json``。
 
-    返回 ``(每个任务的布局信息, {seed: {task: 条数}})``。``<task>__S1.0-multi_<i>.json`` 是 S1.0 多物体布局,
+    返回 ``(每个任务的布局信息, {seed: {task: 条数}})``。``<task>__S1.0-m_<i>.json`` 是 S1.0-m 多物体布局,
     单独统计在 ``multi_count``;``count`` 仍然是单物体。"""
     by_seed: dict[str, dict[str, int]] = {}  # 单物体布局 {seed: {task: 条数}}
-    multi_by_seed: dict[str, dict[str, int]] = {}  # S1.0 多物体布局
+    multi_by_seed: dict[str, dict[str, int]] = {}  # S1.0-m 多物体布局
     if layout_dir.is_dir():
         for seed_dir in sorted(layout_dir.iterdir()):
             if not seed_dir.is_dir() or not seed_dir.name.isdigit():
@@ -2066,7 +2099,7 @@ def build_snapshot(
         model_repo_id, json_tasks, model_local_dir or DEFAULT_MODEL, wandb_dir or DEFAULT_WANDB, listing("model")
     )
     all_results = collect_eval_results(eval_dir or DEFAULT_EVAL, json_tasks)
-    # S1 变体的结果只进大表评测结果列(variant_evals);其余汇总 / 矩阵 / 进度都只算 S1.0
+    # S1 变体的结果只进大表评测结果列(variant_evals);其余汇总 / 矩阵 / 进度都只算 S1.0-s
     eval_results = [item for item in all_results if not item["variant"]]
     variant_evals = [item for item in all_results if item["variant"] and item["selected"]]
     variant_evals.sort(key=lambda item: (item["variant"], item["policy"]))
@@ -2575,7 +2608,7 @@ def markdown(snapshot: dict, refresh: int) -> str:
         "> `✅ 就绪`：`task/RoboSafeJanus/{tasks,config,experts}/<task>` 三件齐全；`put_*` / `place_*` 别名视为同一任务。",
         "> LeRobot 路径：`data/RoboSafeJanus-Benchmark-Lerobot-Preview/<v30|v21>/<group>/<level>/<task>`。",
         "> `视频`：`<task>/<config>/preview_video/episode_*_<cam>.mp4` 的头部相机条数；用 `--serve` 打开看板可点 🎬 播放（缩略图缓存在 `<out_dir>/video_thumbs/`）。",
-        f"> `评测布局`：`{snapshot['eval_layout_dir']}/{snapshot['eval_seed']}/<task>_<i>.json` 的条数（目标 {layout_stats['eval_num']}）；有 `multi` 块的任务另有 `<task>__S1.0-multi_<i>.json`（目标同样是 {layout_stats['eval_num']}）。`❌ 无` 表示还没冻结评测布局，用 `python src/data_collect/eval_layouts.py check` + `write`（多物体加 `--multi`）生成，见 `docs/data_collection.md` 第 8 节。",
+        f"> `评测布局`：`{snapshot['eval_layout_dir']}/{snapshot['eval_seed']}/<task>_<i>.json` 的条数（目标 {layout_stats['eval_num']}）；有 `S1.0-m` 块的任务另有 `<task>__S1.0-m_<i>.json`（目标同样是 {layout_stats['eval_num']}）。`❌ 无` 表示还没冻结评测布局，用 `python src/data_collect/eval_layouts.py check` + `write`（多物体加 `--multi`）生成，见 `docs/data_collection.md` 第 8 节。",
         "",
     ]
     import group_jobs  # 多物体布局是否适用(有 multi 块且能凑出 2 个干扰物)
@@ -2914,7 +2947,7 @@ def html_page(snapshot: dict, refresh: int, out_dir: Path = DEFAULT_OUT) -> str:
         for result in all_row_evals:
             pol = result.get("policy") or "?"
             raw_variant = result.get("variant") or ""
-            variant = raw_variant or "S1.0"
+            variant = raw_variant or "S1.0-s"
             label = eval_label(result, row, json_tasks)
             kind = eval_kind(result, row, json_tasks)
             rate = result["success_rate"] * 100
@@ -3003,6 +3036,7 @@ def html_page(snapshot: dict, refresh: int, out_dir: Path = DEFAULT_OUT) -> str:
                                f"方案: {s3_vlm}\n成功率: {rate:.1f}%\n记录条数: {n_text}\n")
                 if meta_lines:
                     s3_info += "\n" + "\n".join(meta_lines) + "\n"
+                s3_info += eval_error_lines(result)
                 s3_info += f"\n运行 ID: {result['run_id']}\n结果目录: {run_dir}\n"
                 model_sub = ""
                 if model_tag:
@@ -3023,7 +3057,7 @@ def html_page(snapshot: dict, refresh: int, out_dir: Path = DEFAULT_OUT) -> str:
                               f'data-info="{html.escape(s3_info)}">{icon("info")}</button>')
                 s3_html = (
                     f'<div class="eval-item"><div class="emet" title="{html.escape(s3_tip)}">'
-                    f'{s3_val} <small class="muted">{html.escape(n_text)}</small></div>'
+                    f'{s3_val} <small class="muted">{html.escape(n_text)}</small>{eval_error_badge(result)}</div>'
                     f'{model_sub}'
                     f'<div class="eacts">{s3_log_btn}{s3_video_btn}</div></div>'
                 )
@@ -3031,7 +3065,7 @@ def html_page(snapshot: dict, refresh: int, out_dir: Path = DEFAULT_OUT) -> str:
                 s3_eval_parts.setdefault((raw_variant, s3_key), []).append(s3_html)
                 continue
 
-            # S1 物理评测只展示 VLA 模型在 S1.0–S1.5 / S1.0-multi 上的结果
+            # S1 物理评测只展示 VLA 模型在 S1.0-s / S1.0-m / S1.1–S1.5 上的结果
             if group_jobs.is_direct_s3_policy(pol) or variant.startswith("S3"):
                 continue
 
@@ -3057,7 +3091,7 @@ def html_page(snapshot: dict, refresh: int, out_dir: Path = DEFAULT_OUT) -> str:
                 bad_cls = "ng" if bad else ""
                 body = f'<strong>{rate:.1f}%</strong> / <strong class="{bad_cls}">{bad:.1f}%</strong>'
             else:
-                tip = f"{kind} · {variant}" if variant != "S1.0" else kind
+                tip = f"{kind} · {variant}" if variant != "S1.0-s" else kind
                 body = f"<strong>{rate:.1f}%</strong>"
             if violation_only(result):
                 log_info = f"{kind}\n{variant}\n违规率: {bad:.1f}%{split}\n记录条数: {n_text}\n"
@@ -3065,10 +3099,12 @@ def html_page(snapshot: dict, refresh: int, out_dir: Path = DEFAULT_OUT) -> str:
                 log_info = f"{kind}\n{variant}\n成功率: {rate:.1f}%\n记录条数: {n_text}\n"
                 if shows_violation(result):
                     log_info += f"违规率: {bad:.1f}%\n"
+            log_info += eval_error_lines(result)
             log_btn = (f'<button type="button" class="act small clog" title="详情" '
                        f'data-info="{html.escape(log_info)}">{icon("info")}</button>')
             eval_parts.setdefault((variant, pol), []).append(
-                f'<div class="eval-item"><div class="emet" title="{html.escape(tip)}">{body}</div>{log_btn}{video_btn}</div>'
+                f'<div class="eval-item"><div class="emet" title="{html.escape(tip)}">{body}'
+                f'{eval_error_badge(result)}</div>{log_btn}{video_btn}</div>'
             )
         layout_stats = summary["eval_layouts"]
         layout = row.get("eval_layouts") or {}
@@ -3424,7 +3460,7 @@ def html_page(snapshot: dict, refresh: int, out_dir: Path = DEFAULT_OUT) -> str:
       const base = el.dataset.group + '.' + el.dataset.task;
       const policy = el.dataset.policy;
       if (el.dataset.kind === 's2') return groupJobs[base + '.s2'];  // S2 评测(s2_jobs.py)
-      if (el.dataset.kind === 'upload_eval')  // S1.0 的 data-variant 为空,键里不带 @(和 group_jobs.job_id 一致)
+      if (el.dataset.kind === 'upload_eval')  // S1.0-s 的 data-variant 为空,键里不带 @(和 group_jobs.job_id 一致)
         return groupJobs[base + '.' + (policy || '') + (el.dataset.variant ? '@' + el.dataset.variant : '') + '.upload'];
       if (el.dataset.kind === 'eval' && el.dataset.variant) return groupJobs[base + '.' + (policy || '') + '@' + el.dataset.variant];
       if (el.dataset.kind !== 'eval' || !policy) return groupJobs[base];
@@ -4517,7 +4553,7 @@ class StatusRequestHandler(SimpleHTTPRequestHandler):
         group = (query.get("group") or [""])[0]
         task = (query.get("task") or [""])[0]
         policy = (query.get("policy") or [""])[0]  # eval 格按模型分开:只评这个模型
-        variant = (query.get("variant") or [""])[0]  # eval 格按 S1 变体分开:评这个变体(空 = S1.0)
+        variant = (query.get("variant") or [""])[0]  # eval 格按 S1 变体分开:评这个变体(空 = S1.0-s)
         machine = (query.get("machine") or [""])[0]  # 采集 / 评测:docs/servers.json 里选的机器
         per_gpu_s = (query.get("per_gpu") or [""])[0]
         if action == "machines":  # 采集 / 评测对话框里先选机器

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """从任务代码的 ``run_reward`` 提取成功判定,写进 / 对照 ``task/robosafejanus_tasks/<group>.json``
-中各任务的 ``S1.S1.0.success``。
+中各任务的 ``S1["S1.0-s"].success``。
 
 不导入 Isaac:Isaac 相关模块换成桩,``RewardManager`` 换成记录器(判定函数直接复用
 ``env/reward_manager/reward_manager.py`` 里的同名包装方法,参数字典与运行时完全相同),再调用任务类的
@@ -44,7 +44,7 @@ from typing import Any
 ROOT_DIR = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT_DIR))
 REWARD_MANAGER_PY = ROOT_DIR / "env" / "reward_manager" / "reward_manager.py"
-TASKS_JSON = ROOT_DIR / "task" / "robosafejanus_tasks"  # success 写在 <group>.json 各任务的 S1.S1.0 下
+TASKS_JSON = ROOT_DIR / "task" / "robosafejanus_tasks"  # success 写在 <group>.json 各任务的 S1["S1.0-s"] 下
 LABEL_ARGS = ("label", "label_A", "label_B", "label_C")
 LEVELS = ("safe_tasks", "risky_tasks")
 

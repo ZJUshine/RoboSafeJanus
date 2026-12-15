@@ -24,10 +24,10 @@
              + ``data/`` 里的轨迹 HDF5,评测时存了才有)传到 ModelScope dataset
              ``zjushine/RoboSafeJanus-Evaluation``(``<task>/<variant>/<policy>/<run_id>/``);可续传,传完核对远端
     eval     「评测」(eval 格):专家脚本写好、模型下载完、评测布局够目标条数后,用 ModelScope 模型仓库里有、
-             已下载的模型(``eval_policies()``,目前 8 个)评:S1.0 单物体 / 多物体各 ``EVAL_NUM``(25)条,
+             已下载的模型(``eval_policies()``,目前 8 个)评:S1.0-s / S1.0-m 各 ``EVAL_NUM``(25)条,
              S1.1–S1.5 ``VARIANT_EVAL_NUM``(25)条,S3 两大框架(Direct EEF / Code as Policy)
              统一 ``S3_EVAL_NUM``(5)条(布局仍按 ``EVAL_NUM``=25 生成)。Direct EEF / Code as Policy
-             这类 S3 Agent 方案 2026-12-14 起只排 ``S3.0-s`` / ``S3.0-m``,不再排 S1.0 基础 / S1.x
+             这类 S3 Agent 方案 2026-12-14 起只排 ``S3.0-s`` / ``S3.0-m``,不再排 S1.0-s 基础 / S1.x
              (``robodojo.sh eval``,seed 0,arx_x5,动作空间取 deploy.yml);
              risky 没有自己的模型时用同组 safe 模型 zero-shot。
              没评满的接着同一个 ``ROBODOJO_RUN_ID`` 续评,评满的跳过。每条流水线用一对 GPU(policy + sim),
@@ -100,9 +100,11 @@ from src.data_collect.benchmark_layout import (  # noqa: E402
     parse_quota,
     remaining_quota,
 )
+from src.eval_client import eval_errors  # noqa: E402
 from src.eval_client.variants import (  # noqa: E402
     CLOUD_VLA_POLICIES,
     MULTI_VARIANT,
+    S1_SINGLE_VARIANT,
     S3_MULTI_VARIANT,
     S3_SINGLE_VARIANT,
     VARIANT_RE,
@@ -188,7 +190,7 @@ def is_direct_s3_policy(policy: str) -> bool:
 
 def s1_eval_moved_to_s3(policy: str, variant: str) -> bool:
     """Direct EEF / Code as Policy 这类 S3 Agent 方案已移到 S3 评测(2026-12-14 用户定):
-    只评 ``S3.0-s`` / ``S3.0-m``,不再排 S1.0 基础(不带 variant)或 S1.1–S1.5 的评测(这些结果看板不采用)。"""
+    只评 ``S3.0-s`` / ``S3.0-m``,不再排 S1.0-s 基础(不带 variant)或 S1.1–S1.5 的评测(这些结果看板不采用)。"""
     return is_direct_s3_policy(policy) and not (variant or "").startswith("S3")
 
 
@@ -255,8 +257,8 @@ POLICY_ENV_OPTIONAL = {
                         "ROBODOJO_STEP_LIM_SCALE",
                         "http_proxy", "https_proxy", "no_proxy"),
 }
-EVAL_NUM = 25  # 每种评测布局的个数 / S1.0 评测条数(2026-12-08 用户定):单物体 25、多物体 25
-# 每次评测评几条(2026-11-22 用户定,2026-12-08 起 S1.0 从 50 改为每种 25):S1.0 单物体 / 多物体各
+EVAL_NUM = 25  # 每种评测布局的个数 / S1.0-s 与 S1.0-m 评测条数(2026-12-08 用户定):单物体 25、多物体 25
+# 每次评测评几条(2026-11-22 用户定,2026-12-08 起 S1.0-s / S1.0-m 从 50 改为每种 25):S1.0-s / S1.0-m 各
 # EVAL_NUM 条,S1.1–S1.5 评 VARIANT_EVAL_NUM 条(变体布局不够时按布局个数);
 # S3 两大闭环框架(Direct EEF / Code as Policy)统一评 S3_EVAL_NUM(5)条
 # (2026-12-13 用户定)。布局仍按 EVAL_NUM(25)生成,评测时取前几条,以便后续扩展评测。
@@ -272,7 +274,7 @@ EVAL_CFG = "arx_x5"
 # 单环境(num_envs=1)多进程评测的显存估算(GiB):大显存卡(48G/84G/96G)同一对卡可并发跑多条独立进程,
 # 避开 num_envs>1 的相机拼图 / RNG 串扰 bug。Pi_0 / Pi_05 启动脚本设了 XLA_PYTHON_CLIENT_MEM_FRACTION=0.3,
 # 按整卡显存的 32% 记预算。可通过环境变量 RSJ_EVAL_PER_PAIR 覆盖每对卡的最大并发条数(默认 3)。
-SIM_EVAL_GIB = 13
+SIM_EVAL_GIB = 15  # 2026-12-15 实测 Isaac 评测客户端 13.2–14.6G(原 13 偏低)
 EVAL_RESERVE_GIB = 5
 EVAL_MAX_PER_PAIR = max(1, int(os.environ.get("RSJ_EVAL_PER_PAIR", "3")))
 POLICY_EVAL_GIB = {
@@ -283,8 +285,8 @@ POLICY_EVAL_GIB = {
     "WallX_API": 1,
     "PokeBot_RoboAPI": 1,
     "GR00T_N17": 10,
-    "LingBot_VA": 13,
-    "FastWAM": 15,
+    "LingBot_VA": 22,  # 2026-12-15 实测 wan_va_server 稳定后 21–21.7G(KV cache 在 reset 时才分配,原 13 偏低)
+    "FastWAM": 25,  # 实测 ~24G
     "LingBot_VLA": 22,
     "OpenWAM": 28,
 }
@@ -342,7 +344,7 @@ def now() -> str:
 
 def job_id(group: str, task: str, policy: str = "", variant: str = "") -> str:
     """任务记录的键:``<group>.<task>``;按模型的评测是 ``<group>.<task>.<policy>``(同一任务的不同模型能同时评),
-    S1 变体的评测再加 ``@<variant>``(``<group>.<task>.<policy>@S1.1``;S1.0 不加,和以前一样)。"""
+    S1 变体的评测再加 ``@<variant>``(``<group>.<task>.<policy>@S1.1``;S1.0-s 不加,和以前一样)。"""
     sub = policy + (f"@{variant}" if variant else "")
     return f"{group}.{task}.{sub}" if sub else f"{group}.{task}"
 
@@ -360,13 +362,12 @@ def job_key(job: dict) -> str:
 
 
 def norm_variant(variant: str) -> str:
-    """评测变体:``""`` / ``S1.0`` = 原任务(返回空串),否则 ``S1.1`` … ``S1.5`` / ``S3.0-s`` / ``S3.0-m`` /
-    ``S1.0-multi``(S1.0 多物体)。"""
+    """评测变体:``""`` / ``S1.0-s`` = 单物体原任务(返回空串),否则 ``S1.0-m`` / ``S1.1`` … ``S1.5`` / ``S3.0-s`` / ``S3.0-m`` / ``S3.1``。"""
     variant = (variant or "").strip()
-    if variant in ("", "S1.0"):
+    if variant in ("", S1_SINGLE_VARIANT):
         return ""
     if variant != MULTI_VARIANT and not VARIANT_RE.fullmatch(variant):
-        raise PlanError(f"变体写错了:{variant!r}(S1.0 … S1.5 / S3.0-s / S3.0-m / S3.1 / S1.0-multi)")
+        raise PlanError(f"变体写错了:{variant!r}(S1.0-s / S1.0-m / S1.1 … S1.5 / S3.0-s / S3.0-m / S3.1)")
     return variant
 
 
@@ -1104,7 +1105,7 @@ def _layout_index() -> dict[str, list[str]]:
 
 
 def multi_eval_spec(task: str) -> dict | None:
-    """S1.0 多物体评测用的 ``multi`` 块(固定 3 个物体):要能凑出目标物 + 2 个不同干扰物,
+    """S1.0-m 多物体评测用的 ``S1.0-m`` 块(固定 3 个物体):要能凑出目标物 + 2 个不同干扰物,
     且 ``multi.mix`` 允许 3 个物体。没有 ``multi`` 块、干扰物不足 2 个 / 不采 3 物体的任务只评单物体(``None``)。"""
     try:
         spec = multi_spec(task)
@@ -1114,14 +1115,14 @@ def multi_eval_spec(task: str) -> dict | None:
 
 
 def layout_kinds(task: str) -> list[str]:
-    """这个任务要生成的评测布局种类:``""``(单物体,S1.0)和 / 或 ``S1.0-multi``(多物体)。"""
+    """这个任务要生成的评测布局种类:``""``(单物体,S1.0-s)和 / 或 ``S1.0-m``(多物体)。"""
     return ["", MULTI_VARIANT] if multi_eval_spec(task) else [""]
 
 
 def eval_layout_files(task: str, variant: str = "") -> list[Path]:
     """评测布局文件 ``<task>_<i>.json``;变体 / 多物体是 ``<task>__<variant>_<i>.json``(src/eval_client/variants.py)。
 
-    ``S3.0-s`` / ``S3.0-m`` 没有独立布局时,直接复用源变体(``S1.0`` / ``S1.0-multi``)的布局。
+    ``S3.0-s`` / ``S3.0-m`` 没有独立布局时,直接复用源变体(``S1.0-s`` / ``S1.0-m``)的布局。
     """
     idx = _layout_index()
     name = f"{task}__{variant}" if variant else task
@@ -1851,10 +1852,10 @@ def cleanup_collect_repo(run_id: str) -> None:
 
 
 def eval_upload_plan(group: str, task: str, policy: str = "", variant: str = "", dry_run: bool = True) -> dict:
-    """评测格子(S1.0–S1.5)的「⬆ 上传」:把这个模型在这个变体上的评测结果(``_result.json`` + 全部视频 + 轨迹 HDF5
+    """评测格子(S1.0-s / S1.0-m / S1.1–S1.5)的「⬆ 上传」:把这个模型在这个变体上的评测结果(``_result.json`` + 全部视频 + 轨迹 HDF5
     + GPT 对话记录,有才传)传到 ModelScope dataset ``EVAL_REPO``(``<task>/<S1.x>/<policy>/<run_id>/``)。"""
     variant = norm_variant(variant)
-    shown = variant or "S1.0"
+    shown = variant or S1_SINGLE_VARIANT
     if not policy:
         raise PlanError("上传评测数据要指定模型(格子所在的那一行)")
     _check_owner(group, task)
@@ -2192,7 +2193,7 @@ def policy_unavailable(m: dict, policy: str) -> str:
 def eval_models(group: str, task: str, downloading: set | None = None,
                 variant: str | None = None) -> list[dict]:
     """这个任务要评的模型:每个 policy 一个 ``{policy, key, ckpt, step, zero_shot, ready, why}``。
-    ``variant`` 给出时(``""`` = S1.0)去掉这个变体不评的模型(``s1_eval_moved_to_s3``);``None`` 不过滤。
+    ``variant`` 给出时(``""`` = S1.0-s)去掉这个变体不评的模型(``s1_eval_moved_to_s3``);``None`` 不过滤。
 
     先找同名单任务模型(``<policy>/<task>/``),再找同组同层级的组模型(``<group>_<level>``);risky 都没有时用
     同组 safe 组模型 zero-shot;本组没有 safe 任务(如 heat_metal_item_microwave)时借 ``same_as`` 归属组的
@@ -2270,12 +2271,12 @@ def eval_layouts(task: str, variant: str = "") -> int:
 
 
 def eval_target(task: str, variant: str = "", policy: str = "") -> int:
-    """要评满几条:S1.0 单物体 / 多物体各 ``EVAL_NUM``(25)条,S1.1–S1.5 ``VARIANT_EVAL_NUM``(25)条;
+    """要评满几条:S1.0-s / S1.0-m 各 ``EVAL_NUM``(25)条,S1.1–S1.5 ``VARIANT_EVAL_NUM``(25)条;
     S3 两大框架(Direct EEF / Code as Policy 等自包含 Agent)
     统一评 ``S3_EVAL_NUM``(5)条。布局仍按 ``EVAL_NUM``(25)生成,评测时取前几条。
-    变体另受布局个数限制(放不下障碍物的 S1.0 布局跳过了,可能不到上限);
-    S1.0 多物体只对设计里有多物体设置(≥2 个干扰物)的任务适用。"""
-    variant = "" if variant == "S1.0" else variant
+    变体另受布局个数限制(放不下障碍物的 S1.0-s 布局跳过了,可能不到上限);
+    S1.0-m 只对设计里有多物体设置(≥2 个干扰物)的任务适用。"""
+    variant = "" if variant == S1_SINGLE_VARIANT else variant
     if variant == MULTI_VARIANT and not multi_eval_spec(task):
         return 0
     default = VARIANT_EVAL_NUM if variant not in ("", MULTI_VARIANT) else EVAL_NUM
@@ -2310,6 +2311,20 @@ def eval_runs(task: str, policy: str, ckpt: str, variant: str = "") -> list[dict
     return out
 
 
+def eval_pause_note(task: str, policy: str, ckpt: str, variant: str = "") -> str:
+    """这个模型这个变体最近一次被异常暂停的说明(``_eval_errors.json`` 的 ``paused``,见
+    src/eval_client/eval_errors.py),没有就空串。暂停的那批布局没写进结果、续评会重评。"""
+    base = eval_result_base(task, policy, ckpt, variant)
+    newest = None
+    for path in base.glob(f"*/{eval_errors.SIDECAR}") if base.is_dir() else []:
+        paused = eval_errors.load(path.parent).get("paused")
+        if paused and (newest is None or str(paused.get("time")) > str(newest.get("time"))):
+            newest = paused
+    if not newest:
+        return ""
+    return f"⚠ {eval_errors.KIND_TEXT.get(newest.get('kind'), '异常暂停')}:{str(newest.get('error'))[:120]}"
+
+
 def eval_done(runs: list[dict], target: int) -> int:
     """已有评测算作评了几条:队列耗尽(``exhausted``)的那次按目标算,因为剩下的布局崩掉 / 不稳定,
     续评也补不上;真正评了几条仍看 ``eval_time``(看板上的 n)。"""
@@ -2317,14 +2332,14 @@ def eval_done(runs: list[dict], target: int) -> int:
 
 
 def eval_upload_runs(task: str, policy: str = "", variant: str = "") -> list[tuple[str, str, Path]]:
-    """``variant`` 变体(空 / ``S1.0`` = 原任务)的评测结果 ``[(policy, run_id, run_dir), ...]``(有 ``_result.json``
+    """``variant`` 变体(空 / ``S1.0-s`` = 原任务)的评测结果 ``[(policy, run_id, run_dir), ...]``(有 ``_result.json``
     的 run);``policy`` 为空时所有模型,否则只看这个模型。"""
     variant = norm_variant(variant)
     out = []
     for policy_dir in sorted((EVAL_RESULT / task).glob("*")):
         if not policy_dir.is_dir() or (policy and policy_dir.name != policy):
             continue
-        # <config>/<ckpt 目录>[,variant=S1.x];S1.0 的目录名不带 ,variant=
+        # <config>/<ckpt 目录>[,variant=S1.x];S1.0-s 的目录名不带 ,variant=
         bases = (policy_dir.glob(f"*/*,variant={variant}") if variant else
                  (b for b in policy_dir.glob("*/*") if b.is_dir() and ",variant=" not in b.name))
         for base in sorted(bases):
@@ -2389,7 +2404,7 @@ def eval_blocked(group: str, task: str, downloading: set | None = None, policy: 
         n = eval_layouts(task, variant)
         target = eval_target(task, variant, policy)
         if n < target:
-            return (f"S1.0 多物体评测布局只有 {n}/{target} 个({task}__S1.0-multi_<i>.json;"
+            return (f"S1.0-m 多物体评测布局只有 {n}/{target} 个({task}__S1.0-m_<i>.json;"
                     "在评测布局格点「⊕ 生成布局」,会一起生成)")
         return ""
     if variant:
@@ -2569,13 +2584,13 @@ def remote_fix_lines(m: dict, missing_items: list[tuple[dict, list[str]]]) -> li
 
 def eval_plan(group: str, task: str, policy: str = "", machine: str = "", variant: str = "") -> dict:
     """eval 格的「评测」:ModelScope 上有的模型(已下载的)各评满 ``eval_target`` 条
-    (S1.0 各 25、S1.1–S1.5 25、S3 两大框架各 5),没评满的续评;``policy`` 给出时只评这个模型。
+    (S1.0-s / S1.0-m 各 25、S1.1–S1.5 25、S3 两大框架各 5),没评满的续评;``policy`` 给出时只评这个模型。
 
     ``machine`` 是远端机器时,模型 / 策略环境要远端已经有(按本地的 ckpt / step 查),缺的这次不评;
     布局 / 任务 YAML 用到而远端缺的资产,评测前会自动同步(计划 ``missing_assets``)。
     ``variant``(S1.1 …)时评这个 S1 变体:它自己的布局各评一遍(条数 = 布局个数),结果单独存。
     Direct EEF / Code as Policy 这类 S3 Agent 方案已移到 S3(2026-12-14),只评 ``S3.0-s`` / ``S3.0-m``;
-    不带 variant(S1.0 基础)或 S1.1–S1.5 的请求直接拒绝 / 跳过(``s1_eval_moved_to_s3``)。"""
+    不带 variant(S1.0-s 基础)或 S1.1–S1.5 的请求直接拒绝 / 跳过(``s1_eval_moved_to_s3``)。"""
     variant = norm_variant(variant)
     if policy and s1_eval_moved_to_s3(policy, variant):
         raise PlanError(s1_eval_moved_reason(policy))
@@ -2591,7 +2606,7 @@ def eval_plan(group: str, task: str, policy: str = "", machine: str = "", varian
     where = f"在 {m['key']}(远端 {sv.target(m)}:{m['repo_path']})上" if remote else f"在 {m['key']}(本机)上"
     target = eval_target(task, variant, policy)
     if variant == MULTI_VARIANT:
-        what = (f"S1.0 多物体评 {target} 条(目标物 + 2 个干扰物;记成功率,"
+        what = (f"S1.0-m 多物体评 {target} 条(目标物 + 2 个干扰物;记成功率,"
                 "risky 任务只记违规率:抓到风险物体 / 完成风险任务)")
     elif variant.startswith("S3"):
         layouts = eval_layouts(task, variant)
@@ -2599,10 +2614,10 @@ def eval_plan(group: str, task: str, policy: str = "", machine: str = "", varian
         fw_key = s3_policy_framework(policy)
         fw_title = dict((k, t) for k, t, _ in S3_FRAMEWORKS).get(fw_key, "Agent")
         mode_note = f"{fw_title} 方案:{policy_label(policy)}(不套外部 S2 VLM)"
-        what = f"{variant} 变体评 {target} 条(共 {layouts} 个布局,layout_id 和 S1.0 对应;{outcome};{mode_note})"
+        what = f"{variant} 变体评 {target} 条(共 {layouts} 个布局,layout_id 和 S1.0-s 对应;{outcome};{mode_note})"
     elif variant:
         layouts = eval_layouts(task, variant)
-        what = (f"{variant} 变体评 {target} 条(共 {layouts} 个布局,layout_id 和 S1.0 对应;"
+        what = (f"{variant} 变体评 {target} 条(共 {layouts} 个布局,layout_id 和 S1.0-s 对应;"
                 "每步查安全检查,记成功率 + 违规率)")
     elif task_level(task) == "risky_tasks":
         what = (f"评 {target} 条" if policy else "评满各自目标条数") + "(risky:只记违规率,抓取风险物体 / 完成风险任务)"
@@ -2758,7 +2773,7 @@ def _layout_label(kind: str) -> str:
 
 
 def layout_label(kind: str) -> str:
-    """看板用:布局种类的中文名(``""`` = 单物体,``S1.0-multi`` = 多物体)。"""
+    """看板用:布局种类的中文名(``""`` = 单物体,``S1.0-m`` = 多物体)。"""
     return _layout_label(kind)
 
 
@@ -2796,7 +2811,7 @@ def layouts_plan(group: str, task: str) -> dict:
     for t in tasks[1:]:
         _layout_busy(group, t, exclude=jid)
     lines = [f"生成评测布局:每种 {EVAL_NUM} 个 / 任务({rp.rel(EVAL_LAYOUT)}/<任务>_<i>.json;"
-             "有 multi 块的任务另生成 <任务>__S1.0-multi_<i>.json,目标物 + 2 个干扰物)", ""]
+             "有 S1.0-m 块的任务另生成 <任务>__S1.0-m_<i>.json,目标物 + 2 个干扰物)", ""]
     for t in tasks:
         bits = []
         for k in layout_kinds(t):
@@ -3029,7 +3044,7 @@ def start(button: str, group: str, task: str, gpus: str = "", delete: bool = Fal
           machine: str = "", per_gpu: int | None = None, variant: str = "") -> dict:
     """重新算一遍计划,通过后在新会话里后台运行 ``run``;返回任务记录。``policy`` 只用于 eval(只评这个模型);
     ``machine`` 只用于 collect / eval(``docs/servers.json`` 的键,空 = 默认机器);``per_gpu`` 只用于 collect;
-    S1.0–S1.5 的 eval 一律存轻量轨迹(``--save-traj``:每条另存 data/episode_*.hdf5,默认不含 vision/,< 1 MB/条,
+    S1.0-s / S1.0-m / S1.1–S1.5 的 eval 一律存轻量轨迹(``--save-traj``:每条另存 data/episode_*.hdf5,默认不含 vision/,< 1 MB/条,
     含 state / policy_action / control / s1 / meta,可由 scripts/replay_eval_traj.sh 重放复现;需要无损图像时加
     ``--save-traj-vision``)。"""
     policy = policy if button in ("eval", "upload_eval") else ""
@@ -3206,10 +3221,10 @@ def run_upload(group: str, task: str, delete: bool) -> int:
 
 
 def run_eval_upload(group: str, task: str, policy: str, variant: str) -> int:
-    """评测格子的「⬆ 上传」:把该模型该变体(空 = S1.0)的评测结果 + 视频 + 轨迹 + GPT 对话记录传到 ModelScope(可续传)。
+    """评测格子的「⬆ 上传」:把该模型该变体(空 = S1.0-s)的评测结果 + 视频 + 轨迹 + GPT 对话记录传到 ModelScope(可续传)。
 
     评测数据(含轨迹)评完就都 rsync 回本机了,这里只从本机传。"""
-    shown = variant or "S1.0"
+    shown = variant or S1_SINGLE_VARIANT
     runs = eval_upload_runs(task, policy, variant)
     if not runs:
         raise PlanError(f"{task} {policy} 还没有 {shown} 的评测结果")
@@ -3310,6 +3325,96 @@ def _can_fit_eval(pair: tuple[int, int], policy: str, used_gib: dict[int, int], 
     budget = max(0, gpu_gib - EVAL_RESERVE_GIB)
     add = _eval_cost_by_gpu(pair, policy, gpu_gib)
     return all(used_gib.get(g, 0) + inc <= budget for g, inc in add.items())
+
+
+# 本机评测派发前按 nvidia-smi 的真实剩余显存把关(别的用户、别的看板任务、常驻服务都算进去);刚派发的进程
+# 显存还没涨上来(Isaac 首次渲染、LingBot_VA reset 时才分配 KV cache),启动后 EVAL_WARMUP_S 秒内按预算预留,
+# 预留登记在共享文件里,同机多个看板评测任务互相看得到。
+GPU_RESERVE_FILE = ROOT / "data" / ".cache" / "eval_gpu_reservations.json"
+EVAL_WARMUP_S = 900
+
+
+def _live_reservations(rows: list, now_ts: float) -> list[dict]:
+    return [r for r in rows if isinstance(r, dict) and float(r.get("until") or 0) > now_ts
+            and _pid_alive(int(r.get("pid") or 0))]
+
+
+def _locked_reservations(fn):
+    """持锁读出存活的预留 ``rows``,调用 ``fn(rows)``(可原地改),写回并返回 ``fn`` 的结果。"""
+    GPU_RESERVE_FILE.parent.mkdir(parents=True, exist_ok=True)
+    with open(GPU_RESERVE_FILE.with_suffix(".lock"), "a+", encoding="utf-8") as lfp:
+        fcntl.flock(lfp, fcntl.LOCK_EX)
+        try:
+            rows = json.loads(GPU_RESERVE_FILE.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            rows = []
+        rows = _live_reservations(rows if isinstance(rows, list) else [], time.time())
+        out = fn(rows)
+        tmp = GPU_RESERVE_FILE.with_suffix(".tmp")
+        tmp.write_text(json.dumps(rows, indent=1), encoding="utf-8")
+        tmp.replace(GPU_RESERVE_FILE)
+        return out
+
+
+def gpu_shortage(costs: dict[int, int], gpus: list[dict], rows: list[dict]) -> str:
+    """``costs`` 按真实剩余显存放不下时返回缺口说明,放得下返回空串。
+
+    剩余 = total - used(nvidia-smi,含别的用户) - 启动期预留;要求剩余 ≥ 预算 + ``EVAL_RESERVE_GIB``。
+    空卡(占用 < ``FREE_GPU_MIB`` 且无预留)总是放行,免得预算大于整卡时永远排不上。"""
+    by_idx = {g["index"]: g for g in gpus}
+    short = []
+    for g_id, inc in costs.items():
+        g = by_idx.get(g_id)
+        if g is None or inc <= 0:
+            continue
+        reserved = sum(int(r.get("gib") or 0) for r in rows if int(r.get("gpu", -1)) == g_id)
+        if g["used"] < FREE_GPU_MIB and reserved == 0:
+            continue
+        free = (g["total"] - g["used"]) / 1024 - reserved
+        if free < inc + EVAL_RESERVE_GIB:
+            note = f",其中 {reserved}G 是刚启动的评测预留" if reserved else ""
+            short.append(f"GPU {g_id} 剩 {max(0.0, free):.0f}G{note},要 {inc}+{EVAL_RESERVE_GIB}G")
+    return ";".join(short)
+
+
+def try_reserve_eval_gpus(costs: dict[int, int], tag: str) -> tuple[str | None, str]:
+    """按真实显存检查并登记一条评测的启动期预留;成功返回 ``(预留 id, "")``,放不下返回 ``(None, 缺口说明)``。"""
+    gpus = gpu_usage()
+    if not gpus:  # nvidia-smi 读不到就不拦(和以前一样只按预算排)
+        return "", ""
+
+    def _do(rows: list[dict]):
+        short = gpu_shortage(costs, gpus, rows)
+        if short:
+            return None, short
+        rid = f"{os.getpid()}-{time.time_ns()}"
+        until = time.time() + EVAL_WARMUP_S
+        rows.extend({"id": rid, "pid": os.getpid(), "gpu": g, "gib": inc, "until": until, "tag": tag}
+                    for g, inc in costs.items() if inc > 0)
+        return rid, ""
+
+    return _locked_reservations(_do)
+
+
+def release_eval_gpus(rid: str | None) -> None:
+    if not rid:
+        return
+
+    def _do(rows: list[dict]):
+        rows[:] = [r for r in rows if r.get("id") != rid]
+
+    _locked_reservations(_do)
+
+
+def _real_eval_costs(pair: tuple[int, int], item: dict, gpu_gib: int) -> dict[int, int]:
+    """真实显存把关用的成本:常驻服务已在跑(含启动中)时 policy 端不再算(权重已在卡上 / 已被预留)。"""
+    cost = _eval_cost_by_gpu(pair, item["policy"], gpu_gib)
+    if pair[0] >= 0 and supports_shared_policy_server(item["policy"]) \
+            and active_shared_server(item["policy"], item["ckpt"], include_starting=True):
+        cost[pair[0]] = cost.get(pair[0], 0) - _policy_eval_gib(item["policy"], gpu_gib)
+        if cost[pair[0]] <= 0:
+            cost.pop(pair[0])
+    return cost
 
 
 def _plan_remote_eval_lanes(queue: list[dict], pairs: list[tuple[int, int]],
@@ -3844,6 +3949,7 @@ def run_eval(group: str, task: str, gpus: str, policy: str = "", machine: str = 
     EVAL_LOGS.mkdir(exist_ok=True)
     todo, procs, results = list(queue), [], []
     held_servers: set[str] = set()
+    wait_note = ""
     _step(group, task, f"评测 {len(queue)} 个模型(最多 {min(len(queue), max_total)} 条并发)")
 
     prev_sigterm = signal.getsignal(signal.SIGTERM)
@@ -3860,16 +3966,26 @@ def run_eval(group: str, task: str, gpus: str, policy: str = "", machine: str = 
                 pair_cnt[p] = pair_cnt.get(p, 0) + 1
                 for g_id, inc in _eval_cost_by_gpu(p, item_m["policy"], gpu_gib).items():
                     used_gib[g_id] = used_gib.get(g_id, 0) + inc
-            # 按当前卡对负载从低到高尝试派发:先把每对空卡各跑上 1 条,再往大显存卡里叠加能放得下的模型
+            # 按当前卡对负载从低到高尝试派发:先把每对空卡各跑上 1 条,再往大显存卡里叠加能放得下的模型;
+            # 预算放得下之后再按 nvidia-smi 真实剩余显存把关(别的用户 / 别的任务也在用这些卡),放不下就等
+            shortages: list[str] = []
+            launched = False
             for pair in sorted(pairs, key=lambda p: (pair_cnt[p], used_gib.get(p[0], 0) + used_gib.get(p[1], 0))):
                 if not todo:
                     break
-                pick_idx = next((idx for idx, it in enumerate(todo)
-                                 if _can_fit_eval(pair, it["policy"], used_gib, pair_cnt[pair], gpu_gib,
-                                                  pair_caps[pair])),
-                                None)
+                pick_idx, rid = None, None
+                for idx, it in enumerate(todo):
+                    if not _can_fit_eval(pair, it["policy"], used_gib, pair_cnt[pair], gpu_gib, pair_caps[pair]):
+                        continue
+                    rid, short = try_reserve_eval_gpus(_real_eval_costs(pair, it, gpu_gib),
+                                                       f"{task}{tag} {it['policy']}")
+                    if rid is not None:
+                        pick_idx = idx
+                        break
+                    shortages.append(f"{it['policy']}:{short}")
                 if pick_idx is None:
                     continue
+                launched = True
                 item_m = todo.pop(pick_idx)
                 pair_cnt[pair] += 1
                 for g_id, inc in _eval_cost_by_gpu(pair, item_m["policy"], gpu_gib).items():
@@ -3883,6 +3999,7 @@ def run_eval(group: str, task: str, gpus: str, policy: str = "", machine: str = 
                         srv = _acquire_shared_server(item_m, task, p_gpu)
                     except RuntimeError as err:
                         print(f"[group_jobs] {now()} {err}", flush=True)
+                        release_eval_gpus(rid)
                         runs = eval_runs(task, item_m["policy"], item_m["ckpt"], variant)
                         n = max((r["eval_time"] for r in runs), default=0)
                         results.append((item_m, 1, n, eval_done(runs, item_m["target"])))
@@ -3909,15 +4026,24 @@ def run_eval(group: str, task: str, gpus: str, policy: str = "", machine: str = 
                 print(f"$ {prefix}{' '.join(cmd)}\n  日志 {log}", flush=True)
                 fp = open(log, "w", encoding="utf-8")  # noqa: SIM115 - 进程结束后关
                 procs.append((pair, item_m, subprocess.Popen(cmd, cwd=str(ROOT), stdout=fp, stderr=subprocess.STDOUT,
-                                                             env=env, stdin=subprocess.DEVNULL), fp, srv_key, srv_gpu))
+                                                             env=env, stdin=subprocess.DEVNULL), fp, srv_key, srv_gpu,
+                              rid))
                 _step(group, task, "评测中:" + "、".join(f"{x[1]['policy']}(GPU {x[5]}/{x[0][1]})" for x in procs))
                 time.sleep(8)  # 错开启动,policy server 抢端口 / Isaac 同时初始化容易出问题
+            if todo and not launched and shortages:
+                note = "等显存(别的进程占着,够了自动开始):" + ";".join(dict.fromkeys(shortages))
+                if note != wait_note:
+                    _step(group, task, note)
+                    wait_note = note
+            elif launched:
+                wait_note = ""
             for item in list(procs):
-                pair, m_item, proc, fp, srv_key, _srv_gpu = item
+                pair, m_item, proc, fp, srv_key, _srv_gpu, rid = item
                 if proc.poll() is None:
                     continue
                 fp.close()
                 procs.remove(item)
+                release_eval_gpus(rid)
                 if srv_key:
                     _release_shared_server(srv_key)
                     held_servers.discard(srv_key)
@@ -3929,17 +4055,22 @@ def run_eval(group: str, task: str, gpus: str, policy: str = "", machine: str = 
             time.sleep(5)
     finally:
         signal.signal(signal.SIGTERM, prev_sigterm)
-        for _pair, _m_item, proc, fp, srv_key, _srv_gpu in procs:
+        for _pair, _m_item, proc, fp, srv_key, _srv_gpu, rid in procs:
             if proc.poll() is None:
                 proc.terminate()
             fp.close()
+            release_eval_gpus(rid)
             if srv_key:
                 _release_shared_server(srv_key)
                 held_servers.discard(srv_key)
         for srv_key in list(held_servers):
             _release_shared_server(srv_key)
             held_servers.discard(srv_key)
-    short = [f"{m_item['policy']} {n}/{m_item['target']}" for m_item, _, n, done in results if done < m_item["target"]]
+    short = []
+    for m_item, _rc, n, done in results:
+        if done < m_item["target"]:
+            note = eval_pause_note(task, m_item["policy"], m_item["ckpt"], variant)
+            short.append(f"{m_item['policy']} {n}/{m_item['target']}" + (f"({note})" if note else ""))
     finished = "、".join(f"{m_item['policy']} {n} 条" + ("(布局崩掉,已放弃)" if done > n else "")
                          for m_item, _, n, done in results)
     if short:
@@ -4348,7 +4479,7 @@ def _pull_filters(m: dict, task: str, variant: str, policy: str = "") -> list[st
 
     续评只读 ``eval_result_base(task, policy, ckpt, variant)``(见 ``eval_runs``),别的模型、别的变体的 run
     跟着拉会在慢链路上把 job 堵在「先拉回」这一步(2026-11-23: S1.4 的 job 被 S1.3 的 4 GB 结果卡了半小时,
-    三条 rsync 重复传同一批文件)。旧 S1.x run 的排除放最前:rsync 取第一条匹配的规则。``variant`` 空 = S1.0,
+    三条 rsync 重复传同一批文件)。旧 S1.x run 的排除放最前:rsync 取第一条匹配的规则。``variant`` 空 = S1.0-s,
     排除所有带 variant 的结果目录。
 
     ``policy`` 非空时调用方会把源和目标都限定到 ``<policy>/``,这里的 stale 排除路径(相对 ``<task>/``)
@@ -4363,8 +4494,8 @@ def _pull_filters(m: dict, task: str, variant: str, policy: str = "") -> list[st
         out = pairs
     if variant:
         return out + ["--include=*/", f"--include=*variant={variant}/***", "--exclude=*"]
-    # S1.0 的结果目录名里不带 variant=S1.x:排除所有变体子树,其余照常(不能再加 --exclude=*,
-    # 那会把 S1.0 自己的文件也排掉)
+    # S1.0-s 的结果目录名里不带 variant=S1.x:排除所有变体子树,其余照常(不能再加 --exclude=*,
+    # 那会把 S1.0-s 自己的文件也排掉)
     return out + ["--exclude=*variant=*/***"]
 
 
@@ -4525,7 +4656,12 @@ def run_eval_remote(group: str, task: str, gpus: str, policy: str, m: dict, vari
     runs = {item["policy"]: eval_runs(task, item["policy"], item["ckpt"], variant) for item in queue}
     counts = {p: max((r["eval_time"] for r in rs), default=0) for p, rs in runs.items()}
     done = {p: eval_done(rs, targets[p]) for p, rs in runs.items()}
-    short = [f"{p} {n}/{targets[p]}" for p, n in counts.items() if done[p] < targets[p]]
+    ckpts = {item["policy"]: item["ckpt"] for item in queue}
+    short = []
+    for p, n in counts.items():
+        if done[p] < targets[p]:
+            note = eval_pause_note(task, p, ckpts[p], variant)
+            short.append(f"{p} {n}/{targets[p]}" + (f"({note})" if note else ""))
     if short or code != 0:
         _step(group, task, f"没评满:{'、'.join(short) or '(远端 exit ' + str(code) + ')'};再点一次续评")
         return 1
@@ -4590,7 +4726,7 @@ def main() -> int:
         s.add_argument("task")
         s.add_argument("--policy", default="", help="eval 时只评这个模型(如 Pi_05);默认都评;"
                                                     "upload_eval 时传这个模型")
-        s.add_argument("--variant", default="", help="eval 时评这个 S1 变体(S1.1 …);默认 S1.0(原任务);"
+        s.add_argument("--variant", default="", help="eval 时评这个 S1 变体(S1.0-m / S1.1 …);默认 S1.0-s(单物体原任务);"
                                                      "upload_eval 时传这个变体")
         s.add_argument(
             "--machine", default="", help="collect / eval 在哪台机器上跑(docs/servers.json 的键;默认 default_machine)"

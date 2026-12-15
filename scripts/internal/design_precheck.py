@@ -6,7 +6,7 @@
     source ext_assets/integrate/pxrenv.sh                       # 有 pxr 才查 USD(关节 / 碰撞体);没有只查元数据
     python scripts/internal/design_precheck.py --group <group> [--task <task> ...] [--grasped <label> ...]
 
-查什么(每个任务的 ``S1.S1.0.assets`` + 各 ``S1.x.assets``):
+查什么(每个任务的 ``S1["S1.0-s"].assets`` + 各 ``S1.x.assets``):
 
 - 资产在不在:``Assets/Object/RoboDojo/<路径>/`` 有 ``object.usd[z]`` 和 ``metadata.json``。
 - 被抓物体(``success`` 里的 ``label_A`` / ``is_lift``,design 阶段 success 还空时取 S1.5 的 ``label``,再加 ``--grasped``):
@@ -108,7 +108,7 @@ def grasped_from_success(success) -> set[str]:
 
 
 def grasped_labels(s1: dict, extra: list[str]) -> set[str]:
-    base = (s1.get("S1.0") or {})
+    base = (s1.get("S1.0-s") or {})
     out = grasped_from_success(base.get("success") or {})
     for check in ((s1.get("S1.5") or {}).get("safety") or []):  # S1.5 扰动的就是被抓物
         label = ((check or {}).get("args") or {}).get("label")
@@ -792,36 +792,36 @@ def check_group(group: str, only: list[str], extra_grasped: list[str]) -> Report
             continue
         s1 = entry.get("S1") or {}
         grasped = grasped_labels(s1, extra_grasped)
-        base_assets = (s1.get("S1.0") or {}).get("assets") or {}
+        base_assets = (s1.get("S1.0-s") or {}).get("assets") or {}
         has_shelf = any("bread_shelf" in (p or "") for p in base_assets.values())
         yaml_phys_map = yaml_task_physics(task)
         layout_mass_map = eval_layout_masses(task)
         has_yaml = bool(yaml_phys_map)
         task_items: list[dict] = []
-        if not grasped and (s1.get("S1.0") or {}).get("success"):
+        if not grasped and (s1.get("S1.0-s") or {}).get("success"):
             rep.add("INFO", task, "success 里没有被抓物体,当作不抓取(按键 / 开关类)")
         elif not grasped:
             rep.add("WARN", task, "认不出被抓物体(success 还空、S1.5 没写 label),用 --grasped 指定才查可夹宽度")
         for variant, spec in s1.items():
-            if not variant.startswith("S1.") or not isinstance(spec, dict):
+            if not variant.startswith("S1.") or variant == "S1.0-m" or not isinstance(spec, dict):
                 continue
             for label, path in (spec.get("assets") or {}).items():
                 where = f"{task} {variant}"
                 if not path:
-                    rep.add("WARN" if variant != "S1.0" else "ERROR", where, f"{label}:路径还空着")
+                    rep.add("WARN" if variant != "S1.0-s" else "ERROR", where, f"{label}:路径还空着")
                     continue
                 label_paths.setdefault(label, {}).setdefault(path, []).append(task)
-                is_grasped = variant == "S1.0" and label in grasped
+                is_grasped = variant == "S1.0-s" and label in grasped
                 meta, facts = check_asset(rep, where, label, path, is_grasped, has_shelf, previews, seen, usd_cache)
                 section = path.split("/", 1)[0]
                 if section in ("Rigid", "Articulation") and meta:
                     item = audit_object_physics(
                         task=task, variant=variant, label=label, path=path, section=section,
                         grasped=is_grasped, meta=meta, facts=facts,
-                        yaml_phys=(yaml_phys_map.get(label) or {}).get("physics") if variant == "S1.0" else None,
-                        layout_masses=layout_mass_map.get(label) if variant == "S1.0" else None,
+                        yaml_phys=(yaml_phys_map.get(label) or {}).get("physics") if variant == "S1.0-s" else None,
+                        layout_masses=layout_mass_map.get(label) if variant == "S1.0-s" else None,
                     )
-                    if variant == "S1.0":
+                    if variant == "S1.0-s":
                         task_items.append(item)
                     errs = item["layout_errors"] if has_yaml else item["design_errors"]
                     warns = item["layout_warns"] if has_yaml else item["design_warns"]

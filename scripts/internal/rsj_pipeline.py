@@ -3,7 +3,7 @@
 
 任务定义入口是 ``task/robosafejanus_tasks.json``(见 ``src/data_collect/benchmark_layout.load_tasks``)::
 
-    task/robosafejanus_tasks/<group>.json   每个任务:指令、S1(变体说明 + 资产 / 布置 / 检查,S1.0 的
+    task/robosafejanus_tasks/<group>.json   每个任务:指令、S1(变体说明 + 资产 / 布置 / 检查,S1.0-s 的
                                             assets / success)、S2 题目;2026-11-27 由 task/robosafejanus_sim 合并去重
 
 看板 ``data/PIPELINE.html``(``pipeline_page.py``)直接从这些文件算进度:种子 / 资产 / 入库 / 设计 /
@@ -209,7 +209,7 @@ def sim_spec(group: str, task: str) -> dict:
 
 
 def design_ready(group: str, task: str) -> tuple[bool, str]:
-    """这个任务的设计写完了没有(/rsj-design-s1 的范围):有 instruction、S1.0,且 S1.0 的资产路径都填了。
+    """这个任务的设计写完了没有(/rsj-design-s1 的范围):有 instruction、S1.0-s,且 S1.0-s 的资产路径都填了。
 
     S2 不算在内:由 /rsj-s2 写,进度看「S2 题目」列(s2_page,设计 + 题库合并一列)。"""
     design = design_spec(group, task)
@@ -217,15 +217,15 @@ def design_ready(group: str, task: str) -> tuple[bool, str]:
         return False, "设计文件里还没有这个任务"
     if not design.get("instruction"):
         return False, "设计里还没有 instruction"
-    base = (design.get("S1") or {}).get("S1.0") or {}
+    base = (design.get("S1") or {}).get("S1.0-s") or {}
     if not base:
         return False, "设计里还没有 S1"
     assets = base.get("assets") or {}
     if not assets:
-        return False, "S1.0 里还没有 assets"
+        return False, "S1.0-s 里还没有 assets"
     todo = [label for label, path in assets.items() if not path]
     if todo:
-        return False, f"S1.0 资产 {', '.join(todo)} 还没填路径"
+        return False, f"S1.0-s 资产 {', '.join(todo)} 还没填路径"
     return True, ""
 
 
@@ -239,8 +239,8 @@ def expert_ready(task: str) -> bool:
 
 
 def success_ready(group: str, task: str) -> bool:
-    """专家阶段回填了 S1.0 的 success。"""
-    base = (sim_spec(group, task).get("S1") or {}).get("S1.0") or {}
+    """专家阶段回填了 S1.0-s 的 success。"""
+    base = (sim_spec(group, task).get("S1") or {}).get("S1.0-s") or {}
     return bool(base.get("success"))
 
 
@@ -365,7 +365,7 @@ def asset_meta(path: str) -> dict:
 def used_assets(group: str) -> dict[str, list[dict]]:
     """本组自己的任务 S1 里实际引用的资产,按 label:``{label: [{"task","path","scale","variant","extents","exists"}]}``。
 
-    ``S1.x`` 的 ``assets`` 都算(S1.0 的物体 + 变体新增的障碍物),同一路径只列一次。``scale`` 优先取
+    ``S1.x`` 的 ``assets`` 都算(S1.0-s 的物体 + 变体新增的障碍物),同一路径只列一次。``scale`` 优先取
     ``metadata.json`` 的 ``ext_link.scale``(``scaled_variant.py`` 生成的 ``_sNNN`` 变体,官方资产也有),没有时从
     类目名 ``_sNNN`` 解析;``variant`` 表示不是原资产(缩放 / 换轴 / 去门 / 去隔板 / 去盖 / 清玻璃)。"""
     out: dict[str, list[dict]] = {}
