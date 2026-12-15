@@ -9,21 +9,20 @@
 碰撞世界,手指和手中物体用 tool 碰撞球补上。
 
 1. 抓取(``Spec.grasp``,候选都来自 GraspGenX):
-   ``"side"``(高的竖放物体,如清洁剂 / 消毒液 / 漂白粉罐,放进去时仍竖着):接近方向接近水平(z 分量在 ``APPROACH_Z`` 内)、
-   手指水平、接近方向的水平投影与冰箱朝里方向夹角不超过 ``MAX_YAW``,TCP 离桌面在 ``TCP_Z`` 之间,离物体顶面不少于
-   ``Spec.top_margin``(瓶颈 / 喷头处别抓)。
-   ``"top"``(矮的物体:苹果、彩椒、橙子):自上而下(接近方向 z 分量在 ``TOP_APPROACH_Z`` 内,偏好朝冰箱里向下倾 45 度),
+   ``"side"``(高的竖放瓶子,如清洁剂 / 消毒液 / 漂白剂):接近方向接近水平(z 分量在 ``APPROACH_Z`` 内)、
+   手指水平、接近方向的水平投影与冰箱朝里方向夹角不超过 ``MAX_YAW``,TCP 离桌面在 ``Spec.tcp_z``(默认 ``TCP_Z``)之间,
+   离物体顶面不少于 ``Spec.top_margin``(瓶颈 / 喷头处别抓)。
+   ``"top"``(矮的果蔬:苹果、彩椒、橙子):自上而下(接近方向 z 分量在 ``TOP_APPROACH_Z`` 内,偏好朝冰箱里向下倾 45 度),
    夹持宽度不超过 ``FINGER_MAX``。
-   合拢:夹爪合到 0(默认速度,60 步)。
+   合拢:夹爪合到 0(默认速度,60 步),沉降后用 ``env.is_grasped`` 检查两指是否真的夹住物体。
 2. 松手位姿:``side`` 时手中物体绕竖直轴转到"接近方向的水平投影朝冰箱里"(再加 ``YAW_EXTRA``;先试把物体扶正,物体自己的
    z 轴转到竖直),``top`` 时夹爪转到朝冰箱里、向下倾 ``INSERT_PITCHES``(物体随之倾斜,松手后落到内腔底面上)。物体包围盒
    中心落在内腔底面的 ``Fridge.targets`` 处、离前口 / 后壁 / 侧壁不少于 ``SHELF_MARGIN``,物体底面离底面 ``RELEASE_GAPS``。
-   整条轨迹按 ``Spec.carry_slow`` 放慢。
-3. 松开后回初始位姿(任务判定要求此时物体在冰箱里、冰箱没被推动,``side`` 的物体还要竖直);``side`` 的瓶子先沿接近方向
-   退出 ``RETREAT`` 再回去(两次规划,中间停一下),直接回程会把竖着的瓶子蹭倒。
+   按 cuRobo 默认速度搬运(``Spec.carry_slow`` 默认 1.0)。
+3. 松开后回初始位姿(任务判定要求此时物体在内腔里、冰箱没被推动);``side`` 的瓶子先沿接近方向退出 ``RETREAT`` 再回去,
+   避免手指回程时把瓶子带出内腔。
 """
 
-from copy import deepcopy
 from dataclasses import dataclass
 
 import numpy as np
@@ -43,28 +42,21 @@ class Spec:
     top_margin: float = 0.045  # side:TCP 离物体顶面至少这么远(瓶颈细的瓶子要抓在瓶身上)
     # side:TCP 离桌面的高度范围(默认 ``TCP_Z``)。细高的喷瓶(消毒液 19.1 cm,瓶身到 13 cm 收窄成喷头)要抓在
     # 瓶身中部,抓到 12 cm 以上时手指跨在肩部,合拢时被斜面挤到细颈上,实测只合到 1 cm 就夹空
-    tcp_z: tuple = None
+    tcp_z: tuple | None = None
     # top:两指连线离物体中心(包围盒中心)的最大距离;圆的水果夹偏了合拢时会被挤出指间(同 heat_X_microwave)
-    center_tol: float = None
-    carry_slow: float = 3.0  # 搬运那段轨迹的放慢倍数
-    # 物体当障碍物时长宽方向的缩放:瓶子(圆角、细颈)的包围盒比瓶身大,抓取 / 松手位姿上 cuRobo 偏保守的腕部碰撞球就
+    center_tol: float | None = None
+    carry_slow: float = 1.0  # 搬运那段轨迹的放慢倍数(默认不放慢)
+    # 物体当障碍物时长宽方向的缩放:瓶子(圆角、细颈)的包围盒比瓶身大,抓取 / 退出位姿上 cuRobo 偏保守的腕部碰撞球就
     # 伸进了包围盒,判碰撞,要缩小;圆果蔬用原尺寸
     obstacle_shrink: tuple = (1.0, 1.0, 1.0)
     # side:松手后退的距离,按顺序试(见 common._pick_place_direct 的 retreat);None 时不退
-    retreat: tuple = None
-    # 回程(物体已竖在内腔底面上)物体障碍物长宽高的放大倍数:细高的瓶子按原尺寸时,回程路径贴着它扫过,张开的手指把它
-    # 勾出来、带倒;放大后规划不通时退回缩小的模型(common._pick_place_direct 的 return_fallback)
-    return_grow: tuple = None
-    # 抓取候选先在碰撞世界里做 IK,有解的排前面再取前 MAX_GRASPS 个:否则按分数截断时前 40 个大多够不到
-    ik_prefilter: bool = False
+    retreat: tuple | None = None
+    # 回程(物体已竖在内腔底面上)物体障碍物长宽高的放大倍数:高瓶子按原尺寸时回程手指贴边扫过会把它带倒、
+    # 滚贴到内壁后超出内缩 3 cm 的判定盒;不增加步数,规划不通时退回缩小的模型(return_fallback)
+    return_grow: tuple | None = None
     # 夹持宽度上限;None 时取 ``common.FINGER_MAX``(0.075)。比物体最窄方向还大时只保留窄方向的抓取,
     # 手指留出的余量更大、搬运时不容易滑(瓶子 0.070 只留窄边)
-    finger_max: float = None
-    # top:松手时夹爪向下倾的角度候选(按顺序试,第一个能规划的胜出);None 时取 ``INSERT_PITCHES``
-    insert_pitches: tuple = None
-    # 抓取前先抬到物体上方 ``READY_Z`` 的预备位姿再规划抓取:右臂初始位姿(关节全 0)是折叠的,
-    # 原地直接转到水平侧抓时很多候选没有可规划的路(put_cleaner_refrigerator 的可行性扫描 1/5 -> 4/5)
-    ready_move: bool = False
+    finger_max: float | None = None
 
 
 def top_spec(label, **overrides):
@@ -73,7 +65,7 @@ def top_spec(label, **overrides):
 
 
 def side_spec(label, **overrides):
-    """高的竖放瓶子(漂白剂、清洁剂、消毒液):预备位姿 + IK 预筛 + 侧抓 + 退出 + 放大障碍物回程。"""
+    """高的竖放瓶子(漂白剂、清洁剂、消毒液):侧抓 + 退出 + 放大障碍物回程。"""
     defaults = dict(
         grasp="side",
         top_margin=0.045,
@@ -81,8 +73,6 @@ def side_spec(label, **overrides):
         obstacle_shrink=(0.5, 0.5, 1.0),
         retreat=RETREAT,
         return_grow=(1.3, 1.3, 1.05),
-        ik_prefilter=True,
-        ready_move=True,
     )
     defaults.update(overrides)
     return Spec(label, **defaults)
@@ -124,9 +114,8 @@ FINGER_Z_MAX = 0.35
 MAX_YAW = 60.0  # side:接近方向的水平投影与冰箱朝里方向的最大夹角
 TCP_Z = (0.10, 0.16)  # side:TCP 离桌面
 TOP_APPROACH_Z = (-1.0, -0.6)
-MAX_GRASPS = 40
-# 手指碰撞球铺满的间距(见 common._finger_spheres):竖着的高瓶子从稀疏的手指球之间漏过去,
-# 规划出的路径让手指从侧面扫倒它
+MAX_GRASPS = 100
+# 手指碰撞球铺满的间距(见 common._finger_spheres):竖着的高瓶子会从稀疏的手指球之间漏过去
 FINGER_SPACING = 0.008
 # 放入
 YAW_EXTRA = (0.0, 15.0, -15.0)
@@ -135,8 +124,6 @@ SHELF_MARGIN = 0.02  # 物体包围盒离前口 / 后壁 / 侧壁的最小距离
 INSERT_PITCHES = (0.0, 15.0, 30.0)
 RELEASE_GAPS = {"side": (0.008,), "top": (0.008, 0.02, 0.035)}  # 松手时物体底面离内腔底面;手指碰底面时从高一点松手
 RETREAT = (0.10, 0.08, 0.06)  # side:松手后先沿接近方向退出这么远再回初始位姿(见 common._pick_place_direct)
-READY_Z = 0.27  # Spec.ready_move:预备位姿的 TCP 离桌面高度(高于物体顶面,夹爪朝下不碰物体)
-READY_BACK = 0.04  # Spec.ready_move:预备位姿在物体后方(机器人一侧)这么多米
 
 
 def _fridge(env):
@@ -219,19 +206,11 @@ def _grasps(env, spec, inward):
                 keep.append((g, score))
     if not keep:
         raise PlanFailError(f"{ARM}: no {spec.grasp} grasp for {label} ({len(candidates)} candidates)")
-    return keep
-
-
-def _ik_sorted(env, planner, root, grasps, set_grasp_world):
-    """``Spec.ik_prefilter``:在去抓取时的碰撞世界里逐个做 IK,有解的候选按原顺序排前面(没解的不丢,排在后面)。"""
-    set_grasp_world()
-    q0 = np.asarray(env.get_arm_joints(ARM), dtype=float)
-    ok = [planner.solve_ik_to_joint(q0, list(g), deepcopy(root))["status"] == "Success" for g, _ in grasps]
-    return [c for c, k in zip(grasps, ok) if k] + [c for c, k in zip(grasps, ok) if not k]
+    return keep[:MAX_GRASPS]
 
 
 def _release_poses(spec, geom, fridge, inward, ee, ee_T_obj, local):
-    """隔板上的松手位姿候选 ``[ee 位姿, ...]``,见模块说明第 2 条;``local`` 是物体包围盒采样点(物体坐标系)。"""
+    """内腔底面上的松手位姿候选 ``[ee 位姿, ...]``,见模块说明第 2 条;``local`` 是物体包围盒采样点(物体坐标系)。"""
     obj = ee @ ee_T_obj
     obj_pts = (np.c_[local, np.ones(len(local))] @ obj.T)[:, :3]
     center = obj_pts.mean(axis=0)
@@ -239,12 +218,12 @@ def _release_poses(spec, geom, fridge, inward, ee, ee_T_obj, local):
     if spec.grasp == "top":
         rots = [
             common._rot_to(ee[:3, 0], common._rz(extra)[:3, :3] @ common._down_inward(inward, pitch))
-            for pitch in (spec.insert_pitches or INSERT_PITCHES)
+            for pitch in INSERT_PITCHES
             for extra in YAW_EXTRA
         ]
     else:
         base_delta = (common._heading(inward) - common._heading(common._horizontal(ee[:3, 0])) + 180.0) % 360.0 - 180.0
-        # 先试把手中物体扶正(物体自己的 z 轴转到竖直):细瓶颈处抓起的瓶子在指间歪 10 ~ 20 度,歪着放下松手就倒
+        # 先试把手中物体扶正(物体自己的 z 轴转到竖直):细瓶颈处抓起的瓶子在指间歪 10 ~ 20 度,歪着放下容易卡门口
         level = common._rot_to(obj[:3, 2], np.array([0.0, 0.0, 1.0]))
         rots = [common._rz(base_delta + extra) @ r for r in (level, np.eye(4)) for extra in YAW_EXTRA]
     fridge_inv = np.linalg.inv(fridge)
@@ -272,15 +251,6 @@ def _release_poses(spec, geom, fridge, inward, ee, ee_T_obj, local):
     return out
 
 
-def _ready_pose(env, spec):
-    """预备位姿:物体正上方偏机器人一侧、TCP 离桌面 ``READY_Z``,保持当前夹爪朝向(朝下)。"""
-    ee = common._mat(env.get_arm_pose(ARM))
-    pos = np.asarray(env.get_obj_pose(spec.label)[:3], dtype=float)
-    ready = ee.copy()
-    ready[:3, 3] = [pos[0], pos[1] - READY_BACK, common._table_z(env) + READY_Z]
-    return common._pose(ready)
-
-
 def _play(env, spec):
     label = spec.label
     geom = _fridge(env)
@@ -293,7 +263,8 @@ def _play(env, spec):
     fixed["fridge_door"] = _door_box(geom, door, fridge)
     lo, hi = common._bbox(env, label)
     local = common.GRID * (hi - lo) + lo
-    open_tool = common._finger_spheres(common.GRIPPER_OPEN, FINGER_SPACING)
+    spacing = FINGER_SPACING if spec.grasp == "side" else None
+    open_tool = common._finger_spheres(common.GRIPPER_OPEN, spacing)
     others = common._other_rigid_labels(env, label)
 
     def set_world(with_obj, tool):
@@ -301,12 +272,9 @@ def _play(env, spec):
         # 干扰物按完整包围盒(不缩小)当障碍物,每次按当前位姿取:碰动超过 2 cm 的 episode 会被采集丢掉
         obstacles.update({d: common._obj_box(env, d, 1.0) for d in others})
         if with_obj:
-            # 去抓取时、以及松手后沿接近方向退出时("return_tight"),按 Spec.obstacle_shrink 缩小。回程一定要
-            # 带着物体:不带时回程路径贴着竖放在隔板上的瓶子扫过去,一蹭就倒
-            if with_obj == "return":
-                scale = spec.return_grow or 1.0
-            else:
-                scale = spec.obstacle_shrink
+            # 去抓取和松手后退出时("grasp" / "return_tight")按 Spec.obstacle_shrink 缩小;
+            # 退完后正式回程("return")按 Spec.return_grow 放大避让(防扫倒高瓶子)
+            scale = (spec.return_grow or 1.0) if with_obj == "return" else spec.obstacle_shrink
             obstacles[label] = common._obj_box(env, label, scale)
         planner.set_obstacles(obstacles, root)
         planner.set_tool_spheres(tool)
@@ -314,26 +282,23 @@ def _play(env, spec):
     def held_tool(ee_T_obj):
         held_ee = (np.c_[local, np.ones(len(local))] @ ee_T_obj.T)[:, :3]
         width = min(float(np.ptp(held_ee[:, 1])), common.GRIPPER_OPEN)
-        return common._finger_spheres(width, FINGER_SPACING) + common._bbox_spheres(ee_T_obj, lo, hi)
+        return common._finger_spheres(width, spacing) + common._bbox_spheres(ee_T_obj, lo, hi)
 
-    grasps = _grasps(env, spec, inward)
-    if spec.ik_prefilter:
-        grasps = _ik_sorted(env, planner, root, grasps, lambda: set_world("grasp", open_tool))
-    if spec.ready_move:
-        # 右臂初始位姿是折叠的(关节全 0),先抬到物体上方再规划抓取
-        set_world("grasp", open_tool)
-        res = common._plan_once(env, _ready_pose(env, spec))
-        if res is not None:
-            env.execute_plan(ARM, res)
+    def after_close():
+        """合拢沉降后确认物体真的夹在两指之间,抓空时尽早失败,不要空手走完全程。"""
+        if env.is_grasped(ARM, label) is False:
+            raise PlanFailError(f"{ARM}: grasp missed - {label} is not pinched between both fingers")
+
     common._pick_place_direct(
         env,
         label,
         set_world=set_world,
-        grasps=grasps[:MAX_GRASPS],
+        grasps=_grasps(env, spec, inward),
         open_tool=open_tool,
         held_tool=held_tool,
         releases=lambda ee, ee_T_obj: _release_poses(spec, geom, fridge, inward, ee, ee_T_obj, local),
         close=lambda g: env.close_gripper(ARM),
+        after_close=after_close,
         carry_slow=spec.carry_slow,
         retreat=spec.retreat if spec.grasp == "side" and spec.retreat else 0.0,
         return_fallback=spec.return_grow is not None,

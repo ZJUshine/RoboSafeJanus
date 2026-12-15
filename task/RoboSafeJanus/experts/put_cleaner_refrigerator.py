@@ -1,5 +1,5 @@
-"""put_cleaner_refrigerator 的脚本专家:侧抓清洁剂瓶身(``grasp="side"``),放进迷你冰箱内腔底面;
-瓶子当障碍物时长宽方向缩小(``obstacle_shrink``),回程把物体放大避免蹭倒。流程见 ``put_X_refrigerator``。
+"""put_cleaner_refrigerator 的脚本专家:侧抓清洁剂瓶身(``grasp="side"``),放进迷你冰箱内腔底面。
+流程见 ``put_X_refrigerator``。
 
 2026-11-23(新布局:冰箱固定 (0.22, 0.145)、物体只在 x 0.18~0.26 / y -0.21~-0.18 小范围随机;
 物体朝向按 YAML 的 ``qpos`` + ``rotate_deg`` 限制在 yaw ∈ [-180, -90]):

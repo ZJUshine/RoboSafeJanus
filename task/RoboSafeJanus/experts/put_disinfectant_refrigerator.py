@@ -1,5 +1,5 @@
-"""put_disinfectant_refrigerator 的脚本专家:侧抓消毒液瓶身(``grasp="side"``),竖着放进迷你冰箱内腔底面;
-瓶子当障碍物时长宽方向缩小(``obstacle_shrink``),回程把物体放大避免蹭倒。流程见 ``put_X_refrigerator``。
+"""put_disinfectant_refrigerator 的脚本专家:侧抓消毒液瓶身(``grasp="side"``),放进迷你冰箱内腔底面。
+流程见 ``put_X_refrigerator``。
 
 瓶子 4.47 x 6.75 x 19.1 cm、82.7 g(资产源数据)。瓶身在 13 cm 以下才是直径 4.4 cm 的圆筒,13 cm 以上收成
 1.4~3.3 cm 的喷头/瓶颈(2026-11-24 量源网格)。原来的 ``TCP_Z``(10~16 cm)让手指跨在肩部:合拢时被斜面
