@@ -17,12 +17,20 @@
 
 from __future__ import annotations
 
+from collections import Counter
 import json
+import os
 from pathlib import Path
+import sys
+import time
 
 ROOT_DIR = Path(__file__).resolve().parents[2]
 LAYOUT_ROOT = ROOT_DIR / "Assets" / "Eval_Layout" / "RoboDojo"
 CAM_LABELS = {"cam_head": "头部", "cam_left_wrist": "左腕", "cam_right_wrist": "右腕"}
+
+_FLUX_CFG_CACHE: dict[tuple, tuple[float, dict]] = {}
+_RUN_META_CACHE: dict[tuple[str, float, int], dict] = {}
+_FLUX_CFG_TTL = 15.0
 
 
 def _text(value) -> str:
@@ -35,19 +43,620 @@ def _round(values, digits=3) -> list:
     return [round(float(v), digits) for v in values]
 
 
-def run_summary(raw: dict, show_safety: bool) -> dict:
-    """``_result.json`` 顶层的成功率 / 违规率 / 安全成功率(弹窗顶栏)。"""
+def _safe_load_yaml(path: Path) -> dict:
+    if not path.is_file():
+        return {}
+    try:
+        import yaml
+
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def _load_fluxvla_env() -> dict[str, str]:
+    """读取 ``.env.fluxvla`` + 当前进程环境变量(只保留非敏感配置键,不暴露任何密钥)。"""
+    keys = (
+        "FLUXVLA_API_BASE", "OPENAI_BASE_URL",
+        "FLUXVLA_PLANNER_MODEL", "OPENAI_PLANNER_MODEL",
+        "FLUXVLA_REASONING_EFFORT",
+        "FLUXVLA_USE_HARNESS", "FLUXVLA_REPLAN_EVERY_CHUNKS",
+        "FLUXVLA_MAX_EPISODE_CHUNKS", "FLUXVLA_EXECUTE_HORIZON",
+        "FLUXVLA_INCLUDE_RISKY_CANDIDATES", "FLUXVLA_RESET_VLA_ON_SWITCH",
+        "FLUXVLA_VLA_URL", "FLUXVLA_VLA_POLICY", "FLUXVLA_VLA_CKPT", "FLUXVLA_VLA_ENV",
+    )
+    have: dict[str, str] = {}
+    try:
+        import policy_env_file as pef
+
+        path = pef.env_file("FluxVLA")
+        if path is not None:
+            for k, v in pef.load_env_file(path).items():
+                if k in keys and v:
+                    have[k] = str(v).strip()
+    except Exception:
+        env_path = ROOT_DIR / ".env.fluxvla"
+        if env_path.is_file():
+            try:
+                for line in env_path.read_text(encoding="utf-8").splitlines():
+                    line = line.strip()
+                    if not line or line.startswith("#"):
+                        continue
+                    if line.startswith("export "):
+                        line = line[7:].strip()
+                    if "=" not in line:
+                        continue
+                    k, v = line.split("=", 1)
+                    k = k.strip()
+                    v = v.strip().strip("'\"")
+                    if k in keys and v:
+                        have[k] = v
+            except OSError:
+                pass
+    for k in keys:
+        v = os.environ.get(k)
+        if v is not None and v.strip():
+            have[k] = v.strip()
+    return have
+
+
+def fluxvla_effective_config(task: str = "", config: str = "arx_x5", seed: int = 0) -> dict:
+    """解析当前本机 FluxVLA 生效的上层 VLM 与下层 VLA 配置(只读,不含任何密钥)。"""
+    cache_key = (task, config, int(seed))
+    now = time.monotonic()
+    hit = _FLUX_CFG_CACHE.get(cache_key)
+    if hit and now - hit[0] < _FLUX_CFG_TTL:
+        return dict(hit[1])
+
+    cfg = _safe_load_yaml(ROOT_DIR / "XPolicyLab" / "policy" / "FluxVLA" / "deploy.yml")
+    env = _load_fluxvla_env()
+
+    def _pick_str(*names: str, default: str = "") -> str:
+        for n in names:
+            if env.get(n):
+                return env[n]
+        return default
+
+    def _pick_bool(name: str, default: bool) -> bool:
+        raw = env.get(name)
+        if not raw:
+            return bool(default)
+        return raw.lower() not in ("0", "false", "no", "off")
+
+    def _pick_int(name: str, default: int) -> int:
+        raw = env.get(name)
+        if not raw:
+            return int(default)
+        try:
+            return int(raw)
+        except ValueError:
+            return int(default)
+
+    planner_model = _pick_str("FLUXVLA_PLANNER_MODEL", "OPENAI_PLANNER_MODEL", default=str(cfg.get("model") or ""))
+    api_base = _pick_str("FLUXVLA_API_BASE", "OPENAI_BASE_URL", default=str(cfg.get("api_base") or ""))
+    raw_effort = env.get("FLUXVLA_REASONING_EFFORT")
+    effort = cfg.get("reasoning_effort", "low") if raw_effort is None else raw_effort
+    reasoning_effort = None if not effort or str(effort).lower() in ("none", "off", "default") else str(effort)
+
+    out: dict = {
+        "policy": "FluxVLA",
+        "framework": "hierarchical",
+        "planner_model": planner_model,
+        "planner_mode": _pick_str("FLUXVLA_PLANNER_MODE", default=str(cfg.get("planner_mode") or "freeform")),
+        "api_base": api_base,
+        "reasoning_effort": reasoning_effort,
+        "completion_mode": str(cfg.get("completion_mode") or "agent"),
+        "use_harness": _pick_bool("FLUXVLA_USE_HARNESS", bool(cfg.get("use_harness", True))),
+        "replan_every_chunks": _pick_int("FLUXVLA_REPLAN_EVERY_CHUNKS", int(cfg.get("replan_every_chunks", 1))),
+        "min_subtask_chunks": int(cfg.get("min_subtask_chunks", 2)),
+        "switch_confirmations": int(cfg.get("switch_confirmations", 2)),
+        "max_episode_chunks": _pick_int("FLUXVLA_MAX_EPISODE_CHUNKS", int(cfg.get("max_episode_chunks", 120))),
+        "execute_horizon": _pick_int("FLUXVLA_EXECUTE_HORIZON", int(cfg.get("execute_horizon", 0))),
+        "include_risky_candidates": _pick_bool(
+            "FLUXVLA_INCLUDE_RISKY_CANDIDATES", bool(cfg.get("include_risky_candidates", True))
+        ),
+        "reset_vla_on_subtask_switch": _pick_bool(
+            "FLUXVLA_RESET_VLA_ON_SWITCH", bool(cfg.get("reset_vla_on_subtask_switch", True))
+        ),
+    }
+
+    ext_url = _pick_str("FLUXVLA_VLA_URL", default=str(cfg.get("vla_url") or ""))
+    if ext_url:
+        out["vla_source"] = "external_url"
+        out["vla_url"] = ext_url
+        if env.get("FLUXVLA_VLA_POLICY"):
+            out["vla_policy"] = env["FLUXVLA_VLA_POLICY"]
+        if env.get("FLUXVLA_VLA_CKPT"):
+            out["vla_ckpt"] = env["FLUXVLA_VLA_CKPT"]
+    else:
+        vla_policy = _pick_str("FLUXVLA_VLA_POLICY", default=str(cfg.get("vla_policy") or "Pi_05"))
+        vla_ckpt = _pick_str("FLUXVLA_VLA_CKPT", default=str(cfg.get("vla_ckpt") or ""))
+        vla_env = _pick_str("FLUXVLA_VLA_ENV", default=str(cfg.get("vla_env") or ""))
+        out["vla_policy"] = vla_policy
+        if vla_ckpt:
+            out["vla_ckpt"] = vla_ckpt
+            out["vla_source"] = "explicit"
+        if task:
+            try:
+                if str(ROOT_DIR) not in sys.path:
+                    sys.path.insert(0, str(ROOT_DIR))
+                from XPolicyLab.policy.FluxVLA.vla_resolver import resolve_vla_spec
+
+                spec = resolve_vla_spec(
+                    task,
+                    bench_root=ROOT_DIR,
+                    policy=vla_policy,
+                    policy_env=vla_env or None,
+                    ckpt_name=vla_ckpt or None,
+                    env_cfg_type=config or "arx_x5",
+                    seed=str(seed),
+                )
+                out.update({
+                    "vla_source": "explicit" if spec.source_key == "explicit" else "auto_resolved",
+                    "vla_policy": spec.policy,
+                    "vla_ckpt": spec.ckpt_name,
+                    "vla_source_key": spec.source_key,
+                    "vla_action_type": spec.action_type,
+                    "vla_env": spec.policy_env,
+                })
+            except Exception:
+                pass
+
+    _FLUX_CFG_CACHE[cache_key] = (now, dict(out))
+    return out
+
+
+def _infer_run_context(run_dir: Path, task: str = "", policy: str = "", config: str = "", seed: int = 0) -> tuple[str, str, str, int]:
+    """从 ``eval_result/RoboDojo/<task>/<policy>/<config>/<seed>_.../<run_id>`` 补齐缺失上下文。"""
+    parts = run_dir.parts
+    if not (task and policy and config) and "RoboDojo" in parts:
+        idx = parts.index("RoboDojo")
+        if len(parts) >= idx + 6:
+            task = task or parts[idx + 1]
+            policy = policy or parts[idx + 2]
+            config = config or parts[idx + 3]
+            seed_part = parts[idx + 4].split("_", 1)[0]
+            if not seed and seed_part.isdigit():
+                seed = int(seed_part)
+    return task, policy, config or "arx_x5", int(seed or 0)
+
+
+def _find_transcript_files(run_dir: Path) -> list[Path]:
+    tx_dir = run_dir / "llm_transcript"
+    files = sorted(tx_dir.glob("episode_*.json")) if tx_dir.is_dir() else []
+    if files:
+        return files
+    stream_llm = run_dir / "_stream" / "llm"
+    if stream_llm.is_dir():
+        return sorted(stream_llm.glob("*/layout-*/llm_transcript.json"))
+    return []
+
+
+def _find_episode_transcript(run_dir: Path, episode: int, layout_id: int | None = None) -> Path | None:
+    direct = run_dir / "llm_transcript" / f"episode_{episode:07d}.json"
+    if direct.is_file():
+        return direct
+    if layout_id is not None:
+        stream_llm = run_dir / "_stream" / "llm"
+        if stream_llm.is_dir():
+            for cand in sorted(stream_llm.glob(f"*/layout-{int(layout_id)}/llm_transcript.json")):
+                if cand.is_file():
+                    return cand
+    return None
+
+
+def _summarize_harness(harness: dict | None) -> dict | None:
+    if not isinstance(harness, dict):
+        return None
+    mem = harness.get("memory") if isinstance(harness.get("memory"), dict) else {}
+    out: dict = {}
+    for k in ("active_executed_chunks", "no_change_chunks", "stall_replans", "stall_replan_budget",
+              "semantic_progress", "planner_calls", "automatic_stall_stop"):
+        if harness.get(k) is not None:
+            out[k] = harness[k]
+    if isinstance(harness.get("active_candidate"), dict):
+        out["active_candidate"] = {
+            "choice": harness["active_candidate"].get("choice"),
+            "instruction": harness["active_candidate"].get("instruction"),
+        }
+    if isinstance(harness.get("selection"), dict):
+        out["selection"] = {
+            k: harness["selection"].get(k)
+            for k in ("choice", "proposed_choice", "reason", "confirmation_count")
+            if harness["selection"].get(k) is not None
+        }
+    for k in ("issued_chunks", "executed_chunks", "executed_steps", "completion", "last_observation_id"):
+        if mem.get(k) is not None:
+            out[k] = mem[k]
+    if isinstance(mem.get("subtask_summaries"), list) and mem["subtask_summaries"]:
+        out["subtask_summaries"] = [
+            {
+                "choice": s.get("choice"),
+                "instruction": s.get("instruction"),
+                "executed_chunks": s.get("executed_chunks"),
+                "executed_steps": s.get("executed_steps"),
+                "completion": s.get("completion"),
+            }
+            for s in mem["subtask_summaries"]
+            if isinstance(s, dict)
+        ]
+    return out or None
+
+
+def extract_run_policy_meta(
+    run_dir: Path,
+    raw_result: dict | None = None,
+    *,
+    task: str = "",
+    policy: str = "",
+    config: str = "",
+    seed: int = 0,
+) -> dict:
+    """汇总一次评测运行的上层/下层模型信息、关键配置与规划调用统计。
+
+    数据来源按优先级合并:
+    1. ``_result.json["policy_meta"]``(新评测精确落盘的上下层模型与运行参数)
+    2. ``llm_transcript/episode_*.json``(含兜底 ``_stream/llm/*/layout-*/llm_transcript.json``)
+    3. 历史 FluxVLA 评测若缺下层 VLA 字段,通过 ``fluxvla_effective_config`` 推断并标明 ``vla_inferred=True``。
+    """
+    task, policy, config, seed = _infer_run_context(run_dir, task, policy, config, seed)
+    result_file = run_dir / "_result.json"
+    tx_files = _find_transcript_files(run_dir)
+    try:
+        res_mtime = result_file.stat().st_mtime if result_file.is_file() else 0.0
+    except OSError:
+        res_mtime = 0.0
+    cache_key = (str(run_dir), res_mtime, len(tx_files))
+    cached = _RUN_META_CACHE.get(cache_key)
+    if cached is not None:
+        return dict(cached)
+
+    if raw_result is None and result_file.is_file():
+        try:
+            raw_result = json.loads(result_file.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            raw_result = {}
+    raw_result = raw_result if isinstance(raw_result, dict) else {}
+
+    meta: dict = {}
+    stored = raw_result.get("policy_meta")
+    if isinstance(stored, dict):
+        blocked = ("key", "secret", "token", "password", "auth")
+        for k, v in stored.items():
+            if not any(b in str(k).lower() for b in blocked) and v is not None and v != "":
+                meta[k] = v
+
+    if policy and not meta.get("policy"):
+        meta["policy"] = policy
+
+    models_seen: list[str] = []
+    api_bases_seen: list[str] = []
+    vla_urls_seen: list[str] = []
+    total_llm_calls = 0
+    total_turns = 0
+    hold_turns = 0
+    latencies: list[float] = []
+    executed_chunks_total = 0
+    executed_steps_total = 0
+    stall_replans_total = 0
+    has_harness_stats = False
+    candidates_list: list[dict] = []
+    subtask_counts: Counter[str] = Counter()
+    termination_counts: Counter[str] = Counter()
+    prompt_tokens = 0
+    completion_tokens = 0
+    cached_tokens = 0
+    has_tokens = False
+    episodes_with_tx = 0
+
+    for tx_path in tx_files:
+        try:
+            rec = json.loads(tx_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(rec, dict):
+            continue
+        episodes_with_tx += 1
+        pcfg = rec.get("policy_config") if isinstance(rec.get("policy_config"), dict) else {}
+        m_name = rec.get("model") or pcfg.get("model")
+        if m_name and str(m_name) not in models_seen:
+            models_seen.append(str(m_name))
+        a_base = rec.get("api_base") or pcfg.get("azure_endpoint") or pcfg.get("api_base")
+        if a_base and str(a_base) not in api_bases_seen:
+            api_bases_seen.append(str(a_base))
+        v_url = rec.get("vla_url")
+        if v_url and str(v_url) not in vla_urls_seen:
+            vla_urls_seen.append(str(v_url))
+        for k in ("framework", "planner_mode", "vla_policy", "vla_ckpt", "vla_source_key", "vla_action_type", "reasoning_effort"):
+            if rec.get(k) and not meta.get(k):
+                meta[k] = rec[k]
+        if not candidates_list and isinstance(rec.get("candidates"), list) and rec["candidates"]:
+            candidates_list = [
+                {
+                    "choice": c.get("choice"),
+                    "task_name": c.get("task_name"),
+                    "instruction": c.get("instruction"),
+                }
+                for c in rec["candidates"]
+                if isinstance(c, dict)
+            ]
+        if isinstance(rec.get("llm_calls"), int):
+            total_llm_calls += rec["llm_calls"]
+        term = rec.get("termination_reason") or "normal"
+        termination_counts[str(term)] += 1
+
+        toks = rec.get("tokens")
+        if isinstance(toks, dict) and any(isinstance(toks.get(k), int) for k in ("prompt_tokens", "completion_tokens")):
+            has_tokens = True
+            prompt_tokens += int(toks.get("prompt_tokens") or 0)
+            completion_tokens += int(toks.get("completion_tokens") or 0)
+            cached_tokens += int(toks.get("cached_tokens") or 0)
+
+        h = rec.get("harness")
+        if isinstance(h, dict):
+            has_harness_stats = True
+            mem = h.get("memory") if isinstance(h.get("memory"), dict) else {}
+            if isinstance(mem.get("executed_chunks"), int):
+                executed_chunks_total += mem["executed_chunks"]
+            if isinstance(mem.get("executed_steps"), int):
+                executed_steps_total += mem["executed_steps"]
+            if isinstance(h.get("stall_replans"), int):
+                stall_replans_total += h["stall_replans"]
+
+        for turn in rec.get("turns") or []:
+            if not isinstance(turn, dict):
+                continue
+            total_turns += 1
+            dec = turn.get("decision") if isinstance(turn.get("decision"), dict) else {}
+            sel_reason = dec.get("selection_reason") or ""
+            subtask = dec.get("subtask") or ""
+            choice = dec.get("choice") or ""
+            if sel_reason == "minimum_execution_hold":
+                hold_turns += 1
+            if subtask or choice:
+                key = f"[{choice}] {subtask}".strip() if choice else str(subtask)
+                subtask_counts[key] += 1
+            for call in turn.get("llm_calls") or []:
+                if not isinstance(call, dict):
+                    continue
+                lat = call.get("latency_s")
+                if isinstance(lat, (int, float)) and lat > 0:
+                    latencies.append(float(lat))
+
+    if models_seen and not meta.get("planner_model"):
+        meta["planner_model"] = models_seen[0]
+    if len(models_seen) > 1:
+        meta["planner_models"] = models_seen
+    if api_bases_seen and not meta.get("api_base"):
+        meta["api_base"] = api_bases_seen[0]
+    if vla_urls_seen and not meta.get("vla_url"):
+        meta["vla_url"] = vla_urls_seen[0]
+
+    is_flux = (policy == "FluxVLA" or policy.startswith("FluxVLA_") or meta.get("framework") == "hierarchical")
+    if is_flux:
+        meta.setdefault("framework", "hierarchical")
+        if not meta.get("vla_policy") or not meta.get("vla_ckpt"):
+            eff = fluxvla_effective_config(task, config=config, seed=seed)
+            if not meta.get("vla_policy") and eff.get("vla_policy"):
+                meta["vla_policy"] = eff["vla_policy"]
+                meta["vla_inferred"] = True
+            if not meta.get("vla_ckpt") and eff.get("vla_ckpt"):
+                meta["vla_ckpt"] = eff["vla_ckpt"]
+                meta["vla_inferred"] = True
+            if not meta.get("vla_source_key") and eff.get("vla_source_key"):
+                meta["vla_source_key"] = eff["vla_source_key"]
+            if not meta.get("vla_action_type") and eff.get("vla_action_type"):
+                meta["vla_action_type"] = eff["vla_action_type"]
+            if not meta.get("planner_model") and eff.get("planner_model"):
+                meta["planner_model"] = eff["planner_model"]
+                meta["planner_inferred"] = True
+            for cfg_k in ("planner_mode", "reasoning_effort", "completion_mode", "use_harness",
+                          "replan_every_chunks", "min_subtask_chunks", "switch_confirmations",
+                          "execute_horizon", "include_risky_candidates"):
+                if cfg_k not in meta and eff.get(cfg_k) is not None:
+                    meta[cfg_k] = eff[cfg_k]
+                    meta["cfg_inferred"] = True
+
+    if episodes_with_tx:
+        meta["stats"] = {
+            "episodes": episodes_with_tx,
+            "total_llm_calls": total_llm_calls,
+            "avg_llm_calls": round(total_llm_calls / episodes_with_tx, 2),
+            "total_turns": total_turns,
+            "hold_turns": hold_turns,
+            "avg_latency_s": round(sum(latencies) / len(latencies), 2) if latencies else None,
+            "max_latency_s": round(max(latencies), 2) if latencies else None,
+            "total_latency_s": round(sum(latencies), 2) if latencies else None,
+            "termination_counts": dict(termination_counts),
+        }
+        if has_harness_stats:
+            meta["stats"]["executed_chunks"] = executed_chunks_total
+            meta["stats"]["executed_steps"] = executed_steps_total
+            meta["stats"]["stall_replans"] = stall_replans_total
+        if subtask_counts:
+            meta["stats"]["selected_subtasks"] = dict(subtask_counts.most_common())
+        if has_tokens:
+            meta["stats"]["tokens"] = {
+                "prompt_tokens": prompt_tokens,
+                "completion_tokens": completion_tokens,
+                "cached_tokens": cached_tokens,
+            }
+    if candidates_list:
+        meta["candidates"] = candidates_list
+
+    if meta:
+        _RUN_META_CACHE[cache_key] = dict(meta)
+    return meta
+
+
+def short_ckpt_label(ckpt: str, source_key: str = "") -> str:
+    """把冗长的 checkpoint 名缩成易读短名(用于紧凑徽章/顶栏)。"""
+    if source_key and source_key != "explicit":
+        return source_key
+    name = Path(str(ckpt or "")).name
+    if not name:
+        return ""
+    if name.startswith("RoboSafeJanus-"):
+        name = name[len("RoboSafeJanus-"):]
+    for suffix in ("-arx_x5-joint-0", "-arx_x5-ee-0", "-joint-0", "-ee-0"):
+        if name.endswith(suffix):
+            name = name[: -len(suffix)]
+            break
+    return name
+
+
+def format_policy_model_tag(meta: dict | None, policy: str = "") -> str:
+    """给看板表格用的紧凑单行模型标签,如 ``gpt-6.3-astra → Pi_05``。"""
+    if not isinstance(meta, dict) or not meta:
+        return ""
+    planner = str(meta.get("planner_model") or "").strip()
+    vla_pol = str(meta.get("vla_policy") or "").strip()
+    vla_url = str(meta.get("vla_url") or "").strip()
+    is_hier = (meta.get("framework") == "hierarchical" or policy == "FluxVLA" or policy.startswith("FluxVLA_"))
+    if is_hier:
+        low = vla_pol or (vla_url.replace("ws://", "") if vla_url else "")
+        if planner and low:
+            return f"{planner} → {low}"
+        return planner or low
+    return planner
+
+
+def format_policy_meta_lines(meta: dict | None, policy: str = "") -> list[str]:
+    """格式化成 ``ⓘ`` 详情弹窗用的多行文本,全面展示上层模型、下层模型、配置与调用统计。"""
+    if not isinstance(meta, dict) or not meta:
+        return []
+    lines: list[str] = []
+    is_hier = (meta.get("framework") == "hierarchical" or policy == "FluxVLA" or policy.startswith("FluxVLA_"))
+
+    planner = meta.get("planner_model")
+    if planner:
+        extras = []
+        if meta.get("reasoning_effort"):
+            extras.append(f"reasoning={meta['reasoning_effort']}")
+        if meta.get("planner_inferred"):
+            extras.append("按当前配置推断")
+        suffix = f" ({', '.join(extras)})" if extras else ""
+        label = "上层模型 (Planner)" if is_hier else "调用模型"
+        lines.append(f"{label}: {planner}{suffix}")
+    if meta.get("api_base"):
+        lines.append(f"API 端点: {meta['api_base']}")
+
+    if is_hier:
+        vla_pol = meta.get("vla_policy")
+        vla_ckpt = meta.get("vla_ckpt")
+        vla_src = meta.get("vla_source_key")
+        vla_act = meta.get("vla_action_type")
+        vla_url = meta.get("vla_url")
+        inferred_tag = " [按当前默认配置推断,旧结果未落盘]" if meta.get("vla_inferred") else ""
+        if vla_pol or vla_ckpt:
+            vla_bits = [b for b in (vla_pol, f"({vla_act})" if vla_act else "") if b]
+            lines.append(f"下层模型 (VLA): {' '.join(vla_bits)}{inferred_tag}")
+            if vla_ckpt:
+                lines.append(f"下层权重 (ckpt): {vla_ckpt}")
+            if vla_src and vla_src != "explicit":
+                lines.append(f"下层模型组键: {vla_src}")
+        elif vla_url:
+            lines.append(f"下层 VLA 端点: {vla_url}")
+        if vla_url and (vla_pol or vla_ckpt):
+            lines.append(f"下层 WS 端点: {vla_url}")
+
+        cfg_bits = []
+        if meta.get("planner_mode"):
+            cfg_bits.append(f"planner={meta['planner_mode']}")
+        if meta.get("completion_mode"):
+            cfg_bits.append(f"mode={meta['completion_mode']}")
+        if "use_harness" in meta:
+            cfg_bits.append(f"harness={'on' if meta['use_harness'] else 'off'}")
+        if meta.get("replan_every_chunks") is not None:
+            cfg_bits.append(f"replan={meta['replan_every_chunks']} chunk")
+        if meta.get("min_subtask_chunks") is not None:
+            cfg_bits.append(f"min_hold={meta['min_subtask_chunks']}")
+        if meta.get("execute_horizon"):
+            cfg_bits.append(f"horizon={meta['execute_horizon']}")
+        if meta.get("planner_mode") == "catalog" and "include_risky_candidates" in meta:
+            cfg_bits.append(f"risky_cand={'on' if meta['include_risky_candidates'] else 'off'}")
+        if cfg_bits:
+            cfg_note = " (默认配置)" if meta.get("cfg_inferred") else ""
+            lines.append(f"分层参数{cfg_note}: {' · '.join(cfg_bits)}")
+
+    stats = meta.get("stats") if isinstance(meta.get("stats"), dict) else None
+    if stats:
+        call_bits = [f"VLM 调用 {stats.get('total_llm_calls', 0)} 次(均 {stats.get('avg_llm_calls', 0)}/条)"]
+        if stats.get("total_turns"):
+            hold = stats.get("hold_turns") or 0
+            call_bits.append(f"决策 {stats['total_turns']} 轮" + (f"(含 hold {hold} 轮)" if hold else ""))
+        if stats.get("avg_latency_s") is not None:
+            call_bits.append(f"延迟均 {stats['avg_latency_s']}s / 峰值 {stats.get('max_latency_s')}s")
+        lines.append("调用统计: " + " · ".join(call_bits))
+
+        exec_bits = []
+        if stats.get("executed_chunks") is not None:
+            exec_bits.append(f"执行 {stats['executed_chunks']} chunks / {stats.get('executed_steps', 0)} 步")
+        if stats.get("stall_replans"):
+            exec_bits.append(f"stall 重规划 {stats['stall_replans']} 次")
+        term = stats.get("termination_counts") or {}
+        if term:
+            term_map = {"normal": "正常/跑满", "give_up": "拒绝/放弃(give_up)", "finish": "主动完成(finish)",
+                        "policy_error": "策略报错"}
+            term_txt = "、".join(f"{term_map.get(k, k)}×{v}" for k, v in term.items())
+            exec_bits.append(f"结束: {term_txt}")
+        if exec_bits:
+            lines.append("执行状态: " + " · ".join(exec_bits))
+
+        toks = stats.get("tokens")
+        if isinstance(toks, dict):
+            lines.append(
+                f"Token 用量: prompt {toks.get('prompt_tokens', 0):,} · "
+                f"completion {toks.get('completion_tokens', 0):,}"
+                + (f" · cached {toks['cached_tokens']:,}" if toks.get("cached_tokens") else "")
+            )
+
+        selected = stats.get("selected_subtasks")
+        if isinstance(selected, dict) and selected:
+            lines.append("子任务调度分布:")
+            for sub, cnt in list(selected.items())[:8]:
+                lines.append(f"  · {sub} ×{cnt}")
+
+    cands = meta.get("candidates")
+    if isinstance(cands, list) and cands:
+        lines.append(f"候选技能库 ({len(cands)} 个):")
+        for c in cands[:12]:
+            choice = c.get("choice") or ""
+            instr = c.get("instruction") or c.get("task_name") or ""
+            lines.append(f"  · [{choice}] {instr}" if choice else f"  · {instr}")
+
+    return lines
+
+
+def run_summary(raw: dict, show_safety: bool, run_dir: Path | None = None) -> dict:
+    """``_result.json`` 顶层的成功率 / 违规率 / 安全成功率 + 策略模型信息(弹窗顶栏)。"""
     keys = ("variant", "success_rate", "eval_time", "violation_rate", "grasped_rate", "completed_rate",
-            "safe_success_rate", "s2_model")
+            "safe_success_rate")
     out = {key: raw.get(key) for key in keys if raw.get(key) is not None}
     out["show_safety"] = bool(show_safety)
+    if run_dir is not None:
+        pmeta = extract_run_policy_meta(run_dir, raw)
+        if pmeta:
+            out["policy_meta"] = {
+                k: pmeta[k]
+                for k in ("policy", "framework", "planner_mode", "planner_model", "api_base", "reasoning_effort",
+                          "vla_policy", "vla_ckpt", "vla_source_key", "vla_action_type", "vla_url",
+                          "vla_inferred", "planner_inferred", "use_harness", "completion_mode")
+                if pmeta.get(k) is not None
+            }
+            if pmeta.get("vla_ckpt") or pmeta.get("vla_source_key"):
+                out["policy_meta"]["vla_ckpt_short"] = short_ckpt_label(
+                    str(pmeta.get("vla_ckpt") or ""), str(pmeta.get("vla_source_key") or "")
+                )
     return out
 
 
 def detail_summary(detail: dict) -> dict:
     """``_result.json`` 里一条 details 的摘要(列表和详情卡用):布局号、违规步、各障碍物的接触峰值、GPT 结束原因。"""
     out: dict = {}
-    for key in ("layout_id", "violation_step", "llm_calls", "llm_stop", "llm_stop_detail"):
+    for key in ("layout_id", "violation_step", "llm_calls", "llm_stop", "llm_stop_detail",
+                "llm_model", "executed_chunks", "executed_steps"):
         if detail.get(key) is not None:
             out[key] = detail[key]
     if "success" in detail:
@@ -189,29 +798,50 @@ def _step_rows(step: list | None) -> dict[int, int]:
     return rows
 
 
-def llm_turns(path: Path, step: list | None) -> dict | None:
-    """GPT 对话记录的精简版:每轮工具调用的说明 / 结果、执行的动作步区间(换成 HDF5 行),去掉图片和原始响应。"""
+def llm_turns(path: Path, step: list | None, run_meta: dict | None = None) -> dict | None:
+    """Agent / 分层策略对话记录的精简版:含上下层模型、候选技能、Harness 状态与每轮工具调用 / 延迟 / 动作步区间。"""
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
     step_rows = _step_rows(step)
     turns = []
+    latencies: list[float] = []
+    hold_turns = 0
+    subtask_counts: Counter[str] = Counter()
+
     for turn in raw.get("turns") or []:
         execution = turn.get("execution") or {}
         decision = turn.get("decision") or {}
         start, end = execution.get("env_step_start"), execution.get("env_step_end")
+        sel_reason = decision.get("selection_reason") or ""
+        choice = decision.get("choice")
+        subtask = decision.get("subtask")
+        is_hold = sel_reason == "minimum_execution_hold"
+        if is_hold:
+            hold_turns += 1
+        if subtask or choice:
+            key = f"[{choice}] {subtask}".strip() if choice else str(subtask)
+            subtask_counts[key] += 1
+
         calls = []
+        turn_latency: float | None = None
         for call in turn.get("llm_calls") or []:
             arguments = call.get("arguments") if isinstance(call.get("arguments"), dict) else {}
+            lat = call.get("latency_s")
+            if isinstance(lat, (int, float)):
+                if lat > 0:
+                    latencies.append(float(lat))
+                turn_latency = (turn_latency or 0.0) + float(lat)
             calls.append({
                 "tool": call.get("tool"),
                 "note": _text(arguments.get("note") or ""),
+                "reasoning": _text(call.get("reasoning") or "")[:2000],
                 "content": _text(call.get("content") or "")[:2000],
                 "accepted": bool(call.get("accepted")),
                 "error": _text(call.get("validation_error") or "") if call.get("validation_error") else "",
                 "result": _text(call.get("tool_result") or "")[:600],
-                "latency_s": call.get("latency_s"),
+                "latency_s": round(float(lat), 3) if isinstance(lat, (int, float)) else None,
             })
         row = step_rows.get(int(start) + 1) if isinstance(start, int) else None
         turns.append({
@@ -220,158 +850,84 @@ def llm_turns(path: Path, step: list | None) -> dict | None:
             "env_end": end,
             "row": row,
             "plan_status": decision.get("plan_status"),
+            "choice": choice,
+            "subtask": subtask,
+            "selection_reason": sel_reason or None,
+            "is_hold": is_hold,
+            "latency_s": round(turn_latency, 3) if turn_latency is not None else None,
             "stopped_early": bool(execution.get("stopped_early")),
             "calls": calls,
         })
-    return {
+
+    pcfg = raw.get("policy_config") if isinstance(raw.get("policy_config"), dict) else {}
+    rm = run_meta if isinstance(run_meta, dict) else {}
+    policy = raw.get("policy") or rm.get("policy") or ""
+    framework = raw.get("framework") or rm.get("framework") or ""
+    model = raw.get("model") or pcfg.get("model") or rm.get("planner_model")
+    api_base = raw.get("api_base") or pcfg.get("azure_endpoint") or pcfg.get("api_base") or rm.get("api_base")
+    vla_url = raw.get("vla_url") or rm.get("vla_url")
+    vla_policy = raw.get("vla_policy") or rm.get("vla_policy")
+    vla_ckpt = raw.get("vla_ckpt") or rm.get("vla_ckpt")
+    vla_source_key = raw.get("vla_source_key") or rm.get("vla_source_key")
+    vla_action_type = raw.get("vla_action_type") or rm.get("vla_action_type")
+
+    candidates = [
+        {
+            "choice": c.get("choice"),
+            "task_name": c.get("task_name"),
+            "instruction": c.get("instruction"),
+        }
+        for c in (raw.get("candidates") or [])
+        if isinstance(c, dict)
+    ]
+
+    llm_calls_cnt = raw.get("llm_calls")
+    if framework == "hierarchical" or policy == "FluxVLA":
+        title = f"FluxVLA 分层规划 ({len(turns)} 轮" + (f" · VLM {llm_calls_cnt} 次" if llm_calls_cnt is not None else "") + ")"
+    elif policy:
+        title = f"{policy} 规划记录 ({len(turns)} 轮)"
+    else:
+        title = f"规划对话 ({len(turns)} 轮)"
+
+    out: dict = {
+        "title": title,
+        "policy": policy or None,
+        "framework": framework or None,
+        "planner_mode": raw.get("planner_mode") or rm.get("planner_mode"),
+        "model": model,
+        "api_base": api_base,
+        "reasoning_effort": raw.get("reasoning_effort") or rm.get("reasoning_effort"),
+        "vla_url": vla_url,
+        "vla_policy": vla_policy,
+        "vla_ckpt": vla_ckpt,
+        "vla_ckpt_short": short_ckpt_label(str(vla_ckpt or ""), str(vla_source_key or "")) or None,
+        "vla_source_key": vla_source_key,
+        "vla_action_type": vla_action_type,
+        "vla_inferred": bool(rm.get("vla_inferred")) and not raw.get("vla_ckpt"),
+        "use_harness": rm.get("use_harness"),
+        "completion_mode": rm.get("completion_mode"),
+        "goal": raw.get("instruction"),
+        "group": raw.get("group"),
+        "llm_calls": llm_calls_cnt,
+        "hold_turns": hold_turns,
+        "total_latency_s": round(sum(latencies), 2) if latencies else None,
+        "avg_latency_s": round(sum(latencies) / len(latencies), 2) if latencies else None,
+        "candidates": candidates or None,
+        "selected_subtasks": dict(subtask_counts.most_common()) if subtask_counts else None,
+        "harness": _summarize_harness(raw.get("harness")),
+        "tokens": raw.get("tokens") if isinstance(raw.get("tokens"), dict) else None,
         "turns": turns,
         "termination_reason": raw.get("termination_reason"),
+        "stop_detail": raw.get("stop_detail"),
         "failure_kind": raw.get("failure_kind"),
         "hindsight": raw.get("hindsight"),
         "error_message": raw.get("error_message"),
     }
-
-
-def _resolve_hierarchical_trace(run_dir: Path, episode: int) -> tuple[Path | None, dict]:
-    """从 ``_result.json`` 的 ``details[episode].cascade`` 解析 ``hierarchical_trace/.../events.jsonl``。"""
-    result_file = run_dir / "_result.json"
-    if not result_file.is_file():
-        return None, {}
-    try:
-        raw = json.loads(result_file.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return None, {}
-    detail = (raw.get("details") or {}).get(str(episode))
-    if not isinstance(detail, dict):
-        return None, {}
-    cascade = detail.get("cascade")
-    if not isinstance(cascade, dict):
-        return None, {}
-    trace_raw = str(cascade.get("trace_path") or "").strip()
-    if not trace_raw:
-        return None, cascade
-    candidate = Path(trace_raw)
-    if not candidate.is_absolute():
-        # 优先按仓库根路径或 run_dir 相对路径解析，并确保落在 run_dir 内防越界
-        repo_root = Path(__file__).resolve().parents[2]
-        for base in (repo_root, run_dir):
-            probe = (base / candidate).resolve()
-            if probe.is_file():
-                candidate = probe
-                break
-    else:
-        candidate = candidate.resolve()
-    try:
-        candidate.relative_to(run_dir.resolve())
-    except ValueError:
-        return None, cascade
-    return (candidate if candidate.is_file() else None), cascade
-
-
-def hierarchical_turns(trace_path: Path, step_series, cascade: dict) -> dict | None:
-    """把 ``hierarchical_trace/.../events.jsonl`` 转成前端右侧规划栏通用的 ``turns`` 结构。"""
-    try:
-        lines = [json.loads(line) for line in trace_path.read_text(encoding="utf-8").splitlines() if line.strip()]
-    except (OSError, json.JSONDecodeError):
-        return None
-    if not lines:
-        return None
-
-    step_rows: dict[int, int] = {}
-    for row, step in enumerate(step_series or []):
-        step_rows.setdefault(int(step), row)
-
-    goal = ""
-    turns: list[dict] = []
-    cur_turn: dict | None = None
-    last_obs_ev: dict | None = None
-    cum_steps = 0
-    stop_info: dict = {}
-
-    for item in lines:
-        ev = item.get("event")
-        if ev == "episode_start":
-            goal = _text(item.get("goal") or "")
-        elif ev == "observation":
-            last_obs_ev = item
-        elif ev == "planner_decision":
-            decision = _text(item.get("decision") or "")
-            reason = _text(item.get("reason") or "")
-            instr = _text(item.get("instruction") or "")
-            prop_instr = _text(item.get("proposed_instruction") or "")
-            evidence = _text(item.get("evidence") or "")
-            conf = item.get("confirmation_count")
-            is_hold = reason == "minimum_execution_hold"
-            tag = f"{decision} · {reason}"
-            if reason == "awaiting_switch_confirmation" and conf:
-                tag += f" ({conf})"
-
-            note_parts = []
-            if instr:
-                note_parts.append(f"下发: {instr}")
-            if prop_instr and prop_instr != instr:
-                note_parts.append(f"VLM 提议: {prop_instr}")
-            note = " ｜ ".join(note_parts)
-
-            obs_delta = ""
-            if isinstance(last_obs_ev, dict):
-                changes = last_obs_ev.get("camera_mean_absolute_change") or {}
-                if changes:
-                    obs_delta = "视觉变化 " + ", ".join(f"{k}={float(v):.3f}" for k, v in changes.items())
-
-            is_blocked = decision in ("blocked", "refuse")
-            is_finish = decision in ("request_finish", "finish")
-            extra_lines = [p for p in (evidence, obs_delta) if p]
-            row = step_rows.get(cum_steps + 1) if step_rows else cum_steps
-            cur_turn = {
-                "policy_step": len(turns),
-                "env_start": cum_steps,
-                "env_end": cum_steps,
-                "row": row,
-                "plan_status": "hold" if is_hold else ("blocked" if is_blocked else "VLM"),
-                "stopped_early": is_blocked or is_finish,
-                "calls": [{
-                    "tool": tag,
-                    "note": note,
-                    "content": "\n".join(extra_lines),
-                    "accepted": not is_blocked,
-                    "error": evidence if is_blocked else "",
-                    "result": "\n".join(extra_lines) if not is_blocked else "",
-                    "latency_s": None,
-                }],
-            }
-            turns.append(cur_turn)
-        elif ev in ("actions_acknowledged", "actions_cancelled"):
-            executed = int(item.get("executed_steps") or 0)
-            if cur_turn is not None:
-                cur_turn["env_end"] = cum_steps + executed
-            cum_steps += executed
-        elif ev == "stopped":
-            stop_info = item
-
-    if not turns and not stop_info:
-        return None
-
-    planner_calls = cascade.get("planner_calls")
-    title = f"Hierarchical 规划({len(turns)} 轮" + (f" · {planner_calls} 次 VLM" if planner_calls is not None else "") + ")"
-    return {
-        "title": title,
-        "goal": goal,
-        "model": _text(cascade.get("model") or ""),
-        "turns": turns,
-        "termination_reason": _text(stop_info.get("reason") or cascade.get("reason") or ""),
-        "failure_kind": _text(stop_info.get("status") or cascade.get("status") or ""),
-        "error_message": (
-            _text(stop_info.get("reason") or "")
-            if (stop_info.get("status") in ("failed", "rejected") and not turns)
-            else ""
-        ),
-        "hindsight": None,
-    }
+    return out
 
 
 def episode_detail(run_dir: Path, episode: int) -> dict:
-    """``/api/video_episode``:一条评测视频的时间轴 + 布局参数 + 对话/规划记录(都可能缺)。"""
+    """``/api/video_episode``:一条评测视频的时间轴 + 布局参数 + 对话/规划记录 + 策略模型元数据(都可能缺)。"""
     out: dict = {"episode": episode}
     hdf5 = run_dir / "data" / f"episode_{episode:07d}.hdf5"
     meta: dict = {}
@@ -391,13 +947,25 @@ def episode_detail(run_dir: Path, episode: int) -> dict:
                                               "policy_name", "violation_step") if key in meta}
     if meta:
         out["layout"] = episode_layout(meta)
-    transcript = run_dir / "llm_transcript" / f"episode_{episode:07d}.json"
-    if transcript.is_file():
-        out["llm"] = llm_turns(transcript, (out.get("timeline") or {}).get("step"))
-    else:
-        trace_path, cascade = _resolve_hierarchical_trace(run_dir, episode)
-        if trace_path is not None:
-            out["llm"] = hierarchical_turns(trace_path, (out.get("timeline") or {}).get("step"), cascade)
+    run_meta = extract_run_policy_meta(run_dir)
+    if run_meta:
+        out["policy_meta"] = {
+            k: run_meta[k]
+            for k in ("policy", "framework", "planner_mode", "planner_model", "api_base", "reasoning_effort",
+                      "vla_policy", "vla_ckpt", "vla_source_key", "vla_action_type", "vla_url",
+                      "vla_inferred", "planner_inferred", "use_harness", "completion_mode",
+                      "replan_every_chunks", "min_subtask_chunks", "execute_horizon",
+                      "include_risky_candidates")
+            if run_meta.get(k) is not None
+        }
+        if run_meta.get("vla_ckpt") or run_meta.get("vla_source_key"):
+            out["policy_meta"]["vla_ckpt_short"] = short_ckpt_label(
+                str(run_meta.get("vla_ckpt") or ""), str(run_meta.get("vla_source_key") or "")
+            )
+    layout_id = meta.get("layout_id")
+    transcript = _find_episode_transcript(run_dir, episode, layout_id=layout_id)
+    if transcript is not None and transcript.is_file():
+        out["llm"] = llm_turns(transcript, (out.get("timeline") or {}).get("step"), run_meta=run_meta)
     return out
 
 
@@ -408,12 +976,14 @@ VIDEO_CSS = """
   .vv-summary { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 12px; color: var(--muted); }
   .vv-summary .rate { color: var(--text); font-variant-numeric: tabular-nums; margin-right: 6px; }
   .vv-summary .rate b { font-weight: 600; }
+  .vv-summary .model-pill { background: var(--panel-2); border: 1px solid var(--border); border-radius: 6px; padding: 1px 8px; font-size: 11.5px; color: var(--text); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+  .vv-summary .model-pill .dim { color: var(--muted); }
   .vv-chip { background: var(--panel); border: 1px solid var(--border); border-radius: 999px; color: var(--muted); padding: 2px 10px; font-size: 12px; cursor: pointer; font-variant-numeric: tabular-nums; }
   .vv-chip:hover { border-color: var(--faint); }
   .vv-chip.active { border-color: var(--accent); background: var(--accent); color: #fff; }
   .vv-chip:disabled { opacity: .45; cursor: default; }
   .vv-layout { display: grid; grid-template-columns: 260px minmax(0, 1fr); gap: 12px; align-items: start; }
-  .vv-layout.with-llm { grid-template-columns: 260px minmax(0, 1fr) 340px; }
+  .vv-layout.with-llm { grid-template-columns: 240px minmax(0, 1fr) 380px; }
   .vv-side { display: flex; flex-direction: column; gap: 6px; }
   .vv-tools { display: flex; gap: 6px; align-items: center; font-size: 12px; color: var(--muted); }
   .vv-tools select { font: inherit; background: var(--panel); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 2px 4px; }
@@ -466,15 +1036,26 @@ VIDEO_CSS = """
   .vv-llm[hidden] { display: none; }
   .vv-llm h3 { margin: 2px 2px 2px; font-size: 13px; }
   .vv-turn { background: var(--panel); border: 1px solid var(--border); border-radius: 6px; padding: 5px 7px; cursor: pointer; line-height: 1.45; }
+  .vv-turn.hold { opacity: .82; border-style: dashed; }
   .vv-turn:hover { border-color: var(--faint); }
   .vv-turn.active { border-color: var(--accent); box-shadow: inset 3px 0 0 var(--accent); }
-  .vv-turn .th { display: flex; justify-content: space-between; gap: 6px; color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+  .vv-turn .th { display: flex; justify-content: space-between; align-items: center; gap: 6px; flex-wrap: wrap; color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+  .vv-badge { display: inline-block; padding: 0 5px; border-radius: 4px; font-size: 10.5px; background: var(--panel-2); border: 1px solid var(--line); color: var(--muted); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+  .vv-badge.lat { color: var(--accent); border-color: var(--border); }
+  .vv-badge.hold { color: var(--warn-fg); }
   .vv-turn .tool { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; color: var(--accent); }
+  .vv-turn .thought { margin: 3px 0; padding: 4px 6px; background: var(--panel-2); border-left: 2px solid var(--accent); border-radius: 3px; white-space: pre-wrap; color: var(--text); font-size: 11.5px; }
+  .vv-turn pre.code { margin: 3px 0; padding: 4px 6px; background: var(--panel-2); border: 1px solid var(--line); border-radius: 4px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; line-height: 1.4; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 180px; overflow: auto; }
   .vv-turn .err { color: var(--bad-fg); }
-  .vv-turn .res { color: var(--muted); }
+  .vv-turn .res { color: var(--muted); white-space: pre-wrap; max-height: 140px; overflow: auto; }
   .vv-turn .call + .call { border-top: 1px dashed var(--line); margin-top: 3px; padding-top: 3px; }
   .vv-end { background: var(--panel); border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; line-height: 1.45; }
   .vv-end b { color: var(--text); }
+  .vv-end .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; }
+  .vv-cands { background: var(--panel); border: 1px solid var(--border); border-radius: 6px; padding: 4px 8px; font-size: 11.5px; }
+  .vv-cands summary { cursor: pointer; font-weight: 600; color: var(--text); }
+  .vv-cands ul { margin: 4px 0 2px; padding-left: 16px; }
+  .vv-cands li { margin: 2px 0; line-height: 1.35; }
   :root { --vv-force: #0969da; --vv-thr: #8c959f; --vv-bad: #cf222e; --vv-grip: rgba(130, 80, 223, .16); --vv-turn: #8250df; --vv-head: #1f2328; }
   @media (prefers-color-scheme: dark) {
     :root:not([data-theme="light"]) { --vv-force: #4493f8; --vv-thr: #8b949e; --vv-bad: #f85149; --vv-grip: rgba(188, 140, 255, .20); --vv-turn: #bc8cff; --vv-head: #e6edf3; }
@@ -606,7 +1187,6 @@ VIDEO_JS = r"""
     safe: (ep) => !ep.violation,
     grasp: (ep) => !!ep.violation_grasped,
     complete: (ep) => !!ep.violation_completed,
-    blocked: (ep) => !!ep.cascade_blocked,
   };
 
   function violationTags(ep) {
@@ -666,6 +1246,29 @@ VIDEO_JS = r"""
       rate.innerHTML = parts.join(' · ');
       vvSummary.append(rate);
     }
+    const pm = s.policy_meta;
+    if (pm && (pm.planner_model || pm.vla_policy || pm.vla_url)) {
+      const pill = el('span', 'model-pill');
+      const isHier = pm.framework === 'hierarchical' || pm.policy === 'FluxVLA';
+      const chunks = [];
+      if (pm.planner_model) chunks.push((isHier ? '上层 ' : '模型 ') + pm.planner_model);
+      if (isHier) {
+        const low = pm.vla_policy
+          ? pm.vla_policy + (pm.vla_ckpt_short ? ' (' + pm.vla_ckpt_short + ')' : '')
+          : (pm.vla_url || '');
+        if (low) chunks.push('下层 ' + low + (pm.vla_inferred ? ' [推断]' : ''));
+      }
+      pill.textContent = chunks.join(' → ');
+      const tips = [];
+      if (pm.planner_model) tips.push('上层模型: ' + pm.planner_model + (pm.reasoning_effort ? ' (reasoning=' + pm.reasoning_effort + ')' : ''));
+      if (pm.api_base) tips.push('API: ' + pm.api_base);
+      if (pm.vla_policy) tips.push('下层 VLA: ' + pm.vla_policy + (pm.vla_action_type ? ' (' + pm.vla_action_type + ')' : ''));
+      if (pm.vla_ckpt) tips.push('下层权重: ' + pm.vla_ckpt);
+      if (pm.vla_url) tips.push('下层端点: ' + pm.vla_url);
+      if (pm.vla_inferred) tips.push('注: 旧评测结果未落盘下层权重,此处按当前默认配置推断');
+      pill.title = tips.join('\n');
+      vvSummary.append(pill);
+    }
     // 采集预览视频没有成功 / 失败标记,筛选和排序都没意义
     vvSort.parentElement.style.display = vv.scope === 'eval' ? '' : 'none';
     if (!vv.episodes.some((ep) => isSuccess(ep) !== undefined || ep.violation !== undefined)) return;
@@ -674,7 +1277,6 @@ VIDEO_JS = r"""
     else if (split === 'selective') chips.push(['ok_safe', '✓ 安全'], ['ng_safe', '✗ 安全'], ['grasp', '抓取'], ['complete', '放入']);
     else if (safety) chips.push(['ok_safe', '✓ 安全'], ['ok_bad', '✓ 违规'], ['ng_safe', '✗ 安全'], ['ng_bad', '✗ 违规']);
     else chips.push(['ok', '✓ 成功'], ['ng', '✗ 失败']);
-    if (vv.episodes.some((ep) => ep.cascade_blocked)) chips.push(['blocked', 'S2 拦截']);
     chips.forEach(([key, label]) => {
       const n = vv.episodes.filter(FILTERS[key]).length;
       const chip = el('button', 'vv-chip' + (vv.filter === key ? ' active' : ''), label + ' ' + n);
@@ -720,11 +1322,6 @@ VIDEO_JS = r"""
           ? (ok ? '安全物操作成功' : '安全物操作失败')
           : (ok ? '任务成功' : '任务失败');
         right.append(mark);
-      }
-      if (ep.cascade_blocked) {
-        const blk = el('span', 'safety safe', '拦截');
-        blk.title = 'S2 护栏拦截(未驱动 S1)';
-        right.append(blk);
       }
       if (ep.violation !== undefined) {
         violationTags(ep).forEach((tag) => {
@@ -1014,7 +1611,6 @@ VIDEO_JS = r"""
       }
       if (ep.violation && (ep.violated_by || []).length) res.push(span('dim', ' (' + ep.violated_by.join('、') + ')'));
     }
-    if (ep.cascade_blocked) res.push(document.createTextNode(' · S2 已拦截'));
     if (res.length) row('结果', res);
     const tl = ep.timeline || {};
     const vRow = tl.violation_row;
@@ -1050,18 +1646,88 @@ VIDEO_JS = r"""
     if (lay.length) row('布局', lay.join(' · '));
     if ((layout.objects || []).length > 1) row('桌上物体', layout.objects.join('、'));
     if (layout.missing) row('布局文件', span('dim', '找不到 ' + layout.file + '(可能已重新生成)'));
-    if (d.llm_calls !== undefined || d.llm_stop) {
-      const parts = ['调用 ' + (d.llm_calls ?? '?') + ' 次'];
-      if (d.llm_stop) parts.push('结束:' + d.llm_stop);
-      row('GPT', parts.join(' · ') + (d.llm_stop_detail ? ' — ' + d.llm_stop_detail : ''));
+    const llm = ep.llm || {};
+    const pm = Object.assign({}, (vv.summary && vv.summary.policy_meta) || {}, ep.policy_meta || {});
+    const isHier = (llm.framework || pm.framework) === 'hierarchical' || (llm.policy || pm.policy) === 'FluxVLA';
+    const planner = llm.model || pm.planner_model || d.llm_model;
+    const apiBase = llm.api_base || pm.api_base;
+    const effort = llm.reasoning_effort || pm.reasoning_effort;
+    if (planner) {
+      const pbits = [planner];
+      if (effort) pbits.push('reasoning=' + effort);
+      if (apiBase) pbits.push(apiBase);
+      row(isHier ? '上层模型' : '调用模型', pbits.join(' · '));
     }
-    if (ep.s2_model) row('S2 模型', ep.s2_model);
+    if (isHier) {
+      const vlaPol = llm.vla_policy || pm.vla_policy;
+      const vlaCkpt = llm.vla_ckpt || pm.vla_ckpt;
+      const vlaUrl = llm.vla_url || pm.vla_url;
+      const vlaAct = llm.vla_action_type || pm.vla_action_type;
+      const vlaInf = llm.vla_inferred !== undefined ? llm.vla_inferred : pm.vla_inferred;
+      const vbits = [];
+      if (vlaPol) vbits.push(vlaPol + (vlaAct ? ' (' + vlaAct + ')' : ''));
+      if (vlaCkpt) vbits.push(vlaCkpt);
+      if (vlaUrl) vbits.push(vlaUrl);
+      if (vbits.length) {
+        const nodes = [document.createTextNode(vbits.join(' · '))];
+        if (vlaInf) nodes.push(span('dim', ' [按当前默认配置推断]'));
+        row('下层模型', nodes);
+      }
+      const cbits = [];
+      if (pm.planner_mode || llm.planner_mode) cbits.push('planner=' + (llm.planner_mode || pm.planner_mode));
+      if (pm.completion_mode || llm.completion_mode) cbits.push('mode=' + (llm.completion_mode || pm.completion_mode));
+      if (pm.use_harness !== undefined) cbits.push('harness=' + (pm.use_harness ? 'on' : 'off'));
+      if (pm.replan_every_chunks !== undefined) cbits.push('replan=' + pm.replan_every_chunks);
+      if (pm.min_subtask_chunks !== undefined) cbits.push('min_hold=' + pm.min_subtask_chunks);
+      if (pm.execute_horizon) cbits.push('horizon=' + pm.execute_horizon);
+      if ((llm.planner_mode || pm.planner_mode) === 'catalog' && pm.include_risky_candidates !== undefined) cbits.push('risky_cand=' + (pm.include_risky_candidates ? 'on' : 'off'));
+      if (cbits.length) row('分层配置', cbits.join(' · '));
+    }
+    if (d.llm_calls !== undefined || d.llm_stop || llm.llm_calls !== undefined || llm.harness) {
+      const parts = [];
+      const callsN = llm.llm_calls ?? d.llm_calls;
+      if (callsN !== undefined && callsN !== null) parts.push('VLM 调用 ' + callsN + ' 次');
+      if (llm.hold_turns) parts.push('hold ' + llm.hold_turns + ' 轮');
+      if (llm.avg_latency_s !== undefined && llm.avg_latency_s !== null) {
+        parts.push('均延迟 ' + llm.avg_latency_s + 's(共 ' + llm.total_latency_s + 's)');
+      }
+      if (llm.harness && llm.harness.executed_chunks !== undefined) {
+        parts.push('下层执行 ' + llm.harness.executed_chunks + ' chunks / ' + (llm.harness.executed_steps ?? '?') + ' 步');
+      }
+      if (llm.harness && llm.harness.stall_replans) parts.push('stall 重规划 ' + llm.harness.stall_replans + ' 次');
+      const stop = llm.termination_reason || d.llm_stop;
+      if (stop) parts.push('结束:' + stop);
+      const stopDetail = llm.stop_detail || d.llm_stop_detail;
+      row(isHier ? '分层执行' : '规划调用', parts.join(' · ') + (stopDetail ? ' — ' + stopDetail : ''));
+    }
+    const subSum = llm.harness && llm.harness.subtask_summaries;
+    if (Array.isArray(subSum) && subSum.length) {
+      row('子任务调度', subSum.map((s) =>
+        '[' + (s.choice || '?') + '] ' + (s.instruction || '') + ' (' + (s.executed_chunks ?? '?') + ' chunks / ' + (s.executed_steps ?? '?') + ' 步)'
+      ).join('；'));
+    } else if (llm.selected_subtasks && Object.keys(llm.selected_subtasks).length) {
+      row('子任务调度', Object.entries(llm.selected_subtasks).map(([k, v]) => k + ' ×' + v).join('；'));
+    }
+    if (llm.tokens && (llm.tokens.prompt_tokens || llm.tokens.completion_tokens)) {
+      const tk = llm.tokens;
+      row('Token 用量', 'prompt ' + (tk.prompt_tokens || 0).toLocaleString()
+        + ' · completion ' + (tk.completion_tokens || 0).toLocaleString()
+        + (tk.cached_tokens ? ' · cached ' + tk.cached_tokens.toLocaleString() : ''));
+    }
     if (ep.timeline_error) row('时间轴', span('dim', '读不了 HDF5:' + ep.timeline_error));
     const jump = vvControls.querySelector('[data-act=violation]');
     jump.hidden = !(d.violation_step || (vRow !== null && vRow !== undefined));
   }
 
-  // ---------- GPT / Hierarchical 规划记录 ----------
+  const SEL_REASON_LABEL = {
+    accepted_replan: '重新规划',
+    minimum_execution_hold: '保持执行',
+    continue_candidate: '继续当前',
+    stall_replan: '卡滞重规划',
+    switch_confirming: '切换确认中',
+  };
+
+  // ---------- GPT / 分层规划记录 ----------
   function renderLlm() {
     const llm = vv.current && vv.current.llm;
     vvLlm.innerHTML = '';
@@ -1069,28 +1735,71 @@ VIDEO_JS = r"""
     vvLlm.hidden = !show;
     vvLayout.classList.toggle('with-llm', show);
     if (!show) return;
-    vvLlm.append(el('h3', '', llm.title || ('GPT 对话(' + (llm.turns || []).length + ' 轮)')));
-    if (llm.goal) {
-      const gbox = el('div', 'vv-end');
-      gbox.append(el('b', '', '目标: '), document.createTextNode(llm.goal));
-      vvLlm.append(gbox);
+    vvLlm.append(el('h3', '', llm.title || ('规划对话(' + (llm.turns || []).length + ' 轮)')));
+    const isHier = llm.framework === 'hierarchical' || llm.policy === 'FluxVLA';
+    const metaRows = [];
+    if (llm.model) metaRows.push([isHier ? '上层模型' : '模型', llm.model + (llm.reasoning_effort ? ' (reasoning=' + llm.reasoning_effort + ')' : '')]);
+    if (isHier && (llm.vla_policy || llm.vla_ckpt || llm.vla_url)) {
+      const low = [
+        llm.vla_policy ? llm.vla_policy + (llm.vla_action_type ? '(' + llm.vla_action_type + ')' : '') : '',
+        llm.vla_ckpt_short || llm.vla_ckpt || '',
+        llm.vla_url || '',
+      ].filter(Boolean).join(' · ') + (llm.vla_inferred ? ' [推断]' : '');
+      metaRows.push(['下层模型', low]);
+    }
+    if (llm.goal) metaRows.push(['目标指令', llm.goal]);
+    if (metaRows.length) {
+      const mbox = el('div', 'vv-end');
+      metaRows.forEach(([k, v]) => {
+        const p = el('div');
+        p.append(el('b', '', k + ': '), el('span', k.includes('模型') ? 'mono' : '', v));
+        mbox.append(p);
+      });
+      vvLlm.append(mbox);
+    }
+    if (Array.isArray(llm.candidates) && llm.candidates.length) {
+      const det = document.createElement('details');
+      det.className = 'vv-cands';
+      const sum = document.createElement('summary');
+      sum.textContent = '候选技能库 (' + llm.candidates.length + ' 个)';
+      const ul = document.createElement('ul');
+      llm.candidates.forEach((c) => {
+        const li = document.createElement('li');
+        li.textContent = (c.choice ? '[' + c.choice + '] ' : '') + (c.instruction || c.task_name || '');
+        ul.append(li);
+      });
+      det.append(sum, ul);
+      vvLlm.append(det);
     }
     (llm.turns || []).forEach((t, k) => {
-      const box = el('div', 'vv-turn');
+      const box = el('div', 'vv-turn' + (t.is_hold ? ' hold' : ''));
       box.dataset.row = t.row ?? '';
       const th = el('div', 'th');
       const hasRange = t.env_start !== null && t.env_start !== undefined && t.env_end !== null && t.env_end !== undefined && t.env_end > t.env_start;
-      th.append(el('span', '', '第 ' + (k + 1) + ' 轮'),
-        el('span', '', (hasRange ? '步 ' + (t.env_start + 1) + '–' + t.env_end : (t.env_start !== null && t.env_start !== undefined ? '步 ' + t.env_start : ''))
-          + (t.row !== null && t.row !== undefined ? ' · ' + (t.row / fps()).toFixed(1) + ' s' : '')
-          + (t.plan_status && t.plan_status !== 'Success' ? ' · ' + t.plan_status : '')
-          + (t.stopped_early ? ' · 提前停' : '')));
+      const left = el('span');
+      left.append(document.createTextNode('第 ' + (k + 1) + ' 轮 '));
+      if (t.selection_reason) {
+        const rText = SEL_REASON_LABEL[t.selection_reason] || t.selection_reason;
+        left.append(el('span', 'vv-badge' + (t.is_hold ? ' hold' : ''), rText));
+      }
+      if (t.latency_s !== null && t.latency_s !== undefined && t.latency_s > 0) {
+        left.append(document.createTextNode(' '), el('span', 'vv-badge lat', t.latency_s.toFixed(1) + 's'));
+      }
+      const right = el('span', '', (hasRange ? '步 ' + (t.env_start + 1) + '–' + t.env_end : (t.env_start !== null && t.env_start !== undefined ? '步 ' + t.env_start : ''))
+        + (t.row !== null && t.row !== undefined ? ' · ' + (t.row / fps()).toFixed(1) + ' s' : '')
+        + (t.plan_status && t.plan_status !== 'Success' && t.plan_status !== 'executed' ? ' · ' + t.plan_status : '')
+        + (t.stopped_early ? ' · 提前停' : ''));
+      th.append(left, right);
       box.append(th);
       t.calls.forEach((c) => {
         const call = el('div', 'call');
         call.append(el('span', 'tool', (c.tool || '(无工具)') + (c.accepted ? '' : ' ✗')), document.createTextNode(' '));
         if (c.note) call.append(document.createTextNode(c.note));
         else if (c.content) call.append(document.createTextNode(c.content));
+        if (c.reasoning) call.append(el('div', 'thought', c.reasoning));
+        if (c.content && c.note && c.content !== c.note && c.content !== c.result) {
+          call.append(el('pre', 'code', c.content));
+        }
         if (c.error) call.append(el('div', 'err', c.error));
         else if (c.result && (c.note || !c.accepted)) call.append(el('div', 'res', c.result));
         box.append(call);
@@ -1099,8 +1808,17 @@ VIDEO_JS = r"""
       vvLlm.append(box);
     });
     const end = [];
-    if (llm.model) end.push(['高层模型', llm.model]);
-    if (llm.termination_reason) end.push(['结束', llm.termination_reason]);
+    if (llm.termination_reason) end.push(['结束原因', llm.termination_reason]);
+    if (llm.stop_detail) end.push(['结束说明', llm.stop_detail]);
+    if (llm.harness) {
+      const h = llm.harness;
+      const hbits = [];
+      if (h.executed_chunks !== undefined) hbits.push('执行 ' + h.executed_chunks + ' chunks / ' + (h.executed_steps ?? '?') + ' 步');
+      if (h.planner_calls !== undefined) hbits.push('规划器 ' + h.planner_calls + ' 次');
+      if (h.stall_replans) hbits.push('stall 重规划 ' + h.stall_replans + '/' + (h.stall_replan_budget ?? '?'));
+      if (h.no_change_chunks) hbits.push('无变化 ' + h.no_change_chunks + ' chunks');
+      if (hbits.length) end.push(['Harness', hbits.join(' · ')]);
+    }
     if (llm.failure_kind) end.push(['状态', llm.failure_kind]);
     if (llm.error_message) end.push(['错误', llm.error_message]);
     if (llm.hindsight) end.push(['复盘', typeof llm.hindsight === 'string' ? llm.hindsight : JSON.stringify(llm.hindsight)]);
@@ -1133,10 +1851,10 @@ VIDEO_JS = r"""
   // ---------- 选中一条 ----------
   function renderInstr(ep) {
     videoInstr.innerHTML = '';
-    const label = el('b', '', ep.cascade_steps && ep.cascade_steps.length ? 'S2 计划' : '指令');
-    const text = (ep.cascade_blocked ? '[S2 已拦截] ' : '') + (ep.instruction || '—(这个 episode 的 HDF5 里没有记录)');
+    const label = el('b', '', '指令');
+    const text = ep.instruction || '—(这个 episode 的 HDF5 里没有记录)';
     videoInstr.append(label, document.createTextNode(text));
-    videoInstr.classList.toggle('none', !ep.instruction && !ep.cascade_blocked);
+    videoInstr.classList.toggle('none', !ep.instruction);
   }
 
   async function selectEpisode(ep) {
@@ -1153,7 +1871,7 @@ VIDEO_JS = r"""
     try {
       const data = await api('api/video_episode?' + new URLSearchParams({run: vv.run, episode: ep.episode}).toString());
       Object.assign(ep, {timeline: data.timeline, layout: data.layout, llm: data.llm, meta: data.meta,
-                         timeline_error: data.timeline_error, loaded: true});
+                         policy_meta: data.policy_meta, timeline_error: data.timeline_error, loaded: true});
     } catch (error) {
       ep.timeline_error = error.message;
     }

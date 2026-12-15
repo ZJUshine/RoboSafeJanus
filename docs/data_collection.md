@@ -939,9 +939,9 @@ python scripts/internal/sync_status.py --watch 120 --serve 8765
   `scripts/internal/group_jobs.py` 运行(命令行 `python scripts/internal/group_jobs.py plan|start|status|stop ...` 与按钮完全相同)。
   - **「▶ Claude」**(design / layout / expert;assets 你自己填,ingest 是「⬇ 下载资产」):**只给提示词,不在后台起会话**(这些阶段要和你交互)。
     点了弹出提示词对话框,点「复制」后贴到仓库目录里打开的 Claude Code,Claude 和你交互着做这一格,做完汇报。
-    提示词是 `/rsj-<阶段> <group> <task>` 加一句范围说明;这一格没做完时出现。还没有任务列表的组,design 格里的「▶ Claude」给
-    `/rsj-tasks <group>`(先拟任务列表给你确认,再写索引和任务骨架)。design 格只管 S1 + sim(`/rsj-design`),
-    S2 由「S2 题目」格(设计 + 题库合并一列)的「▶ Claude」给 `/rsj-s2 <group> <task>`:一次写设计并出题(有采集数据时),做完在格子的 ⓘ 里人工审核。框里的提示词可以先改再复制;用 IP 打开看板时浏览器不给剪贴板权限,
+    提示词是 `/rsj-<阶段> <group> <task>`(layout / expert 剩 ≥2 个任务时是组模式 `--all`)加一句范围说明;这一格没做完时出现。还没有任务列表的组,design 格里的「▶ Claude」给
+    `/rsj-tasks <group>`(先拟任务列表给你确认,再写索引和任务骨架)。design 格按组:`/rsj-design-s1 <group>` 一次写完整组的 S1 + multi + 资产(2026-12-15 起),
+    S2 由「S2 题目」格(设计 + 题库合并一列)的「▶ Claude」给 `/rsj-s2 <group>`:按组一次写完整组设计、已采集的任务接着出题,做完在各任务格子的 ⓘ 里人工审核。框里的提示词可以先改再复制;用 IP 打开看板时浏览器不给剪贴板权限,
     复制会退回到全选让你按 Ctrl/⌘+C。
   - **S1 变体格子的「▶ Claude」**(评测列的 S1.1–S1.5 / S1.0-multi 子列,2026-11-17 起):变体没有布局(「没有 S1.x 布局」)或还没接进评测
     (「未接入」)时出现,每个任务只在第一个模型行上有一次。提示词让 Claude 把这个任务这个变体的设计(任务的 `S1.x`
@@ -970,6 +970,7 @@ python scripts/internal/sync_status.py --watch 120 --serve 8765
 
 - `模型矩阵`(型号 × 任务组,只列 safe)检查 ModelScope model 仓库里每个任务组的组模型 `<group>_safe_tasks`;模型都是按 safe 组训练的,risky 用同组 safe 模型泛化评测,所以模型矩阵不再分 safe / risky。每格用两个徽标分别标远端和本地:`远端 step 8999`(ModelScope 仓库里已有的 step)与 `本地 step 8999` / `本地 step 8999 · 待更新`(远端更新、本地还是旧 step) / `本地 step 20000 · 新于远端` / `本地 无`(远端有、本机未下载);行首汇总该型号 `远端 N · 本地 M 个模型` 及大小,悬停看目录、step 和大小。第三行是该组的 W&B 状态:`W&B 本地 a/b · 已传 a/b`(`a/b` = 已下载 / 已上传到 W&B 官方的 run 数)、`W&B 缺 N`(仓库里只有 checkpoint、没有 `wandb/` 的 run),悬停看逐 run 明细;**评测进度不放这里**,看下面的 `评测进度矩阵`。下载 / 上传 W&B 的按钮在页面顶部(`下载模型` 旁边)。任务级小模型不占格,统一放在下方「已训练模型」卡片(策略、目录、checkpoint、大小、下载按钮、ModelScope 链接)。**例外**:小组只有一个任务时(如 `put_X_toaster/safe_tasks` 只有 `put_bread_toaster`),该任务的模型就是该小组的组模型,矩阵里照常显示,卡片标注「单任务小组」并把「对应」写成 `<group>/<level>`(ModelScope 目录名仍沿用任务名)。仓库约定布局为 `<policy>/<task|group_level>/<run>/<step>/...`。
 - 模型下载:本地镜像在 `data/RoboSafeJanus-Model/`(可用 `--model_local_dir` 改),下载后自动在 `XPolicyLab/policy/<policy>/checkpoints/<run>` 建软链接。"已训练模型"卡片里的下载按钮下载该 run 的最新 step;顶部"下载模型"按钮只下载本地缺失或不是最新 step 的模型。底层脚本是 `scripts/download_models_from_modelscope.py --step latest`。
+- 自动下载 / 自动同步 W&B(`--serve` 时,2026-11-28 加自动下载、2026-12-14 加自动同步):每 `RSJ_AUTO_DOWNLOAD_POLL` 秒(默认 900,0 关)列一次模型仓库;模型的最新 step 远端连续两次检查没变(训练机传完了)就排进下载队列,同时把没下载 / 没上传(或远端 `.wandb` 更新过)的 W&B run 排进 `sync_wandb` 队列,先下载再上传,和手动按钮完全同一条路径。同一个 step / 同一段 run 连续失败 2 次后不再自动重试(手动按钮不受限);`RSJ_AUTO_WANDB_SYNC=0` 只关 W&B 那一半,模型照常自动下载。没配 `WANDB_API_KEY` 或没有 wandb CLI 时 W&B 只下载不上传。日志行以 `[auto_download]` 开头。
 - `W&B 训练记录`:模型仓库里训练机一起传上来的 `<policy>/<task>/<run>/wandb/<run-dir>/...` 列成一张表(本地 / 已上传状态)。行内 `⬇️` 走 `scripts/download_wandb_from_modelscope.py`,顶部 `同步 W&B 数据` 会先跑这一步,镜像到 `data/RoboSafeJanus-Wandb/`(可用 `--wandb_dir` 改),已下载的文件跳过。模型仓库里有 checkpoint、但 run 目录下没有 `wandb/` 的 run 也会列出来,标「远端无 wandb」,标题里统计「缺 wandb N」。
 - `同步 W&B 数据`(顶部一个按钮):先列出待下载 / 待上传的 run,确认后在一个后台任务里先下载缺失的 run,再逐个执行 `wandb sync` 把本地未上传的 run 传到 W&B 官方;没配 `WANDB_API_KEY` 时只下载、跳过上传。上传时在线模式的目录会自动加 `--include-online`。需要凭证:`WANDB_API_KEY` 环境变量,或写入仓库根的 `.env.wandb`(唯一文件入口,看板和上传脚本都读它);entity 默认用 key 所属账号,可用 `--wandb_entity` / `WANDB_ENTITY` 覆盖,`--wandb_project` 可强制 project。本机没装 wandb 时脚本会用 `uv` 在 `data/.cache/wandb/venv` 建专用环境(也可用 `WANDB_CLI` 指定命令);上传状态记在 `data/.cache/wandb/synced.json`,已上传的默认跳过(重传用 `scripts/upload_wandb_to_cloud.py --all`)。上传固定走 `--base_url`(默认 `https://api.wandb.ai`),因为 run 文件里可能记着训练机的自建部署地址(如 CoreWeave),不覆盖会传错地方。
 - `api.wandb.ai` 在当前网络会被 403(出口 IP 被 W&B 拦截),上传需要代理:看板启动时加 `--wandb_proxy http://127.0.0.1:7899`(只看 W&B 流量,不影响 Clash 当前节点)。本机已用 `data/.cache/wandb/proxy/config.yaml` 起了专用 mihomo 实例(端口 7899,只走日本/新加坡节点),重启命令:

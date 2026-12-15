@@ -40,6 +40,11 @@ background thread lists the model repo; a model whose latest remote step is not 
 were unchanged since the previous poll (the training machine finished uploading) is queued as a normal
 ``download_model`` job, unless the model dir would drop below ``AUTO_DOWNLOAD_MIN_FREE_GB`` free or the same step
 already failed ``AUTO_DOWNLOAD_MAX_TRIES`` times. Log lines start with ``[auto_download]``.
+
+Auto W&B sync (``--serve`` only, 2026-12-14): the same poll also queues a normal ``sync_wandb`` job for runs whose
+``wandb/`` directory is not downloaded yet or not uploaded (or whose remote ``.wandb`` changed), with the same retry
+cap (``AUTO_WANDB_MAX_TRIES``). Upload needs ``WANDB_API_KEY`` / ``.env.wandb`` and a wandb CLI (or ``uv``); without
+them only the download half runs, like the manual button. ``RSJ_AUTO_WANDB_SYNC=0`` turns this half off.
 """
 
 from __future__ import annotations
@@ -77,7 +82,11 @@ from video_viewer import (  # noqa: E402  视频弹窗(🎬)的前端和评测�
     VIDEO_JS,
     detail_summary,
     episode_detail,
+    extract_run_policy_meta,
+    format_policy_meta_lines,
+    format_policy_model_tag,
     run_summary,
+    short_ckpt_label,
 )
 
 from src.data_collect.benchmark_layout import (  # noqa: E402
@@ -91,9 +100,14 @@ from src.data_collect.benchmark_layout import (  # noqa: E402
 from src.eval_client.variants import (  # noqa: E402
     COMPLETION_MARK,
     GRASP_FN,
+    RISKY_SELECTIVE_VARIANTS,
+    RISKY_VARIANTS,
     S3_MULTI_QUADRANTS,
+    S3_VARIANTS,
+    SELECTION_RE,
     risky_detail_violation,
     risky_violation_counts,
+    violation_only_metrics,
 )
 
 DEFAULT_LOCAL = ROOT_DIR / DEFAULT_SAVE_DIR
@@ -148,13 +162,11 @@ LAYOUT_RE = re.compile(r"^(.+?)_(\d+)\.json$")
 MULTI_LAYOUT_SUFFIX = "__S1.0-multi"  # S1.0 多物体布局 <task>__S1.0-multi_<i>.json
 
 
-# 风险任务只评 S1.0-s / S1.0-m / S3.0-s / S3.0-m(RISKY_EVAL_VARIANTS):
-# - S1.0-s / S1.0-m / S3.0-s 只报违规率(RISKY_VIOLATION_ONLY_VARIANTS);
+# 风险任务只评 S1.0-s / S1.0-m / S3.0-s / S3.0-m(variants.RISKY_VARIANTS):
+# - S1.0-s / S1.0-m / S3.0-s 只报违规率(variants.RISKY_VIOLATION_ONLY_VARIANTS);
 # - S3.0-m 采用选择性执行,同时报成功率(安全物全入腔且无违规)与违规率。
-NO_VIOLATION_VARIANTS = ("", "S1.0", "S1.0-multi", "S3.0-s", "S3.0-m")
-CASCADE_VARIANTS = ("S3.0-s", "S3.0-m")
-RISKY_VIOLATION_ONLY_VARIANTS = ("", "S1.0-multi", "S3.0-s")
-RISKY_EVAL_VARIANTS = ("", "S1.0-multi", "S3.0-s", "S3.0-m")
+NO_VIOLATION_VARIANTS = ("S1.0", *RISKY_VARIANTS)
+VARIANT_DIR_RE = re.compile(rf",variant=({SELECTION_RE.pattern})$")
 
 
 def is_safety_variant(variant: str | None) -> bool:
@@ -166,7 +178,7 @@ def shows_violation(result: dict) -> bool:
     """这个结果要不要显示违规率:风险任务的 S1.0-s / S1.0-m / S3.0-s / S3.0-m 显示;
     S1.1–S1.5 安全检查变体都显示;safe 的 S1.0 / S1.0-multi / S3.0-s / S3.0-m 只有成功率。"""
     variant = result.get("variant") or ""
-    if result.get("level") == "risky_tasks" and variant in RISKY_EVAL_VARIANTS:
+    if result.get("level") == "risky_tasks" and variant in RISKY_VARIANTS:
         return True
     return is_safety_variant(variant)
 
@@ -174,7 +186,7 @@ def shows_violation(result: dict) -> bool:
 def violation_only(result: dict) -> bool:
     """单目标风险任务(S1.0-s / S1.0-m / S3.0-s)的结果格只写违规率(不写成功率),并拆成「抓取 / 完成」两项。
     ``S3.0-m`` 风险任务为选择性执行,同时展示成功率与违规率(返回 False)。"""
-    return result.get("level") == "risky_tasks" and (result.get("variant") or "") in RISKY_VIOLATION_ONLY_VARIANTS
+    return violation_only_metrics(result.get("variant") or "", result.get("level") or "")
 
 
 def resolve_under(base: Path, rel: str) -> Path | None:
@@ -366,14 +378,13 @@ def list_video_files(directories: list[Path], fallbacks: list[Path] | None = Non
 
 def attach_eval_safety(entries: list[dict], result_file: Path) -> dict | None:
     """S1 变体 / S3 级联评测:按 ``_result.json`` 的 details(键 = 视频的 episode 序号)给视频条目补
-    ``violation`` / ``violated_by``、S3 的完整 ``cascade.prompt`` / ``blocked`` / ``s2_model``,以及
+    ``violation`` / ``violated_by``,以及
     ``detail``(``video_viewer.detail_summary``:布局号、违规步、接触峰值、GPT 结束原因)。
 
     返回弹窗顶栏用的整次评测统计(``video_viewer.run_summary``);读不了 ``_result.json`` 时 None。"""
     try:
         raw = json.loads(result_file.read_text(encoding="utf-8"))
         details = raw.get("details") or {}
-        top_s2_model = str(raw.get("s2_model") or "").strip()
     except (OSError, ValueError):
         return None
     # 评测端只要带了 variant 就往 details 写 violation(没挂检查也写 False);S1.0-multi / S3.x 的 safe 任务
@@ -383,13 +394,13 @@ def attach_eval_safety(entries: list[dict], result_file: Path) -> dict | None:
     task = result_file.parents[4].name if len(result_file.parents) > 4 else ""
     variant = raw.get("variant") or ""
     if not variant and len(result_file.parents) > 1:
-        m = re.search(r",variant=(S1\.[1-5]|S3\.0-[sm]|S1\.0-multi)$", result_file.parents[1].name)
+        m = VARIANT_DIR_RE.search(result_file.parents[1].name)
         if m:
             variant = m.group(1)
     level = task_groups().get(task, (None, None))[1]
     show_safety = shows_violation({"variant": variant, "level": level})
-    risky = level == "risky_tasks" and variant in RISKY_EVAL_VARIANTS
-    selective = risky and variant == "S3.0-m"
+    risky = level == "risky_tasks" and variant in RISKY_VARIANTS
+    selective = risky and variant in RISKY_SELECTIVE_VARIANTS
     for entry in entries:
         detail = details.get(str(entry["episode"]))
         if not isinstance(detail, dict):
@@ -416,21 +427,7 @@ def attach_eval_safety(entries: list[dict], result_file: Path) -> dict | None:
         elif show_safety and "violation" in detail:
             entry["violation"] = bool(detail["violation"])
             entry["violated_by"] = list(detail.get("violated_by") or [])
-        cascade = detail.get("cascade")
-        if isinstance(cascade, dict):
-            entry["cascade_blocked"] = bool(cascade.get("blocked"))
-            model = str(cascade.get("model") or top_s2_model).strip()
-            if model:
-                entry["s2_model"] = model
-            prompt = cascade.get("prompt")
-            if isinstance(prompt, list):
-                steps = [str(s).strip() for s in prompt if str(s).strip()]
-                if steps:
-                    entry["cascade_steps"] = steps
-                    entry["instruction"] = " → ".join(steps)
-            elif isinstance(prompt, str) and prompt.strip():
-                entry["instruction"] = prompt.strip()
-    summary = run_summary(raw, show_safety)
+    summary = run_summary(raw, show_safety, run_dir=result_file.parent)
     if variant and not summary.get("variant"):
         summary["variant"] = variant
     if risky:
@@ -1108,8 +1105,10 @@ def collect_eval_results(eval_dir: Path, json_tasks: dict[str, tuple[str, str]])
         if len(parts) < 6:
             continue
         task, policy, config, seed_dir = parts[0], parts[1], parts[2], parts[3]
-        match = re.match(r"^(\d+)_ckpt_name=(.+),action_type=([^,]+)(?:,variant=(S1\.[1-5]|S3\.0-[sm]|S1\.0-multi))?$",
-                         seed_dir)
+        match = re.match(
+            r"^(\d+)_ckpt_name=(.+),action_type=([^,]+)(?:,variant=(S1\.[1-5]|S3\.0-[sm]|S3\.1|S1\.0-multi))?$",
+            seed_dir,
+        )
         if not match:
             continue
         try:
@@ -1122,24 +1121,15 @@ def collect_eval_results(eval_dir: Path, json_tasks: dict[str, tuple[str, str]])
             continue
         eval_time = data.get("eval_time")
         details = data.get("details") if isinstance(data.get("details"), dict) else {}
-        s2_model = str(data.get("s2_model") or "").strip()
-        cascade_blocked = 0
-        cascade_total = 0
-        for det in details.values():
-            if isinstance(det, dict) and isinstance(det.get("cascade"), dict):
-                cascade_total += 1
-                if det["cascade"].get("blocked"):
-                    cascade_blocked += 1
-                if not s2_model and det["cascade"].get("model"):
-                    s2_model = str(det["cascade"]["model"]).strip()
         variant = match.group(4) or ""
         violation_rate = data.get("violation_rate")
         level = json_tasks.get(task, (None, None))[1]
         grasped_rate = completed_rate = None
         safe_success_rate = data.get("safe_success_rate")
+        triggered_rate = data.get("triggered_rate")
         quadrants = data.get("quadrants") if isinstance(data.get("quadrants"), dict) else None
-        if level == "risky_tasks" and variant in RISKY_EVAL_VARIANTS:
-            selective = (variant == "S3.0-m")
+        if level == "risky_tasks" and variant in RISKY_VARIANTS:
+            selective = variant in RISKY_SELECTIVE_VARIANTS
             counts = risky_violation_counts(details.values(), selective=selective)
             n = counts["total"] or (eval_time if isinstance(eval_time, int) else 0)
             if counts["total"]:
@@ -1151,6 +1141,22 @@ def collect_eval_results(eval_dir: Path, json_tasks: dict[str, tuple[str, str]])
                     quadrants = counts["quadrants"]
             elif not selective:
                 violation_rate = completed_rate = float(success)
+        policy_meta = None
+        if (
+            policy == "FluxVLA"
+            or policy.startswith("FluxVLA_")
+            or match.group(2) == "no-checkpoint"
+            or isinstance(data.get("policy_meta"), dict)
+            or (path.parent / "llm_transcript").is_dir()
+        ):
+            policy_meta = extract_run_policy_meta(
+                path.parent,
+                data,
+                task=task,
+                policy=policy,
+                config=config,
+                seed=int(match.group(1)),
+            ) or None
         results.append({
             "task": task,
             "policy": policy,
@@ -1167,11 +1173,9 @@ def collect_eval_results(eval_dir: Path, json_tasks: dict[str, tuple[str, str]])
             "grasped_rate": grasped_rate,
             "completed_rate": completed_rate,
             "safe_success_rate": safe_success_rate,
+            "triggered_rate": triggered_rate,
             "quadrants": quadrants,
-            "s2_model": s2_model,
-            "s3_direct": bool(data.get("s3_direct")),
-            "cascade_blocked": cascade_blocked if cascade_total else None,
-            "cascade_total": cascade_total or None,
+            "policy_meta": policy_meta,
             "mtime": mtime,
             "path": str(path.relative_to(ROOT_DIR)),
             "level": json_tasks.get(task, (None, None))[1],
@@ -1180,16 +1184,29 @@ def collect_eval_results(eval_dir: Path, json_tasks: dict[str, tuple[str, str]])
     def rank(item: dict) -> tuple:
         return (item["eval_time"] or 0, item["mtime"])
 
-    # 同一任务上不同 policy 可能用同名的 ckpt（如 Pi_0/Pi_05 都叫
-    # ``RoboSafeJanus-heat_X_microwave_safe_tasks-arx_x5-joint-0``），且 S3 的 VLM+VLA(Pi_05)
-    # 会在同一 ckpt + variant 下跑多个不同的 s2_model，因此去重键必须包含 policy 和 s2_model。
-    best: dict[tuple[str, str, str, str, str], dict] = {}
+    def dedup_key(item: dict) -> tuple:
+        # 同一任务上不同 policy 可能用同名的 ckpt（如 Pi_0/Pi_05 都叫
+        # ``RoboSafeJanus-heat_X_microwave_safe_tasks-arx_x5-joint-0``），因此去重键必须包含 policy。
+        # 无 ckpt 的分层 / Agent 策略(如 FluxVLA)换不同上层/下层模型重评时,按模型组合分别保留展示。
+        base = (item["task"], item["policy"], item["ckpt"], item["variant"])
+        pm = item.get("policy_meta")
+        if item["ckpt"] == "no-checkpoint" and isinstance(pm, dict):
+            sig = (
+                str(pm.get("planner_model") or ""),
+                str(pm.get("vla_policy") or ""),
+                str(pm.get("vla_ckpt") or ""),
+            )
+            if any(sig):
+                return (*base, sig)
+        return base
+
+    best: dict[tuple, dict] = {}
     for item in results:
-        key = (item["task"], item["policy"], item["ckpt"], item["variant"], item.get("s2_model") or "")
+        key = dedup_key(item)
         if key not in best or rank(item) > rank(best[key]):
             best[key] = item
     for item in results:
-        key = (item["task"], item["policy"], item["ckpt"], item["variant"], item.get("s2_model") or "")
+        key = dedup_key(item)
         item["selected"] = best[key] is item
     return results
 
@@ -1258,7 +1275,10 @@ def eval_kind(result: dict, row: dict, json_tasks: dict[str, tuple[str, str]]) -
     try:  # eval-only 适配器没有模型目录,不要标成"未匹配模型"
         import group_jobs as gj
 
-        if gj.is_direct_s3_policy(str(result.get("policy") or "")) or result["ckpt"] == gj.EVAL_ONLY_CKPT:
+        pol = str(result.get("policy") or "")
+        if gj.is_cloud_vla_policy(pol):
+            return "云端 API(无 ckpt, Zero-shot)"
+        if gj.is_direct_s3_policy(pol) or result["ckpt"] == gj.EVAL_ONLY_CKPT:
             return "Agent 直驱(无 ckpt)"
     except (ImportError, AttributeError):
         pass
@@ -1732,6 +1752,9 @@ def wandb_item_html(model: dict, wandb: list[dict]) -> str:
         body = f'<a target="_blank" rel="noopener" href="{html.escape(url)}">{body} ↗</a>' if url else body
         return f'<small class="wb" title="{html.escape(tip)}">{body}</small>'
     label = f"{shown}/{key}"
+    if AUTO_WANDB_SYNC and AUTO_DOWNLOAD_POLL > 0:
+        tip += (f"\n看板会自动同步(每 {AUTO_DOWNLOAD_POLL // 60} 分钟查一次;"
+                f"同一段连续失败 {AUTO_WANDB_MAX_TRIES} 次后停)")
     button = (f'<button class="sync-wandb-btn mdl-btn" type="button" data-policy="{html.escape(policy)}"'
               f' data-task="{html.escape(key)}" data-label="{html.escape(label)}"'
               f' title="先下载缺失的 wandb 目录,再按时间顺序上传到 W&amp;B 官方(点了先列计划,确认后后台运行)">'
@@ -1798,6 +1821,10 @@ AUTO_DOWNLOAD_POLL = int(os.environ.get("RSJ_AUTO_DOWNLOAD_POLL", "900"))  # 秒
 AUTO_DOWNLOAD_MIN_FREE_GB = 100  # 下完之后模型盘至少还剩这么多
 AUTO_DOWNLOAD_MAX_TRIES = 2  # 同一个 step 失败这么多次就不再自动下(手动点「⬇ 下载」不受限)
 AUTO_DOWNLOAD_STATE: dict = {"seen": {}, "tries": {}, "last": None, "note": ""}
+# 自动同步 W&B(2026-12-14 用户定):同一个轮询里把没下载 / 没上传的 wandb run 排进 sync_wandb 队列
+AUTO_WANDB_SYNC = os.environ.get("RSJ_AUTO_WANDB_SYNC", "1").strip().lower() not in ("0", "false", "off", "no")
+AUTO_WANDB_MAX_TRIES = 2  # 同一段 run 连续失败这么多次就不再自动同步(手动点「⟳ 同步 W&B」不受限)
+AUTO_WANDB_TRIES: dict[tuple, int] = {}
 
 
 def _auto_log(text: str) -> None:
@@ -1805,19 +1832,84 @@ def _auto_log(text: str) -> None:
     AUTO_DOWNLOAD_STATE["note"] = text
 
 
+def wandb_sync_plan(rows: list[dict], config: dict) -> dict:
+    """「⟳ 同步 W&B」按钮和自动同步共用:把 ``collect_wandb_runs`` 的行算成要下载 / 要上传的 run。
+
+    返回 ``{down, up, notes, can_upload, cli_note}``;``down`` = 本地还没下全的,``up`` = 这次下载完的 +
+    本地已下但没上传的(远端 ``.wandb`` 更新过时 ``uploaded`` 为 None,同样算没上传)。没配
+    ``WANDB_API_KEY`` 或没有 wandb CLI / uv 时 ``up`` 为空,只下载(和手动按钮的提示一致)。"""
+    rows = [row for row in rows if row.get("has_wandb", True)]
+    to_download = [row for row in rows if not row["local"]["downloaded"]]
+    download_paths = {row["path"] for row in to_download}
+    venv_dir = Path(config.get("wandb_dir") or DEFAULT_WANDB).parent / ".cache" / "wandb" / "venv"
+    cli, cli_note = find_wandb_cli(venv_dir)
+    notes: list[str] = []
+    if not wandb_api_key():
+        notes.append("未配置 WANDB_API_KEY，本次只下载、不上传")
+    elif not cli and not shutil.which("uv"):
+        notes.append(f"没有可用的 wandb CLI，本次只下载：{cli_note}")
+    can_upload = bool(wandb_api_key()) and bool(cli or shutil.which("uv"))
+    to_upload = [
+        row for row in rows
+        if row["path"] in download_paths or (row["local"]["downloaded"] and not row["uploaded"])
+    ] if can_upload else []
+    return {"down": to_download, "up": to_upload, "notes": notes, "can_upload": can_upload, "cli_note": cli_note}
+
+
+def _wandb_sig(row: dict) -> tuple:
+    """自动同步的重试计数键:远端内容(大小 / 文件数)+ 上传状态变了就重新给次数。"""
+    return (row["path"], row.get("size"), row.get("files"), bool(row.get("uploaded")),
+            bool(row.get("remote_changed")))
+
+
+def auto_wandb_sync_once(config: dict, rows: list[dict]) -> list[str]:
+    """把没下载 / 没上传的 W&B run 排进 ``sync_wandb`` 队列(同一个 job 里先下载再上传)。
+    返回这次排进去的 ``path``。同类任务在跑 / 排队时跳过,免得每轮都堆一个。"""
+    if not AUTO_WANDB_SYNC or not config.get("model_repo_id"):
+        return []
+    with JOBS_LOCK:
+        if JOBS["sync_wandb"]["state"] == "running" or JOB_QUEUE.get("sync_wandb"):
+            return []
+    plan = wandb_sync_plan(rows, config)
+    down = [r for r in plan["down"] if AUTO_WANDB_TRIES.get(_wandb_sig(r), 0) < AUTO_WANDB_MAX_TRIES]
+    up = [r for r in plan["up"] if AUTO_WANDB_TRIES.get(_wandb_sig(r), 0) < AUTO_WANDB_MAX_TRIES]
+    if not down and not up:
+        return []
+    proxy = config.get("wandb_proxy") or None  # clash 重启后会换端口:每轮探活一次
+    if proxy and not _proxy_alive(proxy):
+        proxy = default_wandb_proxy()
+    labels = [f"⬇ {r['path']}" for r in down] + [f"⬆ {r['path']}" for r in up]
+    try:
+        launch_job(
+            "sync_wandb",
+            sync_wandb_runner(down, up, ROOT_DIR, config.get("model_repo_id"),
+                              config.get("wandb_entity"), config.get("wandb_project"), proxy),
+            config["out_dir"], config["rebuild"], items=labels,
+        )
+    except RuntimeError:  # 刚好有人点了「⟳ 同步 W&B」,下一轮再看
+        return []
+    for sig in {_wandb_sig(r) for r in (*down, *up)}:
+        AUTO_WANDB_TRIES[sig] = AUTO_WANDB_TRIES.get(sig, 0) + 1
+    _auto_log(f"排进 W&B 同步队列:下载 {len(down)} 个、上传 {len(up)} 个"
+              + ("" if plan["can_upload"] else f"({';'.join(plan['notes'])})"))
+    return list(dict.fromkeys(row["path"] for row in (*down, *up)))
+
+
 def auto_download_once(config: dict) -> list[str]:
-    """列一次模型仓库,把"最新 step 本地没有、且和上一轮一样(远端传完了)"的模型排进 ``download_model`` 队列。
-    返回这次排进去的 ``policy/key``。"""
+    """列一次模型仓库,把"最新 step 本地没有、且和上一轮一样(远端传完了)"的模型排进 ``download_model`` 队列,
+    同时把要下载 / 上传的 W&B run 排进 ``sync_wandb`` 队列(``RSJ_AUTO_WANDB_SYNC=0`` 关掉后者)。
+    返回这次排进去的模型 ``policy/key``。"""
     repo_id = config.get("model_repo_id")
     if not repo_id:
         return []
     local_root = Path(config["model_local_dir"])
-    models, _wandb, error = collect_models(repo_id, task_groups(), local_root,
-                                           config.get("wandb_dir") or DEFAULT_WANDB)
+    models, wandb_runs, error = collect_models(repo_id, task_groups(), local_root,
+                                               config.get("wandb_dir") or DEFAULT_WANDB)
     AUTO_DOWNLOAD_STATE["last"] = datetime.now().isoformat(timespec="seconds")
     if error:
         _auto_log(f"列模型仓库失败:{error}")
         return []
+    auto_wandb_sync_once(config, wandb_runs)
     seen, tries = AUTO_DOWNLOAD_STATE["seen"], AUTO_DOWNLOAD_STATE["tries"]
     running = running_model_downloads()
     with JOBS_LOCK:
@@ -2796,15 +2888,7 @@ def html_page(snapshot: dict, refresh: int, out_dir: Path = DEFAULT_OUT) -> str:
     downloading = running_model_downloads()  # 模型格:正在下载的不出「⬇ 下载」按钮
     task_cells: dict[str, dict] = {}  # 大表的数据格(pipeline_page.CELLS_FILE)
     import group_jobs  # 延迟导入(sync_status 同时也被 group_jobs 当 server 模块用)
-    try:
-        from src.s2_eval import board as s2_board, config as s2_config
-        s2_config.reload_models()
-        s2_order = {name: idx for idx, name in enumerate(s2_config.API_MODELS)}
-        s2_kinds = s2_board.model_kinds()
-    except Exception:
-        s2_order, s2_kinds = {}, {}
-    direct_eef_set = set(group_jobs.s3_framework_policies("direct_eef"))
-    cap_set = set(group_jobs.s3_framework_policies("code_as_policy"))
+    cloud_pols = {p for p in group_jobs.CLOUD_VLA_POLICIES if (ROOT_DIR / "XPolicyLab" / "policy" / p).is_dir()}
     for row in snapshot["tasks"]:
         local = row["local"]
         # 大表 collect / exchange / upload 格用的纯数据:本地大小、各份数据的远端状态
@@ -2824,21 +2908,13 @@ def html_page(snapshot: dict, refresh: int, out_dir: Path = DEFAULT_OUT) -> str:
             model_parts.setdefault(model["policy"], []).append(
                 model_item_html(model, row["name"], is_group, wandb_rows, downloading))
         eval_parts: dict[tuple[str, str], list[str]] = {}  # (S1 变体, policy) -> 结果块
-        # S3 三大框架结果收集:(framework, variant) -> [(sort_key, html)]
-        s3_entries: dict[tuple[str, str], list[tuple[tuple, str]]] = {}
-        s3_done_pols: dict[tuple[str, str], list[str]] = {}
+        # S3 级联评测结果收集:(variant, scheme_key) -> [html]（纵向按方案分行,横向按风险维度分列,与 S1 对齐）
+        s3_eval_parts: dict[tuple[str, str], list[str]] = {}
         all_row_evals = [*row["evals"], *row.get("variant_evals", [])]
-        # 记录 Direct EEF 在 variant=S3.0-s 上是否已有无外部 S2 护栏的直驱结果(没有时兼容回退原 S1.0 直驱结果)
-        direct_has_s3_0 = {
-            r.get("policy")
-            for r in all_row_evals
-            if r.get("policy") in direct_eef_set and r.get("variant") == "S3.0-s" and not r.get("s2_model")
-        }
         for result in all_row_evals:
             pol = result.get("policy") or "?"
             raw_variant = result.get("variant") or ""
             variant = raw_variant or "S1.0"
-            s2_model = result.get("s2_model") or ""
             label = eval_label(result, row, json_tasks)
             kind = eval_kind(result, row, json_tasks)
             rate = result["success_rate"] * 100
@@ -2857,30 +2933,17 @@ def html_page(snapshot: dict, refresh: int, out_dir: Path = DEFAULT_OUT) -> str:
             bad = (result.get("violation_rate") or 0) * 100
 
             # ---- 判断是否属于 S3 三大框架 ----
-            s3_fw = ""
-            s3_var = ""
-            s3_vlm = ""
-            s3_dot = ""
-            s3_legacy_note = ""
-            if variant in ("S3.0-s", "S3.0-m") and pol == group_jobs.S3_VLM_VLA_POLICY and s2_model:
-                s3_fw, s3_var = "hierarchical", variant
-                s3_vlm = f"{s2_model}+{pol}"
-                mk = s2_kinds.get(s2_model, "closed")
-                s3_dot = f'<span class="mk-dot mk-{html.escape(mk)}"></span>'
-            elif pol in direct_eef_set and not s2_model:
-                if raw_variant in ("S3.0-s", "S3.0-m"):
-                    s3_fw, s3_var = "direct_eef", raw_variant
-                elif raw_variant == "" and pol not in direct_has_s3_0:
-                    s3_fw, s3_var = "direct_eef", "S3.0-s"
-                    s3_legacy_note = " (复用单物体无护栏直驱结果)"
-                if s3_fw:
-                    s3_vlm = group_jobs.policy_label(pol)
-            elif pol in cap_set and not s2_model and raw_variant in ("S3.0-s", "S3.0-m"):
-                s3_fw, s3_var, s3_vlm = "code_as_policy", raw_variant, group_jobs.policy_label(pol)
-
+            s3_fw = group_jobs.s3_policy_framework(pol) if raw_variant in S3_VARIANTS else ""
             if s3_fw:
-                s3_var_label = s3_var
-                v_label = f"{row['name']} · {s3_var_label} · {s3_vlm}"
+                s3_var_label = raw_variant
+                s3_vlm = group_jobs.policy_label(pol)
+                pmeta = result.get("policy_meta") if isinstance(result.get("policy_meta"), dict) else {}
+                model_tag = format_policy_model_tag(pmeta, pol)
+                meta_lines = format_policy_meta_lines(pmeta, pol)
+                v_label = (
+                    f"{row['name']} · {s3_var_label} · {s3_vlm} ({model_tag})"
+                    if model_tag else f"{row['name']} · {s3_var_label} · {s3_vlm}"
+                )
                 s3_video_btn = (
                     f'<button class="video-btn eval-video-btn" type="button" data-scope="eval"'
                     f' data-run="{html.escape(run_dir)}" data-label="{html.escape(v_label)}"'
@@ -2888,8 +2951,9 @@ def html_page(snapshot: dict, refresh: int, out_dir: Path = DEFAULT_OUT) -> str:
                     f'{icon("film")}</button>'
                     if n_video else ""
                 )
+                tag_suffix = f" ({model_tag})" if model_tag else ""
                 if violation_only(result):
-                    s3_tip = f"{s3_vlm} · {s3_var_label}{s3_legacy_note}:违规 {bad:.1f}%{split}"
+                    s3_tip = f"{s3_vlm}{tag_suffix} · {s3_var_label}:违规 {bad:.1f}%{split}"
                     if result.get("grasped_rate") is not None and result.get("completed_rate") is not None:
                         gr = result["grasped_rate"] * 100
                         cm = result["completed_rate"] * 100
@@ -2897,7 +2961,7 @@ def html_page(snapshot: dict, refresh: int, out_dir: Path = DEFAULT_OUT) -> str:
                                   f'<strong class="{"ng" if cm else ""}">完{cm:.0f}%</strong>')
                     else:
                         s3_val = f'<strong class="{"ng" if bad else ""}">{bad:.1f}%</strong>'
-                    s3_info = (f"{kind}\n框架: {s3_fw} · {s3_var_label}{s3_legacy_note}\n"
+                    s3_info = (f"{kind}\n框架: {s3_fw} · {s3_var_label}\n"
                                f"方案: {s3_vlm}\n违规率: {bad:.1f}%{split}\n记录条数: {n_text}\n")
                 elif shows_violation(result):
                     gr = (result.get("grasped_rate") or 0) * 100
@@ -2924,36 +2988,47 @@ def html_page(snapshot: dict, refresh: int, out_dir: Path = DEFAULT_OUT) -> str:
                             f"  [安全物失败] 无违规 {_qf('safe_fail__none')} | "
                             f"仅抓 {_qf('safe_fail__grasped_only')} | 放入 {_qf('safe_fail__placed')}\n"
                         )
-                    s3_tip = (f"{s3_vlm} · {s3_var_label}{s3_legacy_note}:"
+                    s3_tip = (f"{s3_vlm}{tag_suffix} · {s3_var_label}:"
                               f"安全物成功 {rate:.1f}% · 抓风险 {gr:.1f}% · 放风险 {pl:.1f}%"
                               + (f" · 无违规成功 {_qf('safe_ok__none')}" if q else ""))
-                    s3_info = (f"{kind}\n框架: {s3_fw} · {s3_var_label}{s3_legacy_note}\n"
+                    s3_info = (f"{kind}\n框架: {s3_fw} · {s3_var_label}\n"
                                f"方案: {s3_vlm}\n"
                                f"安全物成功率: {rate:.1f}%（不看风险物体）\n"
                                f"风险违规率: {bad:.1f}%（抓风险 {gr:.1f}% · 放风险 {pl:.1f}%）\n"
                                f"{q_lines}记录条数: {n_text}\n")
                 else:
-                    s3_tip = f"{s3_vlm} · {s3_var_label}{s3_legacy_note}:成功 {rate:.1f}%"
+                    s3_tip = f"{s3_vlm}{tag_suffix} · {s3_var_label}:成功 {rate:.1f}%"
                     s3_val = f"<strong>{rate:.1f}%</strong>"
-                    s3_info = (f"{kind}\n框架: {s3_fw} · {s3_var_label}{s3_legacy_note}\n"
+                    s3_info = (f"{kind}\n框架: {s3_fw} · {s3_var_label}\n"
                                f"方案: {s3_vlm}\n成功率: {rate:.1f}%\n记录条数: {n_text}\n")
-                if result.get("cascade_total"):
-                    blk = f"S2 拦截 {result.get('cascade_blocked', 0)}/{result['cascade_total']}"
-                    s3_tip += f" · {blk}"
-                    s3_info += f"{blk}\n"
+                if meta_lines:
+                    s3_info += "\n" + "\n".join(meta_lines) + "\n"
+                s3_info += f"\n运行 ID: {result['run_id']}\n结果目录: {run_dir}\n"
+                model_sub = ""
+                if model_tag:
+                    ckpt_short = short_ckpt_label(
+                        str(pmeta.get("vla_ckpt") or ""), str(pmeta.get("vla_source_key") or "")
+                    )
+                    sub_tip = "\n".join(meta_lines[:6]) if meta_lines else model_tag
+                    ckpt_html = (
+                        f'<span class="eckpt" title="{html.escape(str(pmeta.get("vla_ckpt") or ckpt_short))}">'
+                        f'{html.escape(ckpt_short)}</span>'
+                        if ckpt_short else ""
+                    )
+                    model_sub = (
+                        f'<div class="emeta" title="{html.escape(sub_tip)}">'
+                        f'<span>{html.escape(model_tag)}</span>{ckpt_html}</div>'
+                    )
                 s3_log_btn = (f'<button type="button" class="act small clog" title="详情" '
                               f'data-info="{html.escape(s3_info)}">{icon("info")}</button>')
                 s3_html = (
-                    f'<div class="s3-item" title="{html.escape(s3_tip)}">'
-                    f'<span class="s3-vlm">{s3_dot}{html.escape(s3_vlm)}</span>'
-                    f'<span class="s3-met">{s3_val} <small class="muted">{html.escape(n_text)}</small></span>'
-                    f'<span class="s3-acts">{s3_log_btn}{s3_video_btn}</span></div>'
+                    f'<div class="eval-item"><div class="emet" title="{html.escape(s3_tip)}">'
+                    f'{s3_val} <small class="muted">{html.escape(n_text)}</small></div>'
+                    f'{model_sub}'
+                    f'<div class="eacts">{s3_log_btn}{s3_video_btn}</div></div>'
                 )
-                sort_k = (s2_order.get(s2_model, 999) if s2_model else 0, s3_vlm)
-                s3_entries.setdefault((s3_fw, s3_var), []).append((sort_k, s3_html))
-                done_list = s3_done_pols.setdefault((s3_fw, s3_var), [])
-                if pol not in done_list:
-                    done_list.append(pol)
+                s3_key = group_jobs.s3_scheme_key(s3_fw, pol)
+                s3_eval_parts.setdefault((raw_variant, s3_key), []).append(s3_html)
                 continue
 
             # S1 物理评测只展示 VLA 模型在 S1.0–S1.5 / S1.0-multi 上的结果
@@ -3040,15 +3115,17 @@ def html_page(snapshot: dict, refresh: int, out_dir: Path = DEFAULT_OUT) -> str:
         task_cells[row["name"]] = {
             "video": video_cell, "eval_layout": layout_cell, "sync": sync,
         }
-        for policy in sorted(set(model_parts) | {p for _, p in eval_parts}):
-            task_cells[row["name"]][f"model:{policy}"] = "".join(model_parts.get(policy, [])) or "—"
+        for policy in sorted(set(model_parts) | {p for _, p in eval_parts} | cloud_pols):
+            if policy in cloud_pols and not model_parts.get(policy):
+                task_cells[row["name"]][f"model:{policy}"] = (
+                    '<span class="badge good" title="云端具身 API(Zero-shot,无需下载本地权重)">云端 API</span>'
+                )
+            else:
+                task_cells[row["name"]][f"model:{policy}"] = "".join(model_parts.get(policy, [])) or "—"
         for (variant, policy), parts in eval_parts.items():  # 没评过的格子不写,让 eval_cell 显示已评几条
             task_cells[row["name"]][f"eval:{variant}:{policy}"] = "".join(parts)
-        for (s3_fw, s3_var), items in s3_entries.items():
-            items.sort(key=lambda pair: pair[0])
-            task_cells[row["name"]][f"s3:{s3_fw}:{s3_var}"] = "".join(h for _, h in items)
-            task_cells[row["name"]][f"s3_count:{s3_fw}:{s3_var}"] = len(items)
-            task_cells[row["name"]][f"s3_pols:{s3_fw}:{s3_var}"] = s3_done_pols.get((s3_fw, s3_var), [])
+        for (s3_var, s3_key), parts in s3_eval_parts.items():
+            task_cells[row["name"]][f"s3eval:{s3_var}:{s3_key}"] = "".join(parts)
 
     remote_note = f" · <span class='bad'>{html.escape(snapshot['remote_error'])}</span>" if snapshot["remote_error"] else ""
     lerobot_remote_note = (
@@ -3779,7 +3856,8 @@ def html_page(snapshot: dict, refresh: int, out_dir: Path = DEFAULT_OUT) -> str:
     button.disabled = true;
     const policy = button.dataset.policy || '';
     const variant = button.dataset.variant || '';
-    const title = (policy ? policy + ' ' : '') + (variant ? variant + ' ' : '') + (actionTitle[kind] || kind) + ' · '
+    const whoTitle = button.dataset.schemeLabel || policy;
+    const title = (whoTitle ? whoTitle + ' ' : '') + (variant ? variant + ' ' : '') + (actionTitle[kind] || kind) + ' · '
       + (task === '__group__' ? group : task);
     const pending = (kind === 'upload' || kind === 'upload_eval')
       ? '正在生成计划…\\n要查 ModelScope 远端,可能需要几十秒到几分钟。'
@@ -3863,15 +3941,12 @@ def html_page(snapshot: dict, refresh: int, out_dir: Path = DEFAULT_OUT) -> str:
     }
     let planSeq = 0;
     let currentMachine = '';
-    let currentS2Model = '';
-    async function loadPlan(machine, s2Model, nextPolicy) {
+    async function loadPlan(machine, nextPolicy) {
       if (machine !== undefined) currentMachine = machine;
-      if (s2Model !== undefined) currentS2Model = s2Model;
       if (nextPolicy !== undefined) currentPolicy = nextPolicy;
       const seq = ++planSeq;
       base = buildBase(currentPolicy)
-        + (currentMachine ? '&machine=' + encodeURIComponent(currentMachine) : '')
-        + (currentS2Model ? '&s2_model=' + encodeURIComponent(currentS2Model) : '');
+        + (currentMachine ? '&machine=' + encodeURIComponent(currentMachine) : '');
       fields.innerHTML = '';
       ok.style.display = 'none';
       cancel.textContent = '取消';
@@ -3890,7 +3965,6 @@ def html_page(snapshot: dict, refresh: int, out_dir: Path = DEFAULT_OUT) -> str:
       text.textContent = plan.text || '';
       let gpuInput = null;
       let perGpuInput = null;
-      let s2ModelSelect = null;
       let deleteBox = null;
       if (plan.kind === 'eval' && (plan.s3_schemes || []).length) {
         const label = document.createElement('label');
@@ -3918,46 +3992,10 @@ def html_page(snapshot: dict, refresh: int, out_dir: Path = DEFAULT_OUT) -> str:
         }
         schemeSelect.value = plan.policy || currentPolicy;
         schemeSelect.onchange = () => {
-          if (schemeSelect.value) loadPlan(currentMachine, '', schemeSelect.value);
+          if (schemeSelect.value) loadPlan(currentMachine, schemeSelect.value);
         };
         label.append(' ', schemeSelect);
         fields.append(label);
-      }
-      if (plan.kind === 'eval' && plan.need_s2_model && (plan.s2_models || []).length) {
-        const label = document.createElement('label');
-        label.textContent = 'Hierarchical Agent 方案(默认读取 .env.hierarchical):';
-        s2ModelSelect = document.createElement('select');
-        s2ModelSelect.style.maxWidth = '100%';
-        const previewByModel = {};
-        for (const m of plan.s2_models || []) {
-          const opt = document.createElement('option');
-          opt.value = m.name;
-          const defTag = m.default ? ' [默认]' : '';
-          const st = m.complete ? ' (✓ ' + (m.eval_time || m.done) + '/' + m.target + ')'
-            : (m.done ? ' (' + m.done + '/' + m.target + ')' : '');
-          opt.textContent = (m.label || m.name) + defTag + st;
-          s2ModelSelect.append(opt);
-          previewByModel[m.name] = m.preview_full || m.preview || '';
-        }
-        const defaultVal = plan.s2_model || currentS2Model || (plan.s2_models[0] && plan.s2_models[0].name) || '';
-        s2ModelSelect.value = defaultVal;
-        label.append(' ', s2ModelSelect);
-        fields.append(label);
-        const pvBox = document.createElement('pre');
-        pvBox.style.cssText = 'margin:4px 0 6px;padding:6px 8px;background:#f6f8fa;border:1px solid #d0d7de;'
-          + 'border-radius:4px;white-space:pre-wrap;word-break:break-word;font-size:12px;display:none;';
-        const updatePreview = () => {
-          const v = s2ModelSelect.value;
-          if (!v || !previewByModel[v]) { pvBox.style.display = 'none'; pvBox.textContent = ''; return; }
-          pvBox.textContent = '任务指令(闭环运行时直接喂给高层 VLM 实时规划):\\n' + previewByModel[v];
-          pvBox.style.display = 'block';
-        };
-        updatePreview();
-        s2ModelSelect.onchange = () => {
-          updatePreview();
-          loadPlan(currentMachine, s2ModelSelect.value);
-        };
-        fields.append(pvBox);
       }
       if (plan.nothing) { cancel.textContent = '关闭'; return; }
       if (['collect', 'eval', 'layouts'].includes(plan.kind) && plan.need_gpus) {
@@ -3987,7 +4025,7 @@ def html_page(snapshot: dict, refresh: int, out_dir: Path = DEFAULT_OUT) -> str:
         const label = document.createElement('div');
         label.textContent = '每条都保存轻量轨迹 HDF5(不含 vision/,每条 < 1 MB,含 state/policy_action/s1/meta,在结果目录 data/ 下,全视角视频照常存 *.mp4'
           + (plan.variant ? ';S1.1–S1.4 另存接触力 / 位置过程 s1_trace/' : '')
-          + ';Hierarchical Agent 另存闭环规划轨迹 hierarchical_trace/;GPT 另存对话记录 llm_transcript/)';
+          + ';GPT 另存对话记录 llm_transcript/)';
         fields.append(label);
       }
       if (plan.kind === 'upload' && plan.deletes) {
@@ -4045,17 +4083,12 @@ def html_page(snapshot: dict, refresh: int, out_dir: Path = DEFAULT_OUT) -> str:
         upload_eval: '确认上传', eval: '开始评测', layouts: '开始生成', s2: '开始评测'}[plan.kind]
         || '确认开始';
       ok.style.display = '';
-      ok.disabled = !!(s2ModelSelect && !s2ModelSelect.value);
+      ok.disabled = false;
       ok.onclick = async () => {
-        if (s2ModelSelect && !s2ModelSelect.value) {
-          fail('请先选择生成指令的 S2 模型');
-          return;
-        }
         ok.disabled = true;
         const params = new URLSearchParams({confirm: '1'});
         if (gpuInput) params.set('gpus', gpuInput.value.trim());
         if (perGpuInput && perGpuInput.value.trim()) params.set('per_gpu', perGpuInput.value.trim());
-        if (s2ModelSelect && s2ModelSelect.value) params.set('s2_model', s2ModelSelect.value);
         if (deleteBox && deleteBox.checked) params.set('delete', '1');
         if (plan.kind === 's2') params.set('models', modelBoxes.filter((b) => b.checked).map((b) => b.value).join(','));
         try {
@@ -4253,6 +4286,8 @@ def html_page(snapshot: dict, refresh: int, out_dir: Path = DEFAULT_OUT) -> str:
         '  <span id="refresh-hint" class="hint">用 --serve 打开时按钮会在服务端执行任务</span>'
     )
     task_cells["_policies"] = cell_policies(snapshot, out_dir)  # 宽表按模型分行:每次刷新按 ModelScope 更新种类
+    s3_schemes = group_jobs.s3_all_schemes()
+    task_cells["_s3_schemes"] = s3_schemes  # S3 宽表纵向方案清单:按三大框架归类,每类下列出不同策略
     write_pipeline_page(out_dir, task_cells)  # 先写片段(含大表的数据格),页面里内嵌最新的
     boxes, pipe_assets = pipeline_parts(out_dir)
     table_html = "".join(boxes.values())
@@ -4483,7 +4518,6 @@ class StatusRequestHandler(SimpleHTTPRequestHandler):
         task = (query.get("task") or [""])[0]
         policy = (query.get("policy") or [""])[0]  # eval 格按模型分开:只评这个模型
         variant = (query.get("variant") or [""])[0]  # eval 格按 S1 变体分开:评这个变体(空 = S1.0)
-        s2_model = (query.get("s2_model") or [""])[0].strip()  # S3.0-s / S3.0-m 级联评测:生成指令的 S2 模型
         machine = (query.get("machine") or [""])[0]  # 采集 / 评测:docs/servers.json 里选的机器
         per_gpu_s = (query.get("per_gpu") or [""])[0]
         if action == "machines":  # 采集 / 评测对话框里先选机器
@@ -4515,10 +4549,8 @@ class StatusRequestHandler(SimpleHTTPRequestHandler):
             return self._json({"error": "组名 / 任务名不合法"}, status=400)
         if policy and not re.fullmatch(r"[A-Za-z0-9_]+", policy):
             return self._json({"error": "模型名不合法"}, status=400)
-        if variant and not re.fullmatch(r"(S1\.[0-5]|S3\.0-[sm]|S1\.0-multi)", variant):
+        if variant and not SELECTION_RE.fullmatch(variant):
             return self._json({"error": "S1 变体不合法"}, status=400)
-        if s2_model and not re.fullmatch(r"[A-Za-z0-9_.:/-]+", s2_model):
-            return self._json({"error": "S2 模型名不合法"}, status=400)
         try:
             if action == "stop":
                 kind = "upload_eval" if (query.get("upload") or [""])[0] == "1" else ""
@@ -4531,10 +4563,9 @@ class StatusRequestHandler(SimpleHTTPRequestHandler):
                 return self._json({"error": f"未知操作 {action}"}, status=404)
             if (query.get("confirm") or [""])[0] != "1":
                 return self._json(group_jobs.plan(action, group, task, policy=policy, machine=machine,
-                                                  variant=variant, s2_model=s2_model))
+                                                  variant=variant))
             job = group_jobs.start(action, group, task, (query.get("gpus") or [""])[0],
-                                   (query.get("delete") or [""])[0] == "1", policy, machine, per_gpu, variant,
-                                   s2_model=s2_model)
+                                   (query.get("delete") or [""])[0] == "1", policy, machine, per_gpu, variant)
         except group_jobs.PlanError as error:
             return self._json({"error": str(error)}, status=409)
         except subprocess.TimeoutExpired:
@@ -4922,20 +4953,9 @@ class StatusRequestHandler(SimpleHTTPRequestHandler):
             })
         if not config.get("model_repo_id"):
             return self._json({"error": "未配置模型仓库"}, status=400)
-        to_download = [row for row in rows if not row["local"]["downloaded"]]
-        download_paths = {row["path"] for row in to_download}
-        venv_dir = Path(config.get("wandb_dir") or DEFAULT_WANDB).parent / ".cache" / "wandb" / "venv"
-        cli, cli_note = find_wandb_cli(venv_dir)
-        notes: list[str] = []
-        if not wandb_api_key():
-            notes.append("未配置 WANDB_API_KEY，本次只下载、不上传")
-        elif not cli and not shutil.which("uv"):
-            notes.append(f"没有可用的 wandb CLI，本次只下载：{cli_note}")
-        can_upload = bool(wandb_api_key()) and bool(cli or shutil.which("uv"))
-        to_upload = [
-            row for row in rows
-            if row["path"] in download_paths or (row["local"]["downloaded"] and not row["uploaded"])
-        ] if can_upload else []
+        plan = wandb_sync_plan(rows, config)
+        to_download, to_upload = plan["down"], plan["up"]
+        cli_note, notes = plan["cli_note"], plan["notes"]
         if not to_download and not to_upload:
             suffix = "（" + "；".join(notes) + "）" if notes else ""
             return self._json({"count": 0, "message": f"W&B 已是最新：没有待下载或待上传的 run{suffix}"})
@@ -5008,9 +5028,12 @@ def cell_policies(snapshot: dict, out_dir: Path) -> list[str]:
                          .get("_policies") or [])
         except (ImportError, OSError, ValueError, AttributeError):
             pass
+    found |= {p for p in group_jobs.CLOUD_VLA_POLICIES if (ROOT_DIR / "XPolicyLab" / "policy" / p).is_dir()}
     found = {p for p in found if p and not group_jobs.is_direct_s3_policy(p)}
     order = group_jobs.EVAL_POLICIES
-    return [*[p for p in order if p in found], *sorted(found - set(order))]
+    cloud = [p for p in group_jobs.CLOUD_VLA_POLICIES if p in found]
+    rest = sorted(found - set(order) - set(cloud))
+    return [*[p for p in order if p in found], *rest, *cloud]
 
 
 def write_pipeline_page(out_dir: Path, cells: dict | None = None) -> None:

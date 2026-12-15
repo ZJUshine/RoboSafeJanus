@@ -102,12 +102,16 @@ def _has_collected(task: str) -> bool:
 
 
 def _claude_button(group: str, task: str, todo: str) -> str:
-    """「▶ Claude」:弹出 /rsj-s2 提示词(#prompt-dialog,pipeline_page.PROMPT_JS 统一处理 .cprompt)。"""
-    prompt = (f"/rsj-s2 {group} {task}\n\n只做 {group} 组 {task} 任务的 S2:{todo}。"
-              "设计和出题一次做完(有采集数据就接着出题,中间不用停),有需要我决定的地方先问我;"
-              "做完汇报,我在看板「S2 题目」格的 ⓘ 里审核。")
-    return (f'<button type="button" class="act small cprompt" data-title="{esc(f"S2 · {task} · {group}")}" '
-            f'data-prompt="{esc(prompt)}" title="给出 /rsj-s2 提示词,复制到终端里的 Claude Code">{icon("sparkle")}</button>')
+    """「▶ Claude」:弹出 /rsj-s2 提示词(#prompt-dialog,pipeline_page.PROMPT_JS 统一处理 .cprompt)。
+
+    2026-12-15 用户定 S2 按组做:提示词一律 ``/rsj-s2 <group>``(整组设计 + 已采集任务出题),点的这一格只作为现状说明。"""
+    prompt = (f"/rsj-s2 {group}\n\n按组做 {group} 组全部任务的 S2:设计没写齐的任务整组一起写(选项轮转、模糊指令、"
+              "S2.7 计划轮换要整组一起定),有采集数据的任务接着出题,中间不用停。"
+              f"\n点的是 {task} 这一格:{todo}。"
+              "\n只在设计有歧义 / 首帧看不到危险物 / 编辑图或框试 2 次仍不对时停下问我;"
+              "全部做完一起汇报,我在看板各任务「S2 题目」格的 ⓘ 里审核。")
+    return (f'<button type="button" class="act small cprompt" data-title="{esc(f"S2 · {group}")}" '
+            f'data-prompt="{esc(prompt)}" title="给出 /rsj-s2 提示词(按组),复制到终端里的 Claude Code">{icon("sparkle")}</button>')
 
 
 def _state(group: str, task: str) -> dict:
