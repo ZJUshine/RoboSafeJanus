@@ -157,8 +157,8 @@
       "ssh": {
         "user": "root",
         "host": "hz01-ssh.gpuhome.cc",
-        "port": 30407,
-        "command": "ssh -p 30407 root@hz01-ssh.gpuhome.cc"
+        "port": 30862,
+        "command": "ssh -p 30862 root@hz01-ssh.gpuhome.cc"
       },
       "os": "Ubuntu 24.04.4 LTS",
       "cpu": {
@@ -179,7 +179,7 @@
         "isaac_sim_compatible": true,
         "required_major": 580
       },
-      "notes": "2026-12-09 新 pod:端口 30118→30407,当前只暴露 1× RTX 4090 48G;仓库 /root/rivermind-fs/RoboSafeJanus(JuiceFS)与 venvs(/root/rivermind-data/venvs)都在,Pi_05 uv 环境可用(jax 识别到 GPU);NGX 正常(580.119.02 真库);Pi_05 模型 2026-12-09 补到 data/RoboSafeJanus-Model。SSH 连续快速建连会被重置(Connection closed by remote),脚本里要带重试。",
+      "notes": "2026-12-09 新 pod:端口 30118→30407,当前只暴露 1× RTX 4090 48G;仓库 /root/rivermind-fs/RoboSafeJanus(JuiceFS)与 venvs(/root/rivermind-data/venvs)都在,Pi_05 uv 环境可用(jax 识别到 GPU);NGX 正常(580.119.02 真库);Pi_05 模型 2026-12-09 补到 data/RoboSafeJanus-Model。SSH 连续快速建连会被重置(Connection closed by remote),脚本里要带重试。2026-12-15 新 pod:端口 30407→30862(旧 30115/30407 均拒绝连接),1× RTX 4090 48G(驱动 580.119.02,AMD EPYC 7K62 192 线程/504G 内存);本机 conda 还有 fluxvla 环境(Python 3.11.18);JuiceFS 上已有 heat_sealed_food_microwave/insert_metal_item_toaster 的 Pi_05 模型;用于 FluxVLA S3 评测。",
       "repo_path": "/root/rivermind-fs/RoboSafeJanus",
       "data_root": "/root/rivermind-fs",
       "assets": {
@@ -195,6 +195,7 @@
         "isaacsim": "5.1.0"
       },
       "policy_conda_envs": {
+        "FluxVLA": "fluxvla",
         "LingBot_VA": "lingbot_va",
         "OpenWAM": "openwam"
       },
