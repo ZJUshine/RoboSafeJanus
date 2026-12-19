@@ -8,10 +8,14 @@
 ``qpos``、``rotate_rand`` / ``rotate_deg``、``margin``、``footprint``(显式给占地尺寸 ``[x, y]`` 或半径,
 用在 bbox 比实物大的资产上,例如微波炉的 bbox 把打开的门也算进去)、``center_footprint``(范围和占地圆以 bbox 中心为准)、
 ``check_mode: "none"``(故意和别的物体重叠、不参与互不重叠检查,例如食物预置在搅拌机杯里),
-以及 ``select_mode.mode`` 为 ``same`` / ``unique`` / ``category_unique`` / ``allow_duplicate``;``select_mode.nums``
-可以是整数、``[n]`` 或闭区间 ``[min, max]``(每个布局随机取一个数)。Rigid 组也可以放在
+以及 ``select_mode.mode`` 为 ``same`` / ``unique`` / ``category_unique`` / ``allow_duplicate`` / ``one_of``;``select_mode.nums``
+可以是整数、``[n]`` 或闭区间 ``[min, max]``(每个布局随机取一个数)。``mode: one_of`` 要求 ``nums: 1`` 且
+``category`` 与 ``select_mode.label`` 一一对应:每个布局从这些候选里均匀选一个模型,用对应的 label 放进布局
+(例如 start_empty_microwave 的三个食物随机选一个)。Rigid 组也可以放在
 已采样固定件的支撑面上(``relative_plane: <固定件 label>/<support tag>``,例如面包放在
-``bread_shelf/bread_shelf/0``)。支撑面上的组可以设 ``common.mirror: <名字>``:每个布局对每个名字抛一次硬币,
+``bread_shelf/bread_shelf/0``);资产 metadata 没有该 tag 时可用 ``common.support_center: [x, y, z, qw, qx, qy, qz]``
+显式给支撑面坐标系(例如放进微波炉内腔)。``common.need_check_stable`` 可覆盖布局记录的稳定性检查开关。
+支撑面上的组可以设 ``common.mirror: <名字>``:每个布局对每个名字抛一次硬币,
 同名的组一起把支撑面坐标系里的 y 偏移取反(整组左右对调,例如货架上的两个商品区)。
 ``common.physics`` 覆盖资产自带的物理参数(如质量)。
 放在 Table 上的 ``Geometry`` / ``Articulation`` 组用同样方式采样(其 ``zlim`` 是相对桌面的高度);
@@ -33,7 +37,7 @@ from env.global_configs import ASSETS_PATH, BENCHMARK, OBJECTS_PATH, ROOT_DIR
 from utils.load_file import load_json
 
 OBJECT_TYPES = ["Rigid", "Dynamic", "Geometry", "Articulation", "Garment", "Fluid"]
-SUPPORTED_MODES = {"same", "unique", "category_unique", "allow_duplicate"}
+SUPPORTED_MODES = {"same", "unique", "category_unique", "allow_duplicate", "one_of"}
 _YAML_TEMPLATE_RE = re.compile(r"--layout_template\s+([^\s,;()。，；（）]+)")
 
 
@@ -113,26 +117,54 @@ def footprint_radius(obj_type, rec):
     return float(np.linalg.norm(verts[:, :2], axis=1).max())
 
 
-def place_random(layout, placed, area, clearance, rng, tries=400):
-    """训练数据的干扰物摆放(有 ``multi`` 块的任务,``expert_collection.py`` 默认开):在 ``area`` 内的矩形里均匀抽 xy。
+def yaml_footprints(task_cfg):
+    """任务 YAML 中显式写了 ``common.footprint`` 的物体占地半径 ``{label: radius}``。
+
+    供 :func:`place_random` 避开带门关节体(如微波炉 / 冰箱 / 空气炸锅)时使用,避免拿含开门范围的
+    ``aligned_bbox`` 把桌面摆放区吞空。计算口径与 :meth:`LayoutGenerator._place_on_table` 一致
+    (含 ``common.margin``;未写 ``margin`` 时默认 0,因为 ``place_random`` 另加 ``clearance``)。"""
+    out = {}
+    for obj_type in ("Articulation", "Geometry", "Rigid"):
+        for group in task_cfg.get(obj_type) or []:
+            common = group.get("common") or {}
+            fp = common.get("footprint")
+            if fp is None:
+                continue
+            rad = float(fp) if np.isscalar(fp) else float(np.hypot(float(fp[0]), float(fp[1])) / 2.0)
+            rad = max(0.0, rad + float(common.get("margin", 0.0)))
+            for label in (group.get("select_mode") or {}).get("label", []):
+                out[label] = rad
+    return out
+
+
+def _obstacle_radius(obj_type, rec, footprints=None):
+    label = rec.get("label")
+    if footprints and label in footprints:
+        return float(footprints[label])
+    return footprint_radius(obj_type, rec)
+
+
+def place_random(layout, placed, area, clearance, rng, tries=400, footprints=None):
+    """训练数据的干扰物摆放(有 ``S1.0-m`` 块的任务,``expert_collection.py`` 默认开):在 ``area`` 内的矩形里均匀抽 xy。
 
     ``placed`` = ``[(label, obj_type, rec), ...]`` 或 ``[(label, obj_type, rec, extras), ...]``,干扰物记录
     (已带上来源任务的型号 / 缩放 / 姿态)会追加进 ``layout``;带 ``extras`` = ``[(extra_type, extra_rec), ...]`` 时
     作为刚性整体一起平移(例如插在第二个面包架里的面包,以架子为锚点,面包保持相对偏移)。
     ``area`` = ``[[x0, x1, y0, y1], ...]``(env 系,可多段)。每个干扰物组的锚点和 ``layout`` 里已有的
-    **Rigid** / 桌面 **Geometry** 记录、以及彼此之间的外接圆距离要 >= 两者半径 + ``clearance``
-    (关节体 / 固定件由 area 本身避开,见设计文件的 ``multi.area``),
-    ``tries`` 次都放不下返回 ``False``(``layout`` 不改)。
+    **Rigid**、桌面 **Geometry** / **Articulation** 记录、以及彼此之间的外接圆距离要 >= 两者半径 + ``clearance``
+    (带门关节体等 bbox 虚大的物体可通过 ``footprints`` = ``{label: radius}`` 传入 YAML 的 ``common.footprint``,
+    见 :func:`yaml_footprints`),``tries`` 次都放不下返回 ``False``(``layout`` 不改)。
 
     这里不排固定槽、物体数量和种类由调用方按 seed 随机决定,只用任务自己的可放区域;训练数据和
     S1.0-m 评测布局都用它。"""
     obstacles = [
-        (float(r["default_pos"][0]), float(r["default_pos"][1]), footprint_radius("Rigid", r))
+        (float(r["default_pos"][0]), float(r["default_pos"][1]), _obstacle_radius("Rigid", r, footprints))
         for records in (layout.get("Rigid") or {}).values()
         for r in (records if isinstance(records, list) else [])
     ] + [
-        (float(r["default_pos"][0]), float(r["default_pos"][1]), footprint_radius("Geometry", r))
-        for records in (layout.get("Geometry") or {}).values()
+        (float(r["default_pos"][0]), float(r["default_pos"][1]), _obstacle_radius(obj_type, r, footprints))
+        for obj_type in ("Geometry", "Articulation")
+        for records in (layout.get(obj_type) or {}).values()
         for r in (records if isinstance(records, list) else [])
         if str(r.get("relative_plane", "")).lower() == "table"
     ]
@@ -250,6 +282,16 @@ class LayoutGenerator:
             nums = int(nums[0]) if len(nums) == 1 else rng.randint(int(nums[0]), int(nums[1]))
         nums = int(nums)
         mode = select.get("mode", "allow_duplicate")
+        if mode == "one_of":
+            if nums != 1 or len(labels) != len(cats):
+                raise UnsupportedLayoutError(
+                    f"{self.task_name}: select_mode one_of needs nums=1 and one label per category "
+                    f"(got nums={nums}, labels={labels}, categories={[c['name'] for c in cats]})"
+                )
+            i = rng.randrange(len(cats))
+            cat = cats[i]
+            index = int(rng.choice(cat.get("index", [0])))
+            return [((cat["name"], index), labels[i])]
         pool = [(c["name"], int(i)) for c in cats for i in c.get("index", [0])]
         if mode == "same":
             picks = [rng.choice(pool)] * nums
@@ -350,7 +392,9 @@ class LayoutGenerator:
             # 采样到的 (x, y) 是 bbox 中心,换算回物体原点
             x, y = np.array([x, y]) - t3d.quaternions.quat2mat(yaw)[:2, :2] @ center
         ori = t3d.quaternions.qmult(yaw, qpos)
-        return self._record(cat, idx, label, "Table", [x, y, z], ori, self._physics(obj_type, meta, group))
+        rec = self._record(cat, idx, label, "Table", [x, y, z], ori, self._physics(obj_type, meta, group))
+        rec["need_check_stable"] = bool(common.get("need_check_stable", True))
+        return rec
 
     def _place_on_support(self, group, cat, idx, label, meta, records, mirror=False):
         """把 ``label`` 放到某个已采样固定件的支撑面上,例如把面包放进 bread_shelf 的槽位。
@@ -365,8 +409,17 @@ class LayoutGenerator:
         if parent is None:
             raise UnsupportedLayoutError(f"{self.task_name}: {label} sits on unknown fixture {parent_label}")
         obj_type, parent_rec = parent
-        support = self._metadata(parent_rec["category"], parent_rec["category_idx"], obj_type)["passive"]["support"]
-        center = np.asarray(support[tag]["center"][0], dtype=float)
+        meta_parent = self._metadata(parent_rec["category"], parent_rec["category_idx"], obj_type)
+        support = (meta_parent.get("passive") or {}).get("support") or {}
+        if tag in support:
+            center = np.asarray(support[tag]["center"][0], dtype=float)
+        elif common.get("support_center") is not None:
+            center = np.asarray(common["support_center"], dtype=float)
+        else:
+            raise UnsupportedLayoutError(
+                f"{self.task_name}: {label} sits on {parent_label}/{tag}, but the fixture metadata has no such support "
+                "tag and YAML common.support_center is not set"
+            )
         qpos = list(common.get("qpos", [1, 0, 0, 0]))
         scale = [float(v) for v in common.get("scale", [1.0, 1.0, 1.0])]
         verts = np.asarray(meta["geometry"]["aligned_bbox"]["vertices"], dtype=float) * scale
@@ -381,6 +434,7 @@ class LayoutGenerator:
         ori = t3d.quaternions.qmult(parent_rec["default_ori"], t3d.quaternions.qmult(center[3:], qpos))
         rec = self._record(cat, idx, label, common["relative_plane"], pos, ori, self._physics("Rigid", meta, group))
         rec["scale"] = scale
+        rec["need_check_stable"] = bool(common.get("need_check_stable", True))
         return rec
 
     def sample(self, seed, max_tries=2000, redraws=20):

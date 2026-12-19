@@ -93,13 +93,14 @@ def make_multi_layout_getter(get_layout, env_cfg, task_name, cfg_name):
     import numpy as np
 
     from src.data_collect.benchmark_layout import multi_spec
-    from src.data_collect.layout_generator import find_record, place_random
+    from src.data_collect.layout_generator import find_record, place_random, yaml_footprints
     from utils.cluttered_generator import UnStableError
 
     spec = multi_spec(task_name)
     if spec is None:
         raise ValueError(f"{task_name}: no multi block in task/robosafejanus_tasks; write one with /rsj-design-s1")
     area = spec["area"] or _yaml_area(env_cfg, spec["target"])
+    footprints = yaml_footprints(OmegaConf.to_container(env_cfg.task_env, resolve=True))
     sources = {}
     for d_label, source in spec["distractors"].items():
         src_env_cfg, src_collect_cfg = build_env_cfg(source, cfg_name)
@@ -131,7 +132,7 @@ def make_multi_layout_getter(get_layout, env_cfg, task_name, cfg_name):
             raise ValueError(f"{task_name}: {n} distractors is not in multi.mix {spec['mix']}")
         labels = [names[k] for k in rng.permutation(len(names))[:n]]
         placed = [_distractor_bundle(sources[d_label](seed), d_label) for d_label in labels]
-        if placed and not place_random(layout, placed, area, spec["clearance"], rng):
+        if placed and not place_random(layout, placed, area, spec["clearance"], rng, footprints=footprints):
             raise UnStableError(f"seed {seed}: distractors do not fit in the multi area {area}")
         get.last = labels
         return layout
