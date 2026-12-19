@@ -51,6 +51,7 @@ import design_precheck as dp  # noqa: E402
 import rsj_pipeline as rp  # noqa: E402
 import s2_page  # noqa: E402  -- 「S2 构造与评测」两列 + 详情对话框
 from ui_icons import icon  # noqa: E402
+import wandb_page  # noqa: E402  -- 本地离线 W&B 查看器页签
 
 from src.eval_client.variants import (  # noqa: E402  -- rsj_pipeline 已把仓库根加进 sys.path
     RISKY_VARIANTS,
@@ -92,6 +93,7 @@ TABS = (
     ("s2", "S2 语义评测", "S2 题目设计 / 题库审核 · VLM API 语义安全评测"),
     ("s1", "S1 物理评测", "VLA 模型下载 / W&B · S1.0-s / S1.0-m 基线与 S1.1–S1.5 物理安全评测"),
     ("s3", "S3 级联评测", "三大闭环框架: Direct EEF · Code as Policy · Hierarchical"),
+    ("wandb", "W&B 曲线", "本地离线 W&B 训练曲线、媒体图片、超参配置、系统监控与训练日志（无需上传官方）"),
 )
 PHASE_OF = {col: phase for phase in PHASES for col in phase[3]}
 NAME_RE = re.compile(r"[A-Za-z0-9_]+")
@@ -309,33 +311,31 @@ def _lerobot_counts(task: str) -> tuple[dict, str]:
 def _collect_success_rate(task: str) -> dict | None:
     """从 ``collect_info.json`` 读取专家脚本收集成功率。
 
-    用 ``(tries_total - fail_total) / tries_total`` 计算：续采合并时 ``tries_total`` 与
-    ``fail_total`` 成对统计自同一批分片，避免把未记录尝试次数的早期成功条数误算为 100% 成功。
+    用 ``success / (success + fail_total)`` 计算：成功条数直接取 ``success``，分母把早期
+    未记录尝试次数的成功条数也计入，避免沿用只含已记录尝试的 ``tries_total`` 导致分母偏小。
     """
     info = rp.read_json(rp._bench_dir(task) / "collect_info.json")
     if not isinstance(info, dict):
         return None
-    tries = int(info.get("tries_total", info.get("tries_this_run", 0)) or 0)
+    succ = int(info.get("success", 0) or 0)
+    fail = int(info.get("fail_total", info.get("fail_this_run", 0)) or 0)
+    tries = succ + fail
     if tries <= 0:
         return None
-    fail = int(info.get("fail_total", info.get("fail_this_run", 0)) or 0)
-    succ = max(0, tries - fail)
+    succ = max(0, succ)
     rate = succ / tries * 100.0
-    tip_lines = [f"专家脚本收集成功率: {rate:.1f}% ({succ}/{tries} 次尝试, 失败 {fail} 次)"]
+    tip_lines = [f"专家脚本收集成功率: {rate:.1f}% ({succ}/{tries}, 成功 {succ} 条 + 失败 {fail} 次)"]
     fail_types = info.get("fail_types_total") or info.get("fail_types_this_run") or {}
     if isinstance(fail_types, dict) and fail_types:
         dist = ", ".join(f"{k} {v}" for k, v in sorted(fail_types.items(), key=lambda kv: (-int(kv[1]), str(kv[0]))))
         tip_lines.append(f"失败分布: {dist}")
-    total_succ = int(info.get("success", 0) or 0)
-    if total_succ > succ:
-        tip_lines.append(f"另有 {total_succ - succ} 条早期数据未计入尝试次数")
     return {"rate": rate, "succ": succ, "tries": tries, "fail": fail, "tip": "\n".join(tip_lines)}
 
 
 def job_info(col: str, task: str, cell: dict) -> tuple[str, str, str, str]:
     """collect / exchange / upload 格:``(底色, 主文字, 小字, 按钮不能点的原因)``,原因为空表示可以点。"""
     n = rp._hdf5_count(task)
-    shards = (rp.ROOT / "data" / rp.BENCHMARK_NAME / "_shards" / task).exists()
+    shards = (rp.HDF5_DIR / "_shards" / task).exists()
     collected = n >= rp.COLLECT_TARGET and not shards
     if col == "collect":
         klass = "good" if collected else ("todo" if n or shards else "idle")
@@ -406,12 +406,26 @@ def scene_check_shots(task: str) -> dict:
         by_seed: dict[str, list] = {}
         for shot in shots:
             by_seed.setdefault(shot.name.split("_", 1)[0], []).append(rel(shot))
+        summary_by_seed: dict[str, dict] = {}
+        for sp in sorted(sub.glob("summary*.json"), key=lambda p: p.name):
+            try:
+                rows = rp.read_json(sp)
+            except (OSError, ValueError):
+                continue
+            if isinstance(rows, list):
+                for row in rows:
+                    if isinstance(row, dict) and "seed" in row:
+                        summary_by_seed.setdefault(f"seed{row['seed']}", row)
         for seed, images in by_seed.items():
-            report = rp.read_json(sub / f"{seed}.json") or {}
-            objs = [o for o in (report.get("report") or {}).get("objects", []) if o.get("type") == "Rigid"]
+            seed_json = sub / f"{seed}.json"
+            if seed_json.is_file():
+                rep = (rp.read_json(seed_json) or {}).get("report") or {}
+            else:
+                rep = summary_by_seed.get(seed) or {}
+            objs = [o for o in rep.get("objects", []) if o.get("type") == "Rigid"]
             out["seeds"].append({
                 "seed": seed.replace("seed", ""),
-                "stable": (report.get("report") or {}).get("stable"),
+                "stable": rep.get("stable"),
                 "objects": [o.get("label") for o in objs],
                 "bad": [o.get("label") for o in objs if o.get("ok") is False],
                 "images": images,
@@ -498,12 +512,17 @@ def build_cell(state: dict, stage: str, task: str | None = None, span: int = 1, 
         parts.append(f"<small>{esc(info['small'])}</small>")
     pbadge = physics_badge(g, stage, task or "")
     sbtn = shots_button(task or "") if stage == "layout" else ""
-    if pbadge or sbtn:
-        parts.append(f'<div class="pwrap">{pbadge}{sbtn}</div>')
     klass = "good" if done else ("todo" if (info["main"] or info["lines"]) else "idle")
     rs = f' rowspan="{span}"' if span > 1 else ""
     tip = "\n".join(x for x in ("已完成" if done else (why or "没开始"), info["tip"]) if x)
-    return (f'<td class="st {klass} s-{stage}"{rs} title="{esc(tip)}">{"".join(parts)}{extra}</td>')
+    if stage == "layout" and (pbadge or sbtn or extra):
+        pwrap = f'<div class="pwrap">{pbadge}{sbtn}</div>' if (pbadge or sbtn) else ""
+        inner = f'{"".join(parts)}<div class="cell-acts">{pwrap}{extra}</div>'
+    else:
+        if pbadge or sbtn:
+            parts.append(f'<div class="pwrap">{pbadge}{sbtn}</div>')
+        inner = f'{"".join(parts)}{extra}'
+    return f'<td class="st {klass} s-{stage}"{rs} title="{esc(tip)}">{inner}</td>'
 
 # 总览宽表里穿插的数据列:sync_status 每次重建时把每个任务的格子写进 CELLS_FILE
 CELLS_FILE = "pipeline/_fragments/cells.json"
@@ -595,15 +614,20 @@ def assets_cell(state: dict, span: int, buttons: bool) -> str:
     problems = rp.assets_problems(g) if info else []
     klass = "bad" if problems else ("good" if info else "todo")
     parts = []
+    meta = []
     if info:
         items = "".join(f'<span class="{c}">{esc(t)}</span>' for t, c in info["lines"])
-        parts.append(f'<span class="clines">{items}</span><small>{esc(info["small"])}</small>')
+        parts.append(f'<span class="clines">{items}</span>')
+        if info["small"]:
+            meta.append(f'<small>{esc(info["small"])}</small>')
     else:
-        parts.append('<small>资产由你来填</small>')
+        meta.append('<small>资产由你来填</small>')
     if problems:
         parts.append(f'<small class="ng">{esc(problems[0].split(": ", 1)[-1])}</small>')
     if buttons:
-        parts.append(link_button(state))
+        meta.append(link_button(state))
+    if meta:
+        parts.append(f'<div class="cmeta">{"".join(meta)}</div>')
     rs = f' rowspan="{span}"' if span > 1 else ""
     tip = "填好链接保存就算完成,下一步是 ingest 的「下载资产」" + ("\n" + info["tip"] if info else "")
     return f'<td class="st ac {klass}"{rs} title="{esc(tip)}">{"".join(parts)}</td>'
@@ -1185,7 +1209,7 @@ def s3_scheme_cell(state: dict, by_group: dict, t: dict, scheme: dict) -> str:
         return f'<td class="dc pc s3sc">{name_html}</td>'
     if not scheme.get("installed"):
         tip = f"尚未接入 XPolicyLab/policy/{pol}"
-        return f'<td class="dc pc s3sc" title="{esc(tip)}">{name_html}<br><small class="muted">待接入</small></td>'
+        return f'<td class="dc pc s3sc" title="{esc(tip)}"><div class="s3sc-row">{name_html}<small class="muted">待接入</small></div></td>'
     cfg_html = ""
     cfg_tip_lines: list[str] = []
     if pol == "FluxVLA" or pol.startswith("FluxVLA_"):
@@ -1193,9 +1217,9 @@ def s3_scheme_cell(state: dict, by_group: dict, t: dict, scheme: dict) -> str:
         tag = vv.format_policy_model_tag(eff, pol)
         ckpt_short = vv.short_ckpt_label(str(eff.get("vla_ckpt") or ""), str(eff.get("vla_source_key") or ""))
         if tag:
-            cfg_html = f'<br><small class="s3cfg">{esc(tag)}</small>'
+            cfg_html = f'<small class="s3cfg">{esc(tag)}</small>'
             if ckpt_short:
-                cfg_html += f'<br><small class="s3ckpt muted">{esc(ckpt_short)}</small>'
+                cfg_html += f'<small class="s3ckpt muted">{esc(ckpt_short)}</small>'
         cfg_tip_lines = vv.format_policy_meta_lines(eff, pol)
     m_info = _s3_model_info(src["group"], t["name"], pol)
     if m_info is None:
@@ -1213,7 +1237,7 @@ def s3_scheme_cell(state: dict, by_group: dict, t: dict, scheme: dict) -> str:
         tip = f"{label}: 已接入并就绪(XPolicyLab/policy/{pol})"
     if cfg_tip_lines:
         tip += "\n" + "\n".join(cfg_tip_lines)
-    return f'<td class="dc pc s3sc" title="{esc(tip)}">{name_html}{cfg_html}<br>{status_html}</td>'
+    return f'<td class="dc pc s3sc" title="{esc(tip)}"><div class="s3sc-row">{name_html}{status_html}{cfg_html}</div></td>'
 
 
 def s3_variant_cell(state: dict, by_group: dict, t: dict, scheme: dict, variant: str,
@@ -1491,21 +1515,23 @@ def job_cell(state: dict, col: str, task: str, cells: dict, buttons: bool) -> st
                 rows.append('<div class="emet jrow j-idle" title="尚无专家脚本收集尝试统计 (collect_info.json)">'
                             '<b>成功率</b> —</div>')
     klass = "good" if all(k == "good" for k in klasses) else ("todo" if any(k != "idle" for k in klasses) else "idle")
-    body = "".join(rows)
+    body = f'<div class="jrows">{"".join(rows)}</div>'
+    act_items = []
     if cell.get("video", "—") != "—":
-        body += f'<div class="emet jvideo">{cell["video"]}</div>'
-    acts = ""
+        act_items.append(f'<div class="emet jvideo">{cell["video"]}</div>')
+    gjob_html = ""
     if buttons:
         g, t = esc(state["group"]), esc(task)
         for sub, _ in JOB_SUBS:
             label, tip = JOB_LABEL[sub]
             dis = " disabled data-blocked=1" if blocks[sub] else ""
-            acts += (f'<button class="gact" data-kind="{sub}" data-group="{g}" data-task="{t}" '
-                     f'title="{esc(blocks[sub] or tip)}"{dis}>{label}</button>')
-        acts += (f'<button type="button" class="act small clog jlog" title="任务记录" data-info="" hidden>'
-                 f'{icon("info")}</button>'
-                 f'<div class="gjob" data-group="{g}" data-task="{t}" data-kind="collect,exchange,upload"></div>')
-    return f'<td class="st jc jd jm {klass}"><div class="ecell">{body}{acts}</div></td>'
+            act_items.append(f'<button class="gact" data-kind="{sub}" data-group="{g}" data-task="{t}" '
+                             f'title="{esc(blocks[sub] or tip)}"{dis}>{label}</button>')
+        act_items.append(f'<button type="button" class="act small clog jlog" title="任务记录" data-info="" hidden>'
+                         f'{icon("info")}</button>')
+        gjob_html = f'<div class="gjob" data-group="{g}" data-task="{t}" data-kind="collect,exchange,upload"></div>'
+    acts = f'<div class="jacts">{"".join(act_items)}</div>' if act_items else ""
+    return f'<td class="st jc jd jm {klass}"><div class="ecell">{body}{acts}{gjob_html}</div></td>'
 
 
 def _job_cell_one(state: dict, col: str, task: str, cells: dict, buttons: bool) -> str:
@@ -1563,8 +1589,9 @@ def policy_cell(state: dict, by_group: dict, t: dict, col: str, policy: str, cel
         result = (cells.get(t["name"]) or {}).get(f"{col}:{policy}") or ""
         return variant_cell(src, t["name"], policy, col.split(":", 1)[1], buttons, result, first)
     value = cells.get(t["name"], {}).get(f"{col}:{policy}") if t["name"] else None
-    lead = tag + "<br>" if col == "model" else ""
-    return f'<td class="dc pc">{lead}{value or "<small>—</small>"}</td>'
+    if col == "model":
+        return f'<td class="dc pc"><div class="pol-row">{tag}{value or "<small>—</small>"}</div></td>'
+    return f'<td class="dc pc">{value or "<small>—</small>"}</td>'
 
 
 def _fold_spans(rows: list[str], shut: list[bool]) -> list[str]:
@@ -1757,8 +1784,10 @@ def group_task_table(states: list[dict], *, phases: bool = False, filterable: bo
                     if buttons and col == "eval_layout" and t["name"]:
                         src = state if t["name"] in rp.own_tasks(g) else by_group.get(t["owner"] or "")
                         extra = layouts_button(src, t["name"]) if src else ""
-                    lc = " lc" if col == "eval_layout" else ""
-                    row.append(f'<td class="dc{lc}">{value or "<small>—</small>"}{extra}</td>')
+                    if col == "eval_layout":
+                        row.append(f'<td class="dc lc"><div class="lc-row">{value or "<small>—</small>"}{extra}</div></td>')
+                    else:
+                        row.append(f'<td class="dc">{value or "<small>—</small>"}{extra}</td>')
                 elif col in s2_page.HEADS:  # S2 题目 / 评测按归属组一份(s2_page 内部换 owner_group)
                     row.append(s2_page.cell(col, g, t["name"], buttons))
                 elif col == "assets":
@@ -1771,9 +1800,15 @@ def group_task_table(states: list[dict], *, phases: bool = False, filterable: bo
                     row.append(f'<td class="st todo">{acts}<small>先拟任务列表</small></td>' if acts else '<td class="st idle">·</td>')
                 elif col in ("seed", "ingest"):  # 组级列:跨整组一格
                     if i == 0:
-                        extra = ingest_button(state) if buttons and col == "ingest" else ""
-                        if buttons:
-                            extra += f'<div class="cacts">{edit_button(state, col)}</div>'
+                        extra = ""
+                        if buttons and col == "ingest":
+                            g_esc = esc(state["group"])
+                            ibtn = ingest_button(state)
+                            gjob_sep = f'<div class="gjob" data-group="{g_esc}" data-task="{GROUP_TASK}" data-kind="ingest"></div>'
+                            ibtn_only = ibtn.replace(gjob_sep, "")
+                            extra = f'<div class="cacts">{ibtn_only}{edit_button(state, col)}</div>{gjob_sep}'
+                        elif buttons:
+                            extra = f'<div class="cacts">{edit_button(state, col)}</div>'
                         row.append(build_cell(state, col, None, span=total, extra=extra))
                 elif col in rp.BUILD_STAGES:
                     # 设计在各组自己写;布局 / 专家(same_as)共用归属组那一份
@@ -1868,11 +1903,13 @@ def _table_html(out_dir: Path) -> str:
     n_tasks = sum(len([t for t in task_info(s) if t["name"]]) for s in states)
     n_vla = len(cell_policies(cells))
     n_s3 = len(cell_s3_schemes(cells))
+    n_wb = wandb_page.count_local_runs()
     tab_badges = {
         "build": f"{n_groups} 组 · {n_tasks} 任务",
         "s2": "VLM API",
         "s1": f"{n_vla} VLA",
         "s3": f"3 类 · {n_s3} 方案",
+        "wandb": f"{n_wb} runs" if n_wb else "离线",
     }
     tab_btns = "".join(
         f'<button type="button" class="tab-btn{" active" if idx == 0 else ""}" data-tab="{key}" title="{esc(desc)}">'
@@ -1888,6 +1925,7 @@ def _table_html(out_dir: Path) -> str:
                                columns_spec=S1_TAB_COLUMNS),
         "s3": group_task_table(states, phases=True, buttons=True, filterable=True, cells=cells,
                                columns_spec=S3_TAB_COLUMNS),
+        "wandb": wandb_page.pane_html(),
     }
     panes = "".join(
         f'<section class="tab-pane" data-tab="{key}"{"" if idx == 0 else " hidden"}>{tables[key]}</section>'
@@ -1968,7 +2006,7 @@ def merged_assets() -> str:
             f'<div class="pdbody"></div></dialog>'
             f'{ASSETS_DIALOG_HTML}{PROMPT_DIALOG_HTML}{EDIT_DIALOG_HTML}{SHOTS_DIALOG_HTML}'
             f'<script>{ROUTE_JS}{TAB_JS}{COPY_JS}{PHYSICS_JS}{ASSETS_JS}{PROMPT_JS}{EDIT_JS}{SHOTS_JS}{FOLD_JS}{FIT_JS}</script>'
-            f'{s2_page.assets()}')
+            f'{s2_page.assets()}{wandb_page.assets()}')
 
 
 # ---------------------------------------------------------------------------
@@ -1995,7 +2033,7 @@ COMPONENT_CSS = """
   table.pipe { margin-bottom: 4px; }
   table.pipe th, table.pipe td { text-align: center; vertical-align: middle; white-space: nowrap; }
   /* 单元格允许换行(按钮不换):表格自然宽度小一些,FIT_JS 再把整张表等比缩到一屏 */
-  table.pipe td, table.pipe th { white-space: normal; padding: 2px 4px; font-size: 11.5px; }
+  table.pipe td, table.pipe th { white-space: normal; padding: 3px 6px; font-size: 11.5px; }
   table.pipe td button { white-space: nowrap; }
   table.pipe th.rowhead { text-align: left; }
   /* 大类之间用左边线分开(每个大类表头一格;边界就是大类的起点) */
@@ -2021,19 +2059,19 @@ COMPONENT_CSS = """
   .legend { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 8px 0; }
   table.pipe th.lhead, table.pipe td.gname, table.pipe td.tname, table.pipe td.instr, table.pipe td.nstep { text-align: left; }
   table.pipe td.group-index { color: var(--faint); text-align: right; width: 28px; font-variant-numeric: tabular-nums; }
-  table.pipe td.instr { white-space: normal; min-width: 240px; max-width: 420px; color: var(--muted); font-size: 12px; }
+  table.pipe td.instr { white-space: normal; min-width: 240px; color: var(--muted); font-size: 12px; }
   table.pipe tbody.grp + tbody.grp > tr:first-child > * { border-top: 2px solid var(--border); }
   table.pipe tbody.grp > tr:last-child > * { border-bottom: 0; }
   table.pipe td[rowspan] { border-bottom: 0; }
   table.pipe.wide td.dc { text-align: left; white-space: nowrap; font-size: 12px; }
-  /* 模型格(dc pc)里可能有很长的 W&B 摘要 / 模型名:允许折行,不然整列按最长一行撑开(几千像素),
-     FIT_JS 缩到 0.4 下限也放不下一屏,大表就被裁到左边。min-width 保证模型名还能横着显示。 */
-  table.pipe.wide td.dc.pc { white-space: normal; overflow-wrap: break-word; min-width: 110px; }
+  /* 模型格(dc pc):横向排布模型名、下载状态、常驻服务按钮与 W&B 状态,允许按需折行 */
+  table.pipe.wide td.dc.pc { white-space: normal; overflow-wrap: break-word; }
+  table.pipe.wide td.dc.pc .pol-row { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 8px; }
   table.pipe.wide td.dc.pc .polname { white-space: nowrap; }  /* 模型名不拆行 */
   table.pipe.wide td.dc small { font-size: 11px; }
-  table.pipe td.st.jc .eval-item { margin: 2px 0 4px; }
+  table.pipe td.st.jc .eval-item { margin: 0; }
   table.pipe td.st.jc .eval-item .ng { color: var(--bad-fg); }  /* S1 变体:有违规时违规率标红 */
-  table.pipe.wide td.dc button.gact { display: block; margin: 5px auto 0; }
+  table.pipe.wide td.dc button.gact { display: inline-flex; align-items: center; justify-content: center; margin: 0; }
   table.pipe th.dh { background: var(--panel-2); }
   table.pipe th.sub { font-size: 11px; font-weight: 500; }
   table.pipe th.phead.ph-build { box-shadow: inset 0 3px 0 var(--faint); }
@@ -2044,19 +2082,21 @@ COMPONENT_CSS = """
   table.pipe th.phead.ph-s3_design { box-shadow: inset 0 3px 0 var(--accent); }
   table.pipe th.phead.ph-s3_eval { box-shadow: inset 0 3px 0 var(--warn-fg); }
   /* S3 纵向三类框架分类列(按类 rowspan 合并,左色条区分三大范式) + 策略名列 */
-  table.pipe td.s3d { min-width: 118px; vertical-align: middle; text-align: center; padding: 4px 6px; }
-  table.pipe td.s3fw { min-width: 122px; vertical-align: middle; text-align: left; padding: 6px 10px 6px 11px;
+  table.pipe td.s3d { vertical-align: middle; text-align: center; padding: 4px 6px; }
+  table.pipe td.s3d .ecell { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 3px 6px; }
+  table.pipe td.s3d .cacts { flex-basis: 100%; margin-top: 0; }
+  table.pipe td.s3fw { vertical-align: middle; text-align: left; padding: 6px 10px 6px 11px;
     font-weight: 600; font-size: 11.5px; white-space: nowrap; border-bottom: 1px solid var(--line); }
   table.pipe td.s3fw-direct_eef { box-shadow: inset 4px 0 0 var(--accent); color: var(--accent); }
   table.pipe td.s3fw-code_as_policy { box-shadow: inset 4px 0 0 var(--safe-fg); color: var(--safe-fg); }
   table.pipe td.s3fw-hierarchical { box-shadow: inset 4px 0 0 var(--warn-fg); color: var(--warn-fg); }
-  table.pipe td.s3sc { min-width: 158px; max-width: 210px; text-align: left; vertical-align: middle; }
+  table.pipe td.s3sc { text-align: left; vertical-align: middle; }
+  table.pipe td.s3sc .s3sc-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; }
   table.pipe td.s3sc .polname { display: inline-flex; align-items: center; gap: 4px; }
   table.pipe td.s3sc small.s3cfg { display: inline-block; color: var(--text); font-size: 10.5px; line-height: 1.3;
-    font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
-  table.pipe td.s3sc small.s3ckpt { display: inline-block; font-size: 10px; line-height: 1.25;
-    max-width: 190px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
-  table.pipe td.s3sc small.ng { color: var(--bad-fg); }
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace; white-space: nowrap; }
+  table.pipe td.s3sc small.s3ckpt { display: inline-block; font-size: 10px; line-height: 1.25; white-space: nowrap; }
+  table.pipe td.s3sc small.ng { color: var(--bad-fg); white-space: nowrap; }
   table.pipe tbody tr.fwstart > td.pc, table.pipe tbody tr.fwstart > td.s3fw { border-top: 1px solid var(--line); }
   table.pipe tbody tr.plast > td.s3fw, table.pipe tbody td.s3fw[data-t] { border-bottom: 1px solid var(--sep); }
   table.pipe tbody.grp > tr.tlast > td.s3fw[data-t] { border-bottom: 0; }
@@ -2141,17 +2181,29 @@ PAGE_CSS = """
   table.pipe td.st .clines > span { display: block; }
   table.pipe td.st .clines > span.sr { font-style: italic; }
   table.pipe td.st .clines > span.ng { color: var(--bad-fg); }
+  table.pipe td.st.s-seed .clines { display: flex; flex-wrap: wrap; justify-content: center; gap: 2px 8px; }
+  table.pipe td.st.s-seed .clines > span { display: inline-block; white-space: nowrap; }
+  /* 资产 / 入库跨整组多行,纵向排列保持列宽紧凑,把横向空间留给任务构造和数据采集列 */
+  table.pipe td.st.ac, table.pipe td.st.s-ingest { padding: 3px 5px; }
+  table.pipe td.st.ac .clines > span,
+  table.pipe td.st.s-ingest .clines > span { white-space: nowrap; }
+  table.pipe td.st .cell-acts { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 4px; margin-top: 4px; }
+  table.pipe td.st .cell-acts .cacts,
+  table.pipe td.st .cell-acts .pwrap { margin-top: 0; }
   table.pipe tbody.seedrow td { color: var(--muted); }
-  table.pipe td.st.ac .clines, table.pipe td.st.ac small { display: block; }
-  table.pipe td.st.ac small.ng { color: var(--bad-fg); }
-  table.pipe.wide td.dc .mdl { margin: 2px 0 6px; }
-  table.pipe.wide td.dc .mdl small.wb { display: block; margin-top: 3px; }
-  table.pipe.wide td.dc .mdl-btn { display: block; margin-top: 3px; font: inherit; font-size: 12px; background: var(--panel);
-    color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 2px 8px; cursor: pointer; }
+  table.pipe td.st.ac .cmeta { display: flex; flex-direction: column; align-items: center; gap: 3px; margin-top: 4px; }
+  table.pipe td.st.ac .cmeta button.alink { margin: 0; display: inline-flex; }
+  table.pipe td.st.ac small.ng { display: block; color: var(--bad-fg); }
+  table.pipe.wide td.dc .mdl { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 3px 6px; margin: 0; }
+  table.pipe.wide td.dc .mdl small.wb { display: inline; margin-top: 0; white-space: nowrap; }
+  table.pipe.wide td.dc .mdl .psrv-ctl { margin-top: 0; }
+  table.pipe.wide td.dc .mdl-btn { display: inline-flex; align-items: center; gap: 3px; margin-top: 0; font: inherit; font-size: 12px;
+    background: var(--panel); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 2px 8px; cursor: pointer; }
   table.pipe.wide td.dc .mdl-btn:hover:not(:disabled) { border-color: var(--accent); }
   table.pipe.wide td.dc .mdl-btn:disabled { opacity: .45; cursor: not-allowed; }
   table.pipe td.st button.alink { margin-top: 5px; display: block; margin-left: auto; margin-right: auto; }
   table.pipe td.st.todo small { display: block; margin-top: 3px; }
+  table.pipe td.st.todo .ecell small { display: inline; margin-top: 0; }
   #prompt-dialog { width: min(760px, calc(100% - 48px)); max-height: calc(100vh - 64px); padding: 0; display: none; }
   #prompt-dialog[open] { display: flex; flex-direction: column; }
   #prompt-dialog::backdrop { background: rgba(0, 0, 0, .35); }
@@ -2164,9 +2216,10 @@ PAGE_CSS = """
   #prompt-dialog .abar { display: flex; gap: 8px; align-items: center; }
   table.pipe td.st button.cprompt { margin-top: 5px; display: block; margin-left: auto; margin-right: auto; }
   table.pipe td.st button.clog { margin-left: 4px; padding: 2px 5px; font-size: 10px; }
-  /* 任务构造各格:「▶ Claude」/「✎ 修改」排成一排 */
-  table.pipe td.st .cacts { display: flex; gap: 4px; justify-content: center; align-items: center; margin-top: 5px; }
+  /* 任务构造各格:「▶ Claude」/「✎ 修改」/「⬇ 下载资产」排成一排 */
+  table.pipe td.st .cacts { display: flex; gap: 4px; justify-content: center; align-items: center; flex-wrap: wrap; margin-top: 5px; }
   table.pipe td.st .cacts button { margin: 0; }
+  table.pipe td.st .cacts button.gact { display: inline-flex; align-items: center; gap: 3px; margin: 0; }
   #edit-dialog { width: min(980px, calc(100% - 48px)); max-height: calc(100vh - 64px); padding: 0; display: none; }
   #edit-dialog[open] { display: flex; flex-direction: column; }
   #edit-dialog::backdrop { background: rgba(0, 0, 0, .35); }
@@ -2212,10 +2265,14 @@ PAGE_CSS = """
   #edit-body .esmsg.ng { color: var(--bad-fg); }
   #edit-body .epair { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
   @media (max-width: 760px) { #edit-body .epair { grid-template-columns: 1fr; } }
-  table.pipe td.st.jc .ecell { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 3px; }
+  table.pipe td.st.jc .ecell { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 3px 5px; }
   table.pipe td.st.jc .ecell .eval-item { display: contents; }
-  /* 指标文字各占一行;视频图标(.jvideo)不算文字、和操作按钮排在同一排、不再换行 */
-  table.pipe td.st.jc .ecell .emet:not(.jvideo), table.pipe td.st.jc .ecell .gjob { flex-basis: 100%; margin: 0; }
+  table.pipe td.st.jc .ecell .emet { margin: 0; white-space: nowrap; }
+  /* 测评结果(.emet / .s3head)与后面的小图标之间换行;视频图标(.jvideo)和按钮排在同一排;运行中的进度(.gjob)占一整行 */
+  table.pipe td.st.jc .ecell > .emet:not(.jvideo),
+  table.pipe td.st.jc .ecell .eval-item > .emet,
+  table.pipe td.st.jc .ecell .s3head,
+  table.pipe td.st.jc .ecell .gjob { flex-basis: 100%; margin: 0; max-width: none; }
   table.pipe td.st.jc .ecell .gjob:empty { display: none; }
   table.pipe td.st.jc .ecell button { margin: 0; }
   /* 采集 / 转换 / 上传格(td.jd):一排图标按钮(▶ / ⇄ / ⬆ + ⓘ),和 S1 变体列的按钮一样大;
@@ -2223,44 +2280,44 @@ PAGE_CSS = """
   table.pipe td.st.jd .ecell button { box-sizing: border-box; height: 24px; min-width: 24px; padding: 0 5px;
     font-size: 12px; line-height: 22px; display: inline-flex; align-items: center; justify-content: center; }
   table.pipe td.st.jd .ecell button[hidden] { display: none; }
-  /* 合并后的「采集 / 转换 / 上传」格:三行靠左对齐,每行一项 */
-  table.pipe td.st.jm { min-width: 150px; }
+  /* 合并后的「采集 / 转换 / 上传」格:指标横向排布在第一行,小图标换到下一行居中横排 */
+  table.pipe td.st.jm .ecell { justify-content: center; gap: 4px 8px; }
+  table.pipe td.st.jm .ecell .jrows { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-start; gap: 3px 10px; }
+  table.pipe td.st.jm .ecell .jacts { flex-basis: 100%; display: flex; align-items: center; justify-content: center; gap: 3px; }
   table.pipe td.st.jm .ecell .emet.jrow { text-align: left; font-size: 11.5px; line-height: 1.45; white-space: nowrap; }
   table.pipe td.st.jm .ecell .emet.jrow b { font-weight: 600; margin-right: 2px; }
   table.pipe td.st.jm .ecell .emet.jrow svg { width: 11px; height: 11px; vertical-align: -1px; }
   table.pipe td.st.jm .ecell .emet.jrow.j-idle { opacity: .6; }
-  /* S1.0-s / S1.0-m / S1.1–S1.5 各变体列(td.vc)一样宽,一排放得下 4 个图标按钮;按钮统一大小(ⓘ 和 emoji 图标一样高) */
-  table.pipe td.vc { width: 108px; min-width: 108px; max-width: 108px; }
-  /* 任务构造的布局列:只写物体个数,随机 / 固定模板在悬停提示里 */
-  table.pipe td.st.s-layout { width: 92px; min-width: 92px; max-width: 92px; }
+  /* 任务构造的布局列:不设固定列宽限制,物体数 / 物理徽章 / 布局图 / 操作按钮横向排布 */
   table.pipe td.st.s-layout .cacts button,
   table.pipe td.st.s-layout .pwrap button.shots {
     box-sizing: border-box; height: 24px; min-width: 24px; padding: 0 6px;
     font-size: 12px; line-height: 1; border-radius: 6px;
     display: inline-flex; align-items: center; justify-content: center; gap: 3px;
   }
-  /* 评测布局列:单物体 / 多物体各一个徽章(图标区分),seed 和生成记录在悬停提示里 */
-  table.pipe td.dc.lc { width: 96px; min-width: 96px; max-width: 96px; }
-  table.pipe td.dc.lc .lbadges { display: flex; flex-direction: column; align-items: center; gap: 2px; }
+  /* 评测布局列:单物体 / 多物体徽章横向排布在第一行,生成按钮换到下一行 */
+  table.pipe td.dc.lc { text-align: center; }
+  table.pipe td.dc.lc .lc-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px; }
+  table.pipe td.dc.lc .lbadges { flex-basis: 100%; display: flex; flex-direction: row; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px; }
   table.pipe td.dc.lc .lbadges .badge { padding: 0 6px; font-size: 11px; }
   table.pipe td.dc.lc .lbadges .badge .ic { width: 12px; height: 12px; vertical-align: -2px; }
-  table.pipe td.dc.lc button.gact { margin: 3px auto 0; padding: 1px 8px; }
-  /* S1 变体格和别的格子用同一个 gap:一排图标(ⓘ / 🎬 / ▶ / ⬆)间距一致。
-     4 个按钮 × 22px + 3 个 3px 间隔 = 97px;放得进 108px 列(减掉单元格左右 padding 的 100px) */
-  table.pipe td.st.vc .ecell { gap: 3px; }
+  table.pipe td.dc.lc button.gact { display: inline-flex; align-items: center; justify-content: center; margin: 0; padding: 1px 7px; }
+  table.pipe td.dc.lc .gjob { flex-basis: 100%; margin: 0; max-width: none; text-align: center; }
+  table.pipe td.dc.lc .gjob:empty { display: none; }
+  /* S1 变体格:不限列宽,测评结果占第一行,小图标(ⓘ / 🎬 / ▶ / ⬆)换到下一行横排 */
+  table.pipe td.st.vc .ecell { gap: 3px 4px; }
   table.pipe td.st.vc .ecell button { box-sizing: border-box; height: 24px; min-width: 22px; padding: 0 3px;
     font-size: 13px; line-height: 22px; border-radius: 6px; display: inline-flex; align-items: center;
     justify-content: center; }
-  /* S3 评测结果格:放宽列宽,便于展示分层策略(如 FluxVLA)的上层→下层模型标签及多模型组合结果 */
-  table.pipe td.vc.s3vc { width: 158px; min-width: 144px; max-width: 188px; }
-  table.pipe td.st.jc.s3vc .ecell .eval-item { display: flex; flex-direction: column; align-items: center; gap: 2px;
-    width: 100%; margin: 0; }
-  table.pipe td.st.jc.s3vc .ecell .eval-item + .eval-item { border-top: 1px dashed var(--border); padding-top: 4px; margin-top: 3px; }
-  table.pipe td.st.jc.s3vc .ecell .eval-item .eacts { display: inline-flex; align-items: center; justify-content: center; gap: 3px; }
-  table.pipe td.st.jc.s3vc .ecell .emeta { display: flex; flex-direction: column; align-items: center; gap: 1px;
-    font-size: 10.5px; line-height: 1.25; color: var(--muted); max-width: 100%;
+  /* S3 评测结果格:不限列宽,指标与模型标签横排在第一行(不截断 checkpoint 名),小图标换到下一行横排 */
+  table.pipe td.st.jc.s3vc .ecell { gap: 3px 5px; }
+  table.pipe td.st.jc.s3vc .ecell .s3head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: center; gap: 2px 6px; }
+  table.pipe td.st.jc.s3vc .ecell .eval-item + .eval-item > .s3head { border-top: 1px dashed var(--border); padding-top: 4px; margin-top: 3px; }
+  table.pipe td.st.jc.s3vc .ecell .eval-item .eacts { display: contents; }
+  table.pipe td.st.jc.s3vc .ecell .emeta { display: inline-flex; flex-direction: row; flex-wrap: wrap; align-items: baseline; gap: 2px 6px;
+    font-size: 10.5px; line-height: 1.25; color: var(--muted);
     font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
-  table.pipe td.st.jc.s3vc .ecell .emeta > span { max-width: 170px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  table.pipe td.st.jc.s3vc .ecell .emeta > span { white-space: nowrap; }
   table.pipe td.st.jc.s3vc .ecell .emeta .eckpt { font-size: 9.5px; opacity: .82; }
   #info-dialog { width: min(760px, calc(100% - 48px)); max-height: calc(100vh - 64px); padding: 0; display: none; }
   #info-dialog[open] { display: flex; flex-direction: column; }
@@ -3082,13 +3139,14 @@ TAB_JS = r"""
     'tab-s2': 's2', 's2': 's2',
     'tab-s1': 's1', 'eval': 's1', 's1': 's1',
     'tab-s3': 's3', 's3': 's3',
+    'tab-wandb': 'wandb', 'wandb': 'wandb',
   };
   function currentTab() {
     const h = (location.hash || '').replace(/^#/, '').trim();
     if (HASH_MAP[h]) return HASH_MAP[h];
     try {
       const saved = localStorage.getItem(KEY);
-      if (saved && ['build', 's2', 's1', 's3'].includes(saved)) return saved;
+      if (saved && ['build', 's2', 's1', 's3', 'wandb'].includes(saved)) return saved;
     } catch (e) { /* ignore */ }
     return 'build';
   }
@@ -3110,6 +3168,8 @@ TAB_JS = r"""
       b.classList.toggle('active', on);
       b.setAttribute('aria-selected', on ? 'true' : 'false');
     });
+    const filterBar = document.querySelector('.pipe-nav .filterbar');
+    if (filterBar) filterBar.hidden = tab === 'wandb';
     try { localStorage.setItem(KEY, tab); } catch (e) { /* ignore */ }
     if (updateHash) {
       try { history.replaceState(null, '', '#tab-' + tab); } catch (e) { location.hash = 'tab-' + tab; }

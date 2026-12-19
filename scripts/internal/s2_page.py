@@ -187,7 +187,7 @@ def design_cell(group: str, task: str, buttons: bool) -> str:
     claude = _claude_button(g, task, todo) if (buttons and todo) else ""
     acts = f'<div class="cacts">{claude}{_edit_button(g, task)}</div>' if buttons else ""
     return (f'<td class="st jc {klass} s2c s2q" title="{esc(chr(10).join(tip))}"><div class="ecell">'
-            f'<div class="emet"><span class="jmain">{esc(main)}</span><br><small>{esc(small)}</small></div>{acts}</div></td>')
+            f'<div class="emet"><span class="jmain">{esc(main)}</span> <small>{esc(small)}</small></div>{acts}</div></td>')
 
 
 def questions_cell(group: str, task: str, buttons: bool) -> str:
@@ -252,7 +252,7 @@ def questions_cell(group: str, task: str, buttons: bool) -> str:
         edit = _bank_edit_button(g, task, "题库草稿" if st["draft"] else "题库") if (q or st["draft"] or st["qerr"]) else ""
         acts = f'<div class="cacts">{claude}{view}{edit}</div>' if (claude or view or edit) else ""
     return (f'<td class="st jc {klass} s2c s2q" title="{esc(chr(10).join(tip))}"><div class="ecell">'
-            f'<div class="emet"><span class="jmain">{esc(main)}</span><br><small>{esc(small)}</small></div>{acts}</div></td>')
+            f'<div class="emet"><span class="jmain">{esc(main)}</span> <small>{esc(small)}</small></div>{acts}</div></td>')
 
 
 def bank_cell(group: str, task: str, buttons: bool) -> str:
@@ -310,7 +310,7 @@ def bank_cell(group: str, task: str, buttons: bool) -> str:
         view = _open_button(g, task, "q", "看题目审核:图片 · 题干 · 选项 · 真值") if q and not st["qerr"] else ""
         acts = f'<div class="cacts">{claude}{view}</div>' if (claude or view) else ""
     return (f'<td class="st jc {klass} s2c s2q" title="{esc(chr(10).join(t for t in tip if t is not None))}">'
-            f'<div class="ecell"><div class="emet"><span class="jmain">{esc(main)}</span><br><small>{esc(small)}</small>'
+            f'<div class="ecell"><div class="emet"><span class="jmain">{esc(main)}</span> <small>{esc(small)}</small>'
             f'</div>{acts}</div></td>')
 
 
@@ -374,15 +374,16 @@ def eval_cell(group: str, task: str, buttons: bool) -> str:
         # 题目在「S2 题目」格的 ⓘ 看;这里只看得分,没评过就不放 ⓘ
         info = _open_button(g, task, "e", "看模型 × 题号得分,点一格看原始输出和打分") if (done or half) else ""
         play = ""
+        gjob = ""
         if not stale["bank"] and not q["missing"]:
             play = (f'<button class="gact" data-kind="s2" data-group="{esc(g)}" data-task="{esc(task)}" '
-                    f'title="勾选模型评 S2(只走 API,不占 GPU;点了先列每个模型已评几题)">{icon("play")}</button>'
-                    f'<div class="gjob" data-group="{esc(g)}" data-task="{esc(task)}" data-kind="s2"></div>')
+                    f'title="勾选模型评 S2(只走 API,不占 GPU;点了先列每个模型已评几题)">{icon("play")}</button>')
+            gjob = f'<div class="gjob" data-group="{esc(g)}" data-task="{esc(task)}" data-kind="s2"></div>'
         elif stale["bank"]:
             tip += ["", "先按「S2 题目」列提示里的命令重出题,再评测(现在的题库和设计不一致)"]
-        acts = play + info
+        acts = play + info + gjob
     return (f'<td class="st jc {klass} s2c" title="{esc(chr(10).join(tip))}"><div class="ecell"><div class="emet">'
-            f'<span class="jmain">{esc(main)}</span><br><small>{esc(small)}</small></div>{acts}</div></td>')
+            f'<span class="jmain">{esc(main)}</span> <small>{esc(small)}</small></div>{acts}</div></td>')
 
 
 def head(col: str) -> str:
@@ -441,9 +442,10 @@ CSS = """
     margin: 4px 0; font-size: 12px; max-height: 320px; overflow: auto; }
   #s2-dialog .s2out { border-top: 1px solid var(--border); padding-top: 8px; }
   #s2-dialog .ok { color: var(--good-fg); } #s2-dialog .ng { color: var(--bad-fg); }
+  table.pipe td.s2c .ecell { gap: 4px 8px; }
+  table.pipe td.s2c .emet { display: inline-flex; flex-wrap: wrap; align-items: baseline; justify-content: center; gap: 2px 6px; }
   table.pipe td.s2c small { white-space: nowrap; }
-  table.pipe td.s2q { min-width: 92px; }
-  table.pipe td.s2q .cacts { margin-top: 4px; }
+  table.pipe td.s2q .cacts { margin-top: 0; }
   .s2pick { display: flex; gap: 6px; }
   .s2pick button { font: inherit; font-size: 12px; background: var(--panel); color: var(--text); border: 1px solid var(--border);
     border-radius: 6px; padding: 2px 9px; cursor: pointer; }

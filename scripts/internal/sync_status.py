@@ -25,12 +25,12 @@ Usage::
     python scripts/internal/sync_status.py --wandb_dir data/RoboSafeJanus-Wandb
 
 W&B runs live next to the checkpoints in the model repo
-(``<policy>/<task>/<run>/wandb/<run-dir>/``). The models page downloads them into
-``--wandb_dir`` and uploads them to the official W&B with ``wandb sync``; that needs
-``WANDB_API_KEY`` (or ``.env.wandb``) and optionally ``--wandb_entity``.
+(``<policy>/<task>/<run>/wandb/<run-dir>/``). The dashboard downloads them into
+``--wandb_dir`` and displays training curves, media, configs, system metrics, and logs
+directly offline in the built-in ``W&B 曲线`` tab (no upload to official W&B cloud).
 
 The HDF5 / LeRobot / trained-model repositories default to ``src/data_collect/ms_repos.py``
-(``zjushine/RoboSafeJanus-{Benchmark,Benchmark-Lerobot,Model}-Preview`` since 2026-12-06; the
+(``zjushine/RoboSafeJanus-{Benchmark,Model}-Preview``; HDF5 and Lerobot share Benchmark; the
 ``MS_DATA_REPO_ID`` / ``MS_LEROBOT_REPO_ID`` / ``MS_MODEL_REPO_ID`` environment variables override them,
 and so do ``--repo_id`` / ``--lerobot_repo_id`` / ``--model_repo_id``). ModelScope access needs ``modelscope_hub``
 (available in the ``RoboDojo`` environment).
@@ -41,10 +41,9 @@ were unchanged since the previous poll (the training machine finished uploading)
 ``download_model`` job, unless the model dir would drop below ``AUTO_DOWNLOAD_MIN_FREE_GB`` free or the same step
 already failed ``AUTO_DOWNLOAD_MAX_TRIES`` times. Log lines start with ``[auto_download]``.
 
-Auto W&B sync (``--serve`` only, 2026-12-14): the same poll also queues a normal ``sync_wandb`` job for runs whose
-``wandb/`` directory is not downloaded yet or not uploaded (or whose remote ``.wandb`` changed), with the same retry
-cap (``AUTO_WANDB_MAX_TRIES``). Upload needs ``WANDB_API_KEY`` / ``.env.wandb`` and a wandb CLI (or ``uv``); without
-them only the download half runs, like the manual button. ``RSJ_AUTO_WANDB_SYNC=0`` turns this half off.
+Auto W&B download (``--serve`` only, 2026-12-19 local-offline mode): the same poll also queues a ``sync_wandb``
+job to download runs whose ``wandb/`` directory is missing locally or changed remotely, with the same retry
+cap (``AUTO_WANDB_MAX_TRIES``). No cloud upload is performed. ``RSJ_AUTO_WANDB_SYNC=0`` turns this half off.
 """
 
 from __future__ import annotations
@@ -90,6 +89,7 @@ from video_viewer import (  # noqa: E402  视频弹窗(🎬)的前端和评测�
 )
 
 from src.data_collect.benchmark_layout import (  # noqa: E402
+    DEFAULT_LEROBOT_DIR,
     DEFAULT_SAVE_DIR,
     LEROBOT_NAME,
     LEVELS,
@@ -112,7 +112,7 @@ from src.eval_client.variants import (  # noqa: E402
 )
 
 DEFAULT_LOCAL = ROOT_DIR / DEFAULT_SAVE_DIR
-DEFAULT_LEROBOT = ROOT_DIR / "data" / LEROBOT_NAME
+DEFAULT_LEROBOT = ROOT_DIR / DEFAULT_LEROBOT_DIR
 DEFAULT_MODEL = ROOT_DIR / "data" / "RoboSafeJanus-Model"
 DEFAULT_WANDB = ROOT_DIR / "data" / "RoboSafeJanus-Wandb"
 # 上传到 W&B 官方要走本机 clash 的混合端口;WANDB_PROXY="" 表示不走代理。
@@ -460,7 +460,7 @@ CODE_LABELS = {"impl": "实现", "config": "配置", "expert": "专家"}
 
 JOB_LABELS = {
     "download_model": "模型下载",
-    "sync_wandb": "W&B 数据同步",
+    "sync_wandb": "W&B 本地下载",
     "pipeline": "流水线检查",
 }
 JOBS_LOCK = threading.Lock()
@@ -573,7 +573,7 @@ def list_repo_files(repo_id: str, repo_type: str) -> tuple[list, str | None]:
         return [], f"{type(error).__name__}: {error}"
 
 
-def list_repo_tree(repo_id: str, repo_type: str, depth: int) -> tuple[list, str | None]:
+def list_repo_tree(repo_id: str, repo_type: str, depth: int, top: str | None = None) -> tuple[list, str | None]:
     """ModelScope 仓库前 ``depth`` 层的目录和文件 ``(items, 出错说明)``。
 
     看板只需要知道哪些任务文件夹在远端,不列下面的 HDF5 / parquet / 视频:2026-11-23 起服务端递归列
@@ -586,7 +586,7 @@ def list_repo_tree(repo_id: str, repo_type: str, depth: int) -> tuple[list, str 
     except ImportError:
         return [], "未安装 modelscope_hub"
     try:
-        return list_repo_tree_by_level(HubApi(), repo_id, repo_type, depth), None
+        return list_repo_tree_by_level(HubApi(), repo_id, repo_type, depth, top=top), None
     except Exception as error:  # noqa: BLE001 - a dashboard must survive API failures
         return [], f"{type(error).__name__}: {error}"
 
@@ -601,7 +601,8 @@ def collect_remote(repo_id: str | None, repo_type: str, prefix: str,
     if not repo_id:
         return {}, "未配置 repo_id"
     prefix_parts = prefix.strip("/").split("/") if prefix else []
-    items, error = listing or list_repo_tree(repo_id, repo_type, len(prefix_parts) + 1)
+    top = prefix_parts[0] if prefix_parts else None
+    items, error = listing or list_repo_tree(repo_id, repo_type, len(prefix_parts) + 1, top)
     if error:
         return {}, error
     result: dict[str, dict] = {}
@@ -677,7 +678,7 @@ def resolve_task_name(raw: str, known: set[str]) -> str:
     return raw
 
 
-LEROBOT_REMOTE_DEPTH = 4  # <v30|v21>/<group>/<level>/<task>
+LEROBOT_REMOTE_DEPTH = 5  # Lerobot/<v30|v21>/<group>/<level>/<task>
 
 
 def collect_lerobot_remote(
@@ -689,13 +690,13 @@ def collect_lerobot_remote(
 ) -> tuple[dict[str, dict[str, dict]], str | None]:
     """远端 LeRobot 数据集:任务文件夹在就算已上传,``episodes`` / ``files`` / ``size`` 都是 None。
 
-    认 ``<v30|v21>/<group>/<level>/<task>/`` 和 ``<v30|v21>/<task>/``(第二层下面没有 safe/risky 级别目录)。
+    认 ``Lerobot/<v30|v21>/<group>/<level>/<task>/`` 和 ``Lerobot/<v30|v21>/<task>/``。
     ``listing`` 是 ``list_repo_tree(..., LEROBOT_REMOTE_DEPTH)`` 的结果,没有时自己列。
     """
     empty = {version: {} for version in LEROBOT_VERSIONS}
     if not repo_id:
         return empty, "未配置 LeRobot repo_id"
-    items, error = listing or list_repo_tree(repo_id, repo_type, LEROBOT_REMOTE_DEPTH)
+    items, error = listing or list_repo_tree(repo_id, repo_type, LEROBOT_REMOTE_DEPTH, LEROBOT_NAME)
     if error:
         return empty, error
     dirs = {item.path for item in items if getattr(item, "type", "blob") == "tree"}
@@ -706,13 +707,14 @@ def collect_lerobot_remote(
 
     result: dict[str, dict[str, dict]] = {version: {} for version in LEROBOT_VERSIONS}
     for version in LEROBOT_VERSIONS:
-        for first in children.get(version, []):
-            levels = [name for name in children.get(f"{version}/{first}", []) if name in LEVELS]
+        root = f"{LEROBOT_NAME}/{version}"
+        for first in children.get(root, []):
+            levels = [name for name in children.get(f"{root}/{first}", []) if name in LEVELS]
             if levels:
-                found = [(first, level, task, f"{version}/{first}/{level}/{task}")
-                         for level in levels for task in children.get(f"{version}/{first}/{level}", [])]
+                found = [(first, level, task, f"{root}/{first}/{level}/{task}")
+                         for level in levels for task in children.get(f"{root}/{first}/{level}", [])]
             else:
-                found = [(None, None, first, f"{version}/{first}")]
+                found = [(None, None, first, f"{root}/{first}")]
             for group, level, raw_task, directory in found:
                 task = resolve_task_name(raw_task, known_tasks)
                 spec = json_tasks.get(task)
@@ -1029,10 +1031,12 @@ def collect_wandb_runs(
         sizes = entry.get("sizes") or {}
         same = sum(1 for sub, size in sizes.items()
                    if (local_dir / sub).is_file() and (local_dir / sub).stat().st_size == size)
-        synced = state.get(rel) or {}
+        local_wandb_files = list(local_dir.glob("*.wandb")) if local_dir.is_dir() else []
+        local_wandb_bytes = sum(f.stat().st_size for f in local_wandb_files)
         remote_wandb = sum(size for sub, size in sizes.items() if sub.endswith(".wandb"))
-        # 上传之后远端 .wandb 换了(训练机重新上传了完整文件):算没上传,要重新同步
-        stale = bool(synced.get("synced_at")) and "wandb_bytes" in synced and remote_wandb != synced["wandb_bytes"]
+        # 本地已有 .wandb 文件,但远端 .wandb 大小变了(训练机更新了日志):标记远端有更新,重新下载
+        remote_changed = bool(local_wandb_files) and remote_wandb > 0 and local_wandb_bytes != remote_wandb
+        synced = state.get(rel) or {}
         runs.append({
             "policy": policy,
             "key": key,
@@ -1049,13 +1053,14 @@ def collect_wandb_runs(
                 "bytes": local_bytes,
                 "mtime": local_mtime,
                 "downloaded": same >= entry["files"] > 0,
+                "has_wandb_file": bool(local_wandb_files),
                 "partial": 0 < same < entry["files"] or (same == 0 and local_files > 0),
             },
-            "uploaded": None if stale else synced.get("synced_at"),
-            "upload_partial": bool(synced.get("partial")) and not stale,  # .wandb 不完整,只传了写完的部分
+            "uploaded": synced.get("synced_at"),  # 仅历史参考;2026-12-19 起改为本地离线查看,不再上传官方
+            "upload_partial": False,
             "last_step": synced.get("last_step"),
-            "remote_changed": stale,
-            "url": synced.get("url", ""),
+            "remote_changed": remote_changed,
+            "url": "",
             "state_file": rel_path(state_file),
         })
     seen = {(item["policy"], item["key"], item["run"]) for item in runs}
@@ -1498,21 +1503,17 @@ JOB_PROGRESS: dict[str, object] = {}  # kind -> 算进度的函数(launch_job �
 
 
 def wandb_job_progress(log: str | None) -> dict | None:
-    """W&B 下载 / 上传 / 同步日志的进度:下载完没有、上传到第几个 run(段)。"""
+    """W&B 本地下载日志的进度。"""
     try:
         text = Path(log).read_text(encoding="utf-8", errors="replace") if log else ""
     except OSError:
         return None
-    bits = []
     if "[download_wandb]" in text:
-        bits.append("下载 ✓" if "[download_wandb] downloaded" in text or "没有需要下载" in text else "下载中")
-    heads = re.findall(r"^===== \[(\d+)/(\d+)\]", text, re.M)
-    if heads:
-        done = len(re.findall(r"^\[upload_wandb\] (?:OK|FAILED|timeout)", text, re.M))
-        total = int(heads[-1][1])
-        bits.append(f"上传 {min(done, total)}/{total} 段")
-        return {"text": " · ".join(bits), "done": min(done, total), "total": total}
-    return {"text": " · ".join(bits), "done": 0, "total": 0} if bits else None
+        done = "[download_wandb] downloaded" in text or "没有需要下载" in text
+        return {"text": "本地下载 ✓" if done else "从 ModelScope 下载中…", "done": 1 if done else 0, "total": 1}
+    if "[sync_wandb]" in text:
+        return {"text": "检查待下载 run…", "done": 0, "total": 0}
+    return None
 
 
 def job_reason(job: dict) -> str:
@@ -1643,7 +1644,6 @@ def model_item_html(model: dict, task: str, group: bool, wandb: list[dict] | Non
     if model.get("borrowed_from"):
         tip += f" · 借 {model['borrowed_from']} 的 safe 组模型(zero-shot;本组没有自己的模型)"
     wb = wandb_item_html(model, wandb or [])
-    wb = "<br>" + wb if wb else ""
     if not model.get("latest_step"):  # 远端只有 run 级文件、没有能认出的 step 目录:不能说"已下载"
         return (f'<div class="mdl" title="{html.escape(tip)}">'
                 f'<small class="warn">{icon("warn")} 远端没认出 checkpoint</small>{wb}</div>')
@@ -1688,24 +1688,19 @@ def model_item_html(model: dict, task: str, group: bool, wandb: list[dict] | Non
         f' title="下载 {html.escape(label)} 的 step {html.escape(latest)}(约 {html.escape(size)}),'
         f'完成后链接到 checkpoints">{icon("download")} 下载 {html.escape(size)}</button>'
     )
-    return f'<div class="mdl" title="{html.escape(tip)}">{button}{wb.removeprefix("<br>")}</div>'
+    return f'<div class="mdl" title="{html.escape(tip)}">{button}{wb}</div>'
 
 
 def wandb_run_text(r: dict, interrupted: bool = False) -> str:
-    """一个 W&B run 的状态(悬停提示用)。``interrupted``=这个 run 被后面用新 run id 的重训取代了。"""
-    downloaded = (r.get("local") or {}).get("downloaded")
+    """一个 W&B run 的本地离线状态(悬停提示用)。"""
+    local = r.get("local") or {}
     if r.get("remote_changed"):
-        return "远端 wandb 有更新,要重新同步"
-    if r.get("upload_partial"):
-        step = r.get("last_step")
-        at = f"(到 step {step})" if step is not None else ""
-        if interrupted:
-            return f"中断的训练{at}:训练中途被杀,只传了写到的部分;之后用新 run 从头重训,这个 run 不会再有后续"
-        return (f"部分上传{at} {r['uploaded']}:"
-                "远端 .wandb 不完整(训练还没结束就传了),训练机重新上传完整的 wandb/ 后这里会出「⟳ 同步」")
-    if r.get("uploaded"):
-        return "已上传 " + str(r["uploaded"])
-    return "本地已下载,未上传" if downloaded else "未下载,未上传"
+        return "远端 wandb 有更新,点击下载更新本地"
+    if local.get("downloaded"):
+        return "本地已就绪（离线可查看）"
+    if local.get("has_wandb_file") or local.get("partial"):
+        return "本地已有部分文件,建议补全下载"
+    return "仅远端,尚未下载到本地"
 
 
 def run_dir_stamp(run_dir: str) -> str:
@@ -1718,23 +1713,19 @@ def run_dir_stamp(run_dir: str) -> str:
 
 def wandb_run_groups(runs: list[dict]) -> list[list[dict]]:
     """按 W&B run id 分组(目录名最后一段):训练中断后续训会在同一个 run id 下写新的 ``offline-run-<时间>-<id>``
-    目录(一段一个),要按时间顺序都传上去才是完整的曲线。每组按目录名(时间)排序。"""
+    目录(一段一个),本地查看时按时间顺序自动合并为完整曲线。每组按目录名(时间)排序。"""
     groups: dict[tuple, list[dict]] = {}
     for r in runs:
         groups.setdefault((r["run"], r["run_dir"].rsplit("-", 1)[-1]), []).append(r)
-    return [sorted(g, key=lambda r: r["run_dir"]) for _, g in sorted(groups.items())]
+    return [sorted(g, key=lambda r: run_dir_stamp(r["run_dir"])) for _, g in sorted(groups.items())]
 
 
 def wandb_item_html(model: dict, wandb: list[dict]) -> str:
-    """模型格里的 W&B 一行:按 run id 算(一个 run 可能分好几段),已上传几个、部分上传的到哪一步、本地下载了几个;
-    有没传的段(新段 / 远端有更新)就带「⟳ 同步 W&B」按钮。
-
-    前面的段被中断时结尾不完整(``incomplete record``,记成部分上传),只要最后一段完整传上去就算这个 run 完整。
-    所有段都传了、最后一段仍不完整时显示"部分",不出按钮(再传也一样,要训练机重新上传)。
-    例外:这个 run 被同一模型下更晚的完整 run 取代(训练被杀后用新 run id 从头重训,没续跑旧 id)时,
-    旧 run 永远不会变完整,算"中断"、计入已上传,不打警告。"""
+    """模型格里的 W&B 一行(本地离线模式):
+    - 本地已有可读 run 时显示 ``✓ W&B 本地 a/b`` + 「查看曲线」按钮(跳转到看板「W&B 曲线」页签并选中该模型);
+    - 有缺失或远端更新的 run 时显示「⬇ 下载 W&B」按钮(仅从 ModelScope 拉到本地,不再上传官方)。"""
     policy, key = model["policy"], model["key"]
-    from group_jobs import _shared_server_key, model_ckpt, policy_label, supports_shared_policy_server
+    from group_jobs import policy_label
 
     shown = policy_label(policy)
     items = [r for r in wandb if r.get("policy") == policy and r.get("key") == key]
@@ -1744,55 +1735,42 @@ def wandb_item_html(model: dict, wandb: list[dict]) -> str:
                    'W&amp;B 远端没有</small>')
         return missing if items else ""
     groups = wandb_run_groups(runs)
-    todo = [g for g in groups if any(not r.get("uploaded") for r in g)]
-    ready = [g for g in groups if g not in todo]
-    # 训练中途被杀、最后一段 .wandb 没写完,之后又用新的 run id 从头重训:旧 run 被更晚的完整 run 取代
-    interrupted = [g for g in ready if g[-1].get("upload_partial") and any(
-        h is not g and not h[-1].get("upload_partial")
-        and run_dir_stamp(h[-1]["run_dir"]) > run_dir_stamp(g[-1]["run_dir"])
-        for h in ready)]
-    part = [g for g in ready if g[-1].get("upload_partial") and g not in interrupted]
-    full = [g for g in ready if g not in part and g not in interrupted]
-    down = [g for g in groups if all((r.get("local") or {}).get("downloaded") for r in g)]
+    down = [g for g in groups if all((r.get("local") or {}).get("downloaded") and not r.get("remote_changed") for r in g)]
+    readable = [g for g in groups if any((r.get("local") or {}).get("downloaded") or (r.get("local") or {}).get("has_wandb_file") for r in g)]
+    todo = [g for g in groups if g not in down]
     lines = []
     for g in groups:
         rid = g[0]["run_dir"].rsplit("-", 1)[-1]
-        note = " · 中断的训练,被后面用新 run id 的重训取代" if g in interrupted else ""
-        lines.append(f"{rid}" + (f"(分 {len(g)} 段,训练中断后续训)" if len(g) > 1 else "") + note + ":")
-        lines += [f'  {r["run_dir"]}: {wandb_run_text(r, interrupted=g in interrupted)}' for r in g]
+        lines.append(f"{rid}" + (f"(分 {len(g)} 段,训练中断后续训)" if len(g) > 1 else "") + ":")
+        lines += [f'  {r["run_dir"]}: {wandb_run_text(r)}' for r in g]
     tip = "\n".join(lines)
     n = len(groups)
-    bits = [f"W&amp;B 已上传 {len(full) + len(interrupted)}/{n}"]
-    if interrupted:
-        # 只在格子里写个数:中断的 run 可能有几十个,全列出来会把模型列撑到几千像素
-        # (完整 run id / 目录 / 状态在悬停提示 tip 里)
-        steps = sorted({str(g[-1]["last_step"]) for g in interrupted if g[-1].get("last_step") is not None})
-        bits.append(f"{len(interrupted)} 个中断" + (f",到 step {'、'.join(steps)}" if steps else ""))
-    if part:
-        steps = sorted({str(g[-1]["last_step"]) for g in part if g[-1].get("last_step") is not None})
-        bits.append(f"部分 {len(part)}" + (f"(到 step {'、'.join(steps)})" if steps else ""))
-    if todo:
-        segs = sum(1 for g in todo for r in g if not r.get("uploaded"))
-        bits.append(f"本地 {len(down)}/{n}")
-        if any(len(g) > 1 for g in todo):
-            bits.append(f"{segs} 段没传")
+    bits = [f"W&amp;B 本地 {len(down)}/{n}"]
     if any(r.get("remote_changed") for r in runs):
         bits.append("远端有更新")
     text = " · ".join(bits)
-    url = next((r.get("url") for g in full + interrupted + part for r in reversed(g) if r.get("url")), "")
-    if not todo:
-        body = (icon("check") + " " if not part else icon("warn") + " ") + text
-        body = f'<a target="_blank" rel="noopener" href="{html.escape(url)}">{body} ↗</a>' if url else body
-        return f'<small class="wb" title="{html.escape(tip)}">{body}</small>'
     label = f"{shown}/{key}"
+
+    view_btn = ""
+    if readable:
+        view_btn = (
+            f'<button class="wb-view-btn mdl-btn" type="button" data-policy="{html.escape(policy)}"'
+            f' data-task="{html.escape(key)}"'
+            f' title="在看板「W&amp;B 曲线」页签中离线查看 {html.escape(label)} 的训练曲线、图片与配置">'
+            f'{icon("chart")} 曲线</button>'
+        )
+    if not todo:
+        return (f'<small class="wb" title="{html.escape(tip)}">{icon("check")} {text}</small>{view_btn}')
     if AUTO_WANDB_SYNC and AUTO_DOWNLOAD_POLL > 0:
-        tip += (f"\n看板会自动同步(每 {AUTO_DOWNLOAD_POLL // 60} 分钟查一次;"
+        tip += (f"\n看板会自动下载到本地(每 {AUTO_DOWNLOAD_POLL // 60} 分钟查一次;"
                 f"同一段连续失败 {AUTO_WANDB_MAX_TRIES} 次后停)")
-    button = (f'<button class="sync-wandb-btn mdl-btn" type="button" data-policy="{html.escape(policy)}"'
-              f' data-task="{html.escape(key)}" data-label="{html.escape(label)}"'
-              f' title="先下载缺失的 wandb 目录,再按时间顺序上传到 W&amp;B 官方(点了先列计划,确认后后台运行)">'
-              f'{icon("refresh")} 同步 W&amp;B</button>')
-    return f'<small class="wb" title="{html.escape(tip)}">{text}</small>{button}'
+    dl_btn = (
+        f'<button class="sync-wandb-btn mdl-btn" type="button" data-policy="{html.escape(policy)}"'
+        f' data-task="{html.escape(key)}" data-label="{html.escape(label)}"'
+        f' title="从 ModelScope 下载缺失或更新的 wandb 目录到本地，供看板离线查看（不上传 W&amp;B 官方）">'
+        f'{icon("download")} 下载 W&amp;B</button>'
+    )
+    return f'<small class="wb" title="{html.escape(tip)}">{text}</small>{view_btn}{dl_btn}'
 
 
 def model_local_bytes(model: dict, root: Path) -> int:
@@ -1866,37 +1844,26 @@ def _auto_log(text: str) -> None:
 
 
 def wandb_sync_plan(rows: list[dict], config: dict) -> dict:
-    """「⟳ 同步 W&B」按钮和自动同步共用:把 ``collect_wandb_runs`` 的行算成要下载 / 要上传的 run。
+    """「⬇ 下载 W&B」按钮和自动下载共用:把 ``collect_wandb_runs`` 的行算成要从 ModelScope 下载到本地的 run。
 
-    返回 ``{down, up, notes, can_upload, cli_note}``;``down`` = 本地还没下全的,``up`` = 这次下载完的 +
-    本地已下但没上传的(远端 ``.wandb`` 更新过时 ``uploaded`` 为 None,同样算没上传)。没配
-    ``WANDB_API_KEY`` 或没有 wandb CLI / uv 时 ``up`` 为空,只下载(和手动按钮的提示一致)。"""
+    2026-12-19 起 W&B 改为纯本地离线查看(看板「W&B 曲线」页签),不再上传到 W&B 官方,
+    因此 ``up`` 始终为空,不检查 WANDB_API_KEY / wandb CLI / 代理。"""
     rows = [row for row in rows if row.get("has_wandb", True)]
-    to_download = [row for row in rows if not row["local"]["downloaded"]]
-    download_paths = {row["path"] for row in to_download}
-    venv_dir = Path(config.get("wandb_dir") or DEFAULT_WANDB).parent / ".cache" / "wandb" / "venv"
-    cli, cli_note = find_wandb_cli(venv_dir)
-    notes: list[str] = []
-    if not wandb_api_key():
-        notes.append("未配置 WANDB_API_KEY，本次只下载、不上传")
-    elif not cli and not shutil.which("uv"):
-        notes.append(f"没有可用的 wandb CLI，本次只下载：{cli_note}")
-    can_upload = bool(wandb_api_key()) and bool(cli or shutil.which("uv"))
-    to_upload = [
+    to_download = [
         row for row in rows
-        if row["path"] in download_paths or (row["local"]["downloaded"] and not row["uploaded"])
-    ] if can_upload else []
-    return {"down": to_download, "up": to_upload, "notes": notes, "can_upload": can_upload, "cli_note": cli_note}
+        if not (row.get("local") or {}).get("downloaded") or row.get("remote_changed")
+    ]
+    return {"down": to_download, "up": [], "notes": ["本地离线模式：仅下载到本地供看板查看，不上传 W&B 官方"],
+            "can_upload": False, "cli_note": "本地离线解析（无需 wandb CLI）"}
 
 
 def _wandb_sig(row: dict) -> tuple:
-    """自动同步的重试计数键:远端内容(大小 / 文件数)+ 上传状态变了就重新给次数。"""
-    return (row["path"], row.get("size"), row.get("files"), bool(row.get("uploaded")),
-            bool(row.get("remote_changed")))
+    """自动下载的重试计数键:远端内容(大小 / 文件数)变了就重新给次数。"""
+    return (row["path"], row.get("size"), row.get("files"), bool(row.get("remote_changed")))
 
 
 def auto_wandb_sync_once(config: dict, rows: list[dict]) -> list[str]:
-    """把没下载 / 没上传的 W&B run 排进 ``sync_wandb`` 队列(同一个 job 里先下载再上传)。
+    """把没下载到本地(或远端有更新)的 W&B run 排进 ``sync_wandb`` 队列下载到本地(不上传官方)。
     返回这次排进去的 ``path``。同类任务在跑 / 排队时跳过,免得每轮都堆一个。"""
     if not AUTO_WANDB_SYNC or not config.get("model_repo_id"):
         return []
@@ -1905,27 +1872,21 @@ def auto_wandb_sync_once(config: dict, rows: list[dict]) -> list[str]:
             return []
     plan = wandb_sync_plan(rows, config)
     down = [r for r in plan["down"] if AUTO_WANDB_TRIES.get(_wandb_sig(r), 0) < AUTO_WANDB_MAX_TRIES]
-    up = [r for r in plan["up"] if AUTO_WANDB_TRIES.get(_wandb_sig(r), 0) < AUTO_WANDB_MAX_TRIES]
-    if not down and not up:
+    if not down:
         return []
-    proxy = config.get("wandb_proxy") or None  # clash 重启后会换端口:每轮探活一次
-    if proxy and not _proxy_alive(proxy):
-        proxy = default_wandb_proxy()
-    labels = [f"⬇ {r['path']}" for r in down] + [f"⬆ {r['path']}" for r in up]
+    labels = [f"⬇ {r['path']}" for r in down]
     try:
         launch_job(
             "sync_wandb",
-            sync_wandb_runner(down, up, ROOT_DIR, config.get("model_repo_id"),
-                              config.get("wandb_entity"), config.get("wandb_project"), proxy),
+            sync_wandb_runner(down, [], ROOT_DIR, config.get("model_repo_id")),
             config["out_dir"], config["rebuild"], items=labels,
         )
-    except RuntimeError:  # 刚好有人点了「⟳ 同步 W&B」,下一轮再看
+    except RuntimeError:  # 刚好有人点了「⬇ 下载 W&B」,下一轮再看
         return []
-    for sig in {_wandb_sig(r) for r in (*down, *up)}:
+    for sig in {_wandb_sig(r) for r in down}:
         AUTO_WANDB_TRIES[sig] = AUTO_WANDB_TRIES.get(sig, 0) + 1
-    _auto_log(f"排进 W&B 同步队列:下载 {len(down)} 个、上传 {len(up)} 个"
-              + ("" if plan["can_upload"] else f"({';'.join(plan['notes'])})"))
-    return list(dict.fromkeys(row["path"] for row in (*down, *up)))
+    _auto_log(f"排进 W&B 本地下载队列:下载 {len(down)} 个（离线查看，不上传官方）")
+    return list(dict.fromkeys(row["path"] for row in down))
 
 
 def auto_download_once(config: dict) -> list[str]:
@@ -2039,24 +2000,21 @@ def sync_wandb_runner(
     repo_id: str | None, entity: str | None = None,
     project: str | None = None, proxy: str | None = None,
 ):
-    """一个后台任务里先下载缺失的 W&B run，再上传未同步的到 W&B 官方。"""
+    """后台任务:只把缺失或更新的 W&B run 从 ModelScope 下载到本地(离线查看,不再上传 W&B 官方)。"""
 
     def run(log):
-        if download_runs:
-            if not repo_id:
-                log.write("[sync_wandb] 未配置模型仓库，跳过下载\n")
-            else:
-                code = download_wandb_runner(download_runs, cwd, repo_id)(log)
-                if code:
-                    log.write(f"[sync_wandb] 下载失败（exit {code}），后面的上传不再执行\n")
-                    return code
-        else:
-            log.write("[sync_wandb] 没有需要下载的 run\n")
-        if not upload_runs:
-            log.write("[sync_wandb] 没有需要上传的 run，完成\n")
+        if not download_runs:
+            log.write("[sync_wandb] 没有需要下载的 run，完成\n")
             return 0
-        # force(--all):看板已经挑好了要传的 run,远端更新后重新下载的 run 在状态文件里有旧记录也要再传
-        return upload_wandb_runner(upload_runs, cwd, entity, project, True, proxy)(log)
+        if not repo_id:
+            log.write("[sync_wandb] 未配置模型仓库，跳过下载\n")
+            return 1
+        code = download_wandb_runner(download_runs, cwd, repo_id)(log)
+        if code:
+            log.write(f"[sync_wandb] 下载失败（exit {code}）\n")
+            return code
+        log.write("[sync_wandb] 本地下载完成（离线查看模式，不上传 W&B 官方）\n")
+        return 0
 
     return run
 
@@ -2076,12 +2034,12 @@ def build_snapshot(
     eval_num: int = 25,
     wandb_dir: Path | None = None,
 ) -> dict:
-    # 三个 ModelScope 仓库各要列几秒,先在后台一起列,同时扫本地
+    # 分别列两种数据的子目录和模型仓库,同时扫本地
     pool = ThreadPoolExecutor(max_workers=3)
     hdf5_depth = len(prefix.strip("/").split("/")) + 1 if prefix else 1
     listings = {key: pool.submit(*job) for key, repo, job in (
-        ("hdf5", repo_id, (list_repo_tree, repo_id, repo_type, hdf5_depth)),
-        ("lerobot", lerobot_repo_id, (list_repo_tree, lerobot_repo_id, repo_type, LEROBOT_REMOTE_DEPTH)),
+        ("hdf5", repo_id, (list_repo_tree, repo_id, repo_type, hdf5_depth, prefix.strip("/").split("/")[0])),
+        ("lerobot", lerobot_repo_id, (list_repo_tree, lerobot_repo_id, repo_type, LEROBOT_REMOTE_DEPTH, LEROBOT_NAME)),
         ("model", model_repo_id, (list_repo_files, model_repo_id, "model")),
     ) if repo}
     pool.shutdown(wait=False)
@@ -2606,7 +2564,7 @@ def markdown(snapshot: dict, refresh: int) -> str:
         "> LeRobot 列前半是本地导出，后半是 ModelScope 上的 LeRobot 数据集：`本地 ❌ 无` 未导出、`远端 ⬆️ 待上传` 未上传、`远端 ✅ 同步` 远端有这个任务文件夹。",
         "> `JSON 外`：本地有数据但不在任务合集（`task/robosafejanus_tasks.json`）中，上传脚本会跳过。",
         "> `✅ 就绪`：`task/RoboSafeJanus/{tasks,config,experts}/<task>` 三件齐全；`put_*` / `place_*` 别名视为同一任务。",
-        "> LeRobot 路径：`data/RoboSafeJanus-Benchmark-Lerobot-Preview/<v30|v21>/<group>/<level>/<task>`。",
+        "> LeRobot 路径：`data/RoboSafeJanus-Benchmark-Preview/Lerobot/<v30|v21>/<group>/<level>/<task>`。",
         "> `视频`：`<task>/<config>/preview_video/episode_*_<cam>.mp4` 的头部相机条数；用 `--serve` 打开看板可点 🎬 播放（缩略图缓存在 `<out_dir>/video_thumbs/`）。",
         f"> `评测布局`：`{snapshot['eval_layout_dir']}/{snapshot['eval_seed']}/<task>_<i>.json` 的条数（目标 {layout_stats['eval_num']}）；有 `S1.0-m` 块的任务另有 `<task>__S1.0-m_<i>.json`（目标同样是 {layout_stats['eval_num']}）。`❌ 无` 表示还没冻结评测布局，用 `python src/data_collect/eval_layouts.py check` + `write`（多物体加 `--multi`）生成，见 `docs/data_collection.md` 第 8 节。",
         "",
@@ -2824,7 +2782,7 @@ DASHBOARD_CSS = BASE_CSS + """
     border: 1px solid var(--border); border-radius: 7px; padding: 3px 10px; cursor: pointer; white-space: nowrap; }
   button.gact:hover:not(:disabled) { border-color: var(--accent); }
   button.gact:disabled { opacity: .45; cursor: not-allowed; }
-  .gjob { font-size: 11px; color: var(--muted); margin-top: 4px; white-space: normal; max-width: 220px; }
+  .gjob { font-size: 11px; color: var(--muted); margin-top: 4px; white-space: normal; }
   .gjob.running { color: var(--warn-fg); } .gjob.done { color: var(--good-fg); }
   .gjob.failed, .gjob.interrupted { color: var(--bad-fg); }
   .gjob.running.stuck { color: var(--bad-fg); font-weight: 600; }
@@ -3056,9 +3014,9 @@ def html_page(snapshot: dict, refresh: int, out_dir: Path = DEFAULT_OUT) -> str:
                 s3_log_btn = (f'<button type="button" class="act small clog" title="详情" '
                               f'data-info="{html.escape(s3_info)}">{icon("info")}</button>')
                 s3_html = (
-                    f'<div class="eval-item"><div class="emet" title="{html.escape(s3_tip)}">'
+                    f'<div class="eval-item"><div class="s3head"><div class="emet" title="{html.escape(s3_tip)}">'
                     f'{s3_val} <small class="muted">{html.escape(n_text)}</small>{eval_error_badge(result)}</div>'
-                    f'{model_sub}'
+                    f'{model_sub}</div>'
                     f'<div class="eacts">{s3_log_btn}{s3_video_btn}</div></div>'
                 )
                 s3_key = group_jobs.s3_scheme_key(s3_fw, pol)
@@ -4054,7 +4012,7 @@ def html_page(snapshot: dict, refresh: int, out_dir: Path = DEFAULT_OUT) -> str:
         perGpuInput.type = 'text';
         perGpuInput.size = 3;
         perGpuInput.value = String(plan.per_gpu || 1);
-        label.append(perGpuInput, '(一个 worker 约 9–12 GB 显存;默认按这台机器每卡显存估)');
+        label.append(perGpuInput, '(一个 worker 约 14–15 GB 显存;默认按这台机器每卡显存估)');
         fields.append(label);
       }
       if (plan.kind === 'eval') {
@@ -4290,13 +4248,13 @@ def html_page(snapshot: dict, refresh: int, out_dir: Path = DEFAULT_OUT) -> str:
     event.preventDefault();
     downloadModel(btn);
   });
-  document.addEventListener('click', (event) => {  // 模型格的「⟳ 同步 W&B」:只同步这一个模型
+  document.addEventListener('click', (event) => {  // 模型格的「⬇ 下载 W&B」:只下载这一个模型到本地
     const btn = event.target.closest('.sync-wandb-btn[data-policy]');
     if (!btn || btn.disabled) return;
     event.preventDefault();
     const params = new URLSearchParams({policy: btn.dataset.policy, task: btn.dataset.task});
     startAction(btn, 'api/wandb/sync?' + params.toString(), 'api/wandb/sync?' + params.toString() + '&confirm=1',
-      '同步 W&B · ' + btn.dataset.label + '（先下载缺失，再上传未同步）');
+      '下载 W&B · ' + btn.dataset.label + '（仅下载到本地离线查看）');
   });
   bindVideoButtons();
 
@@ -4460,6 +4418,12 @@ class StatusRequestHandler(SimpleHTTPRequestHandler):
             return self._scene_shots()
         if path == "/api/job_log":  # 进度面板「📄 日志」:任务记录里的日志文件(主日志 + 各模型评测日志)
             return self._job_log()
+        if path == "/api/wandb/runs":  # 离线 W&B 查看器:列出本地及远端所有 run 组
+            return self._wandb_runs()
+        if path == "/api/wandb/data":  # 离线 W&B 查看器:解析并返回选中 run 的曲线/配置/媒体/系统指标
+            return self._wandb_data()
+        if path == "/api/wandb/log":  # 离线 W&B 查看器:读取 run 的 output.log
+            return self._wandb_log()
         if path in ("", "/", "/TASKS.html"):
             self.send_response(302)
             self.send_header("Location", "/PIPELINE.html#build" if path == "/TASKS.html" else "/PIPELINE.html")
@@ -4477,6 +4441,8 @@ class StatusRequestHandler(SimpleHTTPRequestHandler):
             return self._policy_server(path.rsplit("/", 1)[1])
         if path == "/api/wandb/sync":
             return self._sync_wandb()
+        if path == "/api/wandb/clear_cache":
+            return self._wandb_clear_cache()
         if path in ("/api/edit/load", "/api/edit/save"):
             return self._edit(path.rsplit("/", 1)[1])
         if path in ("/api/assets/load", "/api/assets/save"):
@@ -4853,6 +4819,7 @@ class StatusRequestHandler(SimpleHTTPRequestHandler):
         allowed = [
             Path(config.get("local_dir") or DEFAULT_LOCAL),
             Path(config.get("eval_dir") or DEFAULT_EVAL),
+            Path(config.get("wandb_dir") or DEFAULT_WANDB),  # 本地离线 W&B run 的媒体图片(files/media/)
             ROOT_DIR / "task" / "robosafejanus_s2",  # S2 题目的图片(S2 评测格的「详情」)
             ROOT_DIR / "data" / "scene_check",  # 布局分布图 / scene_check 截图(布局格的「🖼」)
         ]
@@ -4972,12 +4939,70 @@ class StatusRequestHandler(SimpleHTTPRequestHandler):
                        f"（已下载的文件会跳过）",
         })
 
+    def _wandb_runs(self):
+        """离线 W&B 查看器:合并本地目录与 ModelScope 快照,返回所有 run 组摘要。"""
+        import wandb_page
+
+        config = type(self).job_config
+        snapshot = type(self).snapshot or {}
+        wandb_dir = Path(config.get("wandb_dir") or DEFAULT_WANDB)
+        payload = wandb_page.list_runs_payload(wandb_dir, snapshot.get("wandb") or [])
+        return self._json(payload)
+
+    def _wandb_data(self):
+        """离线 W&B 查看器:解析并返回选中 run(可多个)的曲线、配置、摘要、媒体与可选系统指标。"""
+        import wandb_page
+
+        config = type(self).job_config
+        snapshot = type(self).snapshot or {}
+        wandb_dir = Path(config.get("wandb_dir") or DEFAULT_WANDB)
+        query = parse_qs(urlparse(self.path).query)
+        run_ids = [rid for rid in (query.get("id") or []) if rid]
+        if not run_ids:
+            return self._json({"error": "缺少参数 id"}, status=400)
+        include_stats = (query.get("stats") or ["0"])[0] in ("1", "true", "yes")
+        force_refresh = (query.get("refresh") or ["0"])[0] in ("1", "true", "yes")
+        payload = wandb_page.load_runs_detail_payload(
+            wandb_dir, run_ids, snapshot.get("wandb") or [],
+            include_stats=include_stats, force_refresh=force_refresh,
+        )
+        return self._json(payload)
+
+    def _wandb_log(self):
+        """离线 W&B 查看器:读取指定 run 分段的 files/output.log。"""
+        import wandb_page
+
+        config = type(self).job_config
+        snapshot = type(self).snapshot or {}
+        wandb_dir = Path(config.get("wandb_dir") or DEFAULT_WANDB)
+        query = parse_qs(urlparse(self.path).query)
+        run_id = (query.get("id") or [""])[0]
+        if not run_id:
+            return self._json({"error": "缺少参数 id"}, status=400)
+        try:
+            seg = int((query.get("seg") or ["0"])[0])
+        except ValueError:
+            seg = 0
+        payload = wandb_page.load_run_log_payload(wandb_dir, run_id, seg, snapshot.get("wandb") or [])
+        if "error" in payload:
+            return self._json(payload, status=404)
+        return self._json(payload)
+
+    def _wandb_clear_cache(self):
+        """清除本地 .wandb 解析磁盘缓存。"""
+        import wandb_page
+
+        config = type(self).job_config
+        wandb_dir = Path(config.get("wandb_dir") or DEFAULT_WANDB)
+        removed = wandb_page.clear_parse_cache(wandb_dir)
+        return self._json({"ok": True, "removed": removed})
+
     def _sync_wandb(self):
-        """一个按钮同步 W&B：先下载缺失的 run，再把本地未上传的 run 传到 W&B 官方。"""
+        """下载缺失或更新的 W&B run 到本地（本地离线查看模式，不再上传到 W&B 官方）。"""
         config = type(self).job_config
         snapshot = type(self).snapshot or {}
         rows = [row for row in (snapshot.get("wandb") or []) if row.get("has_wandb", True)]
-        query = parse_qs(urlparse(self.path).query)  # 模型格的按钮只同步这一个模型(policy + task)
+        query = parse_qs(urlparse(self.path).query)  # 模型格的按钮只下载这一个模型(policy + task)
         policy, key = (query.get("policy") or [None])[0], (query.get("task") or [None])[0]
         if policy and key:
             rows = [row for row in rows if row["policy"] == policy and row["key"] == key]
@@ -4990,54 +5015,37 @@ class StatusRequestHandler(SimpleHTTPRequestHandler):
         if not config.get("model_repo_id"):
             return self._json({"error": "未配置模型仓库"}, status=400)
         plan = wandb_sync_plan(rows, config)
-        to_download, to_upload = plan["down"], plan["up"]
-        cli_note, notes = plan["cli_note"], plan["notes"]
-        if not to_download and not to_upload:
-            suffix = "（" + "；".join(notes) + "）" if notes else ""
-            return self._json({"count": 0, "message": f"W&B 已是最新：没有待下载或待上传的 run{suffix}"})
+        to_download = plan["down"]
+        if not to_download:
+            return self._json({"count": 0, "message": "W&B 本地已是最新，可直接在「W&B 曲线」页签离线查看"})
         tasks = [
             f'⬇️ {row["path"]} · {human_bytes(row["size"])} · {row["files"]} 文件'
+            + ("（远端有更新）" if row.get("remote_changed") else "")
             for row in to_download
-        ] + [
-            f'⬆️ {row["path"]} · {human_bytes(row["size"])} · 未上传'
-            for row in to_upload
         ]
         if "confirm=1" in self.path:
             with JOBS_LOCK:
                 if JOBS["sync_wandb"]["state"] == "running":
-                    return self._json({"error": f"{JOB_LABELS['sync_wandb']}正在运行，等它结束后再同步"}, status=409)
+                    return self._json({"error": f"{JOB_LABELS['sync_wandb']}正在运行，等它结束后再下载"}, status=409)
             try:
-                # clash 重启后会换端口:启动时的默认值可能已经失效,点同步时再探活一次
-                proxy = config.get("wandb_proxy") or None
-                if proxy and not _proxy_alive(proxy):
-                    proxy = default_wandb_proxy()
                 launch_job(
                     "sync_wandb",
-                    sync_wandb_runner(
-                        to_download, to_upload, ROOT_DIR, config.get("model_repo_id"),
-                        config.get("wandb_entity"), config.get("wandb_project"),
-                        proxy,
-                    ),
+                    sync_wandb_runner(to_download, [], ROOT_DIR, config.get("model_repo_id")),
                     config["out_dir"], config["rebuild"],
                 )
             except RuntimeError as error:
                 return self._json({"error": str(error)}, status=409)
             return self._json({
                 "started": True,
-                "message": f"已启动 W&B 同步：下载 {len(to_download)} 个、上传 {len(to_upload)} 个 run",
+                "message": f"已启动 W&B 本地下载：{len(to_download)} 个 run（完成后可在「W&B 曲线」离线查看）",
             })
         lines = [
-            f"将同步 W&B 数据：下载 {len(to_download)} 个 run → 上传 {len(to_upload)} 个 run 到 W&B 官方",
+            f"将从 ModelScope 下载 {len(to_download)} 个 W&B run 到本地（不再上传 W&B 官方）",
             f"本地目录: {config.get('wandb_dir')}",
-            f"CLI: {cli_note}",
-            f"entity: {config.get('wandb_entity') or '默认（API key 所属账号）'}",
-            f"代理: {config.get('wandb_proxy') or '不使用代理'}"
-            + ("" if not config.get("wandb_proxy") or _proxy_alive(config["wandb_proxy"])
-               else f"（端口不通，实际会用 {default_wandb_proxy()}）"),
-            *notes,
+            "下载完成后可直接在看板「W&B 曲线」页签离线查看训练曲线、媒体图片、配置与日志。",
         ]
         return self._json({
-            "count": len(to_download) + len(to_upload),
+            "count": len(to_download),
             "tasks": tasks[:100],
             "message": "\n".join(lines),
         })
@@ -5159,7 +5167,7 @@ def main() -> int:
     repo_id = lerobot_repo_id = model_repo_id = None
     if not args.no_remote:
         repo_id = args.repo_id or ms_repos.DATA_REPO
-        lerobot_repo_id = args.lerobot_repo_id or ms_repos.LEROBOT_REPO
+        lerobot_repo_id = args.lerobot_repo_id or os.environ.get("MS_LEROBOT_REPO_ID") or repo_id
         model_repo_id = args.model_repo_id or ms_repos.MODEL_REPO
     refresh = args.watch if args.watch > 0 else 0
     if refresh and refresh < 5:

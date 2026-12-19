@@ -369,6 +369,21 @@ bash scripts/robodojo.sh eval --policy-dir XPolicyLab/policy/GPT_6_Astra_Direct_
 - 布局生成:`python src/data_collect/eval_layouts.py variant --task <t> --variant S3.0-s --copy`(S3.0-m 复用 S1.0-m,
   需要先有该任务的多物体布局)。
 
+#### 批量评测(显式策略列表)
+
+一个任务一个变体、多个模型一起评时,用 `group_jobs` 的 `--policies`(逗号分隔;看板仍用单个 `--policy`):
+
+```bash
+# 只出计划(续评 / 跳过原因 / 远端缺什么)
+python scripts/internal/group_jobs.py plan eval <group> <task> --policies Pi_0,GR00T_N17 --variant S1.3
+# 后台起;--gpus 两两一对(policy 卡,sim 卡),一个 job 内部按模型摊到卡对
+python scripts/internal/group_jobs.py start eval <group> <task> --policies Pi_0,GR00T_N17 --variant S1.3 \
+  --machine <machine> --gpus 0,1,2,3
+```
+
+`start` / `run` / `stop` 的记录键用规范化后的策略列表(排序后 `+` 连接),所以停止时给同一个列表即可。
+这套流程由 `/rsj-eval` 技能编排(按任务优先排卡、盯进度、异常只报告、远端拉回核对)。
+
 ### 4.3 内部流程
 
 ```text

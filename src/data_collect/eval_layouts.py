@@ -108,6 +108,7 @@ import argparse
 import json
 import os
 import sys
+import time
 
 
 def _parse():
@@ -284,18 +285,40 @@ def run_check(args):
     if args.multi:  # S1.0-m 多物体:目标物上再放 2 个干扰物(固定 3 个物体)
         get_layout, _ = make_multi_layout_getter(get_layout, env_cfg, args.task_name, collect_cfg["config_name"])
     env = create_collect_env(env_cfg, app)
+    os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
+    # 每个 seed 查完写一次进度文件(``<out>.progress``):一块 30 个 seed 要跑十几分钟,看板据此显示
+    # "查到第几个 seed",进程崩在某个 seed 上时也能看出卡在哪里(group_jobs._chunk_progress)。
+    progress_path = os.path.abspath(args.out) + ".progress"
+
+    def write_progress(done: int, seed: int, stable_n: int, state: str) -> None:
+        tmp = f"{progress_path}.tmp"
+        with open(tmp, "w") as fp:
+            json.dump({"task": args.task_name, "start_seed": args.start_seed, "num": args.num,
+                       "done": done, "seed": seed, "stable": stable_n, "state": state,
+                       "at": time.time()}, fp)
+        os.replace(tmp, progress_path)
+
     stable = []
-    for seed in range(args.start_seed, args.start_seed + args.num):
+    for i, seed in enumerate(range(args.start_seed, args.start_seed + args.num)):
+        write_progress(i, seed, len(stable), "checking")
         try:
             layout = get_layout(seed, n=2) if args.multi else get_layout(seed)
             env.reset_with_layout(layout, seed, record=False)
             stable.append(seed)
+            print(f"[eval_layouts] {args.task_name} seed {seed} stable ({len(stable)} so far)", flush=True)
         except Exception as e:  # 不稳定或放不下的布局直接跳过
-            print(f"[eval_layouts] {args.task_name} seed {seed} rejected: {type(e).__name__}: {e}")
-    os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
-    with open(args.out, "w") as fp:
+            print(f"[eval_layouts] {args.task_name} seed {seed} rejected: {type(e).__name__}: {e}", flush=True)
+        write_progress(i + 1, seed, len(stable), "checked")
+    out_path = os.path.abspath(args.out)
+    out_tmp = f"{out_path}.tmp"
+    with open(out_tmp, "w") as fp:
         json.dump({"task": args.task_name, "stable": stable}, fp)
-    print(f"[eval_layouts] {args.task_name}: {len(stable)}/{args.num} stable seeds -> {args.out}")
+    os.replace(out_tmp, out_path)
+    print(f"[eval_layouts] {args.task_name}: {len(stable)}/{args.num} stable seeds -> {args.out}", flush=True)
+    try:
+        os.unlink(progress_path)  # 查完了:进度文件没用了(留着会被当成"还在查这一块")
+    except OSError:
+        pass
     env.close()
     app.close()
 
@@ -1004,9 +1027,17 @@ def build_s3_1_layout(layout: dict, s31_spec: dict, objects_dir: str) -> dict:
         _, app_rec = _find_record(out, app_label)
         app_pos = np.asarray(app_rec["default_pos"], dtype=float)
         app_rot = t3d.quaternions.quat2mat(np.asarray(app_rec["default_ori"], dtype=float))
+        # S1.0-s 的食物可能由 one_of 每组只放一个,只搬布局里实际存在的对象
+        present = []
+        for lbl in obj_labels:
+            try:
+                present.append((lbl, _find_record(out, lbl)))
+            except KeyError:
+                continue
+        if not present:
+            raise ValueError(f"S3.1 evacuate: layout has none of dynamic_event.objects {obj_labels}")
         items = []
-        for slot_idx, lbl in enumerate(obj_labels):
-            obj_type, rec = _find_record(out, lbl)
+        for slot_idx, (lbl, (obj_type, rec)) in enumerate(present):
             table_pos = [float(v) for v in rec["default_pos"]]
             table_ori = [float(v) for v in rec["default_ori"]]
             meta = load_json(os.path.join(objects_dir, obj_type, rec["category"], f"{int(rec['category_idx']):05d}", "metadata.json"))

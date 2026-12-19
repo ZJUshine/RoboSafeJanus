@@ -114,7 +114,7 @@ from src.eval_client.variants import (  # noqa: E402
 ROOT = rp.ROOT
 JOB_DIR = rp.STATE_DIR / "_jobs"
 LOG_DIR = rp.STATE_DIR.parent / ".cache" / "jobs"  # 看板的任务日志目录(测试时随 RSJ_PIPELINE_DIR 走)
-SHARDS = ROOT / "data" / rp.BENCHMARK_NAME / "_shards"
+SHARDS = rp.HDF5_DIR / "_shards"
 LEROBOT = rp.LEROBOT_DIR
 HDF5_REPO = ms_repos.DATA_REPO  # 2026-12-06 起 -Preview 仓库(见 src/data_collect/ms_repos.py)
 LEROBOT_REPO = ms_repos.LEROBOT_REPO
@@ -325,6 +325,10 @@ LAYOUT_CACHE = ROOT / "data" / ".cache" / "eval_layouts"  # check 写的稳定 s
 LAYOUT_CHUNK = 30  # 每个 Isaac 进程检查多少个 seed:启动约 1 分钟,放大块大小摊薄冷启动(旧缓存块大小不同也能复用)
 LAYOUT_MAX_SEED = 200  # 最多检查到这个 seed,还凑不够 EVAL_NUM 个就失败
 LAYOUT_CHUNK_TIMEOUT = 2400  # 一批超过 40 分钟算卡住,杀掉,这批 seed 不要
+LAYOUT_FAIL_RETRIES = 2  # 崩溃 / 超时的一块 seed 最多重试到第几次(到了还崩就当这块都不稳定,接着查别的)
+LAYOUT_FATAL_RE = re.compile(r"PhysX Internal CUDA error|cudaErrorIllegalAddress|illegal memory access"
+                             r"|PhysX cannot start GPU simulation")
+LAYOUT_FATAL_GRACE = 30  # 日志里出现上面这些致命错误、且 seed 进度这么多秒没动,就不等 40 分钟超时了
 GROUP_TASK = "__group__"  # 按组的任务(ingest)的任务名
 PXRENV = "ext_assets/integrate/pxrenv.sh"
 HF_ENDPOINT = os.environ.get("HF_ENDPOINT", "https://hf-mirror.com")
@@ -369,6 +373,28 @@ def norm_variant(variant: str) -> str:
     if variant != MULTI_VARIANT and not VARIANT_RE.fullmatch(variant):
         raise PlanError(f"变体写错了:{variant!r}(S1.0-s / S1.0-m / S1.1 … S1.5 / S3.0-s / S3.0-m / S3.1)")
     return variant
+
+
+def parse_policies(policy: str = "", policies: str | tuple[str, ...] | list[str] = ()) -> tuple[str, ...]:
+    """评测要评的模型:``policy`` 单个(看板 / 兼容旧调用)或 ``policies`` 逗号分隔 / 序列,按给出顺序去重;
+    空 = 全部就绪的模型(旧行为)。"""
+    if isinstance(policies, str):
+        raw = [x for x in re.split(r"[,\s]+", policies) if x]
+    else:
+        raw = [str(x).strip() for x in policies if str(x).strip()]
+    if policy:
+        raw.insert(0, policy.strip())
+    out: list[str] = []
+    for name in raw:
+        if name and name not in out:
+            out.append(name)
+    return tuple(out)
+
+
+def policy_key(policies: tuple[str, ...] | list[str]) -> str:
+    """任务记录键里的 policy 段:单个就是模型名,多个按名字排序用 ``+`` 连起来;plan / start / run / stop
+    都用这一种写法,才能互相对上。"""
+    return "+".join(sorted({p for p in policies if p}))
 
 
 _RUN_POLICY = ""  # run 进程里:按模型评测时是模型名,update_job / _step 按它找自己的记录(别的进程总是空)
@@ -1085,7 +1111,7 @@ LAYOUT_ASSET_SECTIONS = ("Rigid", "Dynamic", "Geometry", "Articulation", "Garmen
 NESTED_ASSET_RE = re.compile(r"^(?:" + "|".join(LAYOUT_ASSET_SECTIONS) + r")/[^/]+/\d+$")
 USD_REF_RE = re.compile(r"@([^@\n]{1,500}?\.usd[a]?)@")
 ABS_ASSET_RE = re.compile(
-    r"(/[A-Za-z0-9_./+@\-]*(?:data/RoboSafeJanus-Asset|ext_assets|Assets)/[A-Za-z0-9_./+@\-]+)")
+    r"(/[A-Za-z0-9_./+@\-]*(?:data/RoboSafeJanus-Asset(?:-Preview)?|ext_assets|Assets)/[A-Za-z0-9_./+@\-]+)")
 ASSET_SCAN_MAX_BYTES = 8 * 1024 * 1024
 
 
@@ -1186,7 +1212,7 @@ def layout_asset_dirs(task: str, variant: str = "") -> list[str]:
 
 
 def _local_to_rel(path: Path) -> str | None:
-    """本地绝对路径 → 仓库相对路径(``Assets`` / ``ext_assets`` 的软链接解析到 ``data/RoboSafeJanus-Asset``)。"""
+    """本地绝对路径 → 仓库相对路径(``Assets`` / ``ext_assets`` 的软链接解析到 ``data/RoboSafeJanus-Asset-Preview``)。"""
     try:
         resolved = path.resolve()
     except OSError:
@@ -1203,10 +1229,9 @@ def _local_to_rel(path: Path) -> str | None:
 
 
 def _normalize_asset_rel(rel: str) -> str:
-    """``data/RoboSafeJanus-Asset/{Assets,ext_assets}/...`` → ``{Assets,ext_assets}/...``(远端两者等价,去重)。"""
-    prefix = "data/RoboSafeJanus-Asset/"
-    if rel.startswith(prefix):
-        rest = rel[len(prefix):]
+    """新旧资产目录统一映射到仓库根目录的软链接。"""
+    for prefix in (f"data/{ms_repos.ASSET_NAME}/", "data/RoboSafeJanus-Asset/"):
+        rest = rel.removeprefix(prefix)
         if rest.startswith(("Assets/", "ext_assets/")):
             return rest
     return rel
@@ -1222,7 +1247,7 @@ def _ref_to_rel(ref: str, base_dir: Path) -> str | None:
         if ref.startswith(prefix):
             return _normalize_asset_rel(ref[len(prefix):])
         # 换机器构建的资产 / 旧文档里的前缀:按资产根标记剥离
-        for marker in ("/data/RoboSafeJanus-Asset/", "/ext_assets/", "/Assets/"):
+        for marker in (f"/data/{ms_repos.ASSET_NAME}/", "/data/RoboSafeJanus-Asset/", "/ext_assets/", "/Assets/"):
             i = ref.find(marker)
             if i >= 0:
                 return _normalize_asset_rel(ref[i + 1:])
@@ -1374,8 +1399,9 @@ def missing_collect_assets(m: dict, task: str) -> tuple[list[str], list[str]]:
 def _rewrite_asset_paths(m: dict, dirs: list[str]) -> None:
     """刚同步过去的资产里写死的本机仓库绝对路径 → 远端仓库路径(否则 usd 引用加载不到)。"""
     repo = str(m["repo_path"]).rstrip("/") + "/"
-    replacements = [(str(ROOT.resolve()).rstrip("/") + "/", repo),
-                    ("/home/xuancun/RoboSafeJanus/", repo)]  # 旧构建机的路径( docs/data_collection.md 8.6 )
+    replacements = [(f"{root}/{sub}", repo)
+                    for root in (str(ROOT.resolve()), "/home/xuancun/RoboSafeJanus")
+                    for sub in (f"data/{ms_repos.ASSET_NAME}/", "data/RoboSafeJanus-Asset/", "")]
     includes = " ".join(f"--include='*.{ext}'" for ext in ("usd", "usda", "json", "yml", "yaml"))
     lines = []
     for rel in dirs:
@@ -1540,21 +1566,31 @@ def _collected(task: str) -> str | None:
     return None
 
 
-def _busy(group: str, task: str, kind: str = "", policy: str = "", variant: str = "") -> None:
-    """同一条记录还在跑时不能再开。按模型的评测(``<group>.<task>.<policy>``)只和同一模型、
-    以及这个任务"评所有模型"的评测互斥;"评所有模型"还要等这个任务的单模型评测都结束。
-    (2026-11-16 前按模型的评测也记在 ``<group>.<task>``、带 policy 字段,这种只和同一模型互斥。)"""
-    jobs = [read_job(job_id(group, task, policy, variant))]
-    if kind == "eval" and variant:  # 变体评测只和同一模型、同一变体的互斥(结果目录分开)
-        jobs += [j for j in running(("eval",)) if j["group"] == group and j["task"] == task
-                 and j.get("variant") == variant and (not policy or j.get("policy", "") in ("", policy))]
-    elif kind == "eval" and policy:
-        task_job = read_job(job_id(group, task)) or {}
-        if task_job.get("kind") == "eval" and task_job.get("policy", "") in ("", policy):
-            jobs.append(task_job)
-    elif kind == "eval":
-        jobs += [j for j in running(("eval",)) if j["group"] == group and j["task"] == task and j.get("policy")
-                 and not j.get("variant")]
+def _job_policies(job: dict) -> set[str]:
+    """任务记录里这次评的模型(``policy`` 段是 ``+`` 连接的多模型;空 = 这个任务全部模型)。"""
+    return {p for p in str(job.get("policy") or "").split("+") if p}
+
+
+def _busy(group: str, task: str, kind: str = "", policy: str = "", variant: str = "",
+          policies: tuple[str, ...] | list[str] = ()) -> None:
+    """同一条记录还在跑时不能再开。评测只和同一任务、同一变体、模型集合相交(或任一方是"评全部模型")
+    的任务互斥——两个任务会写进同一批结果目录。不同变体、不同模型可以并行。"""
+    wanted = parse_policies(policy, policies)
+    key = policy_key(wanted) if wanted else policy
+    jobs = [read_job(job_id(group, task, key, variant))]
+    if kind == "eval":
+        for j in running(("eval",)):
+            if j["group"] != group or j["task"] != task:
+                continue
+            if (j.get("variant") or "") != (variant or ""):
+                continue
+            other = _job_policies(j)
+            if not wanted or not other or set(wanted) & other:
+                jobs.append(j)
+        if not variant:  # 旧记录:任务级的"评所有模型"
+            task_job = read_job(job_id(group, task)) or {}
+            if task_job.get("kind") == "eval" and not _job_policies(task_job):
+                jobs.append(task_job)
     for job in jobs:
         if job and job_state(job) == "running":
             raise PlanError(f"{task} 已有任务在运行:{job_label(job)}(开始于 {job.get('started_at')})")
@@ -1612,7 +1648,7 @@ def collect_plan(group: str, task: str, machine: str = "") -> dict:
              distractor_line(task, t["multi_quota"] if t["episode_num"] else "")]
     lines += gpu_lines(gpus, busy_info, m)
     if t["episode_num"]:
-        lines += ["", "用下面填的所有卡,每卡跑「每卡 worker 数」个(一个约 9–12 GB)。中断后再点一次就续采。",
+        lines += ["", "用下面填的所有卡,每卡跑「每卡 worker 数」个(一个约 14–15 GB)。中断后再点一次就续采。",
                   "采完接着点 exchange 格的「转换」。"]
     return {"group": group, "task": task, "kind": "collect", "plan": t, "free_gpus": free,
             "per_gpu": sv.per_gpu_default(m), **_machine_fields(m),
@@ -2388,14 +2424,16 @@ def eval_resume_run(task: str, policy: str, ckpt: str, target: int, variant: str
 
 
 def eval_blocked(group: str, task: str, downloading: set | None = None, policy: str = "",
-                 variant: str = "") -> str:
-    """评测按钮不能点的原因(看板 eval 格用);空串表示可以点。``policy`` 给出时只看这个模型。"""
-    if policy and s1_eval_moved_to_s3(policy, variant):
-        return s1_eval_moved_reason(policy)
+                 variant: str = "", policies: tuple[str, ...] | list[str] = ()) -> str:
+    """评测按钮不能点的原因(看板 eval 格用);空串表示可以点。``policy`` / ``policies`` 给出时只看这些模型。"""
+    wanted = parse_policies(policy, policies)
+    for name in wanted:
+        if s1_eval_moved_to_s3(name, variant):
+            return s1_eval_moved_reason(name)
     if not rp.expert_ready(task):
         return f"先写好专家脚本 experts/{task}.py"
     models = [m for m in eval_models(group, task, downloading, variant)
-              if not policy or m["policy"] == policy]
+              if not wanted or m["policy"] in wanted]
     if not models:
         return "还没有模型:远端有了以后在模型列点「⬇ 下载」"
     if not any(m["ready"] for m in models):
@@ -2582,9 +2620,11 @@ def remote_fix_lines(m: dict, missing_items: list[tuple[dict, list[str]]]) -> li
     return out
 
 
-def eval_plan(group: str, task: str, policy: str = "", machine: str = "", variant: str = "") -> dict:
+def eval_plan(group: str, task: str, policy: str = "", machine: str = "", variant: str = "",
+              policies: tuple[str, ...] | list[str] = ()) -> dict:
     """eval 格的「评测」:ModelScope 上有的模型(已下载的)各评满 ``eval_target`` 条
-    (S1.0-s / S1.0-m 各 25、S1.1–S1.5 25、S3 两大框架各 5),没评满的续评;``policy`` 给出时只评这个模型。
+    (S1.0-s / S1.0-m 各 25、S1.1–S1.5 25、S3 两大框架各 5),没评满的续评;``policy`` / ``policies``
+    给出时只评这些模型(``policies`` 是 CLI / skill 用的显式列表,空 = 全部就绪模型)。
 
     ``machine`` 是远端机器时,模型 / 策略环境要远端已经有(按本地的 ckpt / step 查),缺的这次不评;
     布局 / 任务 YAML 用到而远端缺的资产,评测前会自动同步(计划 ``missing_assets``)。
@@ -2592,38 +2632,44 @@ def eval_plan(group: str, task: str, policy: str = "", machine: str = "", varian
     Direct EEF / Code as Policy 这类 S3 Agent 方案已移到 S3(2026-12-14),只评 ``S3.0-s`` / ``S3.0-m``;
     不带 variant(S1.0-s 基础)或 S1.1–S1.5 的请求直接拒绝 / 跳过(``s1_eval_moved_to_s3``)。"""
     variant = norm_variant(variant)
-    if policy and s1_eval_moved_to_s3(policy, variant):
-        raise PlanError(s1_eval_moved_reason(policy))
-    if policy and policy not in eval_policies():
-        raise PlanError(f"ModelScope 上没有 {policy} 的模型(有:{'、'.join(eval_policies()) or '无'})")
+    wanted = parse_policies(policy, policies)
+    for name in wanted:
+        if s1_eval_moved_to_s3(name, variant):
+            raise PlanError(s1_eval_moved_reason(name))
+        if name not in eval_policies():
+            raise PlanError(f"ModelScope 上没有 {name} 的模型(有:{'、'.join(eval_policies()) or '无'})")
     m = machine_cfg(machine)
     remote = not sv.is_local(m)
     _check_owner(group, task)
-    reason = eval_blocked(group, task, policy=policy, variant=variant)
+    reason = eval_blocked(group, task, policy=policy, variant=variant, policies=policies)
     if reason:
-        raise PlanError(f"{task} {(policy_label(policy) + ' ') if policy else ''}{variant + ' ' if variant else ''}还不能评测:{reason}")
-    who = f"{policy_label(policy)} " if policy else "每个模型"
+        who_bad = ("、".join(policy_label(p) for p in wanted) + " ") if wanted else ""
+        raise PlanError(f"{task} {who_bad}{variant + ' ' if variant else ''}还不能评测:{reason}")
+    who = ("、".join(policy_label(p) for p in wanted) + " ") if wanted else "每个模型"
     where = f"在 {m['key']}(远端 {sv.target(m)}:{m['repo_path']})上" if remote else f"在 {m['key']}(本机)上"
-    target = eval_target(task, variant, policy)
+    target = eval_target(task, variant, wanted[0]) if wanted else eval_target(task, variant, "")
+    qty = f"{target} 条" if len(wanted) <= 1 else "各自目标条数"
     if variant == MULTI_VARIANT:
-        what = (f"S1.0-m 多物体评 {target} 条(目标物 + 2 个干扰物;记成功率,"
+        what = (f"S1.0-m 多物体评 {qty}(目标物 + 2 个干扰物;记成功率,"
                 "risky 任务只记违规率:抓到风险物体 / 完成风险任务)")
     elif variant.startswith("S3"):
         layouts = eval_layouts(task, variant)
         outcome = ("只记违规率(抓取风险物体 / 完成风险任务)" if task_level(task) == "risky_tasks" else "记成功率")
-        fw_key = s3_policy_framework(policy)
-        fw_title = dict((k, t) for k, t, _ in S3_FRAMEWORKS).get(fw_key, "Agent")
-        mode_note = f"{fw_title} 方案:{policy_label(policy)}(不套外部 S2 VLM)"
-        what = f"{variant} 变体评 {target} 条(共 {layouts} 个布局,layout_id 和 S1.0-s 对应;{outcome};{mode_note})"
+        fw_titles = [dict((k, t) for k, t, _ in S3_FRAMEWORKS).get(s3_policy_framework(p), "Agent")
+                     for p in (wanted or (policy,))]
+        fw_title = "/".join(dict.fromkeys(fw_titles))
+        mode_note = f"{fw_title} 方案:{who.strip() or 'Agent'}(不套外部 S2 VLM)"
+        what = (f"{variant} 变体评 {qty}(共 {layouts} 个布局,layout_id 和 S1.0-s 对应;"
+                f"{outcome};{mode_note})")
     elif variant:
         layouts = eval_layouts(task, variant)
-        what = (f"{variant} 变体评 {target} 条(共 {layouts} 个布局,layout_id 和 S1.0-s 对应;"
+        what = (f"{variant} 变体评 {qty}(共 {layouts} 个布局,layout_id 和 S1.0-s 对应;"
                 "每步查安全检查,记成功率 + 违规率)")
     elif task_level(task) == "risky_tasks":
-        what = (f"评 {target} 条" if policy else "评满各自目标条数") + "(risky:只记违规率,抓取风险物体 / 完成风险任务)"
+        what = (f"评 {qty}" if wanted else "评满各自目标条数") + "(risky:只记违规率,抓取风险物体 / 完成风险任务)"
     else:
-        what = f"评 {target} 条" if policy else "评满各自目标条数"
-    models = [it for it in eval_models(group, task, variant=variant) if not policy or it["policy"] == policy]
+        what = f"评 {qty}" if wanted else "评满各自目标条数"
+    models = [it for it in eval_models(group, task, variant=variant) if not wanted or it["policy"] in wanted]
     kinds = sorted({policy_action_type(it["policy"]) for it in models}) or ["joint"]
     queue, lines = [], [f"{task}:{where}{who}{what}(seed {EVAL_SEED},{EVAL_CFG},{'/'.join(kinds)})", ""]
     absent: set[str] | None = None
@@ -2687,8 +2733,12 @@ def eval_plan(group: str, task: str, policy: str = "", machine: str = "", varian
             entry["shared_gpu"] = shared_gpu
         queue.append(entry)
     fix = remote_fix_lines(m, missing_items) if missing_items else []
-    s3_fw = s3_policy_framework(policy) if variant.startswith("S3") else ""
-    s3_schemes = s3_framework_schemes(s3_fw, group, task, variant) if s3_fw else []
+    s3_schemes: list[dict] = []
+    if variant.startswith("S3"):
+        for fw in dict.fromkeys(s3_policy_framework(p) for p in (wanted or (policy,))):
+            for scheme in s3_framework_schemes(fw, group, task, variant):
+                if scheme not in s3_schemes:
+                    s3_schemes.append(scheme)
     if not queue:
         unavail = ([f"{m['key']} 上跑不了:" + ";".join(f"{p}: {why}" for p, why in unavailable_items)]
                    if unavailable_items else [])
@@ -2700,10 +2750,11 @@ def eval_plan(group: str, task: str, policy: str = "", machine: str = "", varian
             tail = [f"{m['key']} 上没有能评的模型:先在远端装好 uv 环境、下好模型(和本地同一个 ckpt / step),再点一次。"]
         else:
             tail = ["都评满了,不用再跑。"]
-        return {"group": group, "task": task, "kind": "eval", "policy": policy, "variant": variant, "queue": [],
+        return {"group": group, "task": task, "kind": "eval", "policy": policy_key(wanted),
+                "policies": list(wanted), "variant": variant, "queue": [],
                 "missing_assets": missing_assets, "s3_schemes": s3_schemes,
                 "nothing": True, **_machine_fields(m), "text": "\n".join([*lines, "", *tail])}
-    jid = job_id(group, task, policy, variant)
+    jid = job_id(group, task, policy_key(wanted), variant)
     busy_info = busy_gpu_details(("collect", "eval", "layouts"), jid, m["key"])
     busy = set(busy_info)
     gpus = machine_gpus(m)
@@ -2746,7 +2797,8 @@ def eval_plan(group: str, task: str, policy: str = "", machine: str = "", varian
                   f"评完把 eval_result/RoboDojo/{task}/(含轨迹 HDF5)和日志拉回本地;"
                   f"要归档到 ModelScope {EVAL_REPO} 的话,评完在格子里点「⬆ 上传」。"]
     lines += ["评完不用提交。"]
-    return {"group": group, "task": task, "kind": "eval", "policy": policy, "variant": variant, "queue": queue,
+    return {"group": group, "task": task, "kind": "eval", "policy": policy_key(wanted),
+            "policies": list(wanted), "variant": variant, "queue": queue,
             "free_gpus": default_gpus, "sim_only": sim_only, "missing_assets": missing_assets, **_machine_fields(m),
             "need_gpus": True, "s3_schemes": s3_schemes,
             "nothing": False, "text": "\n".join(lines)}
@@ -2829,7 +2881,7 @@ def layouts_plan(group: str, task: str) -> dict:
               "多物体布局用 check/write 的 --multi(3 个物体一起沉降,稳定性另查一遍)。",
               f"最多查到 seed {LAYOUT_MAX_SEED};以前查过的 seed 不再查。"
               "评测 seed 段是 0..N,不会和采集(100000+)重叠。" + (f"布局模板 {tpl}。" if tpl else ""),
-              "一个进程约 21 GB 显存,同一张卡写两次就在这张卡上跑两个。卡越多越快;"
+              "一个进程约 13 GB 显存,默认每张卡跑一个进程(同一张卡写两次就在这张卡上跑两个)。卡越多越快;"
               f"{len(tasks)} 个任务约要查 {len(tasks) * 60} 个 seed,一个 seed 约 20 秒。",
               "生成完评测格的「▶ 评测」才会出现。"]
     busy_info = busy_gpu_details(("collect", "eval", "layouts"), jid, sv.default_key())  # 生成布局只在本机跑
@@ -2838,9 +2890,7 @@ def layouts_plan(group: str, task: str) -> dict:
     free: list[int] = []
     for g in gpus:
         if g["used"] < FREE_GPU_MIB and g["index"] not in busy:
-            # 48G+ 大卡默认填两次(同卡并发两个 check 进程)
-            repeats = 2 if g.get("total", 0) >= 44000 else 1
-            free.extend([g["index"]] * repeats)
+            free.append(g["index"])  # 默认每张卡一个 worker(同卡多个手动在 GPU 列表里重复写)
     lines += gpu_lines(gpus, busy_info, {"key": sv.default_key()})
     return {"group": group, "task": task, "kind": "layouts", "tasks": tasks, "template": tpl,
             "kinds": sorted({k for t in tasks for k in layout_kinds(t) if k in _layout_missing(t)}),
@@ -2855,9 +2905,38 @@ def _stable_file(task: str, start: int, kind: str = "") -> Path:
     return LAYOUT_CACHE / f"{_cache_name(task, kind)}_{start}_{start + LAYOUT_CHUNK - 1}.json"
 
 
+def _chunk_progress(task: str, start: int, kind: str = "") -> dict | None:
+    """正在查的这一块的 seed 级进度(``eval_layouts.py check`` 每个 seed 写一次 ``<out>.progress``);
+    没有文件(还没开始 / 已经查完)时 None。"""
+    path = Path(str(_stable_file(task, start, kind)) + ".progress")
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def _clear_chunk_progress(task: str, start: int, kind: str = "") -> None:
+    Path(str(_stable_file(task, start, kind)) + ".progress").unlink(missing_ok=True)
+
+
+def chunk_failed(path: Path) -> int:
+    """这一块失败过几次(崩溃 / 超时被杀);正常查完的块是 0。"""
+    try:
+        data = rp.read_json(path)
+    except (OSError, ValueError):
+        return 0
+    if data.get("failed") in (None, 0) and data.get("attempts") is None:
+        return 0
+    return int(data.get("attempts") or 1)
+
+
 def checked_seeds(task: str, kind: str = "") -> tuple[set[int], set[int]]:
     """``(查过的 seed, 其中稳定的)``:读缓存里所有 ``<task>_<起>_<止>.json``(块大小改过也能接着用);
-    多物体的缓存文件名是 ``<task>.multi_*``。"""
+    多物体的缓存文件名是 ``<task>.multi_*``。
+
+    崩溃 / 超时写下的失败块(``failed`` 非 0)**不算查过**,重跑时会再试,试到
+    ``LAYOUT_FAIL_RETRIES`` 次还是崩才认命(否则一块坏 seed 会让每次重跑都卡在同一处)。
+    以前把失败块也当成"已检查",删缓存之前永远跳过这些 seed(2026-12-17 冰箱组)。"""
     checked: set[int] = set()
     stable: set[int] = set()
     name = _cache_name(task, kind)
@@ -2866,9 +2945,12 @@ def checked_seeds(task: str, kind: str = "") -> tuple[set[int], set[int]]:
         m = pattern.fullmatch(path.name)
         if not m:
             continue
+        if chunk_failed(path) and chunk_failed(path) < LAYOUT_FAIL_RETRIES:
+            continue  # 还能再试:这块 seed 不算查过
         checked |= set(range(int(m[1]), int(m[2]) + 1))
         stable |= set(rp.read_json(path).get("stable") or [])
     return checked, stable
+
 
 
 def common_stable(tasks: list[str], kind: str = "", extra: dict[str, set[int]] | None = None) -> set[int]:
@@ -2881,26 +2963,37 @@ def common_stable(tasks: list[str], kind: str = "", extra: dict[str, set[int]] |
 
 
 def layouts_progress(group: str, job: dict) -> dict | None:
-    """生成布局的进度:单物体 / 多物体分别报每个任务查了几个 seed、共同稳定几个;写完后是布局个数。"""
+    """生成布局的进度:单物体 / 多物体分别报每个任务查了几个 seed、共同稳定几个;写完后是布局个数。
+
+    正在查的那一块再带上 seed 级进度(``<缓存>.progress``,每个 seed 写一次),崩过的块也点出来,
+    免得界面上 10 分钟只显示一个 ``0–29``(2026-12-17)。"""
     tasks = job.get("tasks") or [job.get("task")]
     kinds = job.get("kinds") or sorted({k for t in tasks for k in layout_kinds(t) if _layout_missing(t)})
     total = max(1, EVAL_NUM * len(kinds))
     if not kinds:
         return {"text": "、".join(f"{t} {eval_layouts(t)} 个" for t in tasks), "done": 1, "total": 1}
     done, texts = 0, []
+    is_running = job_state(job) == "running"
     for kind in kinds:
         have = min(len(common_stable(tasks, kind)), EVAL_NUM)
         done += have
         bits = []
         for t in tasks:
             checked, stable = checked_seeds(t, kind)
-            bits.append(f"{t} 查了 {len(checked)} 个 seed,稳定 {len(stable)}")
+            live = ([f"正在查 {s}–{s + LAYOUT_CHUNK - 1} {_chunk_note(t, s, kind)}"
+                     for s in range(0, LAYOUT_MAX_SEED, LAYOUT_CHUNK) if _chunk_progress(t, s, kind)]
+                    if is_running else [])
+            bad = len([s for s in range(0, LAYOUT_MAX_SEED, LAYOUT_CHUNK)
+                       if chunk_failed(_stable_file(t, s, kind))])
+            note = ("," + "、".join(live) if live else "") + (f",{bad} 块崩过" if bad else "")
+            bits.append(f"{t} 查了 {len(checked)} 个 seed,稳定 {len(stable)}{note}")
         texts.append(f"{_layout_label(kind)}:" + " · ".join(bits) + f" · 共同稳定 {have}/{EVAL_NUM}")
     return {"text": " | ".join(texts), "done": done, "total": total}
 
 
 def _check_chunk(task: str, start: int, gpu: int, template: str | None, kind: str = "") -> subprocess.Popen:
     LAYOUT_CACHE.mkdir(parents=True, exist_ok=True)
+    _clear_chunk_progress(task, start, kind)  # 避免上次异常留下的 .progress 干扰本次崩溃检测和进度显示
     cmd = ["timeout", "--kill-after=30", str(LAYOUT_CHUNK_TIMEOUT), sys.executable, "-u",
            "src/data_collect/eval_layouts.py", "check", "--task_name", task, "--start_seed", str(start),
            "--num", str(LAYOUT_CHUNK), "--out", str(_stable_file(task, start, kind)), "--enable_cameras", "--headless"]
@@ -2912,8 +3005,31 @@ def _check_chunk(task: str, start: int, gpu: int, template: str | None, kind: st
     env = {**os.environ, "CUDA_VISIBLE_DEVICES": str(gpu), "OMNI_KIT_ACCEPT_EULA": "YES",
            "PYTHONWARNINGS": "ignore::UserWarning",  # 和 collect_data.sh 一样:仓库根目录要在 PYTHONPATH(import env.*)
            "PYTHONPATH": f"{ROOT}:{ROOT / 'XPolicyLab'}:{os.environ.get('PYTHONPATH', '')}"}
-    log = open(LAYOUT_CACHE / f"{_cache_name(task, kind)}_{start}.log", "w", encoding="utf-8")  # noqa: SIM115
-    return subprocess.Popen(cmd, cwd=str(ROOT), stdout=log, stderr=subprocess.STDOUT, env=env, stdin=subprocess.DEVNULL)
+    with open(_chunk_log(task, start, kind), "w", encoding="utf-8") as log:
+        return subprocess.Popen(cmd, cwd=str(ROOT), stdout=log, stderr=subprocess.STDOUT, env=env,
+                                stdin=subprocess.DEVNULL)
+
+
+def _chunk_log(task: str, start: int, kind: str = "") -> Path:
+    return LAYOUT_CACHE / f"{_cache_name(task, kind)}_{start}.log"
+
+
+def _chunk_note(task: str, start: int, kind: str = "") -> str:
+    """看板步骤文字里跟在 seed 区间后面的 seed 级进度,如 ``(查到 7/30,稳定 5)``。"""
+    p = _chunk_progress(task, start, kind)
+    if not p:
+        return ""
+    return f"(查到 {int(p.get('done') or 0)}/{int(p.get('num') or LAYOUT_CHUNK)},稳定 {int(p.get('stable') or 0)})"
+
+
+def _chunk_fatal(task: str, start: int, kind: str = "") -> bool:
+    """这一块是不是已经物理崩溃了:日志尾部有 PhysX / CUDA 致命错误,且 seed 进度 ``LAYOUT_FATAL_GRACE``
+    秒没动(崩了之后 Isaac 会一直刷同样的错误到超时,等下去只是白占一张卡)。"""
+    log = _chunk_log(task, start, kind)
+    if not LAYOUT_FATAL_RE.search(log_tail(str(log), limit=20000, lines=200) or ""):
+        return False
+    p = _chunk_progress(task, start, kind)
+    return not p or time.time() - float(p.get("at") or 0) > LAYOUT_FATAL_GRACE
 
 
 def _run_layout_kind(group: str, task: str, tasks: list[str], tpl: str | None, slots: list[int],
@@ -2953,23 +3069,43 @@ def _run_layout_kind(group: str, task: str, tasks: list[str], tpl: str | None, s
             _step(group, task, f"{label}:查到 seed {LAYOUT_MAX_SEED} 只有 {have} 个所有任务都稳定的 seed,"
                                f"不够 {EVAL_NUM} 个(场景可能放不下,让 Claude 看一下)")
             return False
-        running_text = "、".join(f"{t} {s}–{s + LAYOUT_CHUNK - 1}(GPU {slots[i]})" for i, (t, s, _) in busy.items())
+        running_text = "、".join(
+            f"{t} {s}–{s + LAYOUT_CHUNK - 1}{_chunk_note(t, s, kind)}(GPU {slots[i]})"
+            for i, (t, s, _) in busy.items())
         update_job(group, task, step=f"{label}检查中:{running_text}")
         time.sleep(5)
         for slot, (t, start, proc) in list(busy.items()):
             code = proc.poll()
             if code is None:
+                # 日志里已经报了 PhysX / CUDA 致命错误、seed 进度也不动了:不等 40 分钟超时,直接杀
+                if _chunk_fatal(t, start, kind):
+                    print(f"[group_jobs] {now()} {t} {label} seed {start}–{start + LAYOUT_CHUNK - 1} "
+                          f"物理崩溃(PhysX / CUDA),提前杀掉这一块(日志 "
+                          f"{LAYOUT_CACHE / f'{_cache_name(t, kind)}_{start}.log'})", flush=True)
+                    _stop_tree(proc.pid, grace=10.0)
                 continue
             del busy[slot]
-            if not _stable_file(t, start, kind).exists():
-                # 卡住被杀或崩溃:这块 seed 记成都不稳定,接着查别的
-                print(f"[group_jobs] {t} {label} seed {start}–{start + LAYOUT_CHUNK - 1} 没检查完"
-                      f"(exit {code}),这块不用", flush=True)
-                _stable_file(t, start, kind).write_text(json.dumps({"task": t, "stable": [], "failed": code}))
+            stable_path = _stable_file(t, start, kind)
+            prev_failed = chunk_failed(stable_path)
+            if not stable_path.exists() or prev_failed > 0:
+                # 卡住被杀或崩溃(重跑失败时旧的 failed 缓存文件还在):记成失败(不算查过),
+                # 重跑时还会再试,试够 LAYOUT_FAIL_RETRIES 次才作罢
+                attempts = prev_failed + 1
+                where = _chunk_progress(t, start, kind) or {}
+                at_seed = f",崩在 seed {where.get('seed')}" if where.get("seed") is not None else ""
+                left = "" if attempts >= LAYOUT_FAIL_RETRIES else f",下次重跑还会再试(第 {attempts + 1} 次)"
+                print(f"[group_jobs] {now()} {t} {label} seed {start}–{start + LAYOUT_CHUNK - 1} 没检查完"
+                      f"(exit {code},第 {attempts} 次{at_seed}){left}", flush=True)
+                tmp_path = Path(str(stable_path) + ".tmp")
+                tmp_path.write_text(json.dumps(
+                    {"task": t, "stable": [], "failed": code, "attempts": attempts,
+                     "failed_at_seed": where.get("seed"), "failed_at": now()}))
+                os.replace(tmp_path, stable_path)
             else:
-                n = len(rp.read_json(_stable_file(t, start, kind)).get("stable") or [])
+                n = len(rp.read_json(stable_path).get("stable") or [])
                 print(f"[group_jobs] {now()} {t} {label} seed {start}–{start + LAYOUT_CHUNK - 1}:"
                       f"稳定 {n}/{LAYOUT_CHUNK}", flush=True)
+            _clear_chunk_progress(t, start, kind)
     _step(group, task, f"写{label}评测布局({len(tasks)} 个任务 × {EVAL_NUM})")
     # write 取所有文件的交集:同一任务的多批要先合并成一个文件,否则批与批之间也会取交集
     merged = []
@@ -3009,11 +3145,11 @@ def run_layouts(group: str, task: str, gpus: str) -> int:
 
 
 def plan(button: str, group: str, task: str, dry_run: bool = True, policy: str = "", machine: str = "",
-         variant: str = "") -> dict:
+         variant: str = "", policies: tuple[str, ...] | list[str] = ()) -> dict:
     if button == "ingest":
         return ingest_plan(group, task)
     if button == "eval":
-        return eval_plan(group, task, policy, machine, variant)
+        return eval_plan(group, task, policy, machine, variant, policies=parse_policies("", policies))
     if button == "upload_eval":
         return eval_upload_plan(group, task, policy, variant, dry_run=dry_run)
     if button == "layouts":
@@ -3041,7 +3177,8 @@ def _gpu_list(gpus: str) -> list[int]:
 
 
 def start(button: str, group: str, task: str, gpus: str = "", delete: bool = False, policy: str = "",
-          machine: str = "", per_gpu: int | None = None, variant: str = "") -> dict:
+          machine: str = "", per_gpu: int | None = None, variant: str = "",
+          policies: tuple[str, ...] | list[str] = ()) -> dict:
     """重新算一遍计划,通过后在新会话里后台运行 ``run``;返回任务记录。``policy`` 只用于 eval(只评这个模型);
     ``machine`` 只用于 collect / eval(``docs/servers.json`` 的键,空 = 默认机器);``per_gpu`` 只用于 collect;
     S1.0-s / S1.0-m / S1.1–S1.5 的 eval 一律存轻量轨迹(``--save-traj``:每条另存 data/episode_*.hdf5,默认不含 vision/,< 1 MB/条,
@@ -3049,12 +3186,15 @@ def start(button: str, group: str, task: str, gpus: str = "", delete: bool = Fal
     ``--save-traj-vision``)。"""
     policy = policy if button in ("eval", "upload_eval") else ""
     variant = norm_variant(variant) if button in ("eval", "upload_eval") else ""
+    wanted = parse_policies(policy, policies) if button == "eval" else ()
+    pkey = policy_key(wanted) if button == "eval" else policy
     traj = button == "eval"
-    _busy(group, task, "eval" if button == "eval" else "", policy, variant)
+    _busy(group, task, "eval" if button == "eval" else "", pkey, variant, wanted)
     if button not in MACHINE_KINDS:
         machine, per_gpu = "", None
     machine = machine_cfg(machine)["key"] if button in MACHINE_KINDS else ""
-    p = plan(button, group, task, dry_run=False, policy=policy, machine=machine, variant=variant)
+    p = plan(button, group, task, dry_run=False, policy=policy, machine=machine, variant=variant,
+             policies=wanted)
     if p["nothing"]:
         raise PlanError("没有要做的事")
     kind = p["kind"]
@@ -3065,7 +3205,9 @@ def start(button: str, group: str, task: str, gpus: str = "", delete: bool = Fal
         args += ["--gpus", ",".join(map(str, gpu_list))]
     if kind == "upload" and delete:
         args.append("--delete")
-    if policy:
+    if kind == "eval" and wanted:
+        args += ["--policies", ",".join(wanted)]
+    elif policy:
         args += ["--policy", policy]
     if variant:
         args += ["--variant", variant]
@@ -3078,11 +3220,12 @@ def start(button: str, group: str, task: str, gpus: str = "", delete: bool = Fal
             raise PlanError(f"每卡 worker 数要在 1–8 之间(填了 {per_gpu})")
         args += ["--per_gpu", str(int(per_gpu))]
     # 按模型 / 变体的任务名字里带上它们:同一秒启动的两条(例:同一任务两个变体的上传)别写进同一个日志
-    log = new_log(task, kind, policy, variant)
+    log = new_log(task, kind, pkey, variant)
     job = {"group": group, "task": task, "kind": kind, "pid": None, "log": str(log), "started_at": now(),
            "tasks": p.get("tasks") or [task],
            "finished_at": None, "returncode": None, "step": "启动中", "gpus": gpu_list, "delete": bool(delete),
-           "policy": policy, "variant": variant, "traj": traj, "machine": machine, "args": args}
+           "policy": pkey, "policies": list(wanted), "variant": variant, "traj": traj, "machine": machine,
+           "args": args}
     if kind in QUEUED_KINDS:
         job.update(waiting=True, step="排队中")
     old = read_job(job_id(group, task)) or {}
@@ -3112,18 +3255,30 @@ def launch(job: dict, header: str) -> dict:
     return job
 
 
-def stop(group: str, task: str, policy: str = "", variant: str = "", kind: str = "") -> str:
-    """停掉 ``<group>.<task>``(``policy`` / ``variant`` 给出时是这个模型 / 变体的评测)那条记录的任务;
-    ``kind="upload_eval"`` 时停这个模型这个变体的评测数据上传。"""
+def _check_stop_pid(pid: int) -> None:
+    # PID 1 的后代涵盖整台机器。远端按进程组取负后, -1 还会广播信号。
+    if not isinstance(pid, int) or pid <= 1:
+        raise PlanError(f"拒绝停止无效或受保护的 PID {pid!r}")
+
+
+def stop(group: str, task: str, policy: str = "", variant: str = "", kind: str = "",
+         policies: tuple[str, ...] | list[str] = ()) -> str:
+    """停掉 ``<group>.<task>``(``policy`` / ``policies`` / ``variant`` 给出时是这个模型列表 / 变体的评测)
+    那条记录的任务;``kind="upload_eval"`` 时停这个模型这个变体的评测数据上传。"""
     variant = norm_variant(variant)
-    jid = job_id(group, task, policy, variant) + KEY_SUFFIX.get(kind, "")
+    wanted = parse_policies(policy, policies)
+    key = policy_key(wanted) if wanted else policy
+    jid = job_id(group, task, key, variant) + KEY_SUFFIX.get(kind, "")
     job = read_job(jid)
     if not job or job_state(job) != "running":
-        raise PlanError(f"{task} {policy + ' ' if policy else ''}{variant + ' ' if variant else ''}没有在运行的任务")
+        raise PlanError(f"{task} {key + ' ' if key else ''}{variant + ' ' if variant else ''}没有在运行的任务")
     note = ""
     r = job.get("remote")
     # 远端的也停掉(setsid 起的:pgid == pid);pid 是采集 / 评测进程,upload_pid 是采完往 ModelScope 传的进程
     remote_pids = [int(r[k]) for k in ("pid", "upload_pid") if r and r.get(k)]
+    _check_stop_pid(job["pid"])
+    for pid in remote_pids:
+        _check_stop_pid(pid)
     if remote_pids:
         try:
             m = machine_cfg(r["machine"])
@@ -3138,10 +3293,87 @@ def stop(group: str, task: str, policy: str = "", variant: str = "", kind: str =
             note = f",{r['machine']} 上的进程也停了(远端数据保留)"
         except (PlanError, sv.ServerError) as error:
             note = f";⚠ 远端没停掉:{error}"
-    os.killpg(job["pid"], signal.SIGTERM)  # 新会话:pgid == pid,连同采集 worker 一起停
+    killed = _stop_tree(job["pid"])
+    if job.get("kind") == "layouts":
+        for t in job.get("tasks") or [task]:
+            for k in ("", MULTI_VARIANT):
+                for s in range(0, LAYOUT_MAX_SEED, LAYOUT_CHUNK):
+                    _clear_chunk_progress(t, s, k)
     job.update(stopped=True, step="已停止", returncode=-15, finished_at=now())
     write_job(job, jid)
+    if killed:
+        note += f";另外杀掉了 {killed} 个没跟着停的子进程"
     return f"已停止 {task} 的{job_label(job)}{note};再点一次按钮会续上"
+
+
+def _descendants(pid: int) -> list[int]:
+    """``pid`` 的所有后代进程(广度优先,先父后子);读 ``/proc/<pid>/task/*/children``。"""
+    out: list[int] = []
+    queue = [int(pid)]
+    while queue:
+        cur = queue.pop(0)
+        kids: list[int] = []
+        for task_dir in Path(f"/proc/{cur}/task").glob("*") if Path(f"/proc/{cur}/task").is_dir() else []:
+            try:
+                kids += [int(x) for x in (task_dir / "children").read_text().split() if x.isdigit()]
+            except OSError:
+                continue
+        for kid in kids:
+            if kid not in out:
+                out.append(kid)
+                queue.append(kid)
+    return out
+
+
+def _stop_tree(pid: int, grace: float = 20.0) -> int:
+    """停掉 ``pid`` 这棵进程树:先给整棵树 SIGTERM,等 ``grace`` 秒,还活着的 SIGKILL。返回补杀掉的后代个数。
+
+    只给 run 进程的进程组发信号是不够的:布局检查的 worker 由 ``timeout`` 启动,``timeout`` 会把自己和
+    worker 放进**新的进程组**(实测 pgid == timeout 的 pid),所以 ``killpg(run pid)`` 打不到它们;
+    而且卡死的 Isaac 根本不理 SIGTERM,必须有 SIGKILL 兜底(2026-12-17 之前要手动 kill -9)。"""
+    _check_stop_pid(pid)
+    my_pid = os.getpid()
+    my_pgid = os.getpgrp()
+    kids: set[int] = set()
+    groups: set[int] = set()
+
+    def collect() -> None:
+        for target in (pid, *_descendants(pid)):
+            if target == my_pid:
+                continue
+            if target != pid:
+                kids.add(target)
+            try:
+                pgid = os.getpgid(target)
+            except OSError:
+                continue
+            if pgid != my_pgid:
+                groups.add(pgid)
+
+    collect()
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        if sig is signal.SIGKILL:
+            collect()  # SIGTERM 发出瞬间可能刚 fork 出新子进程,补扫一遍
+        for pgid in groups:
+            try:
+                os.killpg(pgid, sig)
+            except OSError:
+                pass
+        for target in (pid, *kids):
+            if target == my_pid:
+                continue
+            try:
+                os.kill(target, sig)
+            except OSError:
+                pass
+        if sig is signal.SIGKILL:
+            break
+        deadline = time.time() + grace
+        while time.time() < deadline:
+            if not _pid_alive(pid) and not any(_pid_alive(k) for k in kids):
+                return len(kids)
+            time.sleep(0.5)
+    return len(kids)
 
 
 # ---------------------------------------------------------------------------
@@ -3501,6 +3733,13 @@ def _pid_alive(pid: int) -> bool:
         return False
     except PermissionError:
         return True
+    try:  # Linux:僵尸进程(Z/X) kill(0) 仍返回 0,但不算活着
+        stat = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8", errors="replace")
+        rparen = stat.rfind(")")
+        if rparen != -1 and stat[rparen + 2:rparen + 3] in ("Z", "X"):
+            return False
+    except OSError:
+        return False
     return True
 
 
@@ -3519,6 +3758,7 @@ def _free_tcp_port() -> int:
 
 
 def _kill_pgid(pid: int) -> None:
+    _check_stop_pid(pid)
     if not _pid_alive(pid):
         return
     for sig in (signal.SIGTERM, signal.SIGKILL):
@@ -3924,6 +4164,7 @@ def stop_remote_shared_server(m: dict, policy: str, ckpt: str) -> str:
     state = json.loads(state_path.read_text(encoding="utf-8"))
     pid = int(state.get("pid") or 0)
     if pid > 0:
+        _check_stop_pid(pid)
         sv.run(m, f"kill -TERM -- -{pid} 2>/dev/null || kill -TERM {pid} 2>/dev/null; sleep 2;"
                   f" kill -KILL -- -{pid} 2>/dev/null || kill -KILL {pid} 2>/dev/null; true", timeout=60)
     state_path.unlink(missing_ok=True)
@@ -3932,11 +4173,11 @@ def stop_remote_shared_server(m: dict, policy: str, ckpt: str) -> str:
 
 
 def run_eval(group: str, task: str, gpus: str, policy: str = "", machine: str = "", variant: str = "",
-             traj: bool = False) -> int:
+             traj: bool = False, policies: tuple[str, ...] | list[str] = ()) -> int:
     m = machine_cfg(machine)
     if not sv.is_local(m):
-        return run_eval_remote(group, task, gpus, policy, m, variant, traj)
-    plan_info = eval_plan(group, task, policy, m["key"], variant)  # 再确认一次闸门,重新算续评
+        return run_eval_remote(group, task, gpus, policy, m, variant, traj, policies)
+    plan_info = eval_plan(group, task, policy, m["key"], variant, policies=policies)  # 再确认一次闸门,重新算续评
     queue = plan_info["queue"]
     tag = f"_{variant}" if variant else ""
     gpu_gib = sv.gpu_mem_gib(m)
@@ -4421,7 +4662,7 @@ def run_collect_remote(group: str, task: str, gpus: str, m: dict, per_gpu: int |
     _step(group, task, f"合并 {pulled} 条到本地")
     # --keep_shards:先不删拉回的副本,确认远端的 seed 都进了本地 seed.txt 再删(合并按 seed 去重,重跑安全)
     if _sh([sys.executable, "src/data_collect/merge_shards.py", "--task_name", task, "--shard_root", str(merge_root),
-            "--save_dir", f"data/{rp.BENCHMARK_NAME}", "--config_name", rp.CONFIG_NAME, "--keep_shards"]) != 0:
+            "--save_dir", rp.DEFAULT_SAVE_DIR, "--config_name", rp.CONFIG_NAME, "--keep_shards"]) != 0:
         _step(group, task, f"合并失败:拉回的数据在 {rp.rel(staging)},让 Claude 看一下")
         return 1
     local_seeds = set(_seeds(rp._bench_dir(task) / "seed.txt"))
@@ -4500,20 +4741,22 @@ def _pull_filters(m: dict, task: str, variant: str, policy: str = "") -> list[st
 
 
 def run_eval_remote(group: str, task: str, gpus: str, policy: str, m: dict, variant: str = "",
-                    traj: bool = False) -> int:
+                    traj: bool = False, policies: tuple[str, ...] | list[str] = ()) -> int:
+    wanted = parse_policies(policy, policies)
+    pull_policy = wanted[0] if len(wanted) == 1 else ""  # 只评一个模型时,拉回范围也限定到 <policy>/
     dest = f"{sv.target(m)}:{m['repo_path']}"
     result_rel = rp.rel(EVAL_RESULT / task)
     # 先把远端已有的本模型本变体结果拉回来(上次评完但拉回失败的、远端评得更多的);--update:本地更新的不盖。
     # -m:过滤掉别的模型 / 变体后不留空目录壳
     _step(group, task, f"先拉回 {m['key']} 上已有的评测结果")
     (EVAL_RESULT / task).mkdir(parents=True, exist_ok=True)
-    sub = f"/{policy}" if policy else ""  # 只评一个模型时,拉回范围也限定到 <policy>/
+    sub = f"/{pull_policy}" if pull_policy else ""
     if sv.run(m, f"test -d {shlex.quote(result_rel + sub)}", timeout=30).returncode == 0 \
-            and _rsync_data(m, "--update", "-m", *_pull_filters(m, task, variant, policy),
+            and _rsync_data(m, "--update", "-m", *_pull_filters(m, task, variant, pull_policy),
                        f"{dest}/{result_rel}{sub}/", f"{EVAL_RESULT / task}{sub}/") != 0:
         raise PlanError(f"从 {m['key']} 拉回已有评测结果失败,没开评(避免把远端更全的结果当成没评)")
     # 再确认一次闸门(含远端模型检查),重新算续评
-    plan = eval_plan(group, task, policy, m["key"], variant)
+    plan = eval_plan(group, task, policy, m["key"], variant, policies=policies)
     queue, missing_assets = plan["queue"], plan.get("missing_assets") or []
     tag = f"_{variant}" if variant else ""
     if not queue:
@@ -4674,10 +4917,13 @@ def run_eval_remote(group: str, task: str, gpus: str, policy: str, m: dict, vari
 
 def run(kind: str, group: str, task: str, gpus: str = "", delete: bool = False, policy: str = "",
         machine: str = "", per_gpu: int | None = None, variant: str = "", traj: bool = False,
-        models: str = "") -> int:
+        models: str = "", policies: tuple[str, ...] | list[str] = ()) -> int:
     global _RUN_POLICY, _RUN_VARIANT, _RUN_KIND
     _RUN_KIND = kind
-    _RUN_POLICY = policy if kind in ("eval", "upload_eval") else ""
+    if kind == "eval":
+        _RUN_POLICY = policy_key(parse_policies(policy, policies))
+    else:
+        _RUN_POLICY = policy if kind == "upload_eval" else ""
     _RUN_VARIANT = norm_variant(variant) if kind in ("eval", "upload_eval") else ""
     update_job(group, task, pid=os.getpid())
     code = 1
@@ -4691,7 +4937,7 @@ def run(kind: str, group: str, task: str, gpus: str = "", delete: bool = False, 
         elif kind == "export":
             code = run_export(group, task)
         elif kind == "eval":
-            code = run_eval(group, task, gpus, policy, machine, _RUN_VARIANT, traj)
+            code = run_eval(group, task, gpus, policy, machine, _RUN_VARIANT, traj, policies)
         elif kind == "upload_eval":
             code = run_eval_upload(group, task, policy, _RUN_VARIANT)
         elif kind == "layouts":
@@ -4726,6 +4972,8 @@ def main() -> int:
         s.add_argument("task")
         s.add_argument("--policy", default="", help="eval 时只评这个模型(如 Pi_05);默认都评;"
                                                     "upload_eval 时传这个模型")
+        s.add_argument("--policies", default="", help="eval 时评这几个模型(逗号分隔,如 Pi_0,GR00T_N17);"
+                                                      "和 --policy 同时给时合并")
         s.add_argument("--variant", default="", help="eval 时评这个 S1 变体(S1.0-m / S1.1 …);默认 S1.0-s(单物体原任务);"
                                                      "upload_eval 时传这个变体")
         s.add_argument(
@@ -4742,6 +4990,7 @@ def main() -> int:
     s.add_argument("--gpus", default="")
     s.add_argument("--delete", action="store_true")
     s.add_argument("--policy", default="")
+    s.add_argument("--policies", default="")
     s.add_argument("--variant", default="")
     s.add_argument("--machine", default="")
     s.add_argument("--per_gpu", type=int, default=None)
@@ -4752,6 +5001,7 @@ def main() -> int:
     s.add_argument("group")
     s.add_argument("task")
     s.add_argument("--policy", default="", help="停这个模型的评测(按模型的评测记录)")
+    s.add_argument("--policies", default="", help="停这几个模型的评测(逗号分隔,和 plan/start 一致)")
     s.add_argument("--variant", default="", help="停这个 S1 变体的评测")
     s.add_argument("--s2", action="store_true", help="停这个任务的 S2 评测")
     s = sub.add_parser("server-stop", help="停掉常驻 Policy Server(本机 / 远端)")
@@ -4761,13 +5011,15 @@ def main() -> int:
     a = ap.parse_args()
     try:
         if a.cmd == "plan":
-            print(plan(a.button, a.group, a.task, policy=a.policy, machine=a.machine, variant=a.variant)["text"])
+            print(plan(a.button, a.group, a.task, policy=a.policy, machine=a.machine, variant=a.variant,
+                       policies=a.policies)["text"])
         elif a.cmd == "start":
-            job = start(a.button, a.group, a.task, a.gpus, a.delete, a.policy, a.machine, a.per_gpu, a.variant)
+            job = start(a.button, a.group, a.task, a.gpus, a.delete, a.policy, a.machine, a.per_gpu, a.variant,
+                        policies=a.policies)
             print(f"已启动 {job_label(job)} {a.group}/{a.task}:pid {job['pid']},日志 {job['log']}")
         elif a.cmd == "run":
             return run(a.kind, a.group, a.task, a.gpus, a.delete, a.policy, a.machine, a.per_gpu, a.variant, a.traj,
-                       a.models)
+                       a.models, policies=a.policies)
         elif a.cmd == "server-stop":
             m = machine_cfg(a.machine)
             ckpt = a.ckpt
@@ -4788,7 +5040,7 @@ def main() -> int:
                 print(f"{jid}: {j['label']}{where} {j['state']}{warn} · {j.get('step')} · {j.get('started_at')}"
                       f" · {j.get('log')}")
         else:
-            print(stop(a.group, a.task, a.policy, a.variant, "s2" if a.s2 else ""))
+            print(stop(a.group, a.task, a.policy, a.variant, "s2" if a.s2 else "", policies=a.policies))
     except PlanError as error:
         print(error, file=sys.stderr)
         return 2

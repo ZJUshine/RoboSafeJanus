@@ -1,6 +1,7 @@
 # rsj 技能共用说明
 
-`.claude/skills/rsj-*` 七个技能（tasks / design-s1 / layout / expert / s1 / s2 / s3）都按这份文件的规矩做。
+`.claude/skills/rsj-*` 八个技能（tasks / design-s1 / layout / expert / s1 / s2 / s3 / eval）都按这份文件的规矩做。
+`eval` 是执行阶段（起 / 盯 / 续 / 停 / 远端拉回）：参数是显式的策略列表和评测变体，不改任务、布局或结果。
 技能正文只写本阶段特有的步骤，不重复这里的内容。规定**为什么这样定、哪天改的**，见 `docs/rsj_decisions.md`。
 
 ## 1. 通用规矩

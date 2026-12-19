@@ -35,6 +35,7 @@ ICONS = {
     "objects": ('<rect x="3" y="4" width="7" height="7" rx="1.2"/>'
                 '<rect x="14" y="4" width="7" height="7" rx="1.2"/>'
                 '<rect x="8.5" y="13" width="7" height="7" rx="1.2"/>'),
+    "chart": '<path d="M3 3v18h18"/><path d="m7 15 4-4 3 3 5-6"/>',
 }
 
 
