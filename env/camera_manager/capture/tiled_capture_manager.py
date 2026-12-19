@@ -45,6 +45,7 @@ class TiledCaptureManager:
         # Pre-allocated output buffers for each camera and annotator to reduce memory allocation
         # Format: {cam_id: {annotator_name: wp.array}}
         self._output_buffers: dict = {}
+        self._temporal_history_dirty: bool = False
 
     def initialize(self, sim: IsaacRLEnv):
         """
@@ -72,6 +73,7 @@ class TiledCaptureManager:
         self.annotator_device.clear()
         self._output_buffers.clear()
         self.camera_prim_paths.clear()
+        self._temporal_history_dirty = False
 
     def init_cameras(self):
         """
@@ -212,6 +214,76 @@ class TiledCaptureManager:
                 return False
         return True
 
+    def flush_temporal_history(self, warmup_renders: int = 0) -> bool:
+        """Flush RTX temporal accumulation/denoiser buffers after reusing render products across a scene reset."""
+        if not self._temporal_history_dirty:
+            return False
+        self._temporal_history_dirty = False
+        sim_ctx = getattr(self.sim, "sim", None)
+        if not self.tiled_cameras or sim_ctx is None:
+            return False
+
+        try:
+            import carb.settings
+
+            settings = carb.settings.get_settings()
+        except Exception:
+            settings = None
+
+        if settings is None:
+            return False
+
+        aa_op = settings.get("/rtx/post/aa/op")
+        dlss_mode = settings.get("/rtx/post/dlss/execMode")
+        ind = settings.get("/rtx/indirectDiffuse/enabled")
+        refl = settings.get("/rtx/reflections/enabled")
+        # Simply bypassing DLAA/DLSS to FXAA leaves the NGX DLSS/Ray-Reconstruction
+        # recurrent history tensor intact until DLAA is re-enabled; toggling between
+        # DLAA (4, 100% input) and DLSS Performance (3, execMode=0, 50% input) changes
+        # the internal render resolution and forces NGX to recreate a clean context.
+        if aa_op == 4:
+            temp_aa, temp_dlss_mode = 3, 0
+        elif aa_op == 3:
+            temp_aa, temp_dlss_mode = 4, dlss_mode
+        elif aa_op == 1:
+            temp_aa, temp_dlss_mode = 2, dlss_mode
+        else:
+            temp_aa, temp_dlss_mode = None, dlss_mode
+
+        cache_reset_keys = (
+            "/rtx/raytracing/lightcache/spatialCache/forceReset",
+            "/rtx/pathtracing/lightcache/cached/forceReset",
+            "/rtx/pathtracing/cached/forceReset",
+        )
+        try:
+            if temp_aa is not None:
+                settings.set("/rtx/post/aa/op", temp_aa)
+                if temp_dlss_mode is not None and temp_dlss_mode != dlss_mode:
+                    settings.set("/rtx/post/dlss/execMode", temp_dlss_mode)
+            for key in cache_reset_keys:
+                settings.set(key, True)
+            if ind:
+                settings.set("/rtx/indirectDiffuse/enabled", False)
+            if refl:
+                settings.set("/rtx/reflections/enabled", False)
+            sim_ctx.render()
+        finally:
+            for key in cache_reset_keys:
+                settings.set(key, False)
+            if temp_aa is not None:
+                if dlss_mode is not None and temp_dlss_mode != dlss_mode:
+                    settings.set("/rtx/post/dlss/execMode", dlss_mode)
+                settings.set("/rtx/post/aa/op", aa_op)
+            if ind:
+                settings.set("/rtx/indirectDiffuse/enabled", True)
+            if refl:
+                settings.set("/rtx/reflections/enabled", True)
+
+        sim_ctx.render()
+        for _ in range(max(0, int(warmup_renders))):
+            sim_ctx.render()
+        return True
+
     def reset(
         self,
     ):
@@ -223,6 +295,7 @@ class TiledCaptureManager:
         if self._can_reuse_tiled_cameras():
             self.cameras = self.camera_manager.cameras
             self.camera_names = self.camera_manager.camera_names
+            self._temporal_history_dirty = True
             return
         self.init_cameras()
 

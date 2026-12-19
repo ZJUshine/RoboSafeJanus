@@ -141,6 +141,8 @@ def create_collect_env(config, app, **kwargs):
                 raise UnStableError(f"Layout for seed {seed} is unstable")
             # 预热渲染并空跑一段物理,让物体完全静止(record=False 仅用于布局稳定性检查,跳过光追渲染加速检查)
             if record:
+                if getattr(self, "capture_manager", None) is not None:
+                    self.capture_manager.flush_temporal_history()
                 for _ in range(10):
                     self.render()
             for _ in range(100):

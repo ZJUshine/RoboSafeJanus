@@ -399,6 +399,8 @@ def create_eval_env(config, app, resume_state=None, **kwargs):
                 except OSError as exc:
                     raise ResultStoreError(f"Could not save unstable simulator layouts: {exc}") from exc
                 raise UnStableError("All scene Unstable Error!")
+            if getattr(self, "capture_manager", None) is not None:
+                self.capture_manager.flush_temporal_history()
             for _ in range(10):
                 self.render()
             for idx in range(200):

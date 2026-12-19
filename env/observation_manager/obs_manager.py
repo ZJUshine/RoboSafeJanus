@@ -85,6 +85,9 @@ class ObsManager:
         """
         from env.camera_manager.capture.render_sync import wait_for_latest_cameras
 
+        if self.capture_manager is not None and getattr(self.capture_manager, "_temporal_history_dirty", False):
+            self.capture_manager.flush_temporal_history(warmup_renders=10)
+
         wait_for_latest_cameras(
             self.env,
             capture_manager=self.capture_manager,

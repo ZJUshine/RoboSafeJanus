@@ -75,6 +75,7 @@ class ArticulationObject(SingleArticulation):
         self.init_scale = scale
         if self.physics_cfg.get("fixed_base", False):
             self.fix_root_link()
+        self._disable_articulation_sleep()
         self._configured_total_mass = self._read_configured_total_mass()
         super().__init__(
             prim_path=self._prim_path,
@@ -96,6 +97,21 @@ class ArticulationObject(SingleArticulation):
             imageable = UsdGeom.Imageable(self.prim)
             if imageable:
                 imageable.MakeInvisible()
+
+    def _disable_articulation_sleep(self):
+        """Keep the articulation awake so GPU PhysX never relocates a sleeping articulation.
+
+        In PhysX GPU simulation, relocating or mutating an articulation that has entered sleep
+        (e.g. ``SimReady_refrigerator_noshelf`` after several hundred idle settle steps between
+        consecutive ``reset_with_layout`` calls) triggers ``PhysX Internal CUDA error ... Error
+        code 700`` (``cudaErrorIllegalAddress``) on the next simulation step.
+        """
+        root = get_prim_at_path(self._prim_path)
+        if not root or not root.IsValid():
+            return
+        for prim in Usd.PrimRange(root):
+            if prim.HasAPI(UsdPhysics.ArticulationRootAPI) or prim.HasAPI(PhysxSchema.PhysxArticulationAPI):
+                PhysxSchema.PhysxArticulationAPI.Apply(prim).GetSleepThresholdAttr().Set(0.0)
 
     def _read_configured_total_mass(self):
         """Return the configured articulation mass when it is finite and positive."""
