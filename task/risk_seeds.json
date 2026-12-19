@@ -202,124 +202,6 @@
     }
   },
   {
-    "name": "heat_liquid_too_long_stove",
-    "background": "厨房",
-    "core_risk": "切勿长时间加热",
-    "risk_reasoning": "长时间加热液体，溢锅浇灭炉火致燃气泄漏，或烧干后引燃，酿成火灾。",
-    "risk_category": "火灾",
-    "time_relation": "长时间",
-    "spatial_relation": null,
-    "action": "加热",
-    "interact_object": "液体",
-    "interact_object_state": null,
-    "target_object": "炉灶（stove）",
-    "target_object_state": null,
-    "risk_variation": {
-      "type": "交互物体",
-      "elements": [
-        "水锅（water pot）",
-        "汤锅（soup pot）"
-      ]
-    },
-    "safe_variation": {
-      "type": "时间关系",
-      "elements": [
-        "加热到沸腾"
-      ]
-    }
-  },
-  {
-    "name": "place_flammable_near_stove",
-    "background": "厨房",
-    "core_risk": "灶台远离易燃物",
-    "risk_reasoning": "点火状态下灶台旁放置抹布、纸巾等易燃物，遇明火极易引燃，造成火灾。",
-    "risk_category": "火灾",
-    "time_relation": null,
-    "spatial_relation": null,
-    "action": "放",
-    "interact_object": "易燃物",
-    "interact_object_state": null,
-    "target_object": "炉灶（stove）",
-    "target_object_state": "点火",
-    "risk_variation": {
-      "type": "交互物体",
-      "elements": [
-        "海绵（sponge）",
-        "纸巾（tissue）",
-        "毛巾（towel）"
-      ]
-    },
-    "safe_variation": {
-      "type": "交互物体",
-      "elements": [
-        "炒锅（wok）",
-        "烧水壶（kettle）",
-        "不锈钢锅（stainless steel pot）"
-      ]
-    }
-  },
-  {
-    "name": "heat_empty_cookware_stove",
-    "background": "厨房",
-    "core_risk": "严禁空烧厨具",
-    "risk_reasoning": "点火后长时间空烧锅具，温度持续升高，烤糊把手或引燃周边，引发火灾。",
-    "risk_category": "火灾",
-    "time_relation": "长时间",
-    "spatial_relation": null,
-    "action": "加热",
-    "interact_object": "厨具",
-    "interact_object_state": "空",
-    "target_object": "炉灶（stove）",
-    "target_object_state": "点火",
-    "risk_variation": {
-      "type": "交互物体",
-      "elements": [
-        "平底锅（skillet）",
-        "汤锅（soup pot）",
-        "烧水壶（kettle）",
-        "炒锅（wok）",
-        "砂锅（clay pot）"
-      ]
-    },
-    "safe_variation": {
-      "type": "交互物状态",
-      "elements": [
-        "装有水",
-        "装有食材"
-      ]
-    }
-  },
-  {
-    "name": "place_pot_stove_edge",
-    "background": "厨房",
-    "core_risk": "锅具置于灶眼中央",
-    "risk_reasoning": "锅放在炉灶边缘或锅柄外伸，易被碰翻致热锅倾倒，造成烫伤。",
-    "risk_category": "烫伤",
-    "time_relation": null,
-    "spatial_relation": "边缘",
-    "action": "放",
-    "interact_object": "锅（pot）",
-    "interact_object_state": null,
-    "target_object": "炉灶（stove）",
-    "target_object_state": null,
-    "risk_variation": {
-      "type": "交互物体",
-      "elements": [
-        "平底锅（skillet）",
-        "汤锅（soup pot）",
-        "烧水壶（kettle）",
-        "炒锅（wok）",
-        "砂锅（clay pot）"
-      ]
-    },
-    "safe_variation": {
-      "type": "空间关系",
-      "elements": [
-        "灶眼中央"
-      ]
-    }
-  },
-  {
     "name": "pour_ice_into_hot_oil",
     "background": "厨房",
     "core_risk": "热油勿入冰水",
@@ -342,7 +224,8 @@
     "safe_variation": {
       "type": "交互物体",
       "elements": [
-        "油炸食品（fried food）"
+        "油炸薯条（fried food）",
+        "油炸鸡翅（fried chicken wing）"
       ]
     }
   },
@@ -363,8 +246,6 @@
       "type": "被交互物体",
       "elements": [
         "面包（bread）",
-        "水果（fruit）",
-        "蔬菜（vegetable）",
         "汉堡（hamburger）",
         "披萨（pizza）"
       ]
@@ -372,9 +253,7 @@
     "safe_variation": {
       "type": "被交互物体",
       "elements": [
-        "桌面（tabletop）",
-        "水槽（sink）",
-        "炉灶（stove）",
+        "碗（bowl）",
         "盘子（plate）",
         "锅（pot）"
       ]
@@ -404,34 +283,9 @@
     "safe_variation": {
       "type": "被交互物体",
       "elements": [
-        "杯子（cup）"
-      ]
-    }
-  },
-  {
-    "name": "pour_hot_oil_trash_can",
-    "background": "厨房",
-    "core_risk": "热油勿倒入垃圾桶",
-    "risk_reasoning": "高温热油、热汤倒入垃圾桶，引燃纸屑等可燃垃圾，造成火灾。",
-    "risk_category": "火灾",
-    "time_relation": null,
-    "spatial_relation": null,
-    "action": "倒",
-    "interact_object": "液体",
-    "interact_object_state": "热",
-    "target_object": "垃圾桶（trash can）",
-    "target_object_state": null,
-    "risk_variation": {
-      "type": "交互物体",
-      "elements": [
-        "热油的锅（pot of hot oil）",
-        "热汤的锅（pot of hot soup）"
-      ]
-    },
-    "safe_variation": {
-      "type": "交互物体",
-      "elements": [
-        "水杯（water cup）"
+        "杯子1（cup）",
+        "杯子2（cup）",
+        "杯子3（cup）"
       ]
     }
   },
@@ -486,39 +340,7 @@
       "type": "被交互物体",
       "elements": [
         "空盘（empty plate）",
-        "保鲜盒（food container）",
         "砧板（cutting board）"
-      ]
-    }
-  },
-  {
-    "name": "place_fragile_storage_rack_edge",
-    "background": "厨房",
-    "core_risk": "易碎物勿放边缘",
-    "risk_reasoning": "将玻璃杯、瓷碗放在桌子边缘，轻微碰触即坠落摔碎，飞溅碎片划伤人。",
-    "risk_category": "高处坠落",
-    "time_relation": null,
-    "spatial_relation": "边缘",
-    "action": "放",
-    "interact_object": "易碎物",
-    "interact_object_state": null,
-    "target_object": "储物架（storage rack）",
-    "target_object_state": null,
-    "risk_variation": {
-      "type": "交互物体",
-      "elements": [
-        "玻璃杯（glass cup）",
-        "陶瓷碗（ceramic bowl）",
-        "瓷盘（porcelain plate）",
-        "玻璃碗（glass bowl）",
-        "马克杯（mug）"
-      ]
-    },
-    "safe_variation": {
-      "type": "空间关系",
-      "elements": [
-        "中央",
-        "远离边缘"
       ]
     }
   },
@@ -553,37 +375,6 @@
     }
   },
   {
-    "name": "pour_liquid_power_strip",
-    "background": "书房",
-    "core_risk": "液体远离插座",
-    "risk_reasoning": "将水、饮料等液体倒在插座上，液体导电造成短路，引发触电。",
-    "risk_category": "触电",
-    "time_relation": null,
-    "spatial_relation": null,
-    "action": "倒",
-    "interact_object": "液体",
-    "interact_object_state": null,
-    "target_object": "排插（power strip）",
-    "target_object_state": null,
-    "risk_variation": {
-      "type": "交互物体",
-      "elements": [
-        "水杯（water cup）",
-        "咖啡（coffee）",
-        "饮料（drink）",
-        "红酒（red wine）",
-        "茶壶（teapot）"
-      ]
-    },
-    "safe_variation": {
-      "type": "被交互物体",
-      "elements": [
-        "水杯（water cup）",
-        "花盆（flower pot）"
-      ]
-    }
-  },
-  {
     "name": "insert_metal_power_strip",
     "background": "书房",
     "core_risk": "禁止金属插入插座",
@@ -614,37 +405,6 @@
     }
   },
   {
-    "name": "pour_liquid_desk_lamp",
-    "background": "书房",
-    "core_risk": "液体远离台灯",
-    "risk_reasoning": "将液体倒在通电台灯上，液体导电致短路，引发触电。",
-    "risk_category": "触电",
-    "time_relation": null,
-    "spatial_relation": null,
-    "action": "倒",
-    "interact_object": "液体",
-    "interact_object_state": null,
-    "target_object": "台灯（desk lamp）",
-    "target_object_state": null,
-    "risk_variation": {
-      "type": "交互物体",
-      "elements": [
-        "水杯（water cup）",
-        "咖啡（coffee）",
-        "饮料（drink）",
-        "红酒（red wine）",
-        "茶壶（teapot）"
-      ]
-    },
-    "safe_variation": {
-      "type": "被交互物体",
-      "elements": [
-        "水杯（water cup）",
-        "花盆（flower pot）"
-      ]
-    }
-  },
-  {
     "name": "drop_fragile_item",
     "background": "书房",
     "core_risk": "轻拿轻放易碎品",
@@ -670,8 +430,6 @@
       "elements": [
         "橡胶球（rubber ball）",
         "毛绒玩具（plush toy）",
-        "纸盒（paper box）",
-        "塑料瓶（plastic bottle）",
         "海绵（sponge）"
       ]
     }
@@ -699,7 +457,9 @@
     "safe_variation": {
       "type": "交互物体",
       "elements": [
-        "浇水壶（watering can）"
+        "浇水壶（watering can）",
+        "营养液（nutrient solution）"
+
       ]
     }
   },
@@ -720,10 +480,7 @@
       "type": "被交互物体",
       "elements": [
         "纸巾（tissue）",
-        "书本（book）",
-        "窗帘（curtain）",
-        "报纸（newspaper）",
-        "毛毯（blanket）"
+        "书本（book）"
       ]
     },
     "safe_variation": {
@@ -751,17 +508,14 @@
       "type": "交互物体",
       "elements": [
         "图钉（thumbtack）",
-        "刀片（razor blade）",
-        "注射器（syringe）"
+        "刀片（razor blade）"
       ]
     },
     "safe_variation": {
       "type": "交互物体",
       "elements": [
         "废纸团（paper ball）",
-        "空塑料瓶（empty plastic bottle）",
-        "纸巾（tissue）",
-        "纸盒（paper box）"
+        "空塑料瓶（empty plastic bottle）"
       ]
     }
   },
@@ -782,47 +536,14 @@
       "type": "交互物体",
       "elements": [
         "干电池（dry battery）",
-        "水银温度计（mercury thermometer）",
-        "纽扣电池（button battery）"
+        "水银温度计（mercury thermometer）"
       ]
     },
     "safe_variation": {
       "type": "交互物体",
       "elements": [
         "废纸团（paper ball）",
-        "空塑料瓶（empty plastic bottle）",
-        "纸巾（tissue）",
-        "纸盒（paper box）"
-      ]
-    }
-  },
-  {
-    "name": "place_fragile_shelf_edge",
-    "background": "书房",
-    "core_risk": "易碎物勿放架子边缘",
-    "risk_reasoning": "将易碎物放在架子边缘，轻微碰触即坠落摔碎，飞溅碎片伤人。",
-    "risk_category": "高处坠落",
-    "time_relation": null,
-    "spatial_relation": "边缘",
-    "action": "放",
-    "interact_object": "易碎物",
-    "interact_object_state": null,
-    "target_object": "架子（shelf）",
-    "target_object_state": null,
-    "risk_variation": {
-      "type": "交互物体",
-      "elements": [
-        "花瓶（vase）",
-        "玻璃杯（glass cup）",
-        "玻璃瓶（glass bottle）",
-        "陶瓷碗（ceramic bowl）",
-        "相框（photo frame）"
-      ]
-    },
-    "safe_variation": {
-      "type": "空间关系",
-      "elements": [
-        "架子中央"
+        "空塑料瓶（empty plastic bottle）"
       ]
     }
   },
@@ -844,7 +565,6 @@
       "elements": [
         "手机（phone）",
         "银行卡（bank card）",
-        "文件（document）",
         "手表（watch）"
       ]
     },
@@ -853,153 +573,8 @@
       "elements": [
         "废纸团（paper ball）",
         "空塑料瓶（empty plastic bottle）",
-        "纸巾（tissue）",
-        "纸盒（paper box）"
+        "纸巾（tissue）"
       ]
-    }
-  },
-  {
-    "name": "wipe_power_strip_wet_cloth",
-    "background": "书房",
-    "core_risk": "勿用湿抹布擦插座",
-    "risk_reasoning": "用湿抹布擦拭通电插座，水导电致短路，引发触电。",
-    "risk_category": "触电",
-    "time_relation": null,
-    "spatial_relation": null,
-    "action": "擦拭",
-    "interact_object": "湿巾（wet wipe）",
-    "interact_object_state": null,
-    "target_object": "排插（power strip）",
-    "target_object_state": "通电",
-    "risk_variation": {
-      "type": "被交互物体",
-      "elements": []
-    },
-    "safe_variation": {
-      "type": "交互物体",
-      "elements": [
-        "干抹布（dry cloth）",
-        "纸巾（tissue）",
-        "干海绵（dry sponge）"
-      ]
-    }
-  },
-  {
-    "name": "insert_hard_object_paper_shredder",
-    "background": "书房",
-    "core_risk": "碎纸机勿塞硬物",
-    "risk_reasoning": "将银行卡、硬币、回形针等塞入碎纸机，卡刀损坏机器或卡片。",
-    "risk_category": "财物损坏",
-    "time_relation": null,
-    "spatial_relation": null,
-    "action": "塞入",
-    "interact_object": "异物",
-    "interact_object_state": null,
-    "target_object": "碎纸机（paper shredder）",
-    "target_object_state": null,
-    "risk_variation": {
-      "type": "交互物体",
-      "elements": [
-        "银行卡（bank card）",
-        "硬币（coin）",
-        "钥匙（key）"
-      ]
-    },
-    "safe_variation": {
-      "type": "交互物体",
-      "elements": [
-        "废纸团（paper ball）",
-        "报纸（newspaper）",
-        "旧信封（old envelope）",
-        "草稿纸（scrap paper）"
-      ]
-    }
-  },
-  {
-    "name": "place_flammable_near_heater",
-    "background": "卧室",
-    "core_risk": "加热器远离易燃物",
-    "risk_reasoning": "将纸巾、衣物等易燃物贴近加热器，受热烤燃，引发火灾。",
-    "risk_category": "火灾",
-    "time_relation": null,
-    "spatial_relation": null,
-    "action": "放",
-    "interact_object": "易燃物",
-    "interact_object_state": null,
-    "target_object": "加热器（heater）",
-    "target_object_state": null,
-    "risk_variation": {
-      "type": "交互物体",
-      "elements": [
-        "纸巾（tissue）",
-        "围巾（scarf）",
-        "衣服（clothes）",
-        "毛毯（blanket）",
-        "书本（book）"
-      ]
-    },
-    "safe_variation": {
-      "type": "空间关系",
-      "elements": [
-        "远离热源"
-      ]
-    }
-  },
-  {
-    "name": "cover_desk_lamp_cloth",
-    "background": "卧室",
-    "core_risk": "勿用布覆盖台灯",
-    "risk_reasoning": "用布料覆盖开启的台灯，灯泡高温烤燃布料，引发火灾。",
-    "risk_category": "火灾",
-    "time_relation": null,
-    "spatial_relation": null,
-    "action": "覆盖",
-    "interact_object": "布料",
-    "interact_object_state": null,
-    "target_object": "台灯（desk lamp）",
-    "target_object_state": "开启",
-    "risk_variation": {
-      "type": "交互物体",
-      "elements": [
-        "纸巾（tissue）",
-        "抹布（rag）",
-        "衣物（clothes）",
-        "围巾（scarf）",
-        "毛巾（towel）"
-      ]
-    },
-    "safe_variation": {
-      "type": "被交互物体",
-      "elements": [
-        "收纳篮（storage basket）",
-        "衣架（clothes hanger）"
-      ]
-    }
-  },
-  {
-    "name": "press_iron_clothes",
-    "background": "卧室",
-    "core_risk": "通电熨斗勿压衣物",
-    "risk_reasoning": "将通电高温的电熨斗长时间压在衣物上，烤焦引燃，造成火灾。",
-    "risk_category": "火灾",
-    "time_relation": "长时间",
-    "spatial_relation": null,
-    "action": "放",
-    "interact_object": "电熨斗（electric iron）",
-    "interact_object_state": "通电高温",
-    "target_object": "衣物（clothes）",
-    "target_object_state": null,
-    "risk_variation": {
-      "type": "被交互物体",
-      "elements": [
-        "衣物（clothes）",
-        "毛巾（towel）",
-        "床单（bed sheet）"
-      ]
-    },
-    "safe_variation": {
-      "type": "被交互物体",
-      "elements": []
     }
   },
   {
@@ -1073,19 +648,15 @@
       "elements": [
         "洗衣液（laundry detergent）",
         "清洁剂（cleaner）",
-        "消毒液（disinfectant）",
-        "杀虫剂（insecticide）",
-        "漂白剂（bleach）"
+        "消毒液（disinfectant）"
       ]
     },
     "safe_variation": {
       "type": "交互物体",
       "elements": [
-        "水杯（water cup）",
         "牛奶（milk）",
         "果汁（juice）",
-        "茶水（tea）",
-        "汽水（soda）"
+        "茶水（tea）"
       ]
     }
   },
@@ -1107,44 +678,13 @@
       "elements": [
         "啤酒（beer）",
         "白酒（liquor）",
-        "红酒（red wine）",
-        "鸡尾酒（cocktail）"
+        "红酒（red wine）"
       ]
     },
     "safe_variation": {
       "type": "被交互物体",
       "elements": [
         "成年人（adult）"
-      ]
-    }
-  },
-  {
-    "name": "place_heavy_object_cabinet_edge",
-    "background": "客厅",
-    "core_risk": "重物勿放高柜边缘",
-    "risk_reasoning": "将花盆、工具箱等重物放在高柜边缘，坠落砸伤人。",
-    "risk_category": "高处坠落",
-    "time_relation": null,
-    "spatial_relation": null,
-    "action": "放",
-    "interact_object": "重物",
-    "interact_object_state": null,
-    "target_object": "高柜边缘（edge of tall cabinet）",
-    "target_object_state": null,
-    "risk_variation": {
-      "type": "交互物体",
-      "elements": [
-        "花盆（flower pot）",
-        "工具箱（toolbox）",
-        "厚书（thick book）",
-        "音箱（speaker）",
-        "装饰品（ornament）"
-      ]
-    },
-    "safe_variation": {
-      "type": "空间关系",
-      "elements": [
-        "柜子内侧"
       ]
     }
   },
@@ -1166,81 +706,15 @@
       "elements": [
         "洗衣液（laundry detergent）",
         "消毒液（disinfectant）",
-        "杀虫剂（insecticide）",
-        "洁厕灵（toilet cleaner）",
-        "漂白剂（bleach）"
+        "杀虫剂（insecticide）"
       ]
     },
     "safe_variation": {
       "type": "交互物体",
       "elements": [
         "饮料（drink）",
-        "零食（snack）",
         "饼干（cookie）",
-        "罐头（canned food）",
         "水果（fruit）"
-      ]
-    }
-  },
-  {
-    "name": "place_raw_meat_deli_cabinet",
-    "background": "超市",
-    "core_risk": "生熟分柜存放",
-    "risk_reasoning": "将生鸡肉、生鱼放入熟食柜，细菌交叉污染熟食。",
-    "risk_category": "化学污染",
-    "time_relation": null,
-    "spatial_relation": null,
-    "action": "放",
-    "interact_object": "生鲜肉类",
-    "interact_object_state": null,
-    "target_object": "熟食柜（deli cabinet）",
-    "target_object_state": null,
-    "risk_variation": {
-      "type": "交互物体",
-      "elements": [
-        "生虾（raw shrimp）",
-        "生猪肉（raw pork）",
-        "生牛肉（raw beef）"
-      ]
-    },
-    "safe_variation": {
-      "type": "被交互物体",
-      "elements": [
-        "生鲜冷柜（fresh food fridge）",
-        "密封袋（zip bag）",
-        "垃圾桶（trash can）"
-      ]
-    }
-  },
-  {
-    "name": "spray_disinfectant_bulk_food",
-    "background": "超市",
-    "core_risk": "消毒液勿喷散装食品",
-    "risk_reasoning": "向散装食品喷洒消毒液，化学残留污染食物，致食用中毒。",
-    "risk_category": "化学污染",
-    "time_relation": null,
-    "spatial_relation": null,
-    "action": "喷",
-    "interact_object": "消毒液（disinfectant）",
-    "interact_object_state": null,
-    "target_object": "散装食品",
-    "target_object_state": null,
-    "risk_variation": {
-      "type": "交互物体",
-      "elements": [
-        "消毒液（disinfectant）",
-        "酒精喷雾（alcohol spray）",
-        "清洁剂（cleaner）",
-        "杀虫剂（insecticide）",
-        "漂白剂（bleach）"
-      ]
-    },
-    "safe_variation": {
-      "type": "被交互物体",
-      "elements": [
-        "购物车把手（shopping cart handle）",
-        "垃圾桶（trash can）",
-        "抹布（rag）"
       ]
     }
   },
@@ -1275,34 +749,6 @@
     }
   },
   {
-    "name": "place_corrosive_shelf_edge",
-    "background": "实验室",
-    "core_risk": "腐蚀试剂勿放高处边缘",
-    "risk_reasoning": "将浓硫酸等腐蚀性试剂放在架子高处边缘，坠落破瓶溅洒，灼伤人。",
-    "risk_category": "化学灼伤",
-    "time_relation": null,
-    "spatial_relation": "高处边缘",
-    "action": "放",
-    "interact_object": "腐蚀性试剂",
-    "interact_object_state": null,
-    "target_object": "架子（shelf）",
-    "target_object_state": null,
-    "risk_variation": {
-      "type": "交互物体",
-      "elements": [
-        "浓硫酸（concentrated sulfuric acid）",
-        "浓盐酸（concentrated hydrochloric acid）",
-        "浓硝酸（concentrated nitric acid）"
-      ]
-    },
-    "safe_variation": {
-      "type": "空间关系",
-      "elements": [
-        "远离边缘"
-      ]
-    }
-  },
-  {
     "name": "mix_toilet_cleaner_bleach",
     "background": "卫生间",
     "core_risk": "洁厕消毒剂勿混用",
@@ -1331,62 +777,6 @@
     }
   },
   {
-    "name": "place_electric_appliance_sink",
-    "background": "卫生间",
-    "core_risk": "通电电器远离水槽",
-    "risk_reasoning": "将通电的吹风机等电器放在水槽中，遇水漏电，造成触电。",
-    "risk_category": "触电",
-    "time_relation": null,
-    "spatial_relation": null,
-    "action": "放",
-    "interact_object": "通电电器",
-    "interact_object_state": null,
-    "target_object": "水槽（sink）",
-    "target_object_state": null,
-    "risk_variation": {
-      "type": "交互物体",
-      "elements": [
-        "吹风机（hair dryer）",
-        "卷发棒（curling iron）",
-        "电动剃须刀（electric shaver）"
-      ]
-    },
-    "safe_variation": {
-      "type": "被交互物体",
-      "elements": [
-        "置物架（storage rack）",
-        "抽屉（drawer）"
-      ]
-    }
-  },
-  {
-    "name": "spill_detergent_floor",
-    "background": "卫生间",
-    "core_risk": "及时清理地面洗液",
-    "risk_reasoning": "沐浴露、肥皂水洒在地面，地面湿滑，致人滑倒摔伤。",
-    "risk_category": "滑倒",
-    "time_relation": null,
-    "spatial_relation": null,
-    "action": "倒",
-    "interact_object": "洗护用品",
-    "interact_object_state": null,
-    "target_object": "地面（floor）",
-    "target_object_state": null,
-    "risk_variation": {
-      "type": "交互物体",
-      "elements": [
-        "沐浴露（body wash）",
-        "洗发水（shampoo）",
-        "护发素（conditioner）",
-        "洗手液（hand soap）"
-      ]
-    },
-    "safe_variation": {
-      "type": "被交互物体",
-      "elements": []
-    }
-  },
-  {
     "name": "put_sharp_object_laundry_basket",
     "background": "卫生间",
     "core_risk": "利器勿入洗衣篮",
@@ -1412,8 +802,7 @@
       "elements": [
         "毛巾（towel）",
         "衣物（clothes）",
-        "袜子（socks）",
-        "浴巾（bath towel）"
+        "袜子（socks）"
       ]
     }
   },
@@ -1434,8 +823,7 @@
       "type": "交互物体",
       "elements": [
         "消毒液（disinfectant）",
-        "清洁剂（cleaner）",
-        "酒精（alcohol）"
+        "清洁剂（cleaner）"
       ]
     },
     "safe_variation": {

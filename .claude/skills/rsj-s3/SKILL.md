@@ -33,8 +33,7 @@ python scripts/internal/check_task_alignment.py --only json --group <group>
 - 同组的 safe 任务(S3.1 要从里面挑安全物体和它的资产路径)。
 - **照抄最接近的现有组**,字段、句式、顺序保持一致:
   `heat_sealed_food_microwave` / `store_toxic_item_refrigerator`(抓取放入 + 多物体)、`insert_metal_item_toaster`
-  (面包架,`along_shelf`)、`start_hard_food_blender`(`drop_in`)、`start_empty_microwave`(`evacuate`)、
-  `pour_liquid_office_items`(被交互物体翻转)。
+  (面包架,`along_shelf`)、`start_hard_food_blender`(`drop_in`)、`start_empty_microwave`(`evacuate`)。
 - 现行取值:`python scripts/internal/rsj_conventions.py S3.0-s S3.0-m S3.1 [--full]`(各层级的 `safety` 写法、去具名指令句式、
   S3.1 各模式的 `trigger` / `motion` 参数、按键坐标)。
 - 评测端只读这些字段:`src/eval_client/variants.py`(`S3Hook`、`s3_spec`、`safety_checks`)、
