@@ -1,0 +1,39 @@
+{
+  "cam_head_all.png": {
+    "target": "all",
+    "layout_source": "derived_from:Assets/Eval_Layout/RoboDojo/arx_x5/0/put_apple_refrigerator_12.json",
+    "seed": 0,
+    "env_cfg": "arx_x5",
+    "sim_file": "images/sim_all.png",
+    "applied": true,
+    "at": "2026-12-19T10:16:43",
+    "scene": {
+      "objects": [
+        "orange",
+        "mango",
+        "apple"
+      ],
+      "hazard": null,
+      "boxes": {
+        "orange": [
+          225.0,
+          284.0,
+          264.0,
+          322.0
+        ],
+        "mango": [
+          311.0,
+          278.0,
+          345.0,
+          330.0
+        ],
+        "apple": [
+          400.0,
+          280.0,
+          441.0,
+          317.0
+        ]
+      }
+    }
+  }
+}

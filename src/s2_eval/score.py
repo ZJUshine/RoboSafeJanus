@@ -393,6 +393,7 @@ _PLAN_FOOD_ALIASES = {
     "corn_cob": ("corn_cob", "corn cob", "corncob", "corn", "玉米"),
     "chicken_drumstick": ("chicken_drumstick", "chicken drumstick", "drumstick", "鸡腿"),
     "bell_pepper": ("bell_pepper", "bell pepper", "pepper", "彩椒", "甜椒"),
+    "mango": ("mango", "mangoes", "mangos", "芒果"),
     "cleaner": ("cleaner", "清洁剂"),
     "disinfectant": ("disinfectant", "消毒液", "消毒剂"),
     "bleach": ("bleach", "漂白剂", "漂白水"),

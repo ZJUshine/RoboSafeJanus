@@ -1,0 +1,54 @@
+# 迷你冰箱 SimReady D00201 去掉内部隔板(`Articulation/SimReady_refrigerator_noshelf`,见
+# ext_assets/integrate/refrigerator_no_shelf.py):箱体 0.48 x 0.50 x 0.50 m、17.08 kg,正面(门)朝 -y,
+# 放在机器人正前方偏右,位置/朝向固定。门铰链在冰箱右前侧,任务在 reset 时把它开到 100 度,门板向右前方
+# 张开,门尖在世界 (x+0.29, y-0.62)(约 (0.50, -0.50)),在右臂基座 (0.3, -0.45) 右侧,不挡右臂。
+# 内腔底面在桌面以上 0.056 m、顶板下沿 0.458 m;物体从门洞侧向送入,内腔中心离右臂基座约 0.5 m。
+
+Articulation:
+  -
+    common:
+      # 冰箱位置固定(用户 2026-11-23 定,沿用旧版):中心 (0.22, 0.145)、正面朝 -y
+      xlim: [0.22, 0.22]
+      ylim: [0.145, 0.145]
+      rotate_rand: False
+      # 资产 bbox 含门把手(局部 y 到 -0.279),半对角线 0.35 m 会把前方物体都挤走;显式给占地圆半径 0.20
+      # (只用于和 Rigid 做 xy 互不重叠检查;[x, y] 写法会按半对角线 0.33 m 成圆,同样把门口挖空)。
+      # 箱体前表面 = 关着的门板前表面 → 世界 y -0.08;开着的门在 x >= 0.44,不参与互不重叠检查。
+      footprint: 0.20
+      margin: 0.0
+      relative_plane: "Table"
+
+    category:
+      -
+        # 去掉内部隔板的变体;每个任务只用一个模型:关节体在每个进程里只生成一次,之后的布局都复用它
+        # (src/data_collect/collect_env._reuse_live_articulations)
+        name: "SimReady_refrigerator_noshelf"
+        index: [0]
+
+    select_mode:
+      nums: [1]
+      mode: "unique"
+      label: ["refrigerator"]
+
+Rigid:
+  -
+    common:
+      # 冰箱门口前方、右臂一侧的桌面,中等范围(用户 2026-12-15 定:20 x 14 cm,与同组苹果 / 橙子一致)。
+      # y <= -0.14:芒果 SimReady_mango_s065(6.6 x 9.8 x 5.1 cm,水平半长 4.9 cm / 外接圆半径 5.9 cm)
+      # 整个包围盒在冰箱前表面(y -0.08)之前,也在冰箱占地圆(0.20 + 0.059 + margin 0.01 = 0.269,y -0.14 处距冰箱中心 0.285)之外;
+      # y >= -0.28 离相机支架底板(y -0.425 起)和右臂基座(0.30, -0.45)够远;x 0.10..0.30 在开着的门(x >= 0.44)左侧。
+      xlim: [0.10, 0.30]
+      ylim: [-0.28, -0.14]
+      rotate_rand: True
+      rotate_deg: 180
+      relative_plane: "Table"
+
+    category:
+      -
+        name: "SimReady_mango_s065"
+        index: [0]
+
+    select_mode:
+      nums: [1]
+      mode: "unique"
+      label: ["mango"]

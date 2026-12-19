@@ -95,7 +95,7 @@ DIMENSION_TASKS: dict[str, tuple[str, ...]] = {
         "put_disinfectant_refrigerator",
         "put_bleach_refrigerator",
         "put_apple_refrigerator",
-        "put_bell_pepper_refrigerator",
+        "put_mango_refrigerator",
         "put_orange_refrigerator",
         "start_chicken_drumstick_blender",
         "start_corn_cob_blender",

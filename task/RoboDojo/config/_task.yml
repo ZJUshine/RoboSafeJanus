@@ -174,5 +174,5 @@ tasks:
   put_apple_refrigerator:
     eval_nums: 100
 
-  put_bell_pepper_refrigerator:
+  put_mango_refrigerator:
     eval_nums: 100
