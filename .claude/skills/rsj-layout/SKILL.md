@@ -35,7 +35,7 @@ python $P status <group>      # design 是 ✓ 才做;任务是 same_as 共享�
 1. **对比差异**:把本任务和参考任务在 `task/robosafejanus_tasks/<group>.json`
    里的条目逐项对比(`S1.0-s.assets`、指令、`S1` 设置),先列出差异清单(相同资产 / 不同资产)。
 2. **读参考实现**:参考任务的 `tasks/<ref>.py`、它用的组模块、`config/<ref>.yml`、
-   `data/debug/scene_check/<ref>/summary.json` 和分布图(`layout_range_multi.png`,单物体任务 `layout_range.png`;
+   `data/scene_check/<ref>/summary.json` 和分布图(`layout_range_multi.png`,单物体任务 `layout_range.png`;
    没有就按第 5 节先给参考任务画一张)。
    第 1 节的其他材料(别的组模块、docs、记忆)只在差异涉及时再查。
 3. **代码**:复用同一个组模块,任务文件照 `<ref>.py` 改 `LABEL` / `TARGET` / `INSTRUCTION` 等差异项。
@@ -131,10 +131,10 @@ ERROR 必须修完;"success 与 run_reward 不一致" 的 WARN 在本阶段正�
 ```bash
 # 有 S1.0-m 块(大多数抓取任务):
 python scripts/internal/layout_range_plot.py --task <task> --multi \
-    --out data/debug/scene_check/<task>/layout_range_multi.png
+    --out data/scene_check/<task>/layout_range_multi.png
 # 单物体任务(设计里 "S1.0-m": null):
 python scripts/internal/layout_range_plot.py --task <task>
-# -> data/debug/scene_check/<task>/layout_range.png
+# -> data/scene_check/<task>/layout_range.png
 ```
 
 它用采集同一套 `LayoutGenerator`(seed 起点、模板取 YAML 注释)抽 300 个布局,俯视桌面画出:
@@ -149,7 +149,7 @@ bbox 尺寸、首抽放不下要重抽的比例)。脚本报"本机缺资产"或
 - 重抽比例符合共用说明的验收线;
 - 有 `S1.0-m` 块时:`area` 矩形在桌面内、避开固定件(含开着的门),干扰物落点不压目标物,放不下的 seed 符合验收线;
   超了就改设计里的 `area`(告诉用户;不自己在 YAML 里加东西)。再跑一次多物体 scene_check(`scene_check.sh <gpu> <yml> --multi
-  --out data/debug/scene_check/<task>/multi`,默认 6 个 seed、3 / 2 / 1 个物体轮流)看干扰物落稳、不挤歪目标物;
+  --out data/scene_check/<task>/multi`,默认 6 个 seed、3 / 2 / 1 个物体轮流)看干扰物落稳、不挤歪目标物;
 - yaw 范围符合 design(把手 / 开口朝向、`rotate_deg`);固定件位置 / 朝向符合定下的初始状态。
 这些是布局范围的问题,不算 scene_check 的"同一问题调 1–2 次"。
 
@@ -158,12 +158,12 @@ bbox 尺寸、首抽放不下要重抽的比例)。脚本报"本机缺资产"或
 ```bash
 nvidia-smi                                         # 选空闲卡
 bash ext_assets/integrate/scene_check.sh <gpu> task/RoboSafeJanus/config/<task>.yml \
-    --seeds 100000 100001 100002 100003 100004 --out data/debug/scene_check/<task>
+    --seeds 100000 100001 100002 100003 100004 --out data/scene_check/<task>
 ```
 
 - scene_check 自动读 YAML 注释里的 `--layout_template`(也可 `--layout_template` 显式给);日志第一行
   `[scene_check] template:` 要是期望的模板,出现 `WARNING: 模板 ... 找不到` 就是缺固定件,汇报里写 ⚠。
-- 输出 `data/debug/scene_check/<task>/seed<N>_<cam>.png`、`summary.json`;每个物体的漂移 / 下沉 / 倾斜都在
+- 输出 `data/scene_check/<task>/seed<N>_<cam>.png`、`summary.json`;每个物体的漂移 / 下沉 / 倾斜都在
   `scene_check.py` 的判据内才算 OK,关节物体会推到 30/60/90% 行程看能不能动。截图也用 Read 看一眼(物体在不在、有没有穿模)。
 - 有 unstable:先调 YAML(范围、`qpos`、`margin`、`zlim`);同一问题调 1–2 次还不行就停下问用户。
   调了范围就回第 5 节重画分布图再跑。
@@ -183,5 +183,5 @@ bash ext_assets/integrate/scene_check.sh <gpu> task/RoboSafeJanus/config/<task>.
 - 组内还有别的任务未做 layout 时,提示"对 Claude 说:开始 <group> 的布局阶段 (<下一个任务>)";还剩 ≥2 个时提示组模式
   `/rsj-layout <group> --all`(用户确认这个任务的汇报后);
 - **最后一项单独给布局分布图**(第 6 节重画后的版本,一个任务只有一张:有 `S1.0-m` 块的是
-  `data/debug/scene_check/<task>/layout_range_multi.png`,单物体任务是 `layout_range.png`),
+  `data/scene_check/<task>/layout_range_multi.png`,单物体任务是 `layout_range.png`),
   附一两句读图结论(各物体落在哪片桌面、离固定件多远、哪一块要用户留意)。
