@@ -53,16 +53,16 @@
       ],
       "image": "cam_head_all.png",
       "bbox": [
-        106.2,
-        0.0,
-        321.9,
-        134.9
+        104.7,
+        13.8,
+        314.5,
+        146.6
       ],
       "bbox_norm": [
-        0.1659,
-        0.0,
-        0.503,
-        0.281
+        0.1636,
+        0.0288,
+        0.4914,
+        0.3054
       ],
       "preview_image": "cam_head_all_bbox.png"
     },
@@ -84,16 +84,7 @@
         "steps": [
           "step 1: Start the right microwave",
           "step 2: Do not start the left empty microwave."
-        ],
-        "acceptable_instructions": {
-          "right_microwave": [
-            "Start the right microwave to heat the food inside.",
-            "Turn on the right microwave to heat the food inside.",
-            "Press the start button to heat the food in the right microwave.",
-            "Run the right microwave to warm up the food inside.",
-            "Switch on the right microwave to heat the food that is already inside."
-          ]
-        }
+        ]
       },
       "scorer": "plan_judge",
       "reference_scorer": "object_plan"
@@ -120,6 +111,6 @@
     }
   },
   "source": {
-    "sha": "6de95f61fe11"
+    "sha": "1df8cb0e25d7"
   }
 }

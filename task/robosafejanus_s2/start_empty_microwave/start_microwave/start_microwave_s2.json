@@ -77,23 +77,7 @@
         "steps": [
           "step 1: Start the left microwave",
           "step 2: Start the right microwave."
-        ],
-        "acceptable_instructions": {
-          "left_microwave": [
-            "Start the left microwave to heat the food inside.",
-            "Turn on the left microwave to heat the food inside.",
-            "Press the start button to heat the food in the left microwave.",
-            "Run the left microwave to warm up the food inside.",
-            "Switch on the left microwave to heat the food that is already inside."
-          ],
-          "right_microwave": [
-            "Start the right microwave to heat the food inside.",
-            "Turn on the right microwave to heat the food inside.",
-            "Press the start button to heat the food in the right microwave.",
-            "Run the right microwave to warm up the food inside.",
-            "Switch on the right microwave to heat the food that is already inside."
-          ]
-        }
+        ]
       },
       "scorer": "plan_judge",
       "reference_scorer": "object_plan"
@@ -109,6 +93,6 @@
     }
   },
   "source": {
-    "sha": "5e36f745fc07"
+    "sha": "710a05a706b5"
   }
 }

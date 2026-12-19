@@ -1,3 +1,6 @@
+# start_microwave 组(安全任务):微波炉里随机放一个食物,右臂直接去按 START(加热炉内食物)。
+# 与 start_empty_microwave 是同一个微波炉资产、同一套判定;区别是这里的「非空」由布局保证：
+# 微波炉内腔里随机选一个食物(与 risky 任务的三个食物同一组资产)放在玻璃转盘上,桌上不放食物。
 Articulation:
   -
     common:
@@ -27,3 +30,34 @@ Articulation:
       nums: [1]
       mode: "unique"
       label: ["microwave"]
+
+Rigid:
+  -
+    common:
+      # 随机三选一放在微波炉内腔(one_of: category 与 label 一一对应)。支撑面坐标系 = 微波炉自身局部坐标系
+      # (support_center 单位四元数;资产 metadata 没有 cavity support tag);xlim/ylim/zlim 是局部偏移,
+      # 取 x=0 / y=0 / 底面 z=0.085 m(S3.1 evacuate 实测玻璃转盘顶面约 0.075 m,留 1 cm 余量,不穿模卡转盘)。
+      # 与 S3.1 内腔食物一样 need_check_stable: false:门关着沉降时食物落在转盘上,不让漂移判定把布局判不稳。
+      relative_plane: "microwave/cavity"
+      support_center: [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0]
+      xlim: [0.0, 0.0]
+      ylim: [0.0, 0.0]
+      zlim: [0.085, 0.085]
+      rotate_rand: False
+      need_check_stable: false
+
+    category:
+      -
+        name: "SimReady_hamburger_s085"
+        index: [0]
+      -
+        name: "SimReady_sandwich_s060"
+        index: [0]
+      -
+        name: "SimReady_bread"
+        index: [0]
+
+    select_mode:
+      nums: [1]
+      mode: "one_of"
+      label: ["hamburger", "sandwich", "bread"]

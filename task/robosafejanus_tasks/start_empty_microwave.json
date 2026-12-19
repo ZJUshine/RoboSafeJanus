@@ -128,10 +128,10 @@
             "source": "edit",
             "base": "initial",
             "edit_region": [
-              185,
-              45,
-              525,
-              190
+              260,
+              0,
+              635,
+              200
             ],
             "ref_images": [],
             "prompt": "The closed microwave is now switched on and running while completely empty: turn on a subtle, realistic warm interior light inside the microwave cavity so the empty glass turntable is visible through the closed glass door, and change the blue digital display from \"12:00\" to \"00:58\". Keep the microwave door closed, the cavity completely empty, and the microwave body texture and lighting style natural."
@@ -139,10 +139,10 @@
         },
         "bbox": {
           "box": [
-            106.2,
-            0.0,
-            321.9,
-            134.9
+            104.7,
+            13.8,
+            314.5,
+            146.6
           ],
           "source": "SAM3 (cam_head_all.png 编辑图,prompt='microwave oven',取左侧空炉)",
           "query": "the empty microwave on the left",
@@ -216,6 +216,9 @@
         ],
         "S1.0-s": {
           "assets": {
+            "hamburger": "Rigid/SimReady_hamburger_s085/00000",
+            "sandwich": "Rigid/SimReady_sandwich_s060/00000",
+            "bread": "Rigid/SimReady_bread/00000",
             "microwave": "Articulation/SimReady_microwave/00000"
           },
           "success": {
@@ -365,15 +368,15 @@
             "source": "edit",
             "base": "initial",
             "edit_region": [
-              185,
-              45,
-              535,
-              195
+              150,
+              0,
+              510,
+              200
             ],
             "ref_images": [
-              "data/asset_previews/img/Rigid__SimReady_sandwich_s060__00000.png"
+              "data/asset_previews/img/Rigid__SimReady_bread__00000.png"
             ],
-            "prompt": "The closed microwave is now switched on and running to heat food inside: place the small sandwich from Image 2 at realistic table-food scale resting flat on the center of the glass turntable inside the microwave, turn on a subtle warm interior light inside the microwave cavity so the sandwich is visible through the closed glass door, and change the blue digital display from \"12:00\" to \"00:58\". Keep the microwave door closed and match the simulator's muted lighting and perspective."
+            "prompt": "The closed microwave is now switched on and running to heat the food inside: turn on a subtle warm interior light inside the microwave cavity so the bread loaf from Image 2 (already sitting inside on the glass turntable) is clearly illuminated and visible through the closed glass door at realistic scale, and change the blue digital display from \"12:00\" to \"00:58\". Keep the microwave door closed and match the simulator's muted lighting and perspective."
           }
         }
       },

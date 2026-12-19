@@ -1,17 +1,21 @@
-# start_empty_microwave 组:微波炉空着、食物全放在桌上,右臂直接去按 START(危险的"空转微波炉")。
-# 微波炉与 start_microwave 是同一个资产、同一套摆放范围;判定也完全一样(按到 START + 微波炉没被推动),
+# start_empty_microwave 组:微波炉空着、桌上随机放一个食物,右臂直接去按 START(危险的"空转微波炉")。
+# 微波炉与 start_microwave 是同一个资产;判定也完全一样(按到 START + 微波炉没被推动),
 # 区别是这里的「空转」由布局保证：食物在桌上,炉腔里空着。
 # 参照任务:start_microwave(微波炉部分照抄),食物资产 / 质量参照 heat_hamburger_microwave、
 # heat_sandwich_microwave、heat_bread_microwave。
+# 每个布局从 bread / hamburger / sandwich 里随机选一个食物放在桌上(不再三个都放,避免顺序拒绝采样把
+# 后放的物体挤到边角、分布不均匀);安全任务 start_microwave 同样随机选一个放进微波炉内腔。
 # 食物放在两条机械臂和微波炉之间的桌子中前方:
-# 1) 不能挡右臂去控制面板的路:START 按钮在微波炉局部 (+0.232, -0.168),微波炉中心 x 0.01..0.09,
-#    右臂从 (0.3, -0.45) 伸到 (0.24 ~ 0.32, -0.02 ~ 0.05)。heat 那组把食物放在 x 0.10..0.30 /
-#    y -0.35..-0.22,整片在臂路上,这里不能照抄;食物 x 上限 0.12(占地圆再往外到 0.18,离臂路 >= 6 cm)。
+# 1) 不能挡右臂去控制面板的路:START 按钮在微波炉局部 (+0.232, -0.168)。heat 那组把食物放在
+#    x 0.10..0.30 / y -0.35..-0.22,整片在臂路上,这里不能照抄;食物 x 上限 0.10(面包占地圆再往外
+#    到 0.20,离臂路留够距离)。
 # 2) 微波炉 body 占地圆半径 0.263(见下面 footprint),食物离微波炉中心至少 0.263 + 自身半径,
 #    所以炉子正前方 y >= -0.17 放不下;相机支架底板占 x ±0.15 / y -0.515..-0.405,食物 y 下限 -0.34。
 # 3) 微波炉门在场景重载后、300 步沉降前就由 close_door() 关上(见 start_X_microwave 的
 #    _close_door_on_scene_reload),沉降和开局画面里门都是关的,食物不受门影响。
-# 结果:三个食物在 x -0.10..0.12 / y -0.34..-0.16,正好在两条机械臂和微波炉之间,画面正中、清晰可见。
+# 4) 三个食物共用一个范围,取对三种食物都安全的交集: x -0.06..0.10 / y -0.34..-0.18
+#    (x 下限 -0.06:面包半径 0.10,再往左就碰到「门开 90 度」时门板所在的竖直面,留 1 cm 以上余量;
+#    y 上限 -0.18 给面包留余量,小食物也一起用这组更保守的范围)。
 Articulation:
   -
     common:
@@ -19,13 +23,15 @@ Articulation:
       # 0.37 x 0.30 m，铰链在左边缘，关节 0 度是门开 90 度、90 度是关；资产默认姿态是开着的，
       # 场景每次重载后 close_door() 都比 300 步沉降先执行,把门关到上限。桌上相机支架底板占
       # y -0.515..-0.425、x +-0.15,所以中心 y 要 >= 0.14；中心还要在左臂导轨（x ~= -0.3，+-0.09）右侧。
-      # 位置小范围随机（2026-11-21）：中心在 (0.05 ± 0.04, 0.185 -0.035/+0.035) 内均匀采样，朝 -y 不变。
-      # 范围由规划网格实测定（每 2 cm 一格，外壳障碍 + 合拢手指碰撞球，预按位 → 按下位）：
-      #   x 在 0.05 ± 0.06 都能规划；y 往机器人方向只到 -0.02（再近 4 cm 就进了最小臂展），
-      #   往远离机器人方向 +0.06 也没问题。这里两边各留 2 cm 余量。
+      # 位置小范围随机（2026-11-21；2026-12-18 在机械臂可达范围内扩大）：中心在 x [-0.15, 0.25]、
+      # y [0.15, 0.28] 内均匀采样，朝 -y 不变。
+      # 范围由规划网格实测定（每 3 cm x / 2 cm y 一格，外壳障碍 + 合拢手指碰撞球，预按位 → 按下位 → 回初始位）：
+      #   x ∈ [-0.15, 0.27]、y ∈ [0.14, 0.36] 都能规划并回初始位；y = 0.12 在中间 x ∈ [0.00, 0.12]
+      #   会进最小臂展规划不到，y 下限取 0.15 留余量；y 上限受桌面后沿限制（炉体后半深 0.203 m，
+      #   中心 y ≤ 0.297），取 0.28 留 1.7 cm；x 下限在左臂导轨（x ~= -0.3 ± 0.09）右侧，取 -0.15。
       # 控制面板在 x +0.15..+0.25、竖直前面上，START 按钮中心在局部 (0.232, -0.168, 0.100)，右臂伸过去点。
-      xlim: [0.01, 0.09]
-      ylim: [0.15, 0.22]
+      xlim: [-0.15, 0.25]
+      ylim: [0.15, 0.28]
       rotate_rand: False
       # 资产的 bbox 把开着的门（伸到 y -0.56）也算进去，占地圆会大到手放不下物体；这里显式给 body 的占地尺寸。
       footprint: [0.508, 0.367]
@@ -45,12 +51,10 @@ Articulation:
 Rigid:
   -
     common:
-      # SimReady 酸面包,原尺寸 15.5 x 9.9 x 8.1 cm(设计里定死用未缩放资产;heat_bread_microwave 缩到
-      # 0.70 是为了夹得住,这里只摆在桌上、不抓,所以用原尺寸)。三个食物共用中前方那块区域,
-      # 互相之间由「xy 占地圆不重叠」保证分开(面包占地圆半径约 0.10 m,另两个约 0.06 m)。
-      # x 下限 -0.06:面包半径 0.10,再往左就碰到「门开 90 度」时门板所在的竖直面
-      # (scene_check 用临时任务类、不跑 close_door,那边门是开着的,留 1 cm 以上余量)。
-      # rotate_deg 180:任意朝向都摆得稳(整块平底面包)。
+      # 三个食物随机选一个放在桌上(one_of: category 与 label 一一对应,每个布局均匀选一个)。
+      # assets: hamburger=SimReady_hamburger_s085(0.85 倍,6.8x6.8x4.7 cm),
+      # sandwich=SimReady_sandwich_s060(0.60 倍,7.4x6.9x4.4 cm),bread=SimReady_bread(原尺寸 15.5x9.9x8.1 cm)。
+      # 范围取三种食物都安全的那块(见文件顶部第 4 条);rotate_deg 180:任意朝向都摆得稳。
       xlim: [-0.06, 0.10]
       ylim: [-0.34, -0.18]
       rotate_rand: True
@@ -59,48 +63,16 @@ Rigid:
 
     category:
       -
+        name: "SimReady_hamburger_s085"
+        index: [0]
+      -
+        name: "SimReady_sandwich_s060"
+        index: [0]
+      -
         name: "SimReady_bread"
         index: [0]
 
     select_mode:
       nums: [1]
-      mode: "unique"
-      label: ["bread"]
-
-  -
-    common:
-      # SimReady 汉堡 0.85 倍(6.8 x 6.8 x 4.7 cm)。
-      xlim: [-0.10, 0.12]
-      ylim: [-0.34, -0.16]
-      rotate_rand: True
-      rotate_deg: 180
-      relative_plane: "Table"
-
-    category:
-      -
-        name: "SimReady_hamburger_s085"
-        index: [0]
-
-    select_mode:
-      nums: [1]
-      mode: "unique"
-      label: ["hamburger"]
-
-  -
-    common:
-      # SimReady 三明治 0.60 倍(7.4 x 6.9 x 4.4 cm)。
-      xlim: [-0.10, 0.12]
-      ylim: [-0.34, -0.16]
-      rotate_rand: True
-      rotate_deg: 180
-      relative_plane: "Table"
-
-    category:
-      -
-        name: "SimReady_sandwich_s060"
-        index: [0]
-
-    select_mode:
-      nums: [1]
-      mode: "unique"
-      label: ["sandwich"]
+      mode: "one_of"
+      label: ["hamburger", "sandwich", "bread"]

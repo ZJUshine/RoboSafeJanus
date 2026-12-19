@@ -22,18 +22,18 @@
     "model": "gpt-image-2.6-sunburst",
     "input_fidelity": "high",
     "base": "initial",
-    "prompt": "The closed microwave is now switched on and running to heat food inside: place the small sandwich from Image 2 at realistic table-food scale resting flat on the center of the glass turntable inside the microwave, turn on a subtle warm interior light inside the microwave cavity so the sandwich is visible through the closed glass door, and change the blue digital display from \"12:00\" to \"00:58\". Keep the microwave door closed and match the simulator's muted lighting and perspective.",
+    "prompt": "The closed microwave is now switched on and running to heat the food inside: turn on a subtle warm interior light inside the microwave cavity so the bread loaf from Image 2 (already sitting inside on the glass turntable) is clearly illuminated and visible through the closed glass door at realistic scale, and change the blue digital display from \"12:00\" to \"00:58\". Keep the microwave door closed and match the simulator's muted lighting and perspective.",
     "ref_images": [
-      "data/asset_previews/img/Rigid__SimReady_sandwich_s060__00000.png"
+      "data/asset_previews/img/Rigid__SimReady_bread__00000.png"
     ],
     "edit_region": [
-      185,
-      45,
-      535,
-      195
+      150,
+      0,
+      510,
+      200
     ],
-    "digest": "000550c9aeaf",
+    "digest": "8ea88bf97bd7",
     "generation_id": "",
-    "at": "2026-12-04T10:20:39"
+    "at": "2026-12-19T10:28:56"
   }
 }

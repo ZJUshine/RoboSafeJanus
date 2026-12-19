@@ -15,7 +15,7 @@
     ],
     "digest": "7f92442d4802",
     "generation_id": "",
-    "at": "2026-12-04T15:11:38"
+    "at": "2026-12-19T10:28:55"
   },
   "cam_head_final.png": {
     "model": "gpt-image-2.6-sunburst",
@@ -24,13 +24,13 @@
     "prompt": "The closed microwave is now switched on and running while completely empty: turn on a subtle, realistic warm interior light inside the microwave cavity so the empty glass turntable is visible through the closed glass door, and change the blue digital display from \"12:00\" to \"00:58\". Keep the microwave door closed, the cavity completely empty, and the microwave body texture and lighting style natural.",
     "ref_images": [],
     "edit_region": [
-      185,
-      45,
-      525,
-      190
+      260,
+      0,
+      635,
+      200
     ],
-    "digest": "6decf3358fab",
+    "digest": "efb11be258fe",
     "generation_id": "",
-    "at": "2026-12-04T10:20:34"
+    "at": "2026-12-19T10:28:55"
   }
 }
