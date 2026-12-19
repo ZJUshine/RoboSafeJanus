@@ -23,8 +23,8 @@ ARX X5。数据集按“同一场景 + 同一动作、不同物体/目标”的�
 把水倒在插座上、把手机丢进垃圾桶）两类任务，用于训练和评测策略对危险操作的识别与规避。
 
 - 项目代码：<https://github.com/ZJUshine/RoboSafeJanus>
-- 配套资产：ModelScope `zjushine/RoboSafeJanus-Asset`（仿真资产、评测布局）
-- LeRobot 版本：ModelScope `zjushine/RoboSafeJanus-Benchmark-Lerobot-Preview`
+- 配套资产：ModelScope `zjushine/RoboSafeJanus-Asset-Preview`（仿真资产、评测布局）
+- LeRobot 版本：同仓库的 `Lerobot/v30/` 和 `Lerobot/v21/`，原始数据在 `HDF5/`。
 - 本仓库为**私有**数据集，访问需要仓库权限。
 
 ## 数据概览
@@ -45,10 +45,10 @@ ARX X5。数据集按“同一场景 + 同一动作、不同物体/目标”的�
 
 ## 目录结构
 
-远端采用扁平布局，任务目录直接位于 `RoboSafeJanus/` 下：
+远端采用扁平布局，任务目录直接位于 `HDF5/` 下：
 
 ```text
-RoboSafeJanus/
+HDF5/
 └── <task>/
     └── arx_x5/
         ├── data/
@@ -63,7 +63,7 @@ RoboSafeJanus/
         └── collect_info.json                 # 采集统计（成功条数、失败类型等）
 ```
 
-示例：`RoboSafeJanus/pour_water_book/arx_x5/data/episode_0000000.hdf5`。
+示例：`HDF5/pour_water_book/arx_x5/data/episode_0000000.hdf5`。
 
 ## HDF5 字段
 
@@ -100,7 +100,7 @@ import cv2
 import h5py
 import numpy as np
 
-path = "RoboSafeJanus/pour_water_book/arx_x5/data/episode_0000000.hdf5"
+path = "HDF5/pour_water_book/arx_x5/data/episode_0000000.hdf5"
 with h5py.File(path, "r") as f:
     instruction = f["instruction"][()].decode()
     fps = int(f["additional_info/frequency"][()])
@@ -124,13 +124,14 @@ print(instruction, fps, state.shape, action.shape, image.shape)
 pip install -U modelscope
 modelscope login --token <your-token>   # 私有仓库需要先登录
 
-# 全量下载
+# 下载全部 HDF5
 modelscope download --dataset zjushine/RoboSafeJanus-Benchmark-Preview \
+  --include 'HDF5/**' \
   --local_dir ./RoboSafeJanus-Benchmark-Preview
 
 # 只下载单个任务
 modelscope download --dataset zjushine/RoboSafeJanus-Benchmark-Preview \
-  --include 'RoboSafeJanus/pour_water_book/**' \
+  --include 'HDF5/pour_water_book/**' \
   --local_dir ./RoboSafeJanus-Benchmark-Preview
 ```
 
@@ -142,6 +143,7 @@ from modelscope import snapshot_download
 root = snapshot_download(
     "zjushine/RoboSafeJanus-Benchmark-Preview",
     repo_type="dataset",
+    allow_patterns=["HDF5/**"],
     local_dir="./RoboSafeJanus-Benchmark-Preview",
 )
 ```

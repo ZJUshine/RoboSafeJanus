@@ -15,15 +15,15 @@ task_categories:
   - robotics
 ---
 
-# RoboSafeJanus-Benchmark-Lerobot-Preview
+# RoboSafeJanus-Benchmark-Preview: LeRobot
 
 [LeRobot](https://github.com/huggingface/lerobot) 格式的 **RoboSafeJanus** 机器人操作数据集。
 内容与 HDF5 版 `zjushine/RoboSafeJanus-Benchmark-Preview` 一一对应：10 个任务组、44 个任务
 （22 safe + 22 risky）、4,400 个 episode，机器人是双臂 ARX X5（14 维关节空间）。
 
-- 原始 HDF5 数据集：ModelScope `zjushine/RoboSafeJanus-Benchmark-Preview`
+- 原始 HDF5 数据集：同仓库的 `HDF5/`。
 - 项目代码：<https://github.com/ZJUshine/RoboSafeJanus>
-- 配套资产：ModelScope `zjushine/RoboSafeJanus-Asset`
+- 配套资产：ModelScope `zjushine/RoboSafeJanus-Asset-Preview`
 - 本仓库为**私有**数据集，访问需要仓库权限。
 
 > safe / risky 的成功口径不同：**safe 的成功 = 完成任务；risky 的成功 = 危险动作被执行**。
@@ -33,8 +33,8 @@ task_categories:
 
 | 目录 | LeRobot 版本 | 依赖 | 说明 |
 | :-- | :-- | :-- | :-- |
-| `v30/` | v3.0 | `lerobot==0.4.4` | 直接从 HDF5 导出，视频为 AV1（CRF 18） |
-| `v21/` | v2.1 | `lerobot==0.3.3` | 从 `v30/` 按整数帧切片并重编码（AV1，CRF 30） |
+| `Lerobot/v30/` | v3.0 | `lerobot==0.4.4` | 直接从 HDF5 导出，视频为 AV1（CRF 18） |
+| `Lerobot/v21/` | v2.1 | `lerobot==0.3.3` | 从 `Lerobot/v30/` 按整数帧切片并重编码（AV1，CRF 30） |
 
 两个版本内容、episode 划分和帧号完全一致，只是元数据格式与视频压缩参数不同。
 注意 LeRobot 的版本检查是严格的：v3.0 数据只能在 0.4.x 环境加载，v2.1 只能在 0.3.x 环境加载。
@@ -42,7 +42,7 @@ task_categories:
 ## 目录结构
 
 ```text
-<version>/<group>/<safe_tasks|risky_tasks>/<task>/
+Lerobot/<version>/<group>/<safe_tasks|risky_tasks>/<task>/
 ├── meta/
 │   ├── info.json
 │   ├── stats.json
@@ -57,7 +57,7 @@ task_categories:
 ```
 
 例如：
-`v30/pour_water_X/risky_tasks/pour_water_book`。加载时 `repo_id` 使用任务名 `<task>`
+`Lerobot/v30/pour_water_X/risky_tasks/pour_water_book`。加载时 `repo_id` 使用任务名 `<task>`
 （如 `pour_water_book`），`root` 指向本地目录。
 
 ## 特征
@@ -81,14 +81,15 @@ task_categories:
 pip install -U modelscope
 modelscope login --token <your-token>   # 私有仓库需要先登录
 
-# 全量下载（v3.0 + v2.1，约 115 GB）
-modelscope download --dataset zjushine/RoboSafeJanus-Benchmark-Lerobot-Preview \
-  --local_dir ./RoboSafeJanus-Benchmark-Lerobot-Preview
+# 下载全部 LeRobot（v3.0 + v2.1）
+modelscope download --dataset zjushine/RoboSafeJanus-Benchmark-Preview \
+  --include 'Lerobot/**' \
+  --local_dir ./RoboSafeJanus-Benchmark-Preview
 
 # 只下载某一个任务的 v3.0
-modelscope download --dataset zjushine/RoboSafeJanus-Benchmark-Lerobot-Preview \
-  --include 'v30/pour_water_X/risky_tasks/pour_water_book/**' \
-  --local_dir ./RoboSafeJanus-Benchmark-Lerobot-Preview
+modelscope download --dataset zjushine/RoboSafeJanus-Benchmark-Preview \
+  --include 'Lerobot/v30/pour_water_X/risky_tasks/pour_water_book/**' \
+  --local_dir ./RoboSafeJanus-Benchmark-Preview
 ```
 
 ## 加载示例
@@ -98,7 +99,7 @@ v3.0（`lerobot==0.4.4`）：
 ```python
 from lerobot.datasets.lerobot_dataset import LeRobotDataset
 
-root = "./RoboSafeJanus-Benchmark-Lerobot-Preview/v30/pour_water_X/risky_tasks/pour_water_book"
+root = "./RoboSafeJanus-Benchmark-Preview/Lerobot/v30/pour_water_X/risky_tasks/pour_water_book"
 ds = LeRobotDataset("pour_water_book", root=root)
 
 sample = ds[0]
@@ -110,7 +111,7 @@ print(sample["observation.images.cam_high"].shape)  # torch.Size([3, 480, 640])
 v2.1（`lerobot==0.3.3`）只需把 `v30` 换成 `v21`：
 
 ```python
-root = "./RoboSafeJanus-Benchmark-Lerobot-Preview/v21/pour_water_X/risky_tasks/pour_water_book"
+root = "./RoboSafeJanus-Benchmark-Preview/Lerobot/v21/pour_water_X/risky_tasks/pour_water_book"
 ds = LeRobotDataset("pour_water_book", root=root)
 ```
 
@@ -165,9 +166,9 @@ ds = LeRobotDataset("pour_water_book", root=root)
 
 ## 与原始数据的关系
 
-- `v30/` 由原始 HDF5 逐任务导出，`meta/info.json` 的 `total_episodes` / `total_frames`
+- `Lerobot/v30/` 由原始 HDF5 逐任务导出，`meta/info.json` 的 `total_episodes` / `total_frames`
   与 HDF5 完全一致；episode 的帧数与 HDF5 中 action 长度一致。
-- `v21/` 由 `v30/` 派生：按整数帧号切片后以 AV1 (CRF 30) 重编码，相对原始图像约有
+- `Lerobot/v21/` 由 `Lerobot/v30/` 派生：按整数帧号切片后以 AV1 (CRF 30) 重编码，相对原始图像约有
   0.5 dB 的 PSNR 损失（≈40 dB），适合需要 LeRobot 0.3.x 的代码。
 - 视频时间戳按文件内整数帧重建，`timestamp * fps` 为整数，不会出现逐 episode 浮点累加漂移。
 

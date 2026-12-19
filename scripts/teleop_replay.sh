@@ -38,7 +38,7 @@ first_idle=${ROBODOJO_COLLECT_FIRST_IDLE:-1200}
 fatal_grace=${ROBODOJO_COLLECT_FATAL_GRACE:-120}
 
 # 从额外参数中解析输出目录和配置名,用于定位 <config>_teleop 目录
-save_dir="data/RoboSafeJanus-Benchmark-Preview"
+save_dir=$(python src/data_collect/benchmark_layout.py --root hdf5)
 env_cfg_type="arx_x5"
 redo=0
 extra_args=()

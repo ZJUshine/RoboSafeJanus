@@ -1,8 +1,8 @@
-"""把本地资产目录 ``data/RoboSafeJanus-Asset``(``Assets/`` + ``ext_assets/``)同步到 ModelScope 私有 dataset
-``zjushine/RoboSafeJanus-Asset``,目录结构与远端一致(``scripts/init_assets.sh`` 下载到同一个位置)。
+"""把本地资产目录 ``data/RoboSafeJanus-Asset-Preview``(``Assets/`` + ``ext_assets/``)同步到 ModelScope 私有 dataset
+``zjushine/RoboSafeJanus-Asset-Preview``,目录结构与远端一致(``scripts/init_assets.sh`` 下载到同一个位置)。
 
 只传 ``Assets/``、``ext_assets/robodojo_format/``、``ext_assets/integrate/``(包装物体引用的原件和生成脚本),只传新增 /
-修改过的文件,不删除远端多出来的文件。已提交的文件记在 ``.cache/modelscope/upload_RoboSafeJanus-Asset.json``
+修改过的文件,不删除远端多出来的文件。已提交的文件按仓库记在 ``.cache/modelscope/upload_*.json``
 (key 是"仓库内路径|mtime|大小"),中断后重跑即续传::
 
     python scripts/internal/upload_assets.py --dry_run   # 列出要上传的文件,不上传
@@ -14,9 +14,12 @@ import collections
 import fnmatch
 import json
 import os
+import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-TRACKER = os.path.join(ROOT, ".cache", "modelscope", "upload_RoboSafeJanus-Asset.json")
+sys.path.insert(0, ROOT)
+from src.data_collect.ms_repos import ASSET_NAME, ASSET_REPO  # noqa: E402
+
 ALLOW = ["Assets/*", "ext_assets/robodojo_format/*", "ext_assets/integrate/*"]
 IGNORE = ["*/__pycache__/*", "*.pyc", "*/.ms_upload_cache"]
 
@@ -50,12 +53,14 @@ def _pending(files, tracker_path):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--repo_id", default="zjushine/RoboSafeJanus-Asset")
-    parser.add_argument("--asset_dir", default=os.path.join(ROOT, "data", "RoboSafeJanus-Asset"))
-    parser.add_argument("--tracker", default=TRACKER)
+    parser.add_argument("--repo_id", default=ASSET_REPO)
+    parser.add_argument("--asset_dir", default=os.path.join(ROOT, "data", ASSET_NAME))
+    parser.add_argument("--tracker")
     parser.add_argument("--dry_run", action="store_true", help="list the files that would be uploaded and exit")
     parser.add_argument("--message", default="Update RoboSafeJanus assets")
     args = parser.parse_args()
+    if not args.tracker:
+        args.tracker = os.path.join(ROOT, ".cache", "modelscope", f"upload_{args.repo_id.replace('/', '__')}.json")
 
     asset_dir = os.path.realpath(args.asset_dir)
     for sub in ("Assets", "ext_assets"):
@@ -74,9 +79,16 @@ def main():
         return
 
     from modelscope_hub import HubApi
+    from modelscope_hub.constants import Visibility
 
+    api = HubApi()
+    if not api.repo_exists(args.repo_id, "dataset"):
+        api.create_repo(args.repo_id, "dataset", visibility=Visibility.PRIVATE)
+    info = api.get_repo(args.repo_id, "dataset")
+    if not info.private or info.visibility not in (None, Visibility.PRIVATE):
+        raise SystemExit(f"[upload_assets] {args.repo_id} is not private")
     os.makedirs(os.path.dirname(args.tracker), exist_ok=True)
-    HubApi().upload_folder(
+    api.upload_folder(
         args.repo_id,
         "dataset",
         asset_dir,

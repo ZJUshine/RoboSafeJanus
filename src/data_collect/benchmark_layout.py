@@ -1,11 +1,11 @@
 """RoboSafeJanus-Benchmark-Preview 数据目录布局。
 
-``data/RoboSafeJanus-Benchmark-Preview`` 按任务定义(入口 ``task/robosafejanus_tasks.json``,见 ``load_tasks``)
+``data/RoboSafeJanus-Benchmark-Preview/HDF5`` 按任务定义(入口 ``task/robosafejanus_tasks.json``,见 ``load_tasks``)
 的组与 safe / risky 细分::
 
     <save_dir>/<group>/<safe_tasks|risky_tasks>/<task>/<config>/
 
-只有 ``save_dir`` 本身是 ``RoboSafeJanus-Benchmark-Preview`` 根目录、且任务在 JSON 中时才嵌套;其他目录
+只有 ``save_dir`` 本身是 ``RoboSafeJanus-Benchmark-Preview/HDF5`` 或旧根目录、且任务在 JSON 中时才嵌套;其他目录
 (``_shards/<task>/w<k>``、``data/debug/...`` 等)以及 JSON 之外的任务仍是 ``<save_dir>/<task>/``。
 
 命令行(供 shell 脚本使用)::
@@ -19,7 +19,7 @@
 ``data/<bench>/<task>/<config>/data`` 结构的 XPolicyLab 转换 / 训练脚本使用(bench 名为
 ``RoboSafeJanus-Benchmark-Preview-flat``)。
 
-远端仓库(``upload_to_modelscope.py``)沿用扁平布局 ``RoboSafeJanus/<task>[_failed]/...``:
+远端仓库(``upload_to_modelscope.py``)沿用扁平布局 ``HDF5/<task>[_failed]/...``:
 ``upload_files`` 给出远端路径到本地文件的映射,``build_upload_view`` 在 ``<save_dir 的父目录>/.cache/upload_view``
 下按远端路径建硬链接,供 SDK 整目录上传(硬链接与原文件 mtime / size 相同,上传缓存可复用)。
 """
@@ -28,6 +28,7 @@ import argparse
 from functools import lru_cache
 import json
 import os
+from pathlib import Path
 import shutil
 
 ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
@@ -47,14 +48,31 @@ INDEX_JSON = os.path.join(ROOT_DIR, "task", "robosafejanus_tasks.json")
 DESIGN_DIR = os.path.join(ROOT_DIR, "task", "robosafejanus_tasks")
 LEGACY_SIM_DIR = os.path.join(ROOT_DIR, "task", "robosafejanus_sim")  # 已合并删除;重新出现说明有人按旧流程写了
 TASKS_JSON = INDEX_JSON  # 旧名,报错信息 / 看板里指向任务定义入口
-BENCHMARK_NAME = "RoboSafeJanus-Benchmark-Preview"  # 2026-12-08 本地目录也跟 ModelScope 仓库对齐
-LEROBOT_NAME = "RoboSafeJanus-Benchmark-Lerobot-Preview"
-DEFAULT_SAVE_DIR = os.path.join("data", BENCHMARK_NAME)
+BENCHMARK_NAME = "RoboSafeJanus-Benchmark-Preview"
+REMOTE_PREFIX = "HDF5"
+LEROBOT_NAME = "Lerobot"
 FLAT_VIEW_DIR = os.path.join(ROOT_DIR, "data", f"{BENCHMARK_NAME}-flat")
 LEVELS = ("safe_tasks", "risky_tasks")
 BASE_VARIANT = "S1.0-s"  # 原任务的 assets / success 写在任务的 S1[BASE_VARIANT] 下
 MULTI_VARIANT = "S1.0-m"  # 多物体配置(训练混合 + S1.0-m 评测)写在任务的 S1[MULTI_VARIANT] 下
-REMOTE_PREFIX = "RoboSafeJanus"
+
+
+def data_roots(data_dir):
+    """新机器直接用新布局;未搬迁的机器继续在原目录续采、导出,避免分散同一任务。"""
+    base = Path(data_dir) / BENCHMARK_NAME
+    hdf5 = base / REMOTE_PREFIX
+    lerobot = base / LEROBOT_NAME
+    legacy = base.with_name("RoboSafeJanus-Benchmark-Lerobot-Preview")
+    if not hdf5.exists() and ((base / "_shards").is_dir() or any(any(base.glob(f"*/{lv}")) for lv in LEVELS)):
+        hdf5 = base
+    if not lerobot.exists() and legacy.is_dir():
+        lerobot = legacy
+    return hdf5, lerobot
+
+
+DEFAULT_SAVE_DIR, DEFAULT_LEROBOT_DIR = (
+    os.path.relpath(path, ROOT_DIR) for path in data_roots(Path(ROOT_DIR) / "data")
+)
 
 
 def _read_group_dir(path):
@@ -373,12 +391,15 @@ def task_groups():
 
 
 def is_benchmark_root(save_dir):
-    return os.path.basename(os.path.normpath(save_dir)) == BENCHMARK_NAME
+    path = Path(save_dir)
+    return path.name == BENCHMARK_NAME or (path.name == REMOTE_PREFIX and path.parent.name == BENCHMARK_NAME)
 
 
 def task_dir(save_dir, task_name):
     """任务数据目录(不含 ``<config>``)。失败尝试放在同级的 ``task_dir(...) + "_failed"``。"""
     if is_benchmark_root(save_dir) and task_name in task_groups():
+        if Path(save_dir).name == BENCHMARK_NAME and (Path(save_dir) / REMOTE_PREFIX).is_dir():
+            save_dir = os.path.join(save_dir, REMOTE_PREFIX)
         return os.path.join(save_dir, *task_groups()[task_name], task_name)
     return os.path.join(save_dir, task_name)
 
@@ -452,12 +473,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("save_dir", nargs="?")
     parser.add_argument("task_name", nargs="?")
+    parser.add_argument("--root", choices=("hdf5", "lerobot"), help="print local data root")
     parser.add_argument("--flat_view", action="store_true", help="rebuild data/RoboSafeJanus-Benchmark-Preview-flat")
     parser.add_argument("--split_quota", nargs=3, metavar=("TASK", "EPISODE_NUM", "WORKERS"),
                         help="print one --multi_quota per worker (nothing for a task without a multi block)")
     parser.add_argument("--quota", default="", help="with --split_quota: this run's total quota (default: from mix)")
     args = parser.parse_args()
-    if args.split_quota:
+    if args.root:
+        print(DEFAULT_SAVE_DIR if args.root == "hdf5" else DEFAULT_LEROBOT_DIR)
+    elif args.split_quota:
         task, total, workers = args.split_quota[0], int(args.split_quota[1]), int(args.split_quota[2])
         spec = multi_spec(task)
         if spec is not None:

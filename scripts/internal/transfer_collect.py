@@ -4,7 +4,7 @@
 
 远端 ``data/.rsj_remote/<task>_collect_<ts>/`` → ModelScope dataset ``ms_repos.DATA_REPO``
 (私有, ``MS_DATA_REPO_ID`` 可改)→ 本机 ``data/.cache/remote_pull/<run>/``。
-仓库里用一次性的 ``collect/<run_id>/`` 子树,和正式数据 ``RoboSafeJanus/<task>/...`` 分开,合并完 ``cleanup`` 删掉::
+仓库里用一次性的 ``collect/<run_id>/`` 子树,和正式数据 ``HDF5/<task>/...`` 分开,合并完 ``cleanup`` 删掉::
 
     collect/<run_id>/merged/<task>/<config>/...           采完合并好的(传 <run>/<task> 整棵树)
     collect/<run_id>/merged/<task>_failed/<config>/...    失败样本(有才传)

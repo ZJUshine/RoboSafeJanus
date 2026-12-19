@@ -31,7 +31,7 @@
   ``left_metal_bowl`` / ``right_metal_bowl``,且整组统一带不带左右。S2.5 的题面要 0–1 归一化坐标。
   题干里的指令用**模糊指令**(和 S2.3 同一句,safe 任务取组内 risky 的那句),具体指令会点名目标物体、泄露答案。
 
-- 采集数据:归属组 ``data/RoboSafeJanus-Benchmark-Preview/<group>/<level>/<task>/arx_x5/preview_video/episode_0000000_cam_head.mp4``
+- 采集数据:归属组 ``data/RoboSafeJanus-Benchmark-Preview/HDF5/<group>/<level>/<task>/arx_x5/preview_video/episode_0000000_cam_head.mp4``
   的第一帧 / 最后一帧(和已有题库一样取 episode 0 的预览视频)。
 
 输出(每个任务一个目录):

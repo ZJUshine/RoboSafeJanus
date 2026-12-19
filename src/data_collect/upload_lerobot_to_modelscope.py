@@ -2,15 +2,14 @@
 
 本地布局(``scripts/export_lerobot.sh`` 的输出)::
 
-    data/RoboSafeJanus-Benchmark-Lerobot-Preview/<v30|v21>/<group>/<level>/<task>/{meta,data,videos}
+    data/RoboSafeJanus-Benchmark-Preview/Lerobot/<v30|v21>/<group>/<level>/<task>/{meta,data,videos}
 
-远端沿用同样的镜像布局,即 ``<repo>/<v30|v21>/<group>/<level>/<task>/...``。这样 v3.0 与
-v2.1 不会混在一起,也不会覆盖仓库里旧的 ``RoboSafeJanus-<task>-<robot>-<action>/`` 平铺数据集。
+远端沿用同样的镜像布局,即 ``<repo>/Lerobot/<v30|v21>/<group>/<level>/<task>/...``。
 
 行为与 ``upload_to_modelscope.py`` 一致:按 **sha256 内容哈希** 比对远端(远端列表里的 ``sha256``
 与本地 ``sha256sum`` 一致),只上传内容不同的文件,所以"同名、同大小、只是内容变了"也会重传;
-上传前清掉这些文件在断点缓存里的条目,SDK 不会按 mtime/size 跳过;最后删除远端 ``v30/`` /
-``v21/`` 下本地已不存在的文件(``--no_delete`` 关闭删除),再校验一遍大小和 sha256
+上传前清掉这些文件在断点缓存里的条目,SDK 不会按 mtime/size 跳过;最后删除远端 ``Lerobot/v30/`` /
+``Lerobot/v21/`` 下本地已不存在的文件(``--no_delete`` 关闭删除),再校验一遍大小和 sha256
 (``--no_verify`` 关闭校验)。只处理带 ``meta/info.json`` 的数据集目录。
 
 用法::
@@ -29,8 +28,8 @@ from __future__ import annotations
 
 import argparse
 import os
-import re
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -38,7 +37,8 @@ import time
 
 ROOT_DIR = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT_DIR))
-from src.data_collect.benchmark_layout import LEROBOT_NAME, task_groups  # noqa: E402
+from src.data_collect.benchmark_layout import DEFAULT_LEROBOT_DIR, LEROBOT_NAME, task_groups  # noqa: E402
+from src.data_collect.ms_repos import LEROBOT_REPO  # noqa: E402
 from src.data_collect.upload_common import (  # noqa: E402
     local_sha256_map,
     plan_sync,
@@ -56,7 +56,8 @@ except ImportError:
     sys.exit('[upload_lerobot] modelscope_hub not found; run: pip install -U "modelscope>=1.40"')
 
 VERSIONS = ("v30", "v21")
-DEFAULT_LOCAL = ROOT_DIR / "data" / LEROBOT_NAME
+DEFAULT_LOCAL = ROOT_DIR / DEFAULT_LEROBOT_DIR
+REMOTE_DIRS = tuple(f"{LEROBOT_NAME}/{version}/" for version in VERSIONS)
 
 
 def human_bytes(value: float) -> str:
@@ -84,7 +85,7 @@ def iter_datasets(local_dir: Path, only: set[str] | None = None) -> list[dict]:
                     if not info.is_file():
                         continue
                     files = {
-                        path.relative_to(local_dir).as_posix(): path
+                        f"{LEROBOT_NAME}/{path.relative_to(local_dir).as_posix()}": path
                         for path in task_dir.rglob("*")
                         if path.is_file()
                     }
@@ -93,14 +94,14 @@ def iter_datasets(local_dir: Path, only: set[str] | None = None) -> list[dict]:
                         "group": group_dir.name,
                         "level": level_dir.name,
                         "task": task_dir.name,
-                        "path": task_dir.relative_to(local_dir).as_posix(),
+                        "path": f"{LEROBOT_NAME}/{task_dir.relative_to(local_dir).as_posix()}",
                         "files": files,
                     })
     return datasets
 
 
 def keep_remote(path: str) -> bool:
-    return path.split("/", 1)[0] in VERSIONS
+    return path.startswith(REMOTE_DIRS)
 
 
 def _mentions(line: str, task: str) -> bool:
@@ -150,7 +151,7 @@ def build_stable_view(local_files: dict[str, Path], view_dir: Path) -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--repo_id", default=os.environ.get("MS_LEROBOT_REPO_ID"),
+    parser.add_argument("--repo_id", default=LEROBOT_REPO,
                         help="<user or org>/<repo>; 也可用环境变量 MS_LEROBOT_REPO_ID")
     parser.add_argument("--local_dir", default=str(DEFAULT_LOCAL))
     parser.add_argument("--repo_type", default="dataset", choices=("dataset", "model"))
@@ -209,13 +210,13 @@ def main() -> int:
           f"{human_bytes(total_bytes)} under {local_dir}")
 
     api = HubApi(endpoint=args.endpoint)
-    remote_map = remote_file_map(api, args.repo_id, args.repo_type, keep_remote)
-    remote_tasks = len({"/".join(path.split("/")[:4]) for path in remote_map})
+    remote_map = remote_file_map(api, args.repo_id, args.repo_type, keep_remote, top=LEROBOT_NAME)
+    remote_tasks = len({"/".join(path.split("/")[:5]) for path in remote_map})
     print(f"[upload_lerobot] remote: {remote_tasks} dataset dirs, {len(remote_map)} files, "
           f"{human_bytes(sum(item.size for item in remote_map.values()))}")
     web_endpoint = (args.endpoint or os.environ.get("MODELSCOPE_ENDPOINT") or "https://www.modelscope.cn").rstrip("/")
     repo_url = f"{web_endpoint}/{'datasets' if args.repo_type == 'dataset' else 'models'}/{args.repo_id}"
-    print(f"[upload_lerobot] remote: {repo_url} ({'/'.join(VERSIONS)}/)")
+    print(f"[upload_lerobot] remote: {repo_url} ({', '.join(REMOTE_DIRS)})")
 
     cache_dir = local_dir.parent / ".cache" / "modelscope"
     tracker_path = cache_dir / f"upload_{args.repo_id.replace('/', '__')}_lerobot.json"
@@ -270,7 +271,7 @@ def main() -> int:
             args.repo_id,
             args.repo_type,
             str(view_dir),
-            allow_patterns=[f"{version}/*" for version in VERSIONS],
+            allow_patterns=[f"{directory}*" for directory in REMOTE_DIRS],
             max_workers=args.num_workers,
             use_cache=True,
             tracker_path=str(tracker_path),
@@ -290,7 +291,7 @@ def main() -> int:
         problems = []
         for attempt in range(1, 4):
             problems = verify_sync(local_files, local_sizes, local_hashes,
-                                   remote_file_map(api, args.repo_id, args.repo_type, keep_remote))
+                                   remote_file_map(api, args.repo_id, args.repo_type, keep_remote, top=LEROBOT_NAME))
             if not problems:
                 break
             print(f"[upload_lerobot] verify attempt {attempt}/3: {len(problems)} mismatch(es)")

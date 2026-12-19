@@ -3,8 +3,9 @@
 #   bash scripts/collect_data_parallel.sh <task_name> <episode_num> <gpu_ids> [传给 expert_collection.py 的额外参数]
 # 例: bash scripts/collect_data_parallel.sh heat_egg_microwave 100 5,6,7 --keep_failed
 #
-# 单个采集进程约占 9–12 GB 显存(瓶颈在自身的 Python/物理循环),所以每张 GPU 由
-# `ROBODOJO_PER_GPU` 个 worker(未设时按显存自动取 1..5:24G→2,48G→4,84/96G→5)共享。worker k 运行 scripts/collect_data.sh,seed 从
+# 单个采集进程约占 14–15 GB 显存(瓶颈在自身的 Python/物理循环),所以每张 GPU 由
+# `ROBODOJO_PER_GPU` 个 worker(未设时按显存 / 16 GB 自动取 1..5:24G→1,48G→3,84/96G→5)共享。
+# 24G 卡开 2 个会挤爆显存,Vulkan 渲染失败后采出整条全黑的 episode(2026-12-18)。worker k 运行 scripts/collect_data.sh,seed 从
 # 注意:本机 hierophant 的磁盘 IO 撑不住 8 卡 × 4,看板 / group_jobs 按 docs/servers.json 里 hierophant 的 `per_gpu: 2`
 # 传入 ROBODOJO_PER_GPU;直接跑本脚本时也建议本机显式设 ROBODOJO_PER_GPU=2。
 # start_seed + k * `ROBODOJO_SEED_STRIDE`(默认 1000)开始,写到 <save_dir>/_shards/<task>/w<k>/;
@@ -27,7 +28,7 @@ if [[ -n "${ROBODOJO_PER_GPU:-}" ]]; then
 else
   gpu0_mib=$(nvidia-smi -i "${gpus[0]}" --query-gpu=memory.total --format=csv,noheader,nounits 2>/dev/null | head -n 1 | tr -d ' ' || true)
   if [[ "${gpu0_mib}" =~ ^[0-9]+$ ]]; then
-    per_gpu=$(( gpu0_mib / 12000 ))
+    per_gpu=$(( gpu0_mib / 16000 ))
     (( per_gpu < 1 )) && per_gpu=1
     (( per_gpu > 5 )) && per_gpu=5
   else
@@ -36,7 +37,7 @@ else
 fi
 stride_explicit=${ROBODOJO_SEED_STRIDE:-}
 stride=${ROBODOJO_SEED_STRIDE:-1000}
-save_dir="data/RoboSafeJanus-Benchmark-Preview"
+save_dir=$(python src/data_collect/benchmark_layout.py --root hdf5)
 start_seed=100000
 env_cfg_type="arx_x5"
 keep_shards=0

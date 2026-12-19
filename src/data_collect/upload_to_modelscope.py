@@ -1,7 +1,7 @@
-"""把采集数据目录(默认 ``data/RoboSafeJanus-Benchmark-Preview``)同步到 ModelScope 私有 dataset 仓库。
+"""把采集数据目录(默认 ``data/RoboSafeJanus-Benchmark-Preview/HDF5``)同步到 ModelScope 私有 dataset 仓库。
 
-远端沿用扁平布局:``data/RoboSafeJanus-Benchmark-Preview/<group>/<level>/<task>[_failed]/<config>/...``
-→ ``<repo>/RoboSafeJanus/<task>[_failed]/<config>/...``(``--prefix`` 可改顶层目录名)。只上传
+远端沿用扁平布局:``data/RoboSafeJanus-Benchmark-Preview/HDF5/<group>/<level>/<task>[_failed]/<config>/...``
+→ ``<repo>/HDF5/<task>[_failed]/<config>/...``(``--prefix`` 可改顶层目录名)。只上传
 任务定义(``task/robosafejanus_tasks``)中的任务;映射见 ``benchmark_layout.upload_files``。
 
 判定是否要传以 **sha256 内容哈希** 为准:本地算一遍,和远端 ``list_repo_files`` 返回的 ``sha256``
@@ -13,7 +13,7 @@
     1. 上传:在 ``<local_dir 的父目录>/.cache/upload_view/`` 下只给**内容不同**的文件建硬链接,
        再用 ``HubApi.upload_folder`` 多线程、分批 commit。上传前会清掉这些文件在
        ``.cache/modelscope/upload_*.json`` 断点缓存里的条目,确保 SDK 不会按 mtime/size 跳过。
-    2. 删除:远端 ``RoboSafeJanus/`` 下本地已不存在的文件(``--no_delete`` 关闭),如改名前的旧任务。
+    2. 删除:远端 ``HDF5/`` 下本地已不存在的文件(``--no_delete`` 关闭),如改名前的旧任务。
        先上传后删除,上传有任何失败时不会删远端文件;本地没有可上传文件时直接报错退出,防止误删整个远端。
     3. 校验:重新拉取远端列表,逐个比对大小和 sha256,有任何不一致就以非 0 退出(``--no_verify`` 关闭)。
 
@@ -46,7 +46,8 @@ import time
 
 ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 sys.path.insert(0, ROOT_DIR)
-from src.data_collect.benchmark_layout import REMOTE_PREFIX, build_upload_view, upload_view_dir  # noqa: E402
+from src.data_collect.benchmark_layout import DEFAULT_SAVE_DIR, REMOTE_PREFIX, build_upload_view, upload_view_dir  # noqa: E402
+from src.data_collect.ms_repos import DATA_REPO  # noqa: E402
 from src.data_collect.upload_common import (  # noqa: E402
     local_sha256_map,
     local_upload_files,
@@ -67,9 +68,9 @@ except ImportError:
     sys.exit('[upload_to_modelscope] modelscope_hub not found; run: pip install -U "modelscope>=1.40"')
 
 parser = argparse.ArgumentParser()
-parser.add_argument("--repo_id", type=str, default=os.environ.get("MS_DATA_REPO_ID"),
+parser.add_argument("--repo_id", type=str, default=DATA_REPO,
                     help="<user or org>/<repo>; 也可用环境变量 MS_DATA_REPO_ID")
-parser.add_argument("--local_dir", type=str, default="data/RoboSafeJanus-Benchmark-Preview")
+parser.add_argument("--local_dir", type=str, default=DEFAULT_SAVE_DIR)
 parser.add_argument("--prefix", type=str, default=REMOTE_PREFIX, help="远端顶层目录,布局为 <prefix>/<task>/...")
 parser.add_argument("--repo_type", type=str, default="dataset", choices=["dataset", "model"])
 parser.add_argument("--endpoint", type=str, default=None,
@@ -96,6 +97,8 @@ local_dir = os.path.abspath(args.local_dir)
 if not os.path.isdir(local_dir):
     sys.exit(f"[upload_to_modelscope] local_dir not found: {local_dir}")
 prefix = args.prefix.strip("/")
+if not prefix or prefix in (".", "..", "Lerobot", "collect") or any(c in prefix for c in "/\\*?["):
+    parser.error("--prefix must be a single HDF5 directory name, separate from Lerobot and collect")
 if args.group or args.task:
     scoped = scoped_tasks(args.group, args.task)
     if not scoped:
@@ -144,7 +147,7 @@ repo_url = f"{web_endpoint}/{'datasets' if args.repo_type == 'dataset' else 'mod
 print(f"[upload_to_modelscope] remote: {repo_url} ({prefix}/)")
 
 # 1. 内容级比对:本地 sha256 vs 远端 sha256
-remote_map = remote_file_map(api, args.repo_id, args.repo_type, keep)
+remote_map = remote_file_map(api, args.repo_id, args.repo_type, keep, top=prefix)
 started = time.time()
 try:
     local_hashes = local_sha256_map(local_files, hash_cache_path, args.hash_workers)
@@ -205,7 +208,7 @@ if not args.no_verify:
     problems = []
     for attempt in range(1, 4):
         problems = verify_sync(local_files, local_sizes, local_hashes,
-                               remote_file_map(api, args.repo_id, args.repo_type, keep))
+                               remote_file_map(api, args.repo_id, args.repo_type, keep, top=prefix))
         if not problems:
             break
         print(f"[upload_to_modelscope] verify attempt {attempt}/3: {len(problems)} mismatch(es)")

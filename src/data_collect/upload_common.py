@@ -1,7 +1,7 @@
 """上传脚本共用:本地 → 远端映射、内容级同步计划、断点缓存维护。
 
-远端布局为扁平的 ``<prefix>/<task>[_failed]/<config>/...``(默认 prefix ``RoboSafeJanus``),本地是
-``data/RoboSafeJanus-Benchmark-Preview/<group>/<level>/<task>/...``,映射见 ``benchmark_layout.upload_files``。
+远端布局为扁平的 ``<prefix>/<task>[_failed]/<config>/...``(默认 prefix ``HDF5``),本地是
+``data/RoboSafeJanus-Benchmark-Preview/HDF5/<group>/<level>/<task>/...``,映射见 ``benchmark_layout.upload_files``。
 
 同步判定以 **sha256 内容哈希** 为准(远端 ``list_repo_files`` 的 ``sha256`` 字段与本地 ``sha256sum``
 一致),不再依赖 ``路径|mtime|size``:本地内容变了但文件名、大小、修改时间都没变时也会重传。
@@ -169,13 +169,13 @@ def local_sha256_map(files, cache_path, workers=None):
 # ---------------------------------------------------------------------------
 # 远端状态与同步计划
 # ---------------------------------------------------------------------------
-def remote_file_map(api, repo_id, repo_type, keep):
+def remote_file_map(api, repo_id, repo_type, keep, top=None):
     """``{路径: FileInfo}``(含 ``size`` / ``sha256``);仓库不存在时返回空。"""
     if not api.repo_exists(repo_id, repo_type):
         return {}
     return {
         item.path: item
-        for item in list_repo_files(api, repo_id, repo_type)
+        for item in list_repo_files(api, repo_id, repo_type, top=top)
         if not item.is_dir and keep(item.path)
     }
 

@@ -38,7 +38,7 @@ def _normalize(item):
     })
 
 
-def list_repo_files(api, repo_id, repo_type, revision=None, depth=2, workers=16, max_split=4):
+def list_repo_files(api, repo_id, repo_type, revision=None, depth=2, workers=16, max_split=4, top=None):
     """``repo_id`` 的全部文件(``FileInfo``,含目录项)。``depth`` 层以内逐层非递归列,其下按目录递归列。
 
     2026-11-23 起服务端递归列也慢(约 20 文件/秒),大目录(LeRobot v21 的单任务 800+ 文件)读超时。
@@ -62,9 +62,11 @@ def list_repo_files(api, repo_id, repo_type, revision=None, depth=2, workers=16,
 
     items, level = [], [None]
     with ThreadPoolExecutor(max_workers=workers) as pool:
-        for _ in range(depth):
+        for i in range(depth):
             dirs = []
             for listing in pool.map(lambda root: ls(root, False), level):
+                if i == 0 and top:
+                    listing = [item for item in listing if item.get("Path") == top]
                 items.extend(listing)
                 dirs.extend(subdirs(listing))
             level = dirs
@@ -92,7 +94,7 @@ def list_repo_files(api, repo_id, repo_type, revision=None, depth=2, workers=16,
     return list(unique.values())
 
 
-def list_repo_tree(api, repo_id, repo_type, depth, revision=None, workers=16):
+def list_repo_tree(api, repo_id, repo_type, depth, revision=None, workers=16, top=None):
     """``repo_id`` 前 ``depth`` 层的条目(``FileInfo``,目录和文件都有),全部用非递归列。
 
     只想知道"哪些任务文件夹在远端"时用它:不碰下面成千上万个文件,每层一轮并行请求、每个不到 1 s。
@@ -106,9 +108,11 @@ def list_repo_tree(api, repo_id, repo_type, depth, revision=None, workers=16):
 
     items, level = [], [None]
     with ThreadPoolExecutor(max_workers=workers) as pool:
-        for _ in range(depth):
+        for i in range(depth):
             dirs = []
             for listing in pool.map(ls, level):
+                if i == 0 and top:
+                    listing = [item for item in listing if item.get("Path") == top]
                 items.extend(listing)
                 dirs.extend(item["Path"] for item in listing if item.get("Type") == "tree")
             level = dirs

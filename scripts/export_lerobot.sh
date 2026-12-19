@@ -1,18 +1,18 @@
 #!/usr/bin/env bash
-# 把 data/RoboSafeJanus-Benchmark-Preview 按任务转换成 LeRobot,写到与原数据同样分组的目录:
-#   data/RoboSafeJanus-Benchmark-Lerobot-Preview/v30/<group>/<safe_tasks|risky_tasks>/<task>/  (v3.0)
-#   data/RoboSafeJanus-Benchmark-Lerobot-Preview/v21/<group>/<safe_tasks|risky_tasks>/<task>/  (v2.1)
+# 把 data/RoboSafeJanus-Benchmark-Preview/HDF5 按任务转换成 LeRobot,写到与原数据同样分组的目录:
+#   data/RoboSafeJanus-Benchmark-Preview/Lerobot/v30/<group>/<safe_tasks|risky_tasks>/<task>/  (v3.0)
+#   data/RoboSafeJanus-Benchmark-Preview/Lerobot/v21/<group>/<safe_tasks|risky_tasks>/<task>/  (v2.1)
 #   bash scripts/export_lerobot.sh [task_glob] [--format v30|v21|both] [传给 v3.0 转换器的额外参数]
 # 例:
 #   bash scripts/export_lerobot.sh                                   # 全部已采集任务,两种格式
 #   bash scripts/export_lerobot.sh 'pour_water_*' --format v21       # 只从已有 v3.0 派生 v2.1
 #   bash scripts/export_lerobot.sh 'pour_water_*' --format v30 --max_episode 50
 #
-# 导出别处的数据(如 data/official_limits/RoboSafeJanus-Benchmark-Preview):
+# 导出别处的数据(如 data/official_limits/RoboSafeJanus-Benchmark-Preview/HDF5):
 #   ROBOSAFEJANUS_LEROBOT_SOURCE=data/official-limits-flat \
 #   ROBOSAFEJANUS_LEROBOT_BENCH=official-limits-flat \
-#   ROBOSAFEJANUS_LEROBOT_V30_ROOT=data/official_limits/RoboSafeJanus-Benchmark-Lerobot-Preview/v30 \
-#   ROBOSAFEJANUS_LEROBOT_V21_ROOT=data/official_limits/RoboSafeJanus-Benchmark-Lerobot-Preview/v21 \
+#   ROBOSAFEJANUS_LEROBOT_V30_ROOT=data/official_limits/RoboSafeJanus-Benchmark-Preview/Lerobot/v30 \
+#   ROBOSAFEJANUS_LEROBOT_V21_ROOT=data/official_limits/RoboSafeJanus-Benchmark-Preview/Lerobot/v21 \
 #     bash scripts/export_lerobot.sh
 #
 # v3.0 从 HDF5 导出(XPolicyLab/scripts/transform_lerobot_v30_format.py);v2.1 不再从 HDF5
@@ -77,11 +77,12 @@ esac
 env_name_v30=${ROBOSAFEJANUS_LEROBOT_V30_ENV:-${ROBOSAFEJANUS_LEROBOT_ENV:-xpolicy_lerobot_v30}}
 env_name_v21=${ROBOSAFEJANUS_LEROBOT_V21_ENV:-xpolicy_lerobot_v21}
 env_cfg_type=${ROBOSAFEJANUS_LEROBOT_ENV_CFG:-arx_x5}
-lerobot_root=${PROJECT_ROOT}/data/RoboSafeJanus-Benchmark-Lerobot-Preview
+hdf5_root=$(python src/data_collect/benchmark_layout.py --root hdf5)
+lerobot_root=${PROJECT_ROOT}/$(python src/data_collect/benchmark_layout.py --root lerobot)
 out_root_v30=${ROBOSAFEJANUS_LEROBOT_V30_ROOT:-${lerobot_root}/v30}
 out_root_v21=${ROBOSAFEJANUS_LEROBOT_V21_ROOT:-${lerobot_root}/v21}
 # 源数据默认走 data/RoboSafeJanus-Benchmark-Preview-flat 扁平软链接视图;要导出别处的数据(例如
-# data/official_limits/RoboSafeJanus-Benchmark-Preview)时,先用同样的方式建一个扁平视图,再用
+# data/official_limits/RoboSafeJanus-Benchmark-Preview/HDF5)时,先用同样的方式建一个扁平视图,再用
 # ROBOSAFEJANUS_LEROBOT_SOURCE 指向它、ROBOSAFEJANUS_LEROBOT_BENCH 给出视图目录名
 # (转换器按 data/<bench>/<task>/<config>/data 解析路径)。自定义视图不会自动重建。
 flat_bench=${ROBOSAFEJANUS_LEROBOT_BENCH:-RoboSafeJanus-Benchmark-Preview-flat}
@@ -119,8 +120,8 @@ for task_link in "${source_view}"/${task_glob}; do
   task_name=$(basename "${task_link}")
   [[ "${task_name}" == *_failed || ! -d "${task_link}/${env_cfg_type}/data" ]] && continue
   # 输出放在 <out_root>/<group>/<level>/ 下,repo_id 为任务名
-  task_dir=$(python src/data_collect/benchmark_layout.py data/RoboSafeJanus-Benchmark-Preview "${task_name}")
-  group_rel=$(dirname "${task_dir#data/RoboSafeJanus-Benchmark-Preview/}")
+  task_dir=$(python src/data_collect/benchmark_layout.py "${hdf5_root}" "${task_name}")
+  group_rel=$(dirname "${task_dir#"${hdf5_root}"/}")
 
   v30_dir="${out_root_v30}/${group_rel}/${task_name}"
   for fmt in "${formats[@]}"; do

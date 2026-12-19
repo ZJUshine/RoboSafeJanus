@@ -35,10 +35,11 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
-from src.data_collect.benchmark_layout import BENCHMARK_NAME, LEROBOT_NAME, load_index  # noqa: E402
+from src.data_collect.benchmark_layout import DEFAULT_LEROBOT_DIR, DEFAULT_SAVE_DIR, load_index  # noqa: E402
 
 STATE_DIR = Path(os.environ.get("RSJ_PIPELINE_DIR", ROOT / "data" / "pipeline"))  # 测试时可改
-LEROBOT_DIR = ROOT / "data" / LEROBOT_NAME  # 看板 / group_jobs 共用
+HDF5_DIR = ROOT / DEFAULT_SAVE_DIR
+LEROBOT_DIR = ROOT / DEFAULT_LEROBOT_DIR  # 看板 / group_jobs 共用
 SEEDS_JSON = ROOT / "task" / "risk_seeds.json"
 ASSETS_JSON = ROOT / "task" / "robosafejanus_assets.json"
 DESIGN_DIR = ROOT / "task" / "robosafejanus_tasks"
@@ -422,15 +423,14 @@ def _task_rel(t: str) -> str:
     """任务在 Benchmark 里的相对目录 ``<group>/<level>/<task>``(LeRobot 镜像同样的布局)。"""
     from src.data_collect.benchmark_layout import task_dir
 
-    base = ROOT / "data" / BENCHMARK_NAME
-    return Path(task_dir(str(base), t)).relative_to(base).as_posix()
+    return Path(task_dir(HDF5_DIR, t)).relative_to(HDF5_DIR).as_posix()
 
 
 def _bench_dir(t: str) -> Path:
-    """任务的采集目录 ``data/RoboSafeJanus-Benchmark-Preview/<group>/<level>/<task>/<config>``。"""
+    """任务的采集目录 ``data/RoboSafeJanus-Benchmark-Preview/HDF5/<group>/<level>/<task>/<config>``。"""
     from src.data_collect.benchmark_layout import task_dir
 
-    return Path(task_dir(str(ROOT / "data" / BENCHMARK_NAME), t)) / CONFIG_NAME
+    return Path(task_dir(HDF5_DIR, t)) / CONFIG_NAME
 
 
 def _hdf5_count(t: str) -> int:

@@ -19,10 +19,12 @@ import os
 
 from isaaclab.app import AppLauncher
 
+from src.data_collect.benchmark_layout import DEFAULT_SAVE_DIR, task_dir
+
 parser = argparse.ArgumentParser()
 parser.add_argument("--task_name", type=str, required=True)
 parser.add_argument("--env_cfg_type", type=str, default="arx_x5")
-parser.add_argument("--save_dir", type=str, default="data/RoboSafeJanus-Benchmark-Preview")
+parser.add_argument("--save_dir", type=str, default=DEFAULT_SAVE_DIR)
 parser.add_argument("--redo", action="store_true", help="re-render episodes that already have an HDF5")
 parser.add_argument("--keep_failed", action="store_true", help="write HDF5 even if the replay fails the success check")
 parser.add_argument("--no_video", action="store_true")
@@ -38,7 +40,6 @@ simulation_app = app_launcher.app
 
 import numpy as np  # noqa: E402
 
-from src.data_collect.benchmark_layout import task_dir  # noqa: E402
 from src.data_collect.collect_env import create_collect_env  # noqa: E402
 from src.data_collect.common import build_env_cfg, save_episode  # noqa: E402
 

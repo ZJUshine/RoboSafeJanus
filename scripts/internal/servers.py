@@ -26,8 +26,10 @@ ROOT = Path(__file__).resolve().parents[2]
 SERVERS_JSON = ROOT / "docs" / "servers.json"
 SSH_OPTS = ("-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=30",
             "-o", "ServerAliveCountMax=6")
-# 采集每个 worker 实测约 9–12 GB 显存;按 12 GB 估算每卡默认 worker 数(24G→2, 48G→4, 84/96G→5)
-WORKER_GIB = 12
+# 采集每个 worker(RTX quality + DLAA + 3 路相机 + cuRobo)实测约 14–15 GB 显存;按 16 GB 估算每卡默认 worker 数
+# (24G→1, 48G→3, 84/96G→5)。2026-12-18 改:之前按 12 GB 给 24G 卡开 2 个 worker,显存挤爆后 Vulkan 渲染失败,
+# 采出整条全黑的 episode(judgement 上 start_microwave episode 64–66)。
+WORKER_GIB = 16
 CODE_DIRS = ("env", "env_cfg", "task", "src", "utils", "scripts")  # 采集 / 评测要同步过去的代码(RoboDojo 自有部分)
 
 
@@ -85,7 +87,7 @@ def gpu_mem_gib(m: dict) -> int:
 
 def per_gpu_default(m: dict) -> int:
     """每卡几个采集 worker 的默认值:servers.json 里写了 ``per_gpu`` 就用它(本机 hierophant 写 2,
-    避免 8 卡 × 4 打满磁盘 IO);否则按显存 / 12 GB,1..5;显存未知时 1。"""
+    避免 8 卡 × 4 打满磁盘 IO);否则按显存 / 16 GB,1..5;显存未知时 1。"""
     if m.get("per_gpu"):
         return max(1, min(8, int(m["per_gpu"])))
     mem = gpu_mem_gib(m)

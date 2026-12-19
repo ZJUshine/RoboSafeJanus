@@ -6,8 +6,8 @@
     Pi_05/drop_X_table_safe_tasks/RoboSafeJanus-drop_X_table_safe_tasks-arx_x5-joint-0/
         wandb/run-20261030_110956-jb44twmh/files/...
 
-本地按原样镜像到 ``--local_dir``(默认 ``data/RoboSafeJanus-Wandb``),再用
-``scripts/upload_wandb_to_cloud.py`` 上传到 W&B 官方。可反复运行,已下载的文件会跳过。
+本地按原样镜像到 ``--local_dir``(默认 ``data/RoboSafeJanus-Wandb``),由看板「W&B 曲线」页签
+(``scripts/internal/wandb_page.py``)直接在本地离线解析查看,无需上传到 W&B 官方。可反复运行,已下载的文件会跳过。
 
 用法::
 

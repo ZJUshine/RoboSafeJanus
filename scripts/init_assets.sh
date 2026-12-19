@@ -10,17 +10,17 @@ warn()  { echo -e "\e[1;33m>>> $*\e[0m"; }
 error() { echo -e "\e[1;31m[ERROR] $*\e[0m"; exit 1; }
 
 # Asset source (ASSET_SOURCE):
-#   modelscope (default): private dataset zjushine/RoboSafeJanus-Asset, which holds the
+#   modelscope (default): private dataset zjushine/RoboSafeJanus-Asset-Preview, which holds the
 #       RoboDojo Assets plus the RoboSafeJanus changes (ARX X5 official joint limits,
 #       eval layouts, extra objects). Needs `modelscope login --token <token>` first.
 #   hf: upstream RoboDojo assets on Hugging Face (without the RoboSafeJanus changes):
 #       hf://datasets/RoboDojo-Benchmark/RoboDojo/Assets/
 ASSET_SOURCE="${ASSET_SOURCE:-modelscope}"
-MS_REPO_ID="${MS_REPO_ID:-zjushine/RoboSafeJanus-Asset}"
+MS_REPO_ID="${MS_ASSET_REPO_ID:-${MS_REPO_ID:-zjushine/RoboSafeJanus-Asset-Preview}}"
 MS_REVISION="${MS_REVISION:-master}"
 # Local copy of the dataset, same layout as the repo (Assets/ + ext_assets/); the repo-root
 # Assets and ext_assets are symlinks into it. scripts/internal/upload_assets.py uploads it back.
-ASSET_ROOT="${ASSET_ROOT:-${CURRENT_DIR}/data/RoboSafeJanus-Asset}"
+ASSET_ROOT="${ASSET_ROOT:-${CURRENT_DIR}/data/RoboSafeJanus-Asset-Preview}"
 # Wrapped objects (GenieSim/ArtVIP/SimReady object.usd, metadata.json) and curobo.yml in that
 # dataset hold absolute paths of the machine they were built on; after download they are
 # rewritten to ASSET_ROOT. The old prefix is detected from the files themselves; set
@@ -123,7 +123,7 @@ detect_source_prefixes() {
     | sort -u \
     | awk '{ print length, $0 }' | sort -rn | cut -d' ' -f2- || true
   # Longest first: a shorter prefix (repo root) is a prefix of the longer one
-  # (repo/data/RoboSafeJanus-Asset), so rewriting it first would double the path.
+  # (repo/data/RoboSafeJanus-Asset-Preview), so rewriting it first would double the path.
 }
 
 rewrite_source_prefixes() {
@@ -174,9 +174,9 @@ download_assets_modelscope() {
   # Point the baked-in absolute paths at ASSET_ROOT, which has the same Assets/ + ext_assets/
   # layout. The source prefix is detected from the files, so it works for any build machine.
   rewrite_source_prefixes "${ASSET_ROOT}/" "${ASSET_ROOT}/Assets" "${ASSET_ROOT}/ext_assets"
-  # --update refreshes ASSET_ROOT in place; the Assets link already points there.
-  if [[ ! -L "${TARGET_DIR}" ]]; then
-    ln -s "${ASSET_ROOT}/Assets" "${TARGET_DIR}"
+  verify_assets "${ASSET_ROOT}/Assets"
+  if [[ "$(readlink -m "${TARGET_DIR}")" != "$(readlink -m "${ASSET_ROOT}/Assets")" ]]; then
+    ln -sfnT "${ASSET_ROOT}/Assets" "${TARGET_DIR}"
   fi
   link_ext_assets
 }
@@ -259,8 +259,7 @@ prepare_modelscope_target() {
     return 0
   fi
   if [[ -L "${TARGET_DIR}" ]]; then
-    warn "Removing stale Assets symlink '${TARGET_DIR}' -> '$(readlink "${TARGET_DIR}")'."
-    rm "${TARGET_DIR}"
+    warn "Keeping existing Assets symlink until the new download is verified."
   elif [[ -d "${TARGET_DIR}" ]]; then
     if assets_ready; then
       error "'${TARGET_DIR}' is a real directory outside ASSET_ROOT (${ASSET_ROOT}). Update that directory manually."

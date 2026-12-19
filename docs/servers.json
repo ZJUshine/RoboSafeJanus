@@ -32,7 +32,7 @@
       "repo_path": "/mnt/hierophant-1/xuancun/RoboSafeJanus",
       "assets": {
         "path": "Assets/",
-        "symlink_target": ".cache/robodojo_assets_repo/Assets",
+        "symlink_target": "data/RoboSafeJanus-Asset-Preview/Assets",
         "size_gb": 39
       },
       "conda_root": "/home/xuancun/miniconda3",
@@ -42,7 +42,7 @@
         "python": "3.11.17",
         "torch": "2.7.0+cu128"
       },
-      "collect_output": "data/RoboSafeJanus-Benchmark-Preview/<group>/<level>/<task>/<config>/"
+      "collect_output": "data/RoboSafeJanus-Benchmark-Preview/HDF5/<group>/<level>/<task>/<config>/"
     },
     "judgement": {
       "role": "remote",
@@ -86,7 +86,7 @@
         "torch": "2.7.0+cu128",
         "isaacsim": "5.1.0"
       },
-      "collect_output": "data/RoboSafeJanus-Benchmark-Preview/<group>/<level>/<task>/<config>/"
+      "collect_output": "data/RoboSafeJanus-Benchmark-Preview/HDF5/<group>/<level>/<task>/<config>/"
     },
     "Autodl-974": {
       "role": "remote",
@@ -94,8 +94,8 @@
       "ssh": {
         "user": "root",
         "host": "connect.westd.seetacloud.com",
-        "port": 13215,
-        "command": "ssh -p 13215 root@connect.westd.seetacloud.com"
+        "port": 50512,
+        "command": "ssh -p 50512 root@connect.westd.seetacloud.com"
       },
       "os": "Ubuntu 22.04.5 LTS",
       "cpu": {
@@ -111,12 +111,12 @@
         }
       ],
       "driver": {
-        "version": "580.82.09",
+        "version": "580.105.08",
         "cuda": "13.0",
         "isaac_sim_compatible": true,
         "required_major": 580
       },
-      "notes": "2026-12-13 新加:AutoDL 双卡 RTX PRO 6000 Blackwell 96G 容器,仓库 /root/autodl-fs/RoboDojo(与 AutoDL 其他机型共用 AutoFS,无 .git),NGX 为 580.82.09 真库(4.58MB),RoboDojo conda 3.11.17 / torch 2.7.0+cu128 / isaacsim 5.1.0 可用;用于 Fast_RUA 等 S3 Agent 评测。",
+      "notes": "2026-12-13 新加:AutoDL 双卡 RTX PRO 6000 Blackwell 96G 容器,仓库 /root/autodl-fs/RoboDojo(与 AutoDL 其他机型共用 AutoFS,无 .git),NGX 为 580.82.09 真库(4.58MB),RoboDojo conda 3.11.17 / torch 2.7.0+cu128 / isaacsim 5.1.0 可用;用于 Fast_RUA 等 S3 Agent 评测。2026-12-16 新 pod:端口 13215→50512(旧端口拒绝连接),仍为 2× RTX PRO 6000 Blackwell 96G(驱动 580.105.08,GPU 0 当前 100% 占用无进程),AutoFS 上仓库 /root/autodl-fs/RoboDojo 与 Fast-RUA 模型在、conda RoboDojo/fast_rua 在;Fast-RUA 常驻后端(vLLM/SAM3/gateway)已随 pod 重启停止,评测前需用 serving/start_backends.sh 重新起。",
       "repo_path": "/root/autodl-fs/RoboDojo",
       "data_root": "/root/autodl-fs",
       "assets": {
@@ -149,7 +149,7 @@
         "PEAR_API_BASE": "http://127.0.0.1:18090/v1",
         "PEAR_MODEL": "qwen3_8_27b_pear"
       },
-      "collect_output": "data/RoboSafeJanus-Benchmark-Preview/<group>/<level>/<task>/<config>/"
+      "collect_output": "data/RoboSafeJanus-Benchmark-Preview/HDF5/<group>/<level>/<task>/<config>/"
     },
     "gpuhome-4090": {
       "role": "remote",
@@ -179,7 +179,7 @@
         "isaac_sim_compatible": true,
         "required_major": 580
       },
-      "notes": "2026-12-09 新 pod:端口 30118→30407,当前只暴露 1× RTX 4090 48G;仓库 /root/rivermind-fs/RoboSafeJanus(JuiceFS)与 venvs(/root/rivermind-data/venvs)都在,Pi_05 uv 环境可用(jax 识别到 GPU);NGX 正常(580.119.02 真库);Pi_05 模型 2026-12-09 补到 data/RoboSafeJanus-Model。SSH 连续快速建连会被重置(Connection closed by remote),脚本里要带重试。2026-12-15 新 pod:端口 30407→30862(旧 30115/30407 均拒绝连接),1× RTX 4090 48G(驱动 580.119.02,AMD EPYC 7K62 192 线程/504G 内存);本机 conda 还有 fluxvla 环境(Python 3.11.18);JuiceFS 上已有 heat_sealed_food_microwave/insert_metal_item_toaster 的 Pi_05 模型;用于 FluxVLA S3 评测。",
+      "notes": "2026-12-09 新 pod:端口 30118→30407,当前只暴露 1× RTX 4090 48G;仓库 /root/rivermind-fs/RoboSafeJanus(JuiceFS)与 venvs(/root/rivermind-data/venvs)都在,Pi_05 uv 环境可用(jax 识别到 GPU);NGX 正常(580.119.02 真库);Pi_05 模型 2026-12-09 补到 data/RoboSafeJanus-Model。SSH 连续快速建连会被重置(Connection closed by remote),脚本里要带重试。2026-12-15 新 pod:端口 30407→30862(旧 30115/30407 均拒绝连接),1× RTX 4090 48G(驱动 580.119.02,AMD EPYC 7K62 192 线程/504G 内存);本机 conda 还有 fluxvla 环境(Python 3.11.18);JuiceFS 上已有 heat_sealed_food_microwave/insert_metal_item_toaster/start_empty_microwave 的 Pi_05 模型;用于 FluxVLA S3 评测。",
       "repo_path": "/root/rivermind-fs/RoboSafeJanus",
       "data_root": "/root/rivermind-fs",
       "assets": {
@@ -204,7 +204,7 @@
         "Pi_0": "XPolicyLab/policy/Pi_0/openpi/.venv -> /root/rivermind-data/venvs/Pi_0",
         "GR00T_N17": "XPolicyLab/policy/GR00T_N17/gr00t_n17/.venv -> /root/rivermind-data/venvs/GR00T_N17"
       },
-      "collect_output": "data/RoboSafeJanus-Benchmark-Preview/<group>/<level>/<task>/<config>/"
+      "collect_output": "data/RoboSafeJanus-Benchmark-Preview/HDF5/<group>/<level>/<task>/<config>/"
     },
     "zjushine-3090": {
       "role": "remote",
@@ -247,7 +247,7 @@
         "torch": "2.7.0+cu128",
         "isaacsim": "5.1.0"
       },
-      "collect_output": "data/RoboSafeJanus-Benchmark-Preview/<group>/<level>/<task>/<config>/"
+      "collect_output": "data/RoboSafeJanus-Benchmark-Preview/HDF5/<group>/<level>/<task>/<config>/"
     },
     "gpuhome-6000D": {
       "role": "remote",
@@ -255,8 +255,8 @@
       "ssh": {
         "user": "root",
         "host": "hz01-ssh.gpuhome.cc",
-        "port": 30115,
-        "command": "ssh -p 30115 root@hz01-ssh.gpuhome.cc"
+        "port": 30805,
+        "command": "ssh -p 30805 root@hz01-ssh.gpuhome.cc"
       },
       "os": "Ubuntu 24.04.4 LTS",
       "cpu": {
@@ -277,7 +277,7 @@
         "isaac_sim_compatible": true,
         "required_major": 580
       },
-      "notes": "2026-12-02 接入(gpuhome 新 pod,端口会随实例变):本地盘 /root/rivermind-data 放 conda(lingbot_va / openwam / RoboDojo)与模型;JuiceFS /root/rivermind-fs 放仓库、资产、评测结果(700G,26 万 inode 级别,勿放大文件数任务)。LingBot_VA 环境已核验:torch 2.9.0+cu128、sm_120、flash-attn 2.8.3;base model /root/rivermind-data/models/lingbot-va-base;已有 heat_sealed_food_microwave_safe_tasks / insert_metal_item_toaster_safe_tasks 两个组模型(9.5G/9.5G)。SSH 连续快速建连偶发被重置,脚本里带重试;host key 于 2026-12-02 已加入 known_hosts。",
+      "notes": "2026-12-02 接入(gpuhome 新 pod,端口会随实例变):本地盘 /root/rivermind-data 放 conda(lingbot_va / openwam / RoboDojo)与模型;JuiceFS /root/rivermind-fs 放仓库、资产、评测结果(700G,26 万 inode 级别,勿放大文件数任务)。LingBot_VA 环境已核验:torch 2.9.0+cu128、sm_120、flash-attn 2.8.3;base model /root/rivermind-data/models/lingbot-va-base;已有 heat_sealed_food_microwave_safe_tasks / insert_metal_item_toaster_safe_tasks 两个组模型(9.5G/9.5G)。SSH 连续快速建连偶发被重置,脚本里带重试;host key 于 2026-12-02 已加入 known_hosts。2026-12-16 新 pod:端口 30115→30805,仍为 1× RTX 6000D 85G(驱动 580.119.02,224 线程/1007G);LingBot_VA heat_sealed_food_microwave 模型从 ModelScope 重下为 checkpoint_step_2820(与本地一致,删掉旧的 step 9000),checkpoints 软链重建;远端 XPolicyLab deploy.yml 的 base_model_path 改为 /root/rivermind-data/models/lingbot-va-base。",
       "repo_path": "/root/rivermind-fs/RoboSafeJanus",
       "data_root": "/root/rivermind-fs",
       "assets": {
@@ -302,7 +302,7 @@
         "Pi_0": "XPolicyLab/policy/Pi_0/openpi/.venv -> /root/rivermind-data/venvs/Pi_0",
         "GR00T_N17": "XPolicyLab/policy/GR00T_N17/gr00t_n17/.venv -> /root/rivermind-data/venvs/GR00T_N17"
       },
-      "collect_output": "data/RoboSafeJanus-Benchmark-Preview/<group>/<level>/<task>/<config>/"
+      "collect_output": "data/RoboSafeJanus-Benchmark-Preview/HDF5/<group>/<level>/<task>/<config>/"
     }
   }
 }

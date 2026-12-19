@@ -35,6 +35,8 @@ import traceback
 from isaaclab.app import AppLauncher
 import numpy as np
 
+from src.data_collect.benchmark_layout import DEFAULT_SAVE_DIR
+
 # 命令行参数;AppLauncher 的参数(--headless、--enable_cameras 等)也一并注册
 parser = argparse.ArgumentParser()
 parser.add_argument("--task_name", type=str, required=True)
@@ -43,7 +45,7 @@ parser.add_argument("--env_cfg_type", type=str, default="arx_x5", help="env_cfg/
 parser.add_argument("--episode_num", type=int, default=50, help="successful episodes to collect")
 parser.add_argument("--start_seed", type=int, default=100000, help="first layout seed; kept away from eval seeds")
 parser.add_argument("--max_tries", type=int, default=0, help="stop after this many attempts (0 = 10 x episode_num)")
-parser.add_argument("--save_dir", type=str, default="data/RoboSafeJanus-Benchmark-Preview")
+parser.add_argument("--save_dir", type=str, default=DEFAULT_SAVE_DIR)
 parser.add_argument(
     "--layout_source",
     choices=("random", "eval"),

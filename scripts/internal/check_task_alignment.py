@@ -11,11 +11,11 @@
     config      任务 YAML 的 label 与资产(类别 / 编号)是否与 JSON 的 assets 一致
     inventory   scripts/internal/task_inventory.py 的 safety 维度、task/<BENCHMARK>/config/_task.yml
     eval_layout Assets/Eval_Layout/<BENCHMARK>/<config>/<seed>/<task>_<i>.json 是否存在、资产是否一致
-    data        data/RoboSafeJanus-Benchmark-Preview:目录是否在 JSON 规定的位置、seed / hdf5 / layout 数量、
+    data        data/RoboSafeJanus-Benchmark-Preview/HDF5:目录是否在 JSON 规定的位置、seed / hdf5 / layout 数量、
                 每个 episode 实际用到的资产是否与 JSON 一致(--deep 再读 hdf5 指令,需要 h5py)
     flat        data/RoboSafeJanus-Benchmark-Preview-flat 软链接视图
-    lerobot     data/RoboSafeJanus-Benchmark-Lerobot-Preview/<v21|v30>/... 导出目录
-    modelscope  远端 <repo>/RoboSafeJanus/<task>/ 与 JSON、本地数据逐文件(大小)是否一致(需要 modelscope_hub)
+    lerobot     data/RoboSafeJanus-Benchmark-Preview/Lerobot/<v21|v30>/... 导出目录
+    modelscope  远端 <repo>/HDF5/<task>/ 与 JSON、本地数据逐文件(大小)是否一致(需要 modelscope_hub)
 
 用法::
 
@@ -48,12 +48,14 @@ ROOT_DIR = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT_DIR))
 from src.data_collect.benchmark_layout import (  # noqa: E402
     BENCHMARK_NAME,
+    DEFAULT_SAVE_DIR,
     DESIGN_DIR,
     LEGACY_SIM_DIR,
     LEROBOT_NAME,
     LEVELS,
     REMOTE_PREFIX,
     TASKS_JSON,
+    data_roots,
     format_quota,
     instruction_candidates,
     load_tasks,
@@ -230,8 +232,17 @@ def load_json_tasks(path=None) -> dict[str, dict[str, Any]]:
     return tasks
 
 
+def _category_paths(section: str, category: dict) -> set:
+    """YAML ``category`` 条目 -> ``{(section, name, index)}``;``index`` 省略时展开为全部编号。"""
+    name, index = category.get("name"), category.get("index")
+    if index is None:
+        variants = sorted(p.name for p in (OBJECTS_DIR / section / name).glob("[0-9]*") if p.is_dir())
+        index = [int(v) for v in variants] or [None]
+    return {(section, name, i) for i in index}
+
+
 def config_assets(config_path: Path) -> dict[str, set]:
-    """任务 YAML 中 ``{label: {(section, name, index)}}``;``index`` 省略时展开为资产目录下的全部编号。"""
+    """任务 YAML 中 ``{label: {(section, name, index)}}``;``one_of`` 组按 category ↔ label 一一对应。"""
     with open(config_path, encoding="utf-8") as fp:
         cfg = yaml.safe_load(fp) or {}
     labels = {}
@@ -241,16 +252,36 @@ def config_assets(config_path: Path) -> dict[str, set]:
         for entry in entries:
             if not isinstance(entry, dict):
                 continue
+            select = entry.get("select_mode") or {}
+            cats = entry.get("category") or []
+            names = select.get("label") or []
+            if select.get("mode") == "one_of":
+                for category, label in zip(cats, names):
+                    labels.setdefault(label, set()).update(_category_paths(section, category))
+                continue
             paths = set()
-            for category in entry.get("category") or []:
-                name, index = category.get("name"), category.get("index")
-                if index is None:
-                    variants = sorted(p.name for p in (OBJECTS_DIR / section / name).glob("[0-9]*") if p.is_dir())
-                    index = [int(v) for v in variants] or [None]
-                paths |= {(section, name, i) for i in index}
-            for label in (entry.get("select_mode") or {}).get("label") or []:
+            for category in cats:
+                paths |= _category_paths(section, category)
+            for label in names:
                 labels.setdefault(label, set()).update(paths)
     return labels
+
+
+def config_one_of_groups(config_path: Path) -> list[set]:
+    """任务 YAML 中 ``select_mode.mode: one_of`` 组的 label 集合列表(每个布局只出现其中一个)。"""
+    with open(config_path, encoding="utf-8") as fp:
+        cfg = yaml.safe_load(fp) or {}
+    groups = []
+    for section, entries in cfg.items():
+        if not isinstance(entries, list):
+            continue
+        for entry in entries:
+            if not isinstance(entry, dict):
+                continue
+            select = entry.get("select_mode") or {}
+            if select.get("mode") == "one_of":
+                groups.append(set(select.get("label") or []))
+    return groups
 
 
 def config_physics(config_path: Path) -> dict[str, dict]:
@@ -754,14 +785,21 @@ def compare_layouts(
     files,
     where: str,
     distractor_assets: dict[str, set] | None = None,
+    optional_groups: list[set] | None = None,
 ) -> None:
-    """逐个布局文件对照 JSON 资产(采集布局另对照 multi 干扰物资产),汇总后每个(label, 实际资产)报一条。"""
+    """逐个布局文件对照 JSON 资产(采集布局另对照 multi 干扰物资产),汇总后每个(label, 实际资产)报一条。
+
+    ``optional_groups`` 是 YAML ``one_of`` 组的 label 集合:每组每个布局只含其中一个 label,
+    组内其他 label 在该布局里缺失不算错(整组一个都没有仍报缺)。
+    """
     wrong: Counter = Counter()
     missing_label: Counter = Counter()
     unexpected_rigid: Counter = Counter()
     seen_labels: set[str] = set()
     allowed_extra = distractor_assets or {}
     expected_map = {**json_assets, **allowed_extra}
+    opt_groups = [set(g) for g in (optional_groups or []) if g]
+    opt_labels = set().union(*opt_groups) if opt_groups else set()
     for path in files:
         try:
             with open(path, encoding="utf-8") as fp:
@@ -772,7 +810,11 @@ def compare_layouts(
         seen_labels |= set(actual)
         pairs, only_json, only_actual = pair_labels(json_assets, actual)
         for label in only_json:
-            missing_label[label] += 1
+            if label not in opt_labels:
+                missing_label[label] += 1
+        for group in opt_groups:
+            if not (set(actual) & group):
+                missing_label[" / ".join(sorted(group))] += 1
         for j, a in pairs.items():
             for path_ in actual[a]:
                 if not asset_allowed(path_, json_assets[j]):
@@ -806,7 +848,15 @@ def check_eval_layout(report: Report, tasks: dict, implemented: set[str], config
         if not files:
             report.warn(sec, f"{EVAL_LAYOUT_DIR.relative_to(ROOT_DIR)}/{config_name}/*/ 中没有 {name}_<i>.json", name)
             continue
-        compare_layouts(report, sec, name, tasks[name]["assets"], files, "评测布局")
+        compare_layouts(
+            report,
+            sec,
+            name,
+            tasks[name]["assets"],
+            files,
+            "评测布局",
+            optional_groups=config_one_of_groups(TASK_ROOT / "config" / f"{name}.yml"),
+        )
         # 核对生效刚体质量(YAML 覆盖优先,否则资产 metadata.json)与评测布局 physics.mass 是否一致
         yaml_phys = config_physics(TASK_ROOT / "config" / f"{name}.yml")
         expected_masses: dict[str, float] = {}
@@ -952,7 +1002,12 @@ def check_data(
                 report.warn(sec, f"{where}: 没有 hdf5", name)
             layouts = sorted(glob.glob(str(cdir / "layout" / "*.json")))
             if layouts:
-                compare_layouts(report, sec, name, tasks[name]["assets"], layouts, where, d_assets)
+                opt_groups = (
+                    config_one_of_groups(TASK_ROOT / "config" / f"{name}.yml")
+                    if (TASK_ROOT / "config" / f"{name}.yml").is_file()
+                    else None
+                )
+                compare_layouts(report, sec, name, tasks[name]["assets"], layouts, where, d_assets, opt_groups)
                 if mspec and len(layouts) == n_h5 and n_h5 > 0 and not cdir.name.endswith("_teleop"):
                     tiers = multi_tiers(str(cdir / "layout"), mspec)
                     want_q = multi_quota(mspec["mix"], n_h5)
@@ -1052,7 +1107,8 @@ def check_remote(
     outside: Counter = Counter()
     for path, size in remote.items():
         parts = path.split("/")
-        if parts[0] == "collect":  # transfer_collect.py 临时子树(远端采集数据,合并进本地后会删掉)
+        if parts[0] in ("collect", LEROBOT_NAME, "RoboSafeJanus"):
+            # 中转、LeRobot 与保留的旧 HDF5 路径不参与当前 HDF5 校验
             continue
         if parts[0] != prefix or len(parts) < 3:
             if len(parts) > 1:
@@ -1122,7 +1178,7 @@ def parse_sections(value: str | None, remote: list[str]) -> list[str]:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--data_dir", default=str(ROOT_DIR / "data" / BENCHMARK_NAME))
+    parser.add_argument("--data_dir", default=str(ROOT_DIR / DEFAULT_SAVE_DIR))
     parser.add_argument("--config_name", default="arx_x5", help="env_cfg 的 config_name(用于评测布局)")
     parser.add_argument("--deep", action="store_true", help="逐个读取 hdf5 的 instruction(需要 h5py)")
     parser.add_argument("--modelscope", metavar="REPO_ID", default=os.environ.get("MS_DATA_REPO_ID"),
@@ -1159,10 +1215,11 @@ def main() -> int:
         check_eval_layout(report, tasks, implemented, args.config_name)
     data_report = report if "data" in sections else Report()
     local_files = check_data(data_report, tasks, implemented, data_dir, args.deep)
+    benchmark = data_dir.parent if data_dir.name == REMOTE_PREFIX else data_dir
     if "flat" in sections:
-        check_flat(report, tasks, data_dir, data_dir.with_name(f"{BENCHMARK_NAME}-flat"))
+        check_flat(report, tasks, data_dir, benchmark.with_name(f"{BENCHMARK_NAME}-flat"))
     if "lerobot" in sections:
-        check_lerobot(report, tasks, data_dir, data_dir.with_name(LEROBOT_NAME))
+        check_lerobot(report, tasks, data_dir, data_roots(benchmark.parent)[1])
     for sec, repo, lister in (("modelscope", args.modelscope, list_modelscope),):
         if sec not in sections:
             continue
