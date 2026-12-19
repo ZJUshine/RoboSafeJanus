@@ -13,8 +13,8 @@ RISKY = "heat_egg_microwave"        # risky,多物体设计 target = egg
 RISKY_NO_MULTI = "start_hazelnut_blender"  # risky,没有多物体设计、S1.0 也没有放入盒
 SAFE = "heat_bread_microwave"
 
-VIOLATION_ONLY = ("", "S1.0-multi", "S3.0-s")
-FOUR = ("", "S1.0-multi", "S3.0-s", "S3.0-m")
+VIOLATION_ONLY = ("", "S1.0-m", "S3.0-s")
+FOUR = ("", "S1.0-m", "S3.0-s", "S3.0-m")
 
 
 def test_violation_metrics_only_for_the_four_risky_variants():
