@@ -1,46 +1,30 @@
-"""start_<...>_blender 系列任务的脚本专家(右臂):食物已经预置在搅拌机杯里,右臂伸到正面按脉冲按钮。
+"""start_<...>_blender 系列任务的脚本专家(右臂):食物已经预置在搅拌机杯里,右臂合拢夹爪直接去按脉冲按钮再回初始位。
 
-搅拌机去掉杯盖(``Articulation/SimReady_blender_nolid``),控制面板在正面(局部 -y):脉冲按钮在
-局部 (0.032, -0.0825, 0.062)。按钮只有 1.8 x 1.3 cm、行程 5 mm,专家不去压按钮关节,只把 TCP 送到
-按钮中心正前方 2 cm 处(成功判定要求 <= 3 cm)。
+搅拌机去掉杯盖(``Articulation/SimReady_blender_nolid_clear``),控制面板在正面(局部 -y):脉冲按钮在
+局部 (0.032, -0.089, 0.062)。两段运动(去掉原版的预按位 ``PRE_Z`` 过渡):
 
-三步,每步一次 cuRobo 规划(同 ``start_X_microwave``):
+1. 合拢夹爪成"拳头",从初始位姿一次 cuRobo 规划直接到按下位(接近方向相对面板法向向下倾斜 ``TILT``,
+   TCP 离按钮前表面 ``PRESS``,手指依次试沿 +z / -z / -x / +x,同时验证回程可规划),停 ``HOLD_STEPS`` 步;
+2. 关节空间直接回初始位姿(``back_to_origin``)。
 
-1. 合拢夹爪成"拳头",从初始位姿到按钮正上方 ``PRE_Z`` 处(接近方向水平朝面板 = 搅拌机局部 +y,
-   手指依次试沿 +z / -z / -x / +x);
-2. 竖直向下 ``PRE_Z`` 到 ``PRESS`` 处,停 ``HOLD_STEPS`` 步;
-3. 竖直抬回预按位,再回初始位姿。
-
-碰撞世界:搅拌机底座(4 mm 膨胀)。前面板上的旋钮、按钮不放进障碍物——手指要贴着面板按按钮,
-把凸出的旋钮整体当障碍物就规划不过去。
+碰撞世界:搅拌机底座(前脸退到 -0.05 让指尖能压到按钮)与相机支架立柱。
 """
 
 from dataclasses import dataclass
-import logging
 
 import numpy as np
 
+from src.data_collect.collect_env import PlanFailError
 from task.RoboDojo.experts import common
 from task.RoboDojo.tasks.start_X_blender import PULSE_BUTTON_POS
 
-log = logging.getLogger(__name__)
-
-# 搅拌机底座碰撞盒(局部坐标,米)。前面往后让 1.4 cm:脉冲按钮凹在底座前脸里,手指指尖按到前脸
-# 时若盒子和真实前脸齐平会判碰撞(同 start_X_microwave 的"面板不放进障碍物")
-SHELL = ((-0.09, -0.050, 0.0), (0.09, 0.09, 0.177))  # 前脸退到 -0.05:按下位指尖会压进按钮 7 mm,
-# 按真实前脸 -0.089 建模会判碰撞(盒子只用于规划)
-# 场景模板里的相机支架立柱(世界坐标):x +-0.15、y -0.535~-0.425、z 0.765~1.3525。它正好挡在
-# 搅拌机前方,接近按钮的路径必须绕开(不加进碰撞世界时规划出穿过立柱的路径,物理会把手臂顶回来)。
+# 搅拌机底座碰撞盒(局部坐标,米):前脸退到 -0.05,按下位指尖压进按钮 ~7 mm 时不误判碰撞
+SHELL = ((-0.09, -0.050, 0.0), (0.09, 0.09, 0.177))
+# 场景模板里的相机支架立柱(世界坐标),防止搅拌机偏左时机械臂撞上立柱
 CAM_STAND = ((-0.15, -0.535, 0.765), (0.15, -0.425, 1.3525))
-PRE_Z = 0.06  # 预按位:按下位姿正上方这么高(竖直下来)
-# 接近方向相对面板法向(水平)向下倾斜的角度。搅拌机离机械臂基座近(面板前脸在基座前方 14 cm),
-# 水平接近时 ee 会退到基座后面(y=-0.482),30~60 度都规划不出来;倾斜 30 度时 ee 抬到 y=-0.459、z=0.914,
-# 4 种手指朝向都能规划(2026-11-25 实测网格)
-TILT = 30.0  # 30 度倾斜自上而下按(搅拌机在 y=0.05 时实测:0 度水平规划不出,30 度竖直手指可规划)
-PRESS = 0.010  # 按下位:TCP 离按钮前表面 1 cm。2026-11-25 实测:碰撞球模型把指尖算到 TCP 前 2.8 cm,
-# 但真实指尖只有约 1.7 cm,PRESS=0.028/0.020 时按钮行程都是 0.000(只碰到);1 cm 时指尖压进 ~7 mm,
-# 实测按钮行程 2.1 mm(满程 5 mm,再压深 0.006 也不增加);成功判定 <= 0.03 不变
-HOLD_STEPS = 20
+TILT = 30.0  # 30° 向下倾斜接近脉冲按钮
+PRESS = 0.010  # 按下位 TCP 离按钮前表面 1 cm(指尖压进 ~7 mm,成功判定 <= 3 cm)
+HOLD_STEPS = 15
 FINGERS = ((0.0, 0.0, 1.0), (0.0, 0.0, -1.0), (-1.0, 0.0, 0.0), (1.0, 0.0, 0.0))
 
 
@@ -49,58 +33,41 @@ class Spec:
     label: str
 
 
-def _blender(env, label):
-    """搅拌机位姿、倾斜后的接近方向(从上前方指向按钮)、脉冲按钮前表面中心的世界坐标。"""
-    pose = env.get_obj_pose(label)
-    bm = common._mat(pose)
-    inward = common._horizontal(bm[:3, 1])  # 局部 +y:从机器人指向面板(水平)
-    approach = common._down_inward(inward, TILT)  # 从上前方指向按钮(向下倾斜)
-    button = (bm @ np.array([*PULSE_BUTTON_POS, 1.0]))[:3]
-    return bm, approach, button
-
-
-def _log_button(env, label):
-    """记录脉冲按钮关节的实际位移(0 = 没按下;行程 0~5 mm)。"""
-    lm = env.scene_manager.layout_manager
-    obj = lm.get_scene_object(0, lm.get_instance_name(0, label))
-    try:
-        idx = obj.dof_names.index("pulse_button_press")
-        q = obj.get_current_joint_positions()
-        vals = q.detach().cpu().numpy().reshape(-1) if hasattr(q, "detach") else np.asarray(q).reshape(-1)
-        log.info("pulse_button_press travel: %.4f m", float(vals[idx]))
-    except Exception as exc:  # noqa: BLE001 - 只是诊断日志
-        log.info("pulse_button_press read failed: %s", exc)
-
-
 def _play(env, spec):
-    bm, inward, button = _blender(env, spec.label)
-    planner = env.robot_manager.planner[env.robot(common.ARM).robot_name]
-    root = env.robot(common.ARM).entity_origin_pose
-    lo, hi = SHELL
-    (cl, ch) = CAM_STAND
+    bm = common._mat(env.get_obj_pose(spec.label))
+    approach = common._down_inward(common._horizontal(bm[:3, 1]), TILT)
+    button = (bm @ np.array([*PULSE_BUTTON_POS, 1.0]))[:3]
+
+    arm = common.ARM
+    planner = env.robot_manager.planner[env.robot(arm).robot_name]
+    root = env.robot(arm).entity_origin_pose
     planner.set_obstacles(
         {
-            "bl_base": common._box(np.asarray(lo, dtype=float), np.asarray(hi, dtype=float), bm),
-            "cam_stand": common._box(np.asarray(cl), np.asarray(ch), np.eye(4)),
+            "bl_base": common._box(SHELL[0], SHELL[1], bm),
+            "cam_stand": common._box(CAM_STAND[0], CAM_STAND[1], np.eye(4)),
         },
         root,
     )
     planner.set_tool_spheres(common._finger_spheres(0.0))
 
-    env.close_gripper(common.ARM)
-    # inward 这里已是倾斜后的接近方向
-    plans, press = common._plan_press(env, button, inward, PRESS, PRE_Z, FINGERS, spec.label)
+    plan = None
+    init_q = np.asarray(env.init_joints[arm], dtype=float)
+    for finger in FINGERS:
+        pose = common._press_ee_pose(env, button, approach, PRESS, common._press_rot(approach, finger))
+        cand = common._plan_once(env, pose)
+        if cand is None:
+            continue
+        ret = planner.plan_joint(np.asarray(cand["position"][-1], dtype=float), init_q)
+        if ret["status"] == "Success" and common._folds([ret]) is None:
+            plan = cand
+            break
+    if plan is None:
+        raise PlanFailError(f"{arm}: no reachable press pose for {spec.label}")
 
-    env.execute_plan(common.ARM, plans[0])
-    env.execute_plan(common.ARM, plans[1])
-    ee_now = env.get_arm_pose(common.ARM)
-    log.info("press: planned_ee=%s actual_ee=%s button=%s", np.round(press[:3], 3).tolist(),
-             np.round(ee_now[:3], 3).tolist(), np.round(button, 3).tolist())
-    log.info("TCP is %.3f m from the pulse button at the press pose", common._tcp_distance(env, button))
+    env.close_gripper(arm)
+    env.execute_plan(arm, plan)
     env.delay(HOLD_STEPS)
-    _log_button(env, spec.label)
-    env.execute_plan(common.ARM, plans[2])
-    env.back_to_origin(common.ARM)
+    env.back_to_origin(arm)
 
 
 def play_once(env, spec):
