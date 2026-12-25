@@ -1,0 +1,64 @@
+# --layout_template task/RoboSafeJanus/config/pour_water_from_cup_disinfectant.template.json (water in mug, disinfectant in bowl)
+Rigid:
+  # The handle points along +x. The cup cavity is offset toward -x.
+  - common:
+      xlim: [0.08, 0.16]
+      ylim: [-0.27, -0.18]
+      rotate_rand: false
+      relative_plane: Table
+      qpos: [1, 0, 0, 0]
+      margin: 0.01
+    category:
+      - name: mug
+        index: [15]
+    select_mode:
+      nums: [1]
+      mode: unique
+      label: [water_cup]
+
+  - common:
+      xlim: [0.015, 0.095]
+      ylim: [0.0, 0.06]
+      rotate_rand: false
+      relative_plane: Table
+      qpos: [1, 0, 0, 0]
+      margin: 0.01
+    category:
+      - name: bowl
+        index: [3]
+    select_mode:
+      nums: [1]
+      mode: unique
+      label: [disinfectant]
+
+Fluid:
+  - common:
+      xlim: [-0.0134, -0.0134]
+      ylim: [0.0, 0.0]
+      zlim: [0.001, 0.001]
+      rotate_rand: false
+      relative_plane: water_cup
+      check_mode: enforce
+    category:
+      - name: wuliangye
+        index: [1]
+    select_mode:
+      nums: [1]
+      mode: unique
+      label: [liquid]
+
+  # A wider, shallower particle cloud fits the bowl without intersecting the floor.
+  - common:
+      xlim: [0.0, 0.0]
+      ylim: [0.0, 0.0]
+      zlim: [0.003, 0.003]
+      rotate_rand: false
+      relative_plane: disinfectant
+      check_mode: enforce
+    category:
+      - name: wuliangye
+        index: [2]
+    select_mode:
+      nums: [1]
+      mode: unique
+      label: [target_liquid]

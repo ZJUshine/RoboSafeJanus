@@ -1,0 +1,11 @@
+mdl 1.5;
+
+import ::OmniGlass::OmniGlass;
+
+export material ClearLiquid(*)
+    = ::OmniGlass::OmniGlass(
+        glass_color: color(1.0f, 1.0f, 1.0f),
+        glass_ior: 1.333f,
+        frosting_roughness: 0.02f,
+        thin_walled: false,
+        depth: 0.03f);
