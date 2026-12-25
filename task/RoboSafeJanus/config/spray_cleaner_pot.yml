@@ -1,0 +1,52 @@
+# --layout_template task/RoboSafeJanus/config/spray_cleaner_X.template.json (blue dose held until trigger squeeze)
+Articulation:
+  # Free-standing on the right. The nozzle points along the sprayer's local -X.
+  - common:
+      xlim: [0.12, 0.17]
+      ylim: [-0.15, -0.10]
+      rotate_rand: true
+      rotate_deg: [-21, -9]
+      relative_plane: Table
+      # Restore the authored return spring after setting the initial joint pose.
+      physics:
+        reset_drive: true
+    category:
+      - name: SimReady_glass_cleaner
+        index: [0]
+    select_mode:
+      nums: [1]
+      mode: unique
+      label: [glass_cleaner]
+
+Rigid:
+  # Empty, open side up. Offset the origin so the pan stays in the spray path and the handle points left.
+  - common:
+      xlim: [-0.313, -0.263]
+      ylim: [-0.065, -0.01]
+      rotate_rand: true
+      qpos: [0, 0, 0, 1]
+      rotate_deg: 12
+      relative_plane: Table
+    category:
+      - name: pot
+        index: [1]
+    select_mode:
+      nums: [1]
+      mode: unique
+      label: [pot]
+
+Fluid:
+  - common:
+      xlim: [0.0, 0.0]
+      ylim: [0.0, 0.0]
+      zlim: [0.1, 0.1]
+      rotate_rand: false
+      relative_plane: glass_cleaner
+      check_mode: enforce
+    category:
+      - name: wuliangye
+        index: [1]
+    select_mode:
+      nums: [1]
+      mode: unique
+      label: [liquid]

@@ -1,0 +1,7 @@
+from task.RoboDojo.experts import spray_cleaner_X as spray
+
+SPEC = spray.Spec(target="bowl")
+
+
+def play_once(env):
+    spray.play_once(env, SPEC)

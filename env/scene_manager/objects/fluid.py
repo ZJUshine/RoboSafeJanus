@@ -139,9 +139,17 @@ class FluidObject:
             configured_density = 1000.0
         self.particle_density = configured_density
         self.particle_mass = configured_density * particleSpacing**3
-        self.init_particle_positions, self.init_particle_velocities = generate_particles_in_convex_mesh(
-            vertices=cloud_points, sphere_diameter=particleSpacing
-        )
+        # A dispenser holds one metered dose until its actuator fires. Do not
+        # simulate a pool inside the solid bottle collision hull during reset.
+        self.dose_size = int(inst_particle_system_cfg.get("deferred_particle_count", 0))
+        if self.dose_size:
+            self.particle_system.CreateParticleSystemEnabledAttr().Set(False)
+            self.init_particle_positions = Vt.Vec3fArray(self.dose_size, Gf.Vec3f(0))
+            self.init_particle_velocities = Vt.Vec3fArray(self.dose_size, Gf.Vec3f(0))
+        else:
+            self.init_particle_positions, self.init_particle_velocities = generate_particles_in_convex_mesh(
+                vertices=cloud_points, sphere_diameter=particleSpacing
+            )
         self.stage.GetPrimAtPath(self.mesh_prim_path).SetActive(False)
 
         self.particle_point_instancer_path = Sdf.Path(self.usd_prim_path).AppendChild("particles")
@@ -160,6 +168,8 @@ class FluidObject:
         )
 
         self.point_instancer = UsdGeom.PointInstancer.Get(self.stage, self.particle_point_instancer_path)
+        if self.dose_size:
+            self.point_instancer.MakeInvisible()
 
         init_scale_array = np.array(self.init_scale, dtype=np.float32)
         combined_scale = init_scale_array * self.visual_scale
@@ -254,7 +264,22 @@ class FluidObject:
         self.init_position, _, _ = self.get_particle_positions()
 
     def apply_saved_pose(self):
+        if self.dose_size:
+            self.particle_system.GetParticleSystemEnabledAttr().Set(False)
+            self.point_instancer.MakeInvisible()
+            self.point_instancer.GetVelocitiesAttr().Set(self.init_particle_velocities)
         self.set_particle_positions(self.init_position)
+
+    def release_dose(self, positions, velocities):
+        """Launch the pending particles once, in point-instancer local coordinates."""
+        if not self.dose_size or self.particle_system.GetParticleSystemEnabledAttr().Get():
+            raise RuntimeError("No pending fluid dose")
+        if positions.shape != (self.dose_size, 3) or velocities.shape != positions.shape:
+            raise ValueError("Particle positions and velocities must match the metered dose")
+        self.set_particle_positions(positions)
+        self.point_instancer.GetVelocitiesAttr().Set(Vt.Vec3fArray.FromNumpy(velocities.astype(np.float32)))
+        self.point_instancer.MakeVisible()
+        self.particle_system.GetParticleSystemEnabledAttr().Set(True)
 
     def get_particle_positions(self):
         """
