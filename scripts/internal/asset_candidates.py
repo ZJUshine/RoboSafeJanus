@@ -49,6 +49,8 @@ SIMREADY_REPOS = (
     "PalatialSim/palatial-nv-asset-library",
     "ForgeCAD/simready-assets",
     "LGElectronics/simready-assets",
+    "projectsim/simready-assets",
+    "M-XR/marso-simready",
 )
 SECTIONS = ("Rigid", "Articulation", "Geometry")
 MAX_WIDTH = 0.07  # 与 simready_assets.py --max_width 默认值一致

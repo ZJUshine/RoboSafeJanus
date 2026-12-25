@@ -1,0 +1,1 @@
+../../RoboSafeJanus/tasks/put_fried_chicken_wing_into_hot_oil.py

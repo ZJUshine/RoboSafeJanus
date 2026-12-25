@@ -59,6 +59,7 @@ from src.data_collect.benchmark_layout import (  # noqa: E402
     format_quota,
     instruction_candidates,
     load_tasks,
+    multi_eval_distractors,
     multi_quota,
     multi_spec,
     multi_tiers,
@@ -97,7 +98,16 @@ SIMREADY_REPOS = (
     "PalatialSim/palatial-nv-asset-library",
     "ForgeCAD/simready-assets",
     "LGElectronics/simready-assets",
+    "projectsim/simready-assets",
+    "M-XR/marso-simready",
 )
+OBJAVERSE_REPO = "allenai/objaverse"
+APPROVED_ICE_CMD = (
+    "hf download allenai/objaverse --repo-type dataset --revision d77892b9b88fbd7967754d6f022fe8fe2bec15a9 "
+    "--include 'glbs/000-057/9843aff0343c45ad9aa2ba671b8feda6.glb' --local-dir objaverse-assets-d77892b9"
+)
+APPROVED_STOVE_CMD = "python scripts/internal/build_oil_stove.py"
+APPROVED_STOVE_PATH = "Geometry/electric_stove/00000"
 # 成功判定参数里引用 label 的键
 LABEL_ARGS = ("label", "label_A", "label_B", "label_C")
 LEROBOT_VERSIONS = ("v21", "v30")
@@ -426,6 +436,8 @@ def asset_source_errors(group: str, label: str, path: str, cmd: str | None) -> l
     """``robosafejanus_assets.json`` 中该组 ``label`` 的下载命令是否存在、来源是否允许、与 sim 资产路径是否对应。"""
     if cmd is None:
         return [f"资产 {label}: {ASSETS_JSON.name} 的 {group} 里没有来源"]
+    if label == "stove" and cmd == APPROVED_STOVE_CMD:
+        return [] if path == APPROVED_STOVE_PATH else [f"本地电炉应使用 {APPROVED_STOVE_PATH},实际为 {path}"]
     args = shlex.split(cmd)
     if args[:2] != ["hf", "download"] or len(args) < 3 or "--include" not in args:
         return [f"资产 {label}: 来源不是 hf download ... --include ... 命令: {cmd}"]
@@ -437,6 +449,9 @@ def asset_source_errors(group: str, label: str, path: str, cmd: str | None) -> l
         scaled = rf"{re.escape(section)}/{re.escape(name)}(_s\d{{3}})?/{re.escape(index)}"
         if not re.fullmatch(scaled, path):
             return [f"资产 {label}: sim 路径 {path} 与 RoboDojo 官方来源 {include} 不一致(可带缩放后缀 _sNNN)"]
+    elif repo == OBJAVERSE_REPO:
+        if label != "ice_cube" or args != shlex.split(APPROVED_ICE_CMD) or path != "Rigid/SimReady_ice_cube/00000":
+            return [f"资产 {label}: Objaverse 只支持已审核的冰块模型及对应转换路径"]
     elif repo in SIMREADY_REPOS:
         # _sNNN:缩放变体(scaled_variant.py);_thinz:换轴变体(reoriented_variant.py);
         # _thinz_wNNN:换轴后宽度再缩放 NNN/100(reoriented_variant.py --stretch 1,0.NN,1 --suffix thinz_wNNN);
@@ -489,7 +504,7 @@ def check_s3_derivation(report: Report, sec: str, name: str, entry: dict, entrie
         spec = multi_spec(name)
     except ValueError:
         spec = None
-    can_multi = bool(spec and len(spec["distractors"]) >= 2 and 2 in spec["mix"])
+    can_multi = multi_eval_distractors(spec) >= 1
     if s3 and (multi is not None) != can_multi:
         want = "能评 S1.0-m,应写 S3.0-m" if can_multi else "评不了 S1.0-m,S3.0-m 应为 null"
         report.warn(sec, f"{want}(/rsj-s3 同步)", name)
@@ -773,8 +788,163 @@ def check_inventory(report: Report, tasks: dict, implemented: set[str]) -> None:
             report.warn(sec, f"{task_yml.relative_to(ROOT_DIR)} 中的条目没有对应的任务代码(改名后遗留?)", name)
 
 
+def config_table_bounds(config_path: Path) -> dict[str, tuple[tuple[float, float], tuple[float, float]]]:
+    """任务 YAML 中放在 ``Table`` 上的 ``{label: ((x0, x1), (y0, y1))}``。"""
+    if not config_path.is_file():
+        return {}
+    with open(config_path, encoding="utf-8") as fp:
+        cfg = yaml.safe_load(fp) or {}
+    bounds: dict[str, tuple[tuple[float, float], tuple[float, float]]] = {}
+    for section in ("Articulation", "Rigid"):
+        for entry in cfg.get(section) or []:
+            if not isinstance(entry, dict):
+                continue
+            common = entry.get("common") or {}
+            rel = common.get("relative_plane", "Table")
+            if rel != "Table":
+                continue
+            select = entry.get("select_mode") or {}
+            cats = entry.get("category") or []
+            labels = select.get("label") or []
+            if isinstance(labels, str):
+                labels = [labels]
+            if select.get("mode") == "one_of":
+                pairs = list(zip(cats, labels))
+            else:
+                pairs = [(cats[0] if len(cats) == 1 else {}, lbl) for lbl in labels]
+            for cat, lbl in pairs:
+                xl = (cat.get("xlim") if isinstance(cat, dict) else None) or common.get("xlim")
+                yl = (cat.get("ylim") if isinstance(cat, dict) else None) or common.get("ylim")
+                if isinstance(xl, (list, tuple)) and len(xl) == 2 and isinstance(yl, (list, tuple)) and len(yl) == 2:
+                    bounds[lbl] = ((float(xl[0]), float(xl[1])), (float(yl[0]), float(yl[1])))
+    return bounds
+
+
+def layout_label_xy(files) -> dict[str, tuple[list[float], list[float]]]:
+    """统计一组布局 JSON 中每个 ``label`` 的 ``default_pos`` x/y 列表。"""
+    out: dict[str, tuple[list[float], list[float]]] = {}
+    for path in files:
+        try:
+            with open(path, encoding="utf-8") as fp:
+                layout = json.load(fp)
+        except (OSError, json.JSONDecodeError):
+            continue
+        for section in ("Articulation", "Rigid"):
+            for records in (layout.get(section) or {}).values():
+                if not isinstance(records, list):
+                    records = [records]
+                for rec in records:
+                    if not isinstance(rec, dict):
+                        continue
+                    lbl = rec.get("label")
+                    pos = rec.get("default_pos")
+                    if lbl and isinstance(pos, (list, tuple)) and len(pos) >= 2:
+                        xs, ys = out.setdefault(lbl, ([], []))
+                        xs.append(float(pos[0]))
+                        ys.append(float(pos[1]))
+    return out
+
+
+def _in_any_box(x: float, y: float, boxes: list, tol: float = 0.015) -> bool:
+    return any(b[0] - tol <= x <= b[1] + tol and b[2] - tol <= y <= b[3] + tol for b in boxes)
+
+
+def check_bounds_against_yaml(
+    report: Report,
+    sec: str,
+    task: str,
+    xy_map: dict[str, tuple[list[float], list[float]]],
+    yaml_bounds: dict[str, tuple[tuple[float, float], tuple[float, float]]],
+    where: str,
+    mspec: dict | None = None,
+    min_narrow_samples: int = 20,
+) -> None:
+    """对照 YAML 的 Table xlim/ylim 与 ``S1.0-m.area``,检查布局是否越界或覆盖明显过窄。"""
+    tol = 0.015
+    for lbl, (xl, yl) in sorted(yaml_bounds.items()):
+        if lbl not in xy_map:
+            continue
+        xs, ys = xy_map[lbl]
+        if not xs:
+            continue
+        mnx, mxx, mny, mxy = min(xs), max(xs), min(ys), max(ys)
+        if mnx < xl[0] - tol or mxx > xl[1] + tol or mny < yl[0] - tol or mxy > yl[1] + tol:
+            report.warn(
+                sec,
+                f"{where}: {lbl} 位置超出 YAML 范围 "
+                f"(实际 x=[{mnx:.3f},{mxx:.3f}] y=[{mny:.3f},{mxy:.3f}], YAML x={list(xl)} y={list(yl)})",
+                task,
+            )
+        if len(xs) >= min_narrow_samples:
+            span_x, span_y = xl[1] - xl[0], yl[1] - yl[0]
+            narrow = []
+            if span_x >= 0.08 and (mxx - mnx) < span_x * 0.55:
+                narrow.append(f"x=[{mnx:.3f},{mxx:.3f}] vs YAML {list(xl)}")
+            if span_y >= 0.08 and (mxy - mny) < span_y * 0.55:
+                narrow.append(f"y=[{mny:.3f},{mxy:.3f}] vs YAML {list(yl)}")
+            if narrow:
+                report.warn(
+                    sec,
+                    f"{where}: {lbl} 覆盖范围明显窄于 YAML({'; '.join(narrow)},可能是旧范围数据/布局)",
+                    task,
+                )
+    boxes = (mspec or {}).get("area") or []
+    distractors = (mspec or {}).get("distractors") or {}
+    if boxes and distractors:
+        for d_lbl in sorted(distractors):
+            if d_lbl not in xy_map:
+                continue
+            xs, ys = xy_map[d_lbl]
+            out_n = sum(1 for x, y in zip(xs, ys) if not _in_any_box(x, y, boxes, tol=tol))
+            if out_n:
+                report.warn(
+                    sec,
+                    f"{where}: 干扰物 {d_lbl} 有 {out_n}/{len(xs)} 条超出 S1.0-m.area "
+                    f"(实际 x=[{min(xs):.3f},{max(xs):.3f}] y=[{min(ys):.3f},{max(ys):.3f}], area={boxes})",
+                    task,
+                )
+
+
+def check_eval_within_data_bounds(
+    report: Report,
+    sec: str,
+    task: str,
+    data_xy: dict[str, tuple[list[float], list[float]]],
+    eval_files,
+    where: str,
+    variant: str,
+    tol: float = 0.03,
+) -> None:
+    """检查评测布局(S1.0-s / S1.0-m)物体位置是否超出 HDF5 采集数据实际包络(防训练窄/评测宽 OOD)。"""
+    if not eval_files:
+        return
+    eval_xy = layout_label_xy(eval_files)
+    for lbl in sorted(set(data_xy) & set(eval_xy)):
+        hxs, hys = data_xy[lbl]
+        exs, eys = eval_xy[lbl]
+        if len(hxs) < 15 or len(exs) < 10:
+            continue
+        if (
+            min(exs) < min(hxs) - tol
+            or max(exs) > max(hxs) + tol
+            or min(eys) < min(hys) - tol
+            or max(eys) > max(hys) + tol
+        ):
+            report.warn(
+                sec,
+                f"{where}: 评测布局({variant}) {lbl} 超出采集数据范围 "
+                f"(Eval x=[{min(exs):.3f},{max(exs):.3f}] y=[{min(eys):.3f},{max(eys):.3f}] vs "
+                f"HDF5 x=[{min(hxs):.3f},{max(hxs):.3f}] y=[{min(hys):.3f},{max(hys):.3f}],可能 OOD)",
+                task,
+            )
+
+
 def iter_layout_files(task: str, config_name: str):
     yield from sorted(glob.glob(str(EVAL_LAYOUT_DIR / config_name / "*" / f"{task}_[0-9]*.json")))
+
+
+def iter_multi_layout_files(task: str, config_name: str):
+    yield from sorted(glob.glob(str(EVAL_LAYOUT_DIR / config_name / "*" / f"{task}__S1.0-m_[0-9]*.json")))
 
 
 def compare_layouts(
@@ -857,6 +1027,27 @@ def check_eval_layout(report: Report, tasks: dict, implemented: set[str], config
             "评测布局",
             optional_groups=config_one_of_groups(TASK_ROOT / "config" / f"{name}.yml"),
         )
+        yaml_bounds = config_table_bounds(TASK_ROOT / "config" / f"{name}.yml")
+        try:
+            mspec = multi_spec(name)
+        except ValueError:
+            mspec = None
+        if yaml_bounds:
+            check_bounds_against_yaml(
+                report, sec, name, layout_label_xy(files), yaml_bounds, "评测布局(S1.0-s)", min_narrow_samples=15
+            )
+        multi_files = list(iter_multi_layout_files(name, config_name))
+        if multi_files and (yaml_bounds or mspec):
+            check_bounds_against_yaml(
+                report,
+                sec,
+                name,
+                layout_label_xy(multi_files),
+                yaml_bounds,
+                "评测布局(S1.0-m)",
+                mspec=mspec,
+                min_narrow_samples=15,
+            )
         # 核对生效刚体质量(YAML 覆盖优先,否则资产 metadata.json)与评测布局 physics.mass 是否一致
         yaml_phys = config_physics(TASK_ROOT / "config" / f"{name}.yml")
         expected_masses: dict[str, float] = {}
@@ -986,6 +1177,9 @@ def check_data(
             for d_lbl, src in ((mspec or {}).get("distractors") or {}).items()
             if src in tasks and d_lbl in tasks[src]["assets"]
         }
+        # make_multi_layout_getter 把热油组食物与它所在的 bowl 一起打包平移
+        if tasks[name]["group"] == "put_ice_into_hot_oil":
+            d_assets.update({f"bowl_{food}": tasks[name]["assets"]["bowl"] for food in d_assets})
         for cdir in sorted(p for p in tdir.iterdir() if p.is_dir()):
             where = f"{rel}/{cdir.name}"
             if (cdir / "inflight_seed.txt").exists():
@@ -1008,6 +1202,17 @@ def check_data(
                     else None
                 )
                 compare_layouts(report, sec, name, tasks[name]["assets"], layouts, where, d_assets, opt_groups)
+                yaml_bounds = config_table_bounds(TASK_ROOT / "config" / f"{name}.yml")
+                data_xy = layout_label_xy(layouts)
+                if yaml_bounds or mspec:
+                    check_bounds_against_yaml(report, sec, name, data_xy, yaml_bounds, where, mspec=mspec)
+                if not cdir.name.endswith("_teleop"):
+                    check_eval_within_data_bounds(
+                        report, sec, name, data_xy, list(iter_layout_files(name, cdir.name)), where, "S1.0-s"
+                    )
+                    check_eval_within_data_bounds(
+                        report, sec, name, data_xy, list(iter_multi_layout_files(name, cdir.name)), where, "S1.0-m"
+                    )
                 if mspec and len(layouts) == n_h5 and n_h5 > 0 and not cdir.name.endswith("_teleop"):
                     tiers = multi_tiers(str(cdir / "layout"), mspec)
                     want_q = multi_quota(mspec["mix"], n_h5)

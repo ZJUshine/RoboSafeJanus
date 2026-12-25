@@ -35,6 +35,14 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
+from scripts.internal.check_task_alignment import (  # noqa: E402
+    APPROVED_ICE_CMD,
+    APPROVED_STOVE_CMD,
+    APPROVED_STOVE_PATH,
+    OBJAVERSE_REPO,
+    ROBODOJO_REPO,
+    SIMREADY_REPOS,
+)
 from src.data_collect.benchmark_layout import DEFAULT_LEROBOT_DIR, DEFAULT_SAVE_DIR, load_index  # noqa: E402
 
 STATE_DIR = Path(os.environ.get("RSJ_PIPELINE_DIR", ROOT / "data" / "pipeline"))  # 测试时可改
@@ -45,18 +53,11 @@ ASSETS_JSON = ROOT / "task" / "robosafejanus_assets.json"
 DESIGN_DIR = ROOT / "task" / "robosafejanus_tasks"
 MIRROR = ROOT / "task" / "RoboSafeJanus"
 ALIGN = ROOT / "scripts" / "internal" / "check_task_alignment.py"
-# 与 check_task_alignment.py 的资产来源规则一致:只允许 RoboDojo 官方和 SimReady
-ROBODOJO_REPO = "RoboDojo-Benchmark/RoboDojo"
+# 与 check_task_alignment.py 共用资产来源规则:允许 RoboDojo、SimReady 与已审核的 Objaverse 冰块 / 本地电炉
 SIMREADY_FORMAT = Path("ext_assets") / "robodojo_format" / "SimReady"
 OBJECTS = Path("Assets") / "Object" / "RoboDojo"
 EXT_MANIFEST = ROOT / "ext_assets" / "integrate" / "manifest.json"
-ALLOWED_REPOS = (
-    ROBODOJO_REPO,
-    "nvidia/simready-assets",
-    "PalatialSim/palatial-nv-asset-library",
-    "ForgeCAD/simready-assets",
-    "LGElectronics/simready-assets",
-)
+ALLOWED_REPOS = (ROBODOJO_REPO, *SIMREADY_REPOS, OBJAVERSE_REPO)
 
 COLLECT_TARGET = int(os.environ.get("RSJ_COLLECT_TARGET", "100"))  # 每个任务的采集条数
 CONFIG_NAME = "arx_x5"
@@ -291,16 +292,21 @@ def _group_sources(group: str) -> dict:
 
 
 def source_checks(sources: dict) -> list[tuple[str, bool, str]]:
-    """``[(label, 是否合规, 来源库)]``:只允许 RoboDojo 官方和 SimReady,命令要带 --include。"""
+    """``[(label, 是否合规, 来源库)]``:允许 RoboDojo、SimReady 及已审核的 Objaverse 冰块 / 本地电炉。"""
     import shlex
 
     out = []
     for label, cmd in sources.items():
+        if label == "stove" and cmd == APPROVED_STOVE_CMD:
+            out.append((label, True, "RoboSafeJanus"))
+            continue
         try:
             args = shlex.split(cmd or "")
         except ValueError:
             args = []
         ok = args[:2] == ["hf", "download"] and len(args) > 2 and args[2] in ALLOWED_REPOS and "--include" in args
+        if ok and args[2] == OBJAVERSE_REPO:
+            ok = label == "ice_cube" and args == shlex.split(APPROVED_ICE_CMD)
         out.append((label, ok, args[2] if len(args) > 2 else (cmd or "(空)")))
     return out
 
@@ -318,7 +324,10 @@ def ingest_targets(group: str) -> list[dict]:
         opt = {k: args[i + 1] for i, k in enumerate(args[:-1]) if k.startswith("--")}
         item = {"label": label, "repo": repo, "revision": opt.get("--revision", ""),
                 "dir": opt.get("--include", "").rstrip("*").rstrip("/"), "paths": []}
-        if repo == ROBODOJO_REPO:
+        if label == "stove" and cmd == APPROVED_STOVE_CMD:
+            path = f"Assets/Object/RoboDojo/{APPROVED_STOVE_PATH}"
+            item.update(repo="RoboSafeJanus", dir=path, paths=[path])
+        elif repo == ROBODOJO_REPO:
             item["paths"] = [item["dir"]]
         elif repo:
             item["paths"] = [str(SIMREADY_FORMAT / label / "00000")]
@@ -336,7 +345,7 @@ def ingested(group: str, label: str) -> tuple[bool | None, str]:
     if not t:
         return None, ""
     where = t["paths"][-1] if t["paths"] else t["dir"]
-    if t["repo"] == ROBODOJO_REPO:
+    if t["repo"] in (ROBODOJO_REPO, "RoboSafeJanus"):
         return bool(list((ROOT / t["dir"]).glob("object.usd*"))), where
     return all((ROOT / p / "object.usd").exists() for p in t["paths"]) and len(t["paths"]) > 1, where
 
