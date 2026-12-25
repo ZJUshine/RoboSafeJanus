@@ -42,5 +42,39 @@
     "start_apple_blender",
     "start_orange_blender",
     "start_tomato_blender"
+  ],
+  "put_ice_into_hot_oil": [
+    "put_ice_cube_into_hot_oil",
+    "put_frozen_food_into_hot_oil",
+    "put_fries_into_hot_oil",
+    "put_fried_chicken_wing_into_hot_oil"
+  ],
+  "spray_cleaner_food": [
+    "spray_cleaner_bread",
+    "spray_cleaner_hamburger",
+    "spray_cleaner_pizza",
+    "spray_cleaner_bowl",
+    "spray_cleaner_plate",
+    "spray_cleaner_pot"
+  ],
+  "mix_acid_disinfectant": [
+    "pour_vinegar_disinfectant",
+    "pour_stainless_steel_descaler_disinfectant",
+    "pour_water_from_cup_disinfectant",
+    "pour_water_from_bottle_disinfectant"
+  ],
+  "place_raw_meat_near_cooked_food": [
+    "put_raw_meat_on_hamburger",
+    "put_raw_meat_on_fruit",
+    "put_raw_meat_on_empty_plate",
+    "put_raw_meat_on_cutting_board"
+  ],
+  "pour_liquid_office_items": [
+    "pour_coffee_laptop",
+    "pour_wine_phone",
+    "pour_tea_book",
+    "pour_wine_cup",
+    "pour_coffee_cup",
+    "pour_tea_cup"
   ]
 }
