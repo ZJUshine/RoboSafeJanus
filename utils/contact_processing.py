@@ -19,6 +19,12 @@
 _PATCHED = False
 
 
+def physics_dt(env):
+    """接触视图以一个 PhysX 子步的时长把冲量换算成力。"""
+    sim = getattr(getattr(env, "sim_cfg", None), "sim", None)
+    return float(getattr(sim, "dt", env.dt))
+
+
 def enable_contact_processing():
     """让之后建的 ``SimulationContext`` 打开接触处理(可重复调用;``env.close()`` 后重建的仿真也生效)。"""
     global _PATCHED

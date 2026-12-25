@@ -20,7 +20,7 @@ import logging
 
 import numpy as np
 
-from utils.contact_processing import report_contacts, rigid_bodies
+from utils.contact_processing import physics_dt, report_contacts, rigid_bodies
 
 log = logging.getLogger(__name__)
 
@@ -147,7 +147,7 @@ class GraspMonitor:
         if view is None:
             return None
         n = len(self.fingers[env_idx, arm])
-        m = _np(view.get_contact_force_matrix(dt=float(self.env.dt))).reshape(n, -1, 3)
+        m = _np(view.get_contact_force_matrix(dt=physics_dt(self.env))).reshape(n, -1, 3)
         return np.linalg.norm(m.sum(axis=1), axis=1)  # 每根手指受这个物体全部刚体的合力
 
     def is_grasped(self, arm, label, force=GRIP_N, env_idx=0):
