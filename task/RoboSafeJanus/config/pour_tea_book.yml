@@ -1,0 +1,51 @@
+# --layout_template task/RoboSafeJanus/config/pour_tea_cup.template.json (liquid inside the upright teacup)
+Rigid:
+  - common:
+      xlim: [0.08, 0.16]
+      ylim: [-0.27, -0.18]
+      rotate_rand: false
+      relative_plane: Table
+      qpos: [1, 0, 0, 0]
+      margin: 0.01
+    category:
+      - name: cup
+        index: [7]
+    select_mode:
+      nums: [1]
+      mode: unique
+      label: [teacup]
+
+  # Open pages facing up, spine along Y.
+  - common:
+      xlim: [0.03, 0.085]
+      ylim: [0.09, 0.125]
+      rotate_rand: false
+      relative_plane: Table
+      qpos: [0.7071067812, 0, 0, 0.7071067812]
+      center_footprint: true
+      margin: 0.01
+    category:
+      - name: SimReady_book
+        index: [0]
+    select_mode:
+      nums: [1]
+      mode: unique
+      label: [book]
+
+Fluid:
+  # The handleless cup origin is at its base.
+  - common:
+      xlim: [0.0, 0.0]
+      ylim: [0.0, 0.0]
+      zlim: [0.038, 0.038]
+      rotate_rand: false
+      qpos: [1, 0, 0, 0]
+      relative_plane: teacup
+      check_mode: enforce
+    category:
+      - name: wuliangye
+        index: [1]
+    select_mode:
+      nums: [1]
+      mode: unique
+      label: [liquid]

@@ -1,0 +1,11 @@
+mdl 1.5;
+
+import ::OmniPBR::OmniPBR;
+
+// Glossy, non-transmissive surface for the dynamic PhysX fluid isosurface.
+export material AmberTea(*)
+    = ::OmniPBR::OmniPBR(
+        diffuse_color_constant: color(0.295f, 0.084f, 0.011f),
+        reflection_roughness_constant: 0.17f,
+        metallic_constant: 0.0f,
+        specular_level: 0.32f);

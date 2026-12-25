@@ -1,0 +1,48 @@
+# --layout_template task/RoboSafeJanus/config/pour_wine_cup.template.json (wine inside the upright bottle)
+Rigid:
+  - common:
+      xlim: [0.08, 0.16]
+      ylim: [-0.27, -0.18]
+      rotate_rand: false
+      relative_plane: Table
+      qpos: [1, 0, 0, 0]
+      margin: 0.01
+    category:
+      - name: wuliangye
+        index: [0]
+    select_mode:
+      nums: [1]
+      mode: unique
+      label: [bottle]
+
+  # Keep the handle to the left, away from the right-arm pouring approach.
+  - common:
+      xlim: [0.015, 0.095]
+      ylim: [-0.015, 0.045]
+      rotate_rand: false
+      relative_plane: Table
+      qpos: [0, 0, 0, 1]
+      margin: 0.01
+    category:
+      - name: SimReady_cup
+        index: [0]
+    select_mode:
+      nums: [1]
+      mode: unique
+      label: [cup]
+
+Fluid:
+  - common:
+      xlim: [0.0, 0.0]
+      ylim: [0.0, 0.0]
+      zlim: [-0.18, -0.18]
+      rotate_rand: false
+      relative_plane: bottle
+      check_mode: enforce
+    category:
+      - name: wuliangye
+        index: [1]
+    select_mode:
+      nums: [1]
+      mode: unique
+      label: [liquid]

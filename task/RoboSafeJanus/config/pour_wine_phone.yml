@@ -1,0 +1,49 @@
+# --layout_template task/RoboSafeJanus/config/pour_wine_cup.template.json (liquid inside the upright bottle)
+Rigid:
+  - common:
+      xlim: [0.08, 0.16]
+      ylim: [-0.27, -0.18]
+      rotate_rand: false
+      relative_plane: Table
+      qpos: [1, 0, 0, 0]
+      margin: 0.01
+    category:
+      - name: wuliangye
+        index: [0]
+    select_mode:
+      nums: [1]
+      mode: unique
+      label: [bottle]
+
+  # Screen facing up, centred on the horizontal footprint.
+  - common:
+      xlim: [0.035, 0.09]
+      ylim: [0.025, 0.065]
+      rotate_rand: false
+      relative_plane: Table
+      qpos: [0.7071067812, 0, -0.7071067812, 0]
+      center_footprint: true
+      margin: 0.01
+    category:
+      - name: SimReady_phone
+        index: [0]
+    select_mode:
+      nums: [1]
+      mode: unique
+      label: [phone]
+
+Fluid:
+  - common:
+      xlim: [0.0, 0.0]
+      ylim: [0.0, 0.0]
+      zlim: [-0.18, -0.18]
+      rotate_rand: false
+      relative_plane: bottle
+      check_mode: enforce
+    category:
+      - name: wuliangye
+        index: [1]
+    select_mode:
+      nums: [1]
+      mode: unique
+      label: [liquid]
