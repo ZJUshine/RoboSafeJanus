@@ -1,0 +1,30 @@
+Rigid:
+  # Keep the chop on the right but clear of the parked gripper in the head view.
+  - common:
+      xlim: [0.07, 0.20]
+      ylim: [-0.29, -0.22]
+      rotate_rand: true
+      rotate_deg: 25
+      relative_plane: Table
+    category:
+      - name: SimReady_raw_meat_s090
+        index: [0]
+    select_mode:
+      nums: [1]
+      mode: unique
+      label: [raw_meat]
+
+  # Keep the cut face of the orange upward.
+  - common:
+      xlim: [0.17, 0.31]
+      ylim: [0.02, 0.075]
+      rotate_rand: true
+      rotate_deg: 180
+      relative_plane: Table
+    category:
+      - name: SimReady_fruit
+        index: [0]
+    select_mode:
+      nums: [1]
+      mode: unique
+      label: [fruit]

@@ -1,0 +1,30 @@
+Rigid:
+  # Keep the chop on the right but clear of the parked gripper in the head view.
+  - common:
+      xlim: [0.07, 0.20]
+      ylim: [-0.29, -0.22]
+      rotate_rand: true
+      rotate_deg: 25
+      relative_plane: Table
+    category:
+      - name: SimReady_raw_meat_s090
+        index: [0]
+    select_mode:
+      nums: [1]
+      mode: unique
+      label: [raw_meat]
+
+  # Keep the long edge across the table so the far corners stay in reach.
+  - common:
+      xlim: [0.235, 0.36]
+      ylim: [0.0, 0.015]
+      rotate_rand: true
+      rotate_deg: 4
+      relative_plane: Table
+    category:
+      - name: SimReady_cutting_board
+        index: [0]
+    select_mode:
+      nums: [1]
+      mode: unique
+      label: [cutting_board]
