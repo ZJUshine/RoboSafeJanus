@@ -95,6 +95,7 @@ import servers as sv  # noqa: E402
 from src.data_collect import ms_repos  # noqa: E402
 from src.data_collect.benchmark_layout import (  # noqa: E402
     format_quota,
+    multi_eval_distractors,
     multi_spec,
     multi_tiers,
     parse_quota,
@@ -1131,13 +1132,13 @@ def _layout_index() -> dict[str, list[str]]:
 
 
 def multi_eval_spec(task: str) -> dict | None:
-    """S1.0-m 多物体评测用的 ``S1.0-m`` 块(固定 3 个物体):要能凑出目标物 + 2 个不同干扰物,
-    且 ``multi.mix`` 允许 3 个物体。没有 ``multi`` 块、干扰物不足 2 个 / 不采 3 物体的任务只评单物体(``None``)。"""
+    """S1.0-m 多物体评测用的 ``S1.0-m`` 块:至少能凑出 1 个安全干扰物(优先 2 个 = 3 物体,d=1 时 1 个 = 2 物体)。
+    没有 ``S1.0-m`` 块或没有可用非零干扰物档位的任务只评单物体(``None``)。"""
     try:
         spec = multi_spec(task)
     except ValueError:  # 设计写错时别让看板整页崩;生成布局时 eval_layouts 会报同样的问题
         return None
-    return spec if spec and len(spec["distractors"]) >= 2 and 2 in spec["mix"] else None
+    return spec if multi_eval_distractors(spec) >= 1 else None
 
 
 def layout_kinds(task: str) -> list[str]:
@@ -2311,7 +2312,7 @@ def eval_target(task: str, variant: str = "", policy: str = "") -> int:
     S3 两大框架(Direct EEF / Code as Policy 等自包含 Agent)
     统一评 ``S3_EVAL_NUM``(5)条。布局仍按 ``EVAL_NUM``(25)生成,评测时取前几条。
     变体另受布局个数限制(放不下障碍物的 S1.0-s 布局跳过了,可能不到上限);
-    S1.0-m 只对设计里有多物体设置(≥2 个干扰物)的任务适用。"""
+    S1.0-m 对设计里有多物体设置(≥1 个安全干扰物)的任务适用。"""
     variant = "" if variant == S1_SINGLE_VARIANT else variant
     if variant == MULTI_VARIANT and not multi_eval_spec(task):
         return 0
@@ -2650,7 +2651,7 @@ def eval_plan(group: str, task: str, policy: str = "", machine: str = "", varian
     target = eval_target(task, variant, wanted[0]) if wanted else eval_target(task, variant, "")
     qty = f"{target} 条" if len(wanted) <= 1 else "各自目标条数"
     if variant == MULTI_VARIANT:
-        what = (f"S1.0-m 多物体评 {qty}(目标物 + 2 个干扰物;记成功率,"
+        what = (f"S1.0-m 多物体评 {qty}(目标物 + 1–2 个干扰物;记成功率,"
                 "risky 任务只记违规率:抓到风险物体 / 完成风险任务)")
     elif variant.startswith("S3"):
         layouts = eval_layouts(task, variant)
@@ -2863,7 +2864,7 @@ def layouts_plan(group: str, task: str) -> dict:
     for t in tasks[1:]:
         _layout_busy(group, t, exclude=jid)
     lines = [f"生成评测布局:每种 {EVAL_NUM} 个 / 任务({rp.rel(EVAL_LAYOUT)}/<任务>_<i>.json;"
-             "有 S1.0-m 块的任务另生成 <任务>__S1.0-m_<i>.json,目标物 + 2 个干扰物)", ""]
+             "有 S1.0-m 块的任务另生成 <任务>__S1.0-m_<i>.json,目标物 + 1–2 个干扰物)", ""]
     for t in tasks:
         bits = []
         for k in layout_kinds(t):
@@ -2878,7 +2879,7 @@ def layouts_plan(group: str, task: str) -> dict:
         lines.append("这次不生成:" + "、".join(f"{t}({layouts_blocked(t) or '布局模板不同'})" for t in skipped))
     lines += ["", f"做法:在 Isaac 里检查哪些 seed 能稳定沉降(eval_layouts.py check),每个进程查 {LAYOUT_CHUNK} 个,",
               f"分到下面填的所有卡上一起跑;所有任务都稳定的 seed 凑够 {EVAL_NUM} 个就写布局(eval_layouts.py write)。",
-              "多物体布局用 check/write 的 --multi(3 个物体一起沉降,稳定性另查一遍)。",
+              "多物体布局用 check/write 的 --multi(多物体一起沉降,稳定性另查一遍)。",
               f"最多查到 seed {LAYOUT_MAX_SEED};以前查过的 seed 不再查。"
               "评测 seed 段是 0..N,不会和采集(100000+)重叠。" + (f"布局模板 {tpl}。" if tpl else ""),
               "一个进程约 13 GB 显存,默认每张卡跑一个进程(同一张卡写两次就在这张卡上跑两个)。卡越多越快;"

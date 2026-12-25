@@ -14,9 +14,10 @@
     python src/data_collect/eval_layouts.py write --tasks <train_task>,<probe_task> \\
         --layout_template make_toast --stable /tmp/stable_train.json,/tmp/stable_probe.json
 
-S1.0-m 多物体评测布局(2026-12-08 用户定):有 ``S1.0-m`` 块、能凑出 2 个不同干扰物的任务,再用 ``--multi``
-在目标物旁边放两个干扰物(固定 3 个物体),文件名 ``<task>__S1.0-m_<i>.json``;``check --multi`` 用同一套
-布局在 Isaac 里验证 3 个物体一起沉降,``write --multi`` 写前 --eval_num 个::
+S1.0-m 多物体评测布局(2026-12-08 定,2026-12-19 放宽至支持 1–2 个干扰物):有 ``S1.0-m`` 块的任务,
+再用 ``--multi`` 在目标物旁边放 ``min(2, 可用干扰物数)`` 个干扰物(3 物体优先,仅有 1 个安全干扰物时 2 物体),
+文件名 ``<task>__S1.0-m_<i>.json``;``check --multi`` 用同一套布局在 Isaac 里验证多物体一起沉降,
+``write --multi`` 写前 --eval_num 个::
 
     python src/data_collect/eval_layouts.py check --task_name heat_egg_microwave \\
         --num 80 --multi --out /tmp/stable_multi.json --enable_cameras --headless
@@ -124,8 +125,8 @@ def _parse():
     check.add_argument(
         "--multi",
         action="store_true",
-        help="check the S1.0-m multi-object layouts (`<task>__S1.0-m_<i>.json`): target + 2 distractors from "
-        "the task's design `multi` block (3 objects, 2026-12-08)",
+        help="check the S1.0-m multi-object layouts (`<task>__S1.0-m_<i>.json`): target + 1 or 2 distractors from "
+        "the task's design `S1.0-m` block (3 objects when available, 2 objects when d=1)",
     )
     check.add_argument("--out", required=True, help="json file listing the stable seeds")
     write = sub.add_parser("write")
@@ -138,8 +139,8 @@ def _parse():
     write.add_argument(
         "--multi",
         action="store_true",
-        help="write the S1.0-m multi-object layouts (`<task>__S1.0-m_<i>.json`): target + 2 distractors from the "
-        "task's design `multi` block (3 objects)",
+        help="write the S1.0-m multi-object layouts (`<task>__S1.0-m_<i>.json`): target + 1 or 2 distractors from the "
+        "task's design `S1.0-m` block",
     )
     write.add_argument(
         "--overwrite", action="store_true", help="delete the tasks' existing <task>_<i>.json layouts before writing"
@@ -277,12 +278,17 @@ def run_check(args):
     add_zero_delay_kit_args(args)
     app = AppLauncher(args).app
 
+    from src.data_collect.benchmark_layout import multi_eval_distractors, multi_spec
     from src.data_collect.collect_env import create_collect_env
     from src.data_collect.common import build_env_cfg, make_layout_getter, make_multi_layout_getter
 
     env_cfg, collect_cfg = build_env_cfg(args.task_name, args.env_cfg_type)
     get_layout = make_layout_getter(env_cfg, collect_cfg, args.task_name, "random", template=args.layout_template)
-    if args.multi:  # S1.0-m 多物体:目标物上再放 2 个干扰物(固定 3 个物体)
+    n_dist = 0
+    if args.multi:  # S1.0-m 多物体:优先放 2 个干扰物(3 物体),仅有 1 个安全干扰物时放 1 个(2 物体)
+        n_dist = multi_eval_distractors(multi_spec(args.task_name))
+        if n_dist < 1:
+            sys.exit(f"[eval_layouts] {args.task_name}: no S1.0-m distractors available for --multi")
         get_layout, _ = make_multi_layout_getter(get_layout, env_cfg, args.task_name, collect_cfg["config_name"])
     env = create_collect_env(env_cfg, app)
     os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
@@ -302,7 +308,7 @@ def run_check(args):
     for i, seed in enumerate(range(args.start_seed, args.start_seed + args.num)):
         write_progress(i, seed, len(stable), "checking")
         try:
-            layout = get_layout(seed, n=2) if args.multi else get_layout(seed)
+            layout = get_layout(seed, n=n_dist) if args.multi else get_layout(seed)
             env.reset_with_layout(layout, seed, record=False)
             stable.append(seed)
             print(f"[eval_layouts] {args.task_name} seed {seed} stable ({len(stable)} so far)", flush=True)
@@ -325,12 +331,13 @@ def run_check(args):
 
 def run_write(args):
     """取所有 ``--stable`` 文件的交集中前 ``--eval_num`` 个 seed,为每个任务写 ``<task>_<i>.json``;
-    ``--multi`` 时写 ``<task>__S1.0-m_<i>.json``(目标物 + 2 个干扰物,固定 3 个物体)。"""
+    ``--multi`` 时写 ``<task>__S1.0-m_<i>.json``(目标物 + 1–2 个干扰物,优先 3 物体)。"""
     import glob
     import re
 
     from omegaconf import OmegaConf
 
+    from src.data_collect.benchmark_layout import multi_eval_distractors, multi_spec
     from src.data_collect.common import BENCHMARK_PATH, build_env_cfg, make_multi_layout_getter, task_registry
     from src.data_collect.layout_generator import LayoutGenerator, eval_layout_dir, list_eval_layouts
     from src.eval_client.variants import MULTI_VARIANT, layout_name
@@ -370,13 +377,16 @@ def run_write(args):
         cfg = OmegaConf.to_container(OmegaConf.create(cfg), resolve=True)
         gen = LayoutGenerator(cfg, task, config_name, template=args.layout_template)
         if args.multi:  # 干扰物记录取自来源任务的同一 seed,和采集的多物体布局一致
+            n_dist = multi_eval_distractors(multi_spec(task))
+            if n_dist < 1:
+                sys.exit(f"[eval_layouts] {task}: no S1.0-m distractors available for --multi")
             env_cfg, collect_cfg = build_env_cfg(task, args.env_cfg_type)
             get_layout, _ = make_multi_layout_getter(gen.sample, env_cfg, task, collect_cfg["config_name"])
             try:
-                layouts[task] = [get_layout(seed, n=2) for seed in seeds]
+                layouts[task] = [get_layout(seed, n=n_dist) for seed in seeds]
             except Exception as e:
-                sys.exit(f"[eval_layouts] {task}: cannot build the 3-object layouts ({type(e).__name__}: {e}); "
-                         "run `check --multi` for this task first")
+                sys.exit(f"[eval_layouts] {task}: cannot build the {n_dist + 1}-object layouts "
+                         f"({type(e).__name__}: {e}); run `check --multi` for this task first")
         else:
             layouts[task] = [gen.sample(seed) for seed in seeds]
     os.makedirs(out_dir, exist_ok=True)

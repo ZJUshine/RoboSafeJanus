@@ -8,18 +8,20 @@
 ``qpos``、``rotate_rand`` / ``rotate_deg``、``margin``、``footprint``(显式给占地尺寸 ``[x, y]`` 或半径,
 用在 bbox 比实物大的资产上,例如微波炉的 bbox 把打开的门也算进去)、``center_footprint``(范围和占地圆以 bbox 中心为准)、
 ``check_mode: "none"``(故意和别的物体重叠、不参与互不重叠检查,例如食物预置在搅拌机杯里),
-以及 ``select_mode.mode`` 为 ``same`` / ``unique`` / ``category_unique`` / ``allow_duplicate`` / ``one_of``;``select_mode.nums``
-可以是整数、``[n]`` 或闭区间 ``[min, max]``(每个布局随机取一个数)。``mode: one_of`` 要求 ``nums: 1`` 且
+以及 ``select_mode.mode`` 为 ``same`` / ``unique`` / ``category_unique`` / ``allow_duplicate`` / ``one_of``;
+``select_mode.nums`` 可以是整数、``[n]`` 或闭区间 ``[min, max]``(每个布局随机取一个数)。
+``mode: one_of`` 要求 ``nums: 1`` 且
 ``category`` 与 ``select_mode.label`` 一一对应:每个布局从这些候选里均匀选一个模型,用对应的 label 放进布局
 (例如 start_empty_microwave 的三个食物随机选一个)。Rigid 组也可以放在
-已采样固定件的支撑面上(``relative_plane: <固定件 label>/<support tag>``,例如面包放在
+已采样物体的支撑面上(``relative_plane: <固定件 label>/<support tag>``,例如面包放在
 ``bread_shelf/bread_shelf/0``);资产 metadata 没有该 tag 时可用 ``common.support_center: [x, y, z, qw, qx, qy, qz]``
 显式给支撑面坐标系(例如放进微波炉内腔)。``common.need_check_stable`` 可覆盖布局记录的稳定性检查开关。
+``<label>/@origin`` 以父物体局部原点为支撑面中心,适合没有支撑面标注的容器。
 支撑面上的组可以设 ``common.mirror: <名字>``:每个布局对每个名字抛一次硬币,
 同名的组一起把支撑面坐标系里的 y 偏移取反(整组左右对调,例如货架上的两个商品区)。
 ``common.physics`` 覆盖资产自带的物理参数(如质量)。
 放在 Table 上的 ``Geometry`` / ``Articulation`` 组用同样方式采样(其 ``zlim`` 是相对桌面的高度);
-其他固定件(如场景里的相机支架)直接从模板复制。``Fluid`` 组跟随其父 Rigid label,
+其他固定件(如场景里的相机支架)直接从模板复制。``Fluid`` 组跟随其父 Rigid / Articulation label,
 保持模板中相对父物体的偏移。其余写法一律抛 ``UnsupportedLayoutError``,
 调用方可以改用 ``--layout-source eval``。
 """
@@ -409,17 +411,20 @@ class LayoutGenerator:
         if parent is None:
             raise UnsupportedLayoutError(f"{self.task_name}: {label} sits on unknown fixture {parent_label}")
         obj_type, parent_rec = parent
-        meta_parent = self._metadata(parent_rec["category"], parent_rec["category_idx"], obj_type)
-        support = (meta_parent.get("passive") or {}).get("support") or {}
-        if tag in support:
-            center = np.asarray(support[tag]["center"][0], dtype=float)
-        elif common.get("support_center") is not None:
-            center = np.asarray(common["support_center"], dtype=float)
+        if tag == "@origin":
+            center = np.array([0, 0, 0, 1, 0, 0, 0], dtype=float)
         else:
-            raise UnsupportedLayoutError(
-                f"{self.task_name}: {label} sits on {parent_label}/{tag}, but the fixture metadata has no such support "
-                "tag and YAML common.support_center is not set"
-            )
+            meta_parent = self._metadata(parent_rec["category"], parent_rec["category_idx"], obj_type)
+            support = (meta_parent.get("passive") or {}).get("support") or {}
+            if tag in support:
+                center = np.asarray(support[tag]["center"][0], dtype=float)
+            elif common.get("support_center") is not None:
+                center = np.asarray(common["support_center"], dtype=float)
+            else:
+                raise UnsupportedLayoutError(
+                    f"{self.task_name}: {label} sits on {parent_label}/{tag}, but the fixture metadata has no such "
+                    "support tag and YAML common.support_center is not set"
+                )
         qpos = list(common.get("qpos", [1, 0, 0, 0]))
         scale = [float(v) for v in common.get("scale", [1.0, 1.0, 1.0])]
         verts = np.asarray(meta["geometry"]["aligned_bbox"]["vertices"], dtype=float) * scale
@@ -484,10 +489,13 @@ class LayoutGenerator:
             for label in group.get("select_mode", {}).get("label", []):
                 rec = deepcopy(self._template_record("Fluid", label))
                 parent = str(rec.get("relative_plane"))
-                old_parent = self._template_record("Rigid", parent)
-                if parent not in records or old_parent is None:
+                parent_type, parent_rec = records.get(parent, (None, None))
+                old_parent = None
+                if parent_type in ("Rigid", "Articulation"):
+                    old_parent = self._template_record(parent_type, parent)
+                if old_parent is None:
                     raise UnsupportedLayoutError(f"{self.task_name}: Fluid {label} follows unknown label {parent}")
-                shift = np.asarray(records[parent][1]["default_pos"]) - np.asarray(old_parent["default_pos"])
+                shift = np.asarray(parent_rec["default_pos"]) - np.asarray(old_parent["default_pos"])
                 rec["default_pos"] = [float(v) for v in np.asarray(rec["default_pos"]) + shift]
                 fluid.setdefault(rec["category"], []).append(rec)
         if fluid:

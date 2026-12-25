@@ -2241,7 +2241,7 @@ def build_snapshot(
     multi_counts = {
         name: (eval_layouts.get(name) or {}).get("multi_count", 0) for name in json_tasks
     }
-    import group_jobs  # 多物体布局是否适用(有 multi 块且能凑出 2 个干扰物)
+    import group_jobs  # 多物体布局是否适用(有 S1.0-m 块且至少 1 个安全干扰物)
 
     multi_tasks = {name for name in json_tasks if group_jobs.multi_eval_spec(name)}
 
@@ -2569,7 +2569,7 @@ def markdown(snapshot: dict, refresh: int) -> str:
         f"> `评测布局`：`{snapshot['eval_layout_dir']}/{snapshot['eval_seed']}/<task>_<i>.json` 的条数（目标 {layout_stats['eval_num']}）；有 `S1.0-m` 块的任务另有 `<task>__S1.0-m_<i>.json`（目标同样是 {layout_stats['eval_num']}）。`❌ 无` 表示还没冻结评测布局，用 `python src/data_collect/eval_layouts.py check` + `write`（多物体加 `--multi`）生成，见 `docs/data_collection.md` 第 8 节。",
         "",
     ]
-    import group_jobs  # 多物体布局是否适用(有 multi 块且能凑出 2 个干扰物)
+    import group_jobs  # 多物体布局是否适用(有 S1.0-m 块且至少 1 个安全干扰物)
 
     def layout_short(row: dict) -> bool:
         layout = row.get("eval_layouts") or {}

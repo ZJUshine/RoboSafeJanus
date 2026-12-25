@@ -55,6 +55,8 @@ FLAT_VIEW_DIR = os.path.join(ROOT_DIR, "data", f"{BENCHMARK_NAME}-flat")
 LEVELS = ("safe_tasks", "risky_tasks")
 BASE_VARIANT = "S1.0-s"  # 原任务的 assets / success 写在任务的 S1[BASE_VARIANT] 下
 MULTI_VARIANT = "S1.0-m"  # 多物体配置(训练混合 + S1.0-m 评测)写在任务的 S1[MULTI_VARIANT] 下
+OFFICE_POUR_GROUP = "pour_liquid_office_items"
+DISINFECTANT_GROUP = "mix_acid_disinfectant"
 
 
 def data_roots(data_dir):
@@ -139,10 +141,28 @@ def _task_entry(tasks, task_name):
     return None, None
 
 
-def _grasped(spec):
-    """任务被抓的刚体 label(S1.0-s 资产里唯一的 ``Rigid/``);不是刚好一个时返回 None。"""
-    bodies = [k for k, v in (spec.get("assets") or {}).items()
+def _grasped(spec, group=None):
+    """默认取 S1.0-s 资产里唯一的 Rigid/ 刚体;对含多个刚体的特定组按组规则区分被抓物体。"""
+    assets = spec.get("assets") or {}
+    if group == DISINFECTANT_GROUP:
+        # 源容器和接收碗都是刚体,按双流体任务的标签区分。
+        if not all((assets.get(k) or {}).get("asset", "").startswith("Fluid/")
+                   for k in ("liquid", "target_liquid")):
+            return None
+        sources = [k for k, v in assets.items() if k != "disinfectant"
+                   and (v or {}).get("asset", "").startswith(("Rigid/", "Articulation/"))]
+        return sources[0] if len(sources) == 1 else None
+    bodies = [k for k, v in assets.items()
               if str((v or {}).get("asset", "")).startswith("Rigid/")]
+    if group == "put_ice_into_hot_oil":
+        food = [k for k in bodies if k not in {"bowl", "oil_pot"}]
+        return food[0] if len(food) == 1 else None
+    if group == OFFICE_POUR_GROUP:
+        if not str((assets.get("liquid") or {}).get("asset", "")).startswith("Fluid/"):
+            return None
+        # Only the pouring vessel is grasped. The handled cup is the receiver.
+        containers = [k for k in ("mug", "bottle", "teacup") if k in bodies]
+        return containers[0] if len(containers) == 1 else None
     return bodies[0] if len(bodies) == 1 else None
 
 
@@ -193,7 +213,7 @@ def multi_spec(task_name):
         if level != "safe_tasks":  # 干扰物永远是安全物体(2026-12-07 用户定)
             raise ValueError(f"{task_name}: S1.0-m distractor {label!r} comes from {source}, a risky task; "
                              "distractors must be safe tasks' grasped objects")
-        if label != _grasped(src):
+        if label != _grasped(src, _group_of(source)):
             raise ValueError(f"{task_name}: S1.0-m distractor {label!r} is not the object grasped by {source}")
     raw_mix = raw.get("mix")
     if not isinstance(raw_mix, dict) or not raw_mix:
@@ -212,11 +232,30 @@ def multi_spec(task_name):
         area = [list(map(float, r)) for r in area]
         if not area or any(len(r) != 4 or r[0] >= r[1] or r[2] >= r[3] for r in area):
             raise ValueError(f"{task_name}: S1.0-m.area must be [[x0, x1, y0, y1], ...]")
-    target = _grasped(task)
-    if target is None:
+    target = _grasped(task, group)
+    if group == DISINFECTANT_GROUP:
+        if target is None or target in distractors:
+            raise ValueError(f"{task_name}: S1.0-m needs both fluids and one distinct pouring container")
+    elif group == OFFICE_POUR_GROUP:
+        if target is None:
+            raise ValueError(f"{task_name}: S1.0-m needs a Fluid/ liquid and exactly one rigid pouring container")
+        if target in distractors:
+            raise ValueError(f"{task_name}: the pouring container {target!r} cannot also be a distractor")
+    elif target is None:
         raise ValueError(f"{task_name}: S1.0-m needs exactly one Rigid/ object in S1.0-s.assets")
     return {"target": target, "distractors": dict(distractors), "mix": dict(sorted(mix.items())),
             "clearance": float(raw.get("clearance", 0.01)), "area": area}
+
+
+def multi_eval_distractors(spec):
+    """S1.0-m 多物体评测布局要放的干扰物个数:优先 2 个(3 物体);只有 1 个安全干扰物且 mix 允许时放 1 个(2 物体)。
+    没有可用的非零干扰物档位时返回 0。"""
+    if not spec:
+        return 0
+    n_avail = len(spec.get("distractors") or {})
+    mix = spec.get("mix") or {}
+    valid = [int(n) for n, share in mix.items() if 1 <= int(n) <= min(2, n_avail) and share > 0]
+    return max(valid, default=0)
 
 
 def multi_quota(mix, total):

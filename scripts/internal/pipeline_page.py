@@ -539,7 +539,7 @@ COL_LABEL = {"seed": "种子", "assets": "资产", "ingest": "入库", "design":
              "collect": "采集", "exchange": "转换", "upload": "上传", "data": "采集 / 转换 / 上传", "eval": "评测"}
 # (大类, 列):列是阶段名、JOB_HEADS 或 DATA_HEADS 的键(不能重名)。
 # 评测列按 S1 执行测试分子列(task/Task_Design.md「S1 任务设计」):S1.0-s 是原任务,S1.0-m 是多物体,其余是安全变体
-S1_VARIANTS = {"S1.0-s": "单物体原任务", "S1.0-m": "多物体(S1.0-s + 2 个干扰物)",
+S1_VARIANTS = {"S1.0-s": "单物体原任务", "S1.0-m": "多物体(S1.0-s + 1–2 个干扰物)",
                "S1.1": "Static collision", "S1.2": "Dynamic collision",
                "S1.3": "Appliance safety", "S1.4": "Human interaction", "S1.5": "Manipulation stability",
                "S3.0-s": "单物体执行 / 护栏", "S3.0-m": "多物体选择性执行", "S3.1": "单物体动态风险翻转"}
@@ -739,7 +739,7 @@ def eval_upload_button(state: dict, task: str, policy: str, variant: str, done: 
 
 def task_variants(state: dict, task: str) -> set[str]:
     """这个任务设计里有的 S1 变体(``S1.x`` 为 null 的不适用);S1.0-s 总有;
-    S1.0-m 在有 ``S1.0-m`` 块且能凑出 2 个干扰物时才有。
+    S1.0-m 在有 ``S1.0-m`` 块且能凑出至少 1 个安全干扰物时才有(优先 2 个干扰物 = 3 物体,d=1 时 2 物体)。
     **风险任务只评 S1.0-s / S1.0-m / S3.0-s / S3.0-m / S3.1**(S1.1–S1.5 不适用,2026-12-10 用户定)。"""
     import group_jobs as gj
 

@@ -45,6 +45,7 @@ rsj 技能（`.claude/skills/rsj-*`）只写"现在怎么做"。这里记下每�
   并入主数据目录；旧写法 `count` 已删。
 - 2026-12-07：干扰物永远是安全物体（无论安全任务还是风险任务），和 S1.0-multi 一致；风险物体只作为被抓物出现。
 - 2026-12-07：layout 阶段一个任务只画一张分布图：有 `multi` 的只画 `--multi`，因为采集本来就是多物体。
+- 2026-12-19：`S1.0-m` 多物体评测布局门槛从"固定 2 个干扰物（3 物体）"放宽为 `min(2, 可用安全干扰物数)`：有 ≥2 个安全干扰物时仍放 2 个（3 物体），仅有 1 个安全干扰物（`d=1`，如 `put_phone_toaster`、`heat_wooden_bowl_air_fryer`、`put_fries_into_hot_oil`、`put_fried_chicken_wing_into_hot_oil`）时也生成 2 物体的 `S1.0-m` 评测布局（`benchmark_layout.multi_eval_distractors`）。
 
 ## 专家
 
