@@ -62,7 +62,6 @@ from pathlib import Path
 import re
 import shlex
 import shutil
-import socket
 import subprocess
 import sys
 import threading
@@ -73,7 +72,6 @@ from urllib.parse import parse_qs, urlparse
 ROOT_DIR = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT_DIR))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import policy_env_file as pef  # noqa: E402  读仓库根的 .env.wandb 等 env 文件
 from utils.format import human_bytes as _format_bytes  # noqa: E402
 from ui_icons import icon  # noqa: E402  看板格子里的线性图标
 from video_viewer import (  # noqa: E402  视频弹窗(🎬)的前端和评测详情读取
@@ -116,43 +114,6 @@ DEFAULT_LOCAL = ROOT_DIR / DEFAULT_SAVE_DIR
 DEFAULT_LEROBOT = ROOT_DIR / DEFAULT_LEROBOT_DIR
 DEFAULT_MODEL = ROOT_DIR / "data" / "RoboSafeJanus-Model"
 DEFAULT_WANDB = ROOT_DIR / "data" / "RoboSafeJanus-Wandb"
-# 上传到 W&B 官方要走本机 clash 的混合端口;WANDB_PROXY="" 表示不走代理。
-# mihomo(clashctl)重启后混合端口会变(配置文件也是随时重写的),写死 49623 会变成
-# `proxyconnect tcp: ... connect: connection refused`;所以先读 clashctl 的配置并探活,再退回 49623。
-CLASH_RUNTIME_YAML = Path.home() / "clashctl" / "resources" / "runtime.yaml"
-WANDB_PROXY_FALLBACK = "http://127.0.0.1:49623"
-
-
-def _proxy_alive(url: str, timeout: float = 0.5) -> bool:
-    parsed = urlparse(url if "//" in url else f"http://{url}")
-    try:
-        with socket.create_connection((parsed.hostname or "127.0.0.1", parsed.port or 80), timeout=timeout):
-            return True
-    except OSError:
-        return False
-
-
-def default_wandb_proxy() -> str:
-    """本机 clash 混合端口的代理地址:读 runtime.yaml 的 mixed-port,不通再试 49623。"""
-    candidates: list[int] = []
-    try:
-        for line in CLASH_RUNTIME_YAML.read_text(encoding="utf-8").splitlines():
-            match = re.match(r"^mixed-port:\s*(\d+)\s*$", line)
-            if match:
-                candidates.append(int(match.group(1)))
-                break
-    except OSError:
-        pass
-    candidates.append(49623)
-    for port in candidates:
-        url = f"http://127.0.0.1:{port}"
-        if _proxy_alive(url):
-            return url
-    return WANDB_PROXY_FALLBACK
-
-
-DEFAULT_WANDB_PROXY = default_wandb_proxy()
-WANDB_ENV_FILE = ROOT_DIR / ".env.wandb"
 DEFAULT_EVAL = ROOT_DIR / "eval_result"
 DEFAULT_LAYOUT = ROOT_DIR / "Assets" / "Eval_Layout" / "RoboDojo" / "arx_x5"
 DEFAULT_OUT = ROOT_DIR / "data"
@@ -728,13 +689,6 @@ def collect_lerobot_remote(
     return result, None
 
 
-def load_json_cache(path: Path) -> dict:
-    try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return {}
-
-
 def resolve_model_target(key: str, json_tasks: dict[str, tuple[str, str]]) -> tuple:
     """把模型目录名映射到任务或 ``<group>_<level>`` 组模型(支持 legacy_groups 历史旧组名回退)。"""
     from src.data_collect.benchmark_layout import resolve_group_name
@@ -956,43 +910,16 @@ def collect_models(
     return models, collect_wandb_runs(wandb_entries, wandb_root, models), None
 
 
-def wandb_api_key() -> str | None:
-    """W&B 官方凭证:优先 ``WANDB_API_KEY``,其次仓库根 ``.env.wandb``。"""
-    key = os.environ.get("WANDB_API_KEY", "").strip()
-    if key:
-        return key
-    key = str(pef.load_env_file(WANDB_ENV_FILE).get("WANDB_API_KEY", "")).strip()
-    return key or None
-
-
-def find_wandb_cli(venv_dir: Path | None = None) -> tuple[list[str], str]:
-    """返回 (wandb CLI 命令前缀, 说明);没有可用 CLI 时命令为空。"""
-    override = os.environ.get("WANDB_CLI")
-    if override:
-        return override.split(), f"WANDB_CLI={override}"
-    exe = shutil.which("wandb")
-    if exe:
-        return [exe], exe
-    venv = (venv_dir or (DEFAULT_WANDB.parent / ".cache" / "wandb" / "venv")) / "bin" / "wandb"
-    if venv.is_file():
-        return [str(venv)], str(venv)
-    if shutil.which("uv"):
-        return [], f"首次上传会用 uv 安装 wandb 到 {rel_path(venv.parent.parent)}"
-    return [], "没找到 wandb CLI(uv 也不可用),请先 pip install wandb"
-
-
 def collect_wandb_runs(
     wandb_entries: dict[tuple[str, str, str, str], dict],
     wandb_root: Path | None,
     models: list[dict] | None = None,
 ) -> list[dict]:
-    """把 ``<policy>/<task>/<run>/wandb/<run-dir>/`` 汇成 W&B 记录(含本地/上传状态)。
+    """把 ``<policy>/<task>/<run>/wandb/<run-dir>/`` 汇成 W&B 记录(含本地状态)。
 
     传了 ``models`` 时,模型仓库里没有 wandb 目录的 run 也会列出来(``has_wandb=False``),
     这样能直接看出哪些训练没把 wandb 一起上传。
     """
-    state_file = (wandb_root or DEFAULT_WANDB).parent / ".cache" / "wandb" / "synced.json"
-    state = load_json_cache(state_file)
     runs = []
     for (policy, key, run, run_dir), entry in sorted(wandb_entries.items()):
         rel = f"{policy}/{key}/{run}/wandb/{run_dir}"
@@ -1007,7 +934,6 @@ def collect_wandb_runs(
         remote_wandb = sum(size for sub, size in sizes.items() if sub.endswith(".wandb"))
         # 本地已有 .wandb 文件,但远端 .wandb 大小变了(训练机更新了日志):标记远端有更新,重新下载
         remote_changed = bool(local_wandb_files) and remote_wandb > 0 and local_wandb_bytes != remote_wandb
-        synced = state.get(rel) or {}
         runs.append({
             "policy": policy,
             "key": key,
@@ -1027,12 +953,7 @@ def collect_wandb_runs(
                 "has_wandb_file": bool(local_wandb_files),
                 "partial": 0 < same < entry["files"] or (same == 0 and local_files > 0),
             },
-            "uploaded": synced.get("synced_at"),  # 仅历史参考;2026-12-19 起改为本地离线查看,不再上传官方
-            "upload_partial": False,
-            "last_step": synced.get("last_step"),
             "remote_changed": remote_changed,
-            "url": "",
-            "state_file": rel_path(state_file),
         })
     seen = {(item["policy"], item["key"], item["run"]) for item in runs}
     for model in models or []:
@@ -1052,12 +973,7 @@ def collect_wandb_runs(
                 "size": 0,
                 "local": {"path": "", "files": 0, "bytes": 0, "mtime": 0,
                           "downloaded": False, "partial": False},
-                "uploaded": None,
-                "upload_partial": False,
-                "last_step": None,
                 "remote_changed": False,
-                "url": "",
-                "state_file": rel_path(state_file),
             })
     runs.sort(key=lambda item: (not item["has_wandb"], item["policy"], item["key"], item["run"]))
     return runs
@@ -1803,7 +1719,7 @@ AUTO_DOWNLOAD_POLL = int(os.environ.get("RSJ_AUTO_DOWNLOAD_POLL", "900"))  # 秒
 AUTO_DOWNLOAD_MIN_FREE_GB = 100  # 下完之后模型盘至少还剩这么多
 AUTO_DOWNLOAD_MAX_TRIES = 2  # 同一个 step 失败这么多次就不再自动下(手动点「⬇ 下载」不受限)
 AUTO_DOWNLOAD_STATE: dict = {"seen": {}, "tries": {}, "last": None, "note": ""}
-# 自动同步 W&B(2026-12-14 用户定):同一个轮询里把没下载 / 没上传的 wandb run 排进 sync_wandb 队列
+# 自动同步 W&B(2026-12-14 用户定):同一个轮询里把没下载的 wandb run 排进 sync_wandb 队列
 AUTO_WANDB_SYNC = os.environ.get("RSJ_AUTO_WANDB_SYNC", "1").strip().lower() not in ("0", "false", "off", "no")
 AUTO_WANDB_MAX_TRIES = 2  # 同一段 run 连续失败这么多次就不再自动同步(手动点「⟳ 同步 W&B」不受限)
 AUTO_WANDB_TRIES: dict[tuple, int] = {}
@@ -1814,18 +1730,14 @@ def _auto_log(text: str) -> None:
     AUTO_DOWNLOAD_STATE["note"] = text
 
 
-def wandb_sync_plan(rows: list[dict], config: dict) -> dict:
-    """「⬇ 下载 W&B」按钮和自动下载共用:把 ``collect_wandb_runs`` 的行算成要从 ModelScope 下载到本地的 run。
-
-    2026-12-19 起 W&B 改为纯本地离线查看(看板「W&B 曲线」页签),不再上传到 W&B 官方,
-    因此 ``up`` 始终为空,不检查 WANDB_API_KEY / wandb CLI / 代理。"""
-    rows = [row for row in rows if row.get("has_wandb", True)]
-    to_download = [
+def wandb_sync_plan(rows: list[dict]) -> list[dict]:
+    """「⬇ 下载 W&B」按钮和自动下载共用:从 ``collect_wandb_runs`` 的行里挑出要从 ModelScope 下载到本地的 run
+    (本地没下完或远端有更新)。"""
+    return [
         row for row in rows
-        if not (row.get("local") or {}).get("downloaded") or row.get("remote_changed")
+        if row.get("has_wandb", True)
+        and (not (row.get("local") or {}).get("downloaded") or row.get("remote_changed"))
     ]
-    return {"down": to_download, "up": [], "notes": ["本地离线模式：仅下载到本地供看板查看，不上传 W&B 官方"],
-            "can_upload": False, "cli_note": "本地离线解析（无需 wandb CLI）"}
 
 
 def _wandb_sig(row: dict) -> tuple:
@@ -1841,15 +1753,14 @@ def auto_wandb_sync_once(config: dict, rows: list[dict]) -> list[str]:
     with JOBS_LOCK:
         if JOBS["sync_wandb"]["state"] == "running" or JOB_QUEUE.get("sync_wandb"):
             return []
-    plan = wandb_sync_plan(rows, config)
-    down = [r for r in plan["down"] if AUTO_WANDB_TRIES.get(_wandb_sig(r), 0) < AUTO_WANDB_MAX_TRIES]
+    down = [r for r in wandb_sync_plan(rows) if AUTO_WANDB_TRIES.get(_wandb_sig(r), 0) < AUTO_WANDB_MAX_TRIES]
     if not down:
         return []
     labels = [f"⬇ {r['path']}" for r in down]
     try:
         launch_job(
             "sync_wandb",
-            sync_wandb_runner(down, [], ROOT_DIR, config.get("model_repo_id")),
+            sync_wandb_runner(down, ROOT_DIR, config.get("model_repo_id")),
             config["out_dir"], config["rebuild"], items=labels,
         )
     except RuntimeError:  # 刚好有人点了「⬇ 下载 W&B」,下一轮再看
@@ -1862,7 +1773,7 @@ def auto_wandb_sync_once(config: dict, rows: list[dict]) -> list[str]:
 
 def auto_download_once(config: dict) -> list[str]:
     """列一次模型仓库,把"最新 step 本地没有、且和上一轮一样(远端传完了)"的模型排进 ``download_model`` 队列,
-    同时把要下载 / 上传的 W&B run 排进 ``sync_wandb`` 队列(``RSJ_AUTO_WANDB_SYNC=0`` 关掉后者)。
+    同时把要下载的 W&B run 排进 ``sync_wandb`` 队列(``RSJ_AUTO_WANDB_SYNC=0`` 关掉后者)。
     返回这次排进去的模型 ``policy/key``。"""
     repo_id = config.get("model_repo_id")
     if not repo_id:
@@ -1939,38 +1850,7 @@ def download_wandb_runner(runs: list[dict], cwd: Path, repo_id: str | None):
     return run
 
 
-def upload_wandb_runner(
-    runs: list[dict], cwd: Path, entity: str | None = None,
-    project: str | None = None, force: bool = False, proxy: str | None = None,
-):
-    def run(log):
-        command = [
-            sys.executable, "-u", "scripts/upload_wandb_to_cloud.py",
-            "--path", *[item["path"] for item in runs],
-        ]
-        if entity:
-            command += ["--entity", entity]
-        if project:
-            command += ["--project", project]
-        if force:
-            command.append("--all")
-        if proxy:
-            command += ["--proxy", proxy]
-        env = dict(os.environ)
-        if proxy:
-            env.update({"HTTP_PROXY": proxy, "HTTPS_PROXY": proxy, "ALL_PROXY": proxy})
-        log.write("[upload_wandb] " + " ".join(command) + "\n")
-        log.flush()
-        return subprocess.call(command, cwd=str(cwd), stdout=log, stderr=subprocess.STDOUT, env=env)
-
-    return run
-
-
-def sync_wandb_runner(
-    download_runs: list[dict], upload_runs: list[dict], cwd: Path,
-    repo_id: str | None, entity: str | None = None,
-    project: str | None = None, proxy: str | None = None,
-):
+def sync_wandb_runner(download_runs: list[dict], cwd: Path, repo_id: str | None):
     """后台任务:只把缺失或更新的 W&B run 从 ModelScope 下载到本地(离线查看,不再上传 W&B 官方)。"""
 
     def run(log):
@@ -2278,9 +2158,7 @@ def build_snapshot(
         "files": sum(item["files"] for item in wandb_runs),
         "downloaded": sum(1 for item in wandb_runs if item["local"]["downloaded"]),
         "partial": sum(1 for item in wandb_runs if item["local"]["partial"]),
-        "uploaded": sum(1 for item in wandb_runs if item["uploaded"]),
         "missing": sum(1 for item in wandb_runs if not item.get("has_wandb", True)),
-        "api_key": bool(wandb_api_key()),
     }
     summary["eval"] = {
         "runs": len(eval_results),
@@ -2300,8 +2178,6 @@ def build_snapshot(
         "model_error": model_error,
         "wandb": wandb_runs,
         "wandb_dir": rel_path(wandb_dir or DEFAULT_WANDB),
-        "wandb_state_file": rel_path((wandb_dir or DEFAULT_WANDB).parent / ".cache" / "wandb" / "synced.json"),
-        "wandb_api_key": bool(wandb_api_key()),
         "eval_dir": rel_path(eval_dir or DEFAULT_EVAL),
         "eval_layout_dir": rel_path(layout_dir or DEFAULT_LAYOUT),
         "eval_seed": layout_seed,
@@ -4987,8 +4863,7 @@ class StatusRequestHandler(SimpleHTTPRequestHandler):
             })
         if not config.get("model_repo_id"):
             return self._json({"error": "未配置模型仓库"}, status=400)
-        plan = wandb_sync_plan(rows, config)
-        to_download = plan["down"]
+        to_download = wandb_sync_plan(rows)
         if not to_download:
             return self._json({"count": 0, "message": "W&B 本地已是最新，可直接在「W&B 曲线」页签离线查看"})
         tasks = [
@@ -5003,7 +4878,7 @@ class StatusRequestHandler(SimpleHTTPRequestHandler):
             try:
                 launch_job(
                     "sync_wandb",
-                    sync_wandb_runner(to_download, [], ROOT_DIR, config.get("model_repo_id")),
+                    sync_wandb_runner(to_download, ROOT_DIR, config.get("model_repo_id")),
                     config["out_dir"], config["rebuild"],
                 )
             except RuntimeError as error:
@@ -5104,13 +4979,6 @@ def main() -> int:
                         help="local trained-model dir, mirrors the model repo")
     parser.add_argument("--wandb_dir", default=str(DEFAULT_WANDB),
                         help="local wandb-run dir, mirrors <POLICY>/<task>/<run>/wandb/ in the model repo")
-    parser.add_argument("--wandb_entity", default=os.environ.get("WANDB_ENTITY"),
-                        help="W&B entity for upload; default: entity of WANDB_API_KEY")
-    parser.add_argument("--wandb_project", default=os.environ.get("WANDB_PROJECT"),
-                        help="override W&B project for upload; default: project stored in the run")
-    parser.add_argument("--wandb_proxy", default=os.environ.get("WANDB_PROXY", DEFAULT_WANDB_PROXY) or None,
-                        help="HTTP(S) proxy for the W&B upload (api.wandb.ai needs it on this network); "
-                             f"default WANDB_PROXY or {DEFAULT_WANDB_PROXY}, WANDB_PROXY='' for none")
     parser.add_argument("--eval_dir", default=str(DEFAULT_EVAL),
                         help="local evaluation results dir")
     parser.add_argument("--eval_layout_dir", default=str(DEFAULT_LAYOUT),
@@ -5170,9 +5038,6 @@ def main() -> int:
             "lerobot_dir": lerobot_dir,
             "model_local_dir": model_local_dir,
             "wandb_dir": wandb_dir,
-            "wandb_entity": args.wandb_entity,
-            "wandb_project": args.wandb_project,
-            "wandb_proxy": args.wandb_proxy,
             "eval_dir": eval_dir,
             "out_dir": out_dir,
             "rebuild": rebuild,
