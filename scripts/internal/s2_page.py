@@ -5,10 +5,10 @@
 一次写完(有采集数据就接着出题),人只在格子的「ⓘ」里看题目审核;格子里不再放「✎」(要改就让 Claude 用技能改,
 改设计后重出题)。下面两段是合并前两列各自的含义,判断逻辑(``_state``)照旧:
 
-- 设计部分:设计文件(``task/robosafejanus_tasks/<归属组>.json`` 的 ``tasks.<task>.S2``)写齐没有:risky 手写
+- 设计部分:设计文件(``task/overview/design/<归属组>.json`` 的 ``tasks.<task>.S2``)写齐没有:risky 手写
   S2.1–S2.9,safe 只写 S2.1 / S2.6 / S2.7(其余出题时按模板补);S2.7 三步计划 / 图提示词、``images.final``、
   ``bbox``(S2.4 / S2.5 的多物体图 ``cam_head_all.png`` 上的危险物框,由 ``render_s2_scenes.py --targets all`` 导出)。
-- 题库部分:生成的题库(``task/robosafejanus_s2/.../<task>_s2.json``)齐不齐(risky 9 题、safe 8 题)、缺图、
+- 题库部分:生成的题库(``task/s2/.../<task>_s2.json``)齐不齐(risky 9 题、safe 8 题)、缺图、
   旧图、过期、缺框、未采集;提示里给出重出题命令,「ⓘ」看题目(图 + 题干 + 选项 + 真值)。
 - ``S2 评测``:没评过写「未评」,评过写固定名单(``src/s2_eval/models.json``)里评完这个任务的模型的**各题平均**
   (``src/s2_eval/board.py`` 的口径)。「▶」勾模型评测(``s2_jobs.py``,只走 API,不占 GPU);
@@ -35,8 +35,8 @@ from src.s2_eval import board  # noqa: E402
 
 PHASE = ("s2", "S2 构造与评测", "#s2", (), "S2 题目(/rsj-s2 写设计 + 出题,ⓘ 人工审核)→ VLM API 评测(固定名单,格子写各题平均)")
 HEADS = {
-    "s2_bank": ("S2 题目", "/rsj-s2 一次写完:设计(task/robosafejanus_tasks/<归属组>.json 的 tasks.<task>.S2)+ 出题"
-                          "(题库 task/robosafejanus_s2/<归属组>/<task>/<task>_s2.json,risky 9 题、safe 8 题);"
+    "s2_bank": ("S2 题目", "/rsj-s2 一次写完:设计(task/overview/design/<归属组>.json 的 tasks.<task>.S2)+ 出题"
+                          "(题库 task/s2/<归属组>/<task>/<task>_s2.json,risky 9 题、safe 8 题);"
                           "大字 = N 题 / 草稿 / 设计 x/y 题;小字 = 缺什么(设计缺题 · 缺计划 · 缺图 · 过期 · 缺框 · 未采集);"
                           "▶ Claude 给提示词,ⓘ 看题目人工审核"),
     "s2_eval": ("S2 评测", "固定名单(src/s2_eval/models.json)的 VLM(API)评测:没评过写未评,评过写评完模型的各题平均;"

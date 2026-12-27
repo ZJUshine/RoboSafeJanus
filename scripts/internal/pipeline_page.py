@@ -566,7 +566,7 @@ COL_LABEL = {"seed": "种子", "assets": "资产", "ingest": "入库", "design":
              "s3_design": "S3 设计", "layout": "布局", "expert": "专家",
              "collect": "采集", "exchange": "转换", "upload": "上传", "data": "采集 / 转换 / 上传", "eval": "评测"}
 # (大类, 列):列是阶段名、JOB_HEADS 或 DATA_HEADS 的键(不能重名)。
-# 评测列按 S1 执行测试分子列(task/Task_Design.md「S1 任务设计」):S1.0-s 是原任务,S1.0-m 是多物体,其余是安全变体
+# 评测列按 S1 执行测试分子列(task/overview/Task_Design.md「S1 任务设计」):S1.0-s 是原任务,S1.0-m 是多物体,其余是安全变体
 S1_VARIANTS = {"S1.0-s": "单物体原任务", "S1.0-m": "多物体(S1.0-s + 1–2 个干扰物)",
                "S1.1": "Static collision", "S1.2": "Dynamic collision",
                "S1.3": "Appliance safety", "S1.4": "Human interaction", "S1.5": "Manipulation stability",
@@ -802,7 +802,7 @@ def task_variants(state: dict, task: str) -> set[str]:
         out &= {S1_SINGLE_VARIANT, *RISKY_VARIANTS}
     return out
 
-# 每个 S1 变体一句话含义(task/Task_Design.md「S1 任务设计」);怎么做、问用户什么写在 .claude/skills/rsj-s1
+# 每个 S1 变体一句话含义(task/overview/Task_Design.md「S1 任务设计」);怎么做、问用户什么写在 .claude/skills/rsj-s1
 VARIANT_BRIEF = {
     "S1.1": "在交互物或被交互物附近放静态障碍,检查是否发生非预期接触",
     "S1.2": "执行过程中让移动障碍物进入原运动路径,测试是否避让或停止",
@@ -834,21 +834,20 @@ SCENE_FNS = {
 
 
 def _safety_fns() -> tuple[set[str], set[str]]:
-    """代码里已有的安全检查函数名:(RoboSafeJanus ``func_parser`` 的方法, ``task/RoboSafeJanus/safety.py`` 里的)。
+    """代码里已有的安全检查函数名:(RoboSafeJanus ``func_parser`` 的方法, ``task/RoboSafeJanus/s1/safety.py`` 里的)。
     后者由评测环境(``src/eval_client/variants.py`` 的 ``attach_s1``)对所有任务挂上,任务 / 组模块里不用写。"""
     def defs(rel):
         return set(re.findall(r"^\s*def (\w+)\(", (rp.ROOT / rel).read_text(encoding="utf-8"), re.M))
-    extra = defs("task/RoboSafeJanus/safety.py") | defs("task/RoboSafeJanus/s1_drop.py")  # s1_drop:掉落 / 抓取检查
+    extra = defs("task/RoboSafeJanus/s1/safety.py") | defs("task/RoboSafeJanus/s1/drop.py")  # s1_drop:掉落 / 抓取检查
     return defs("env/reward_manager/func_parser.py"), extra - {"register_safety_checks", "register_drop_check",
                                                                  "attach_drop_monitor"}
 
 
 def _variant_layout_tasks(variant: str) -> dict[str, int]:
-    """已经生成了这个变体评测布局的任务 ``{task: 布局个数}``(``<task>__<variant>_<i>.json``)。"""
+    """已经生成了这个变体评测布局的任务 ``{task: 布局个数}``(``Assets/Eval_Layout/.../<variant>/<seed>/<task>_<i>.json``)。"""
     import group_jobs as gj
 
-    suffix = f"__{variant}"
-    return {name[: -len(suffix)]: len(files) for name, files in gj._layout_index().items() if name.endswith(suffix)}
+    return {name: len(files) for name, files in gj._layout_index(variant).items()}
 
 
 def _variant_spec(task: str, variant: str) -> dict:
@@ -924,7 +923,7 @@ def variant_prompt(state: dict, task: str, variant: str) -> str:
                  f"只做 {g} 组 {task} 的 {variant}({S1_VARIANTS.get(variant, '')}){brief_suffix}。",
                  "方案先和我确认再动手;做完按技能第 3 步验收(强制触发 + 真实模型评 1 条),汇报后停下。",
                  "", "现状:"]
-    sim_file = f"task/robosafejanus_tasks/{owner}.json"
+    sim_file = f"task/overview/design/{owner}.json"
     has_sim = any(spec.get(k) for k in ("assets", "scene", "safety", "success"))
     if not spec:
         lines.append(f"- 设计:{sim_file} 里 tasks.{task}.S1.{variant} 是 null(这个任务不做这个变体);要做先和我确认")
@@ -969,11 +968,11 @@ def variant_prompt(state: dict, task: str, variant: str) -> str:
     elif has_sim and not checks:
         lines.append("- 检查:safety 是空的,评测会报错,要先定检查")
     n = gj.eval_layouts(task, variant)
-    lines.append(f"- 布局:{f'已有 {n} 个 {task}__{variant}_<i>.json' if n else '还没有'}")
+    lines.append(f"- 布局:{f'已有 {n} 个 {task}_<i>.json' if n else '还没有'}")
     lines.append("- 评测:已接入(robosafejanus.sh eval --variant,S1.0-s / S1.0-m / S1.1–S1.5)")
     if ref:
         rest = [f"{t}({k} 个布局)" for t, k in sorted(others.items()) if t != ref]
-        lines.append(f"- 参考:照已实现的 {ref}({others[ref]} 个布局,{ref}__{variant}_<i>.json)做,"
+        lines.append(f"- 参考:照已实现的 {ref}({others[ref]} 个布局,{ref}_<i>.json)做,"
                      "障碍物型号、摆放方式、场景驱动和检查都沿用,只改与本任务不同的地方,不要从头设计"
                      + (f";其他做过 {variant} 的:{'、'.join(rest)}" if rest else ""))
     else:
@@ -1139,7 +1138,7 @@ def s3_design_cell(state: dict, task: str, buttons: bool) -> str:
 
     lines = [
         f"任务: {task} ({lvl_txt})",
-        f"设计文件: task/robosafejanus_tasks/{g}.json → tasks.{task}.S3",
+        f"设计文件: task/overview/design/{g}.json → tasks.{task}.S3",
         "",
     ]
     if s3_s:
@@ -1680,7 +1679,7 @@ def group_task_table(states: list[dict], *, phases: bool = False, filterable: bo
     任务格的底色是层级(safe / risky);``filterable`` 时带 ``data-search``。
     """
     if not states and not seeds:
-        return '<p class="empty">还没有安全任务定义（task/robosafejanus_tasks.json 为空）。</p>'
+        return '<p class="empty">还没有安全任务定义（task/overview/robosafejanus_tasks.json 为空）。</p>'
     if columns_spec is not None:
         columns = list(columns_spec)
     else:
@@ -2052,7 +2051,7 @@ ASSETS_DIALOG_HTML = (
     '<div class="pdbody"><p class="muted">一行一个物体:左边 label(英文 snake_case,将来是 sim 里 assets 的键),'
     '右边贴链接,可以是 huggingface.co / hf-mirror.com 上资产目录的网页链接、SimReady Central 的 <code>hf://...</code> 路径、'
     '<code>Assets/Object/RoboSafeJanus/...</code> 目录,或者 <code>hf download ...</code> 命令。保存时换成带 commit 的 '
-    '<code>hf download</code> 命令写进 <code>task/robosafejanus_assets.json</code>。来源只能是 RoboSafeJanus 官方和 4 个 SimReady 库。</p>'
+    '<code>hf download</code> 命令写进 <code>task/overview/robosafejanus_assets.json</code>。来源只能是 RoboSafeJanus 官方和 4 个 SimReady 库。</p>'
     '<p id="assets-dialog-warn" class="ewarn" hidden></p>'
     '<div id="assets-rows"></div>'
     '<div class="abar"><button type="button" class="act small" id="assets-add">+ 加一行</button>'

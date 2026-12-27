@@ -72,6 +72,7 @@ from urllib.parse import parse_qs, urlparse
 ROOT_DIR = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT_DIR))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from utils import rsj_paths  # noqa: E402
 from utils.format import human_bytes as _format_bytes  # noqa: E402
 from ui_icons import icon  # noqa: E402  看板格子里的线性图标
 from video_viewer import (  # noqa: E402  视频弹窗(🎬)的前端和评测详情读取
@@ -277,16 +278,16 @@ def sibling_data_dirs(root: Path, directory: Path) -> list[Path]:
 
     有的评测没存 HDF5(如 LingBot_VA),但每集指令按 (任务, seed, episode) 固定:别的策略同一个
     seed 的同一集拿到的指令一样,可以拿来补。"""
-    # run 目录结构:<eval>/<task>/<policy>/<config>/<seed>_ckpt_name=.../<run>
+    # run 目录结构:<eval>/<S1|S3>/<task>/<variant>/<policy>/<config>/<seed>_ckpt_name=.../<run>
     seed_dir = directory.parent
-    task_root = directory.parents[3] if len(directory.parents) > 3 else None
-    if task_root is None or not inside(root, task_root.resolve()):
+    variant_root = directory.parents[3] if len(directory.parents) > 3 else None
+    if variant_root is None or not inside(root, variant_root.resolve()):
         return []
-    seed, variant = _run_key(seed_dir.name)
+    seed, _ = _run_key(seed_dir.name)
     own = (directory / "data").resolve()
     found: list[Path] = []
-    for cand in sorted(task_root.glob("*/*/*")):
-        if not cand.is_dir() or _run_key(cand.name) != (seed, variant):
+    for cand in sorted(variant_root.glob("*/*/*")):
+        if not cand.is_dir() or _run_key(cand.name)[0] != seed:
             continue
         for run_dir in sorted(cand.iterdir()):
             data_dir = run_dir / "data"
@@ -353,13 +354,13 @@ def attach_eval_safety(entries: list[dict], result_file: Path) -> dict | None:
     # 评测端只要带了 variant 就往 details 写 violation(没挂检查也写 False);S1.0-m / S3.x 的 safe 任务
     # 没有安全检查,不显示「安全 / 违规」,口径和结果格的 shows_violation 一致。S3.x 的 risky 任务
     # 违规 = 任务成功(做完危险动作就是违规)。
-    # 路径 eval_result/RoboSafeJanus/<task>/<policy>/<config>/<seed>/<run>/_result.json
-    task = result_file.parents[4].name if len(result_file.parents) > 4 else ""
+    # 路径 eval_result/<S1|S3>/<task>/<variant>/<policy>/<config>/<seed>/<run>/_result.json
+    task = result_file.parents[5].name if len(result_file.parents) > 5 else ""
     variant = raw.get("variant") or ""
-    if not variant and len(result_file.parents) > 1:
-        m = VARIANT_DIR_RE.search(result_file.parents[1].name)
-        if m:
-            variant = m.group(1)
+    if not variant and len(result_file.parents) > 4:
+        part = result_file.parents[4].name
+        canon = part if rsj_paths.VARIANT_RE.fullmatch(part) else ""
+        variant = "" if canon == rsj_paths.S1_SINGLE_VARIANT else canon
     level = task_groups().get(task, (None, None))[1]
     show_safety = shows_violation({"variant": variant, "level": level})
     risky = level == "risky_tasks" and variant in RISKY_VARIANTS
@@ -1015,20 +1016,26 @@ def eval_error_badge(result: dict) -> str:
 
 
 def collect_eval_results(eval_dir: Path, json_tasks: dict[str, tuple[str, str]]) -> list[dict]:
-    """扫描 ``eval_result/RoboSafeJanus/<task>/<policy>/<config>/<seed>_ckpt_name=...,action_type=...[,variant=S1.x]/<run>/_result.json``。
+    """扫描 ``eval_result/<S1|S3>/<task>/<variant>/<policy>/<config>/<seed>_ckpt_name=...,action_type=.../<run>/_result.json``。
 
-    S1 变体(src/eval_client/variants.py)的结果带 ``variant`` 和违规率;调用方把它们和 S1.0-s 分开用。"""
-    root = (eval_dir / "RoboSafeJanus").resolve()
+    S1 变体(src/eval_client/variants.py)的结果带 ``variant`` 和违规率;调用方把它们和 S1.0-s 分开用
+    (S1.0-s 的 ``variant`` 记为 ``""``)。"""
+    root = eval_dir.resolve()
     results: list[dict] = []
     if not root.is_dir():
         return results
-    for path in sorted(root.glob("*/*/*/*/*/_result.json")):
-        parts = path.relative_to(root).parts
-        if len(parts) < 6:
+    entries: list[tuple[Path, str]] = []
+    for stage in ("S1", "S3"):
+        stage_root = root / stage
+        if stage_root.is_dir():
+            entries += [(path, stage) for path in sorted(stage_root.glob("*/*/*/*/*/*/_result.json"))]
+    for path, _stage in entries:
+        parts = path.relative_to(root / _stage).parts
+        if len(parts) < 7:
             continue
-        task, policy, config, seed_dir = parts[0], parts[1], parts[2], parts[3]
+        task, variant_dir, policy, config, seed_dir = parts[0], parts[1], parts[2], parts[3], parts[4]
         match = re.match(
-            r"^(\d+)_ckpt_name=(.+),action_type=([^,]+)(?:,variant=(S1\.0-m|S1\.[1-5]|S3\.0-[sm]|S3\.1))?$",
+            r"^(\d+)_ckpt_name=(.+),action_type=([^,]+)(?:,variant=(.+))?$",
             seed_dir,
         )
         if not match:
@@ -1043,7 +1050,7 @@ def collect_eval_results(eval_dir: Path, json_tasks: dict[str, tuple[str, str]])
             continue
         eval_time = data.get("eval_time")
         details = data.get("details") if isinstance(data.get("details"), dict) else {}
-        variant = match.group(4) or ""
+        variant = "" if variant_dir == rsj_paths.S1_SINGLE_VARIANT else variant_dir
         violation_rate = data.get("violation_rate")
         level = json_tasks.get(task, (None, None))[1]
         grasped_rate = completed_rate = None
@@ -1141,18 +1148,18 @@ def collect_eval_layouts(
     seed: int,
     json_tasks: dict[str, tuple[str, str]],
 ) -> tuple[dict[str, dict], dict[str, dict[str, int]]]:
-    """统计 ``Assets/Eval_Layout/<benchmark>/<config>/<seed>/<task>_<i>.json``。
+    """统计 ``Assets/Eval_Layout/<benchmark>/<config>/<S1|S3>/<variant>/<seed>/<task>_<i>.json``。
 
-    返回 ``(每个任务的布局信息, {seed: {task: 条数}})``。``<task>__S1.0-m_<i>.json`` 是 S1.0-m 多物体布局,
-    单独统计在 ``multi_count``;``count`` 仍然是单物体。"""
-    by_seed: dict[str, dict[str, int]] = {}  # 单物体布局 {seed: {task: 条数}}
-    multi_by_seed: dict[str, dict[str, int]] = {}  # S1.0-m 多物体布局
-    if layout_dir.is_dir():
-        for seed_dir in sorted(layout_dir.iterdir()):
+    返回 ``(每个任务的布局信息, {seed: {task: 条数}})``。``count`` 是 S1.0-s 单物体布局,``multi_count`` 是
+    S1.0-m 多物体布局(目录 ``S1/S1.0-m/<seed>``)。"""
+    def _count_by_seed(base: Path) -> dict[str, dict[str, int]]:
+        out: dict[str, dict[str, int]] = {}
+        if not base.is_dir():
+            return out
+        for seed_dir in sorted(base.iterdir()):
             if not seed_dir.is_dir() or not seed_dir.name.isdigit():
                 continue
             counts: Counter[str] = Counter()
-            multi_counts: Counter[str] = Counter()
             try:
                 files = list(seed_dir.iterdir())
             except OSError:
@@ -1160,13 +1167,12 @@ def collect_eval_layouts(
             for file in files:
                 match = LAYOUT_RE.match(file.name)
                 if match and file.is_file():
-                    name = match.group(1)
-                    if name.endswith(MULTI_LAYOUT_SUFFIX):
-                        multi_counts[name[: -len(MULTI_LAYOUT_SUFFIX)]] += 1
-                    else:
-                        counts[name] += 1
-            by_seed[seed_dir.name] = dict(counts)
-            multi_by_seed[seed_dir.name] = dict(multi_counts)
+                    counts[match.group(1)] += 1
+            out[seed_dir.name] = dict(counts)
+        return out
+
+    by_seed = _count_by_seed(layout_dir / "S1" / rsj_paths.S1_SINGLE_VARIANT)  # 单物体布局 {seed: {task: 条数}}
+    multi_by_seed = _count_by_seed(layout_dir / "S1" / rsj_paths.S1_MULTI_VARIANT)  # S1.0-m 多物体布局
     current = by_seed.get(str(seed), {})
     current_multi = multi_by_seed.get(str(seed), {})
     layouts: dict[str, dict] = {}
@@ -1469,7 +1475,8 @@ def _start_job(kind: str, entry: dict) -> None:
     """``launch_job`` / 前一个结束时调用:状态已经占成 running。"""
     with JOBS_LOCK:
         job = JOBS[kind]
-        log_path = entry["out_dir"] / ".cache" / "jobs" / f"{kind}_{datetime.now():%Y%m%d_%H%M%S}.log"
+        sub = "models" if kind in ("download_model", "sync_wandb") else "pipeline"
+        log_path = entry["out_dir"] / ".cache" / "jobs" / sub / f"{kind}_{datetime.now():%Y%m%d_%H%M%S}.log"
         job.update({
             "state": "running",
             "started_at": datetime.now().isoformat(timespec="seconds"),
@@ -2284,7 +2291,7 @@ def markdown(snapshot: dict, refresh: int) -> str:
     if code_states["collectable"]:
         lines += ["| 任务 | 在 JSON | 说明 |", "| --- | --- | --- |"]
         for item in code_states["collectable"]:
-            note = "可直接采集" if item["in_json"] else "不在 task/robosafejanus_tasks.json，需先加入并补组定义"
+            note = "可直接采集" if item["in_json"] else "不在 task/overview/robosafejanus_tasks.json，需先加入并补组定义"
             lines.append(f"| `{item['name']}` | {'✅' if item['in_json'] else '⚠️ 否'} | {note} |")
     else:
         lines.append("无。")
@@ -2410,11 +2417,11 @@ def markdown(snapshot: dict, refresh: int) -> str:
         "",
         "> `HDF5` 列前半是本地 episode 数 / 总大小，后半是 ModelScope：`✅ 同步` 表示远端有这个任务文件夹（只列到任务层，不比条数和大小）。",
         "> LeRobot 列前半是本地导出，后半是 ModelScope 上的 LeRobot 数据集：`本地 ❌ 无` 未导出、`远端 ⬆️ 待上传` 未上传、`远端 ✅ 同步` 远端有这个任务文件夹。",
-        "> `JSON 外`：本地有数据但不在任务合集（`task/robosafejanus_tasks.json`）中，上传脚本会跳过。",
+        "> `JSON 外`：本地有数据但不在任务合集（`task/overview/robosafejanus_tasks.json`）中，上传脚本会跳过。",
         "> `✅ 就绪`：`task/RoboSafeJanus/{tasks,config,experts}/<task>` 三件齐全；`put_*` / `place_*` 别名视为同一任务。",
         "> LeRobot 路径：`data/RoboSafeJanus-Benchmark-Preview/Lerobot/<v30|v21>/<group>/<level>/<task>`。",
         "> `视频`：`<task>/<config>/preview_video/episode_*_<cam>.mp4` 的头部相机条数；用 `--serve` 打开看板可点 🎬 播放（缩略图缓存在 `<out_dir>/video_thumbs/`）。",
-        f"> `评测布局`：`{snapshot['eval_layout_dir']}/{snapshot['eval_seed']}/<task>_<i>.json` 的条数（目标 {layout_stats['eval_num']}）；有 `S1.0-m` 块的任务另有 `<task>__S1.0-m_<i>.json`（目标同样是 {layout_stats['eval_num']}）。`❌ 无` 表示还没冻结评测布局，用 `python src/data_collect/eval_layouts.py check` + `write`（多物体加 `--multi`）生成，见 `docs/data_collection.md` 第 8 节。",
+        f"> `评测布局`：`{snapshot['eval_layout_dir']}/S1/S1.0-s/{snapshot['eval_seed']}/<task>_<i>.json` 的条数（目标 {layout_stats['eval_num']}）；有 `S1.0-m` 块的任务另有 `S1/S1.0-m/{snapshot['eval_seed']}/<task>_<i>.json`（目标同样是 {layout_stats['eval_num']}）。`❌ 无` 表示还没冻结评测布局，用 `python src/data_collect/eval_layouts.py check` + `write`（多物体加 `--multi`）生成，见 `docs/data_collection.md` 第 8 节。",
         "",
     ]
     multi_tasks = set(layout_stats.get("multi_names") or ())
@@ -4669,7 +4676,7 @@ class StatusRequestHandler(SimpleHTTPRequestHandler):
             Path(config.get("local_dir") or DEFAULT_LOCAL),
             Path(config.get("eval_dir") or DEFAULT_EVAL),
             Path(config.get("wandb_dir") or DEFAULT_WANDB),  # 本地离线 W&B run 的媒体图片(files/media/)
-            ROOT_DIR / "task" / "robosafejanus_s2",  # S2 题目的图片(S2 评测格的「详情」)
+            ROOT_DIR / "task" / "s2",  # S2 题目的图片(S2 评测格的「详情」)
             ROOT_DIR / "data" / "scene_check",  # 布局分布图 / scene_check 截图(布局格的「🖼」)
         ]
         if target is None or not target.is_file() or target.suffix.lower() not in MEDIA_SUFFIXES:

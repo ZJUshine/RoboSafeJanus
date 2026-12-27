@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """RoboSafeJanus 任务清单与看板数据(2026-11-19 起不再有提交 / 审核阶段)。
 
-任务定义入口是 ``task/robosafejanus_tasks.json``(见 ``src/data_collect/benchmark_layout.load_tasks``)::
+任务定义入口是 ``task/overview/robosafejanus_tasks.json``(见 ``src/data_collect/benchmark_layout.load_tasks``)::
 
-    task/robosafejanus_tasks/<group>.json   每个任务:指令、S1(变体说明 + 资产 / 布置 / 检查,S1.0-s 的
+    task/overview/design/<group>.json   每个任务:指令、S1(变体说明 + 资产 / 布置 / 检查,S1.0-s 的
                                             assets / success)、S2 题目;2026-11-27 由 task/robosafejanus_sim 合并去重
 
 看板 ``data/PIPELINE.html``(``pipeline_page.py``)直接从这些文件算进度:种子 / 资产 / 入库 / 设计 /
@@ -55,8 +55,8 @@ from src.data_collect.benchmark_layout import (  # noqa: E402
 STATE_DIR = Path(os.environ.get("RSJ_PIPELINE_DIR", ROOT / "data" / "pipeline"))  # 测试时可改
 HDF5_DIR = ROOT / DEFAULT_SAVE_DIR
 LEROBOT_DIR = ROOT / DEFAULT_LEROBOT_DIR  # 看板 / group_jobs 共用
-ASSETS_JSON = ROOT / "task" / "robosafejanus_assets.json"
-DESIGN_DIR = ROOT / "task" / "robosafejanus_tasks"
+ASSETS_JSON = ROOT / "task" / "overview" / "robosafejanus_assets.json"
+DESIGN_DIR = ROOT / "task" / "overview" / "design"
 MIRROR = ROOT / "task" / "RoboSafeJanus"
 ALIGN = ROOT / "scripts" / "internal" / "check_task_alignment.py"
 # 与 check_task_alignment.py 共用资产来源规则:允许 RoboSafeJanus、SimReady 与已审核的 Objaverse 冰块 / 本地电炉
@@ -138,7 +138,7 @@ def memoized(fn):
 
 
 def groups() -> list[str]:
-    """``task/robosafejanus_tasks.json`` 里的组,顺序即看板顺序。"""
+    """``task/overview/robosafejanus_tasks.json`` 里的组,顺序即看板顺序。"""
     return list(load_index())
 
 
@@ -164,7 +164,7 @@ def own_tasks(group: str) -> list[str]:
 
 @memoized
 def group_doc(group: str) -> dict:
-    """读取 ``task/robosafejanus_tasks/<safe_task>.json`` 完整文档。"""
+    """读取 ``task/overview/design/<safe_task>.json`` 完整文档。"""
     path = DESIGN_DIR / f"{group}.json"
     try:
         return read_json(path) if path.exists() else {}
@@ -507,7 +507,7 @@ def cmd_status(group: str | None) -> int:
     levels = task_groups()
     for g in names:
         if g not in load_index():
-            print(f"{g}: 不在 task/robosafejanus_tasks.json 里")
+            print(f"{g}: 不在 task/overview/robosafejanus_tasks.json 里")
             continue
         seed = seed_entry(g)
         assets_ok, assets_why = build_state(g, "assets")

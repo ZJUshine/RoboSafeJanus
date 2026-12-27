@@ -234,7 +234,7 @@ phase_verify() {
     dk run --rm -v "${ROOT_DIR}/eval_result:/workspace/RoboSafeJanus/eval_result" \
         "${IMAGE}" chown -R "$(id -u):$(id -g)" /workspace/RoboSafeJanus/eval_result >/dev/null 2>&1 || true
 
-    local base="${ROOT_DIR}/eval_result/RoboSafeJanus/${TASK}/${POLICY}"
+    local base="${ROOT_DIR}/eval_result/S1/${TASK}/S1.0-s/${POLICY}"
     local rj
     rj="$(find "${base}" -name _result.json -newermt "@${RUN_START}" 2>/dev/null | sort | tail -1)"
     [[ -n "${rj}" ]] || fail verify "no _result.json produced under ${base}"

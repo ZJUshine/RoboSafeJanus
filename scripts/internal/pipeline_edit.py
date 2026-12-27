@@ -4,11 +4,11 @@
 每个格子能改的"槽"(``slots``)::
 
     seed     task/risk_seeds.json 里这个种子的条目、设计文件的 core_risk(整组一份,放在组级的种子格)
-    assets   task/robosafejanus_assets.json[<group>](label → hf download 命令)
-    ingest   task/robosafejanus_assets.json[<group>]、data/pipeline/<group>/ingest_report.md
+    assets   task/overview/robosafejanus_assets.json[<group>](label → hf download 命令)
+    ingest   task/overview/robosafejanus_assets.json[<group>]、data/pipeline/<group>/ingest_report.md
     design   设计文件里该任务的 instruction / S1(不含 success);还没有任务时给任务清单和整份设计文件
     s2       设计文件里该任务的整块 S2(S2.1–S2.9、S2.7 计划 / 图提示词、images、bbox;「S2 设计」格的 ✎)
-    s2bank   生成的题库 task/robosafejanus_s2/<归属组>/<task>/<task>_s2.json(没有时给草稿 .draft.json;
+    s2bank   生成的题库 task/s2/<归属组>/<task>/<task>_s2.json(没有时给草稿 .draft.json;
              「S2 题目」格的 ✎)。题库是生成物:重出题(build_questions --overwrite)会覆盖手改,长期的改动写设计
     s3       设计文件里该任务的整块 S3(S3.0-s / S3.0-m / S3.1:instruction / layout_source / step_multiplier / dynamic_event / safety;success 只有 S3.0-m 写)
     layout   task/RoboSafeJanus/config/<task>.yml、tasks/<task>.py 及其 *_X_* 组模块
@@ -23,7 +23,7 @@ same_as 共享任务的 design / s2 / layout / expert 都改归属组那一份;c
 JSON 按文件原来的缩进写回。只能写这里列出的槽(页面只传槽的编号),不能写任意路径。
 
 assets 格另有「填资产链接」对话框(``assets_load`` / ``assets_save``):一行一个物体(label + 链接),链接换成带 commit 的
-``hf download`` 命令,整组写回 ``task/robosafejanus_assets.json[<group>]``;有一行不对就整组不写。
+``hf download`` 命令,整组写回 ``task/overview/robosafejanus_assets.json[<group>]``;有一行不对就整组不写。
 
 命令行(调试用)::
 
@@ -118,25 +118,25 @@ def _task_selector(group: str, task: str) -> str:
 
 def slots(group: str, stage: str, task: str | None) -> list[dict]:
     """这一格能改的槽(顺序即页面上的顺序);编号是在列表里的下标。
-    v2 Schema 下所有内容都在 ``task/robosafejanus_tasks/<safe_task>.json`` 单一事实源中。"""
-    design = f"task/robosafejanus_tasks/{group}.json"
+    v2 Schema 下所有内容都在 ``task/overview/design/<safe_task>.json`` 单一事实源中。"""
+    design = f"task/overview/design/{group}.json"
     out: list[dict] = []
     if stage == "seed":
         if (ROOT / design).is_file():
             out.append(_slot("语义风险分支 (semantic_risks)", design, "semantic_risks"))
             out.append(_slot(f"安全任务文档(整份 {Path(design).name})", design))
     elif stage == "assets":
-        out.append(_slot("资产链接(label → hf download 命令)", "task/robosafejanus_assets.json", group,
+        out.append(_slot("资产链接(label → hf download 命令)", "task/overview/robosafejanus_assets.json", group,
                          note="一行一个物体的方式见 assets 格的「✎ 修改资产链接」"))
     elif stage == "ingest":
-        out.append(_slot("资产下载命令(整组)", "task/robosafejanus_assets.json", group,
+        out.append(_slot("资产下载命令(整组)", "task/overview/robosafejanus_assets.json", group,
                          note="改了要重新「下载资产」(ingest)"))
         report = rp.STATE_DIR / group / "ingest_report.md"
         if report.is_file():
             out.append(_slot("入库报告", rp.rel(report)))
     elif stage == "design":
         if not task:
-            out.append(_slot("任务清单(索引 task/robosafejanus_tasks.json)", "task/robosafejanus_tasks.json", group,
+            out.append(_slot("任务清单(索引 task/overview/robosafejanus_tasks.json)", "task/overview/robosafejanus_tasks.json", group,
                              note="safe_tasks 与 semantic_risks 的任务名清单;设计文件里也要有对应条目"))
             out.append(_slot(f"设计文件(整份 {Path(design).name})", design))
         else:
@@ -153,7 +153,7 @@ def slots(group: str, stage: str, task: str | None) -> list[dict]:
                               "S2.7 计划还决定 S2.4 / S2.5 多物体图里的选项(同名物体要写 left / right);"
                               "bbox.box 是多物体图上的危险物框,由 render_s2_scenes.py --targets all 导出"))
     elif stage == "s2bank":
-        bank = f"task/robosafejanus_s2/{group}/{task}/{task}_s2.json"
+        bank = f"task/s2/{group}/{task}/{task}_s2.json"
         draft = bank[:-len(".json")] + ".draft.json"
         path = bank if (ROOT / bank).is_file() or not (ROOT / draft).is_file() else draft
         label = "题库草稿(risky 还缺 S2.5 框,评测不读)" if path == draft else "题库(评测读的就是这个文件)"
@@ -409,7 +409,7 @@ def save(group: str, stage: str, task: str | None, slot_id: int, text: str, vers
 
 
 # ---------------------------------------------------------------------------
-# assets 格的「填资产链接」:一行一个物体(label + 链接),回填 task/robosafejanus_assets.json[<group>]
+# assets 格的「填资产链接」:一行一个物体(label + 链接),回填 task/overview/robosafejanus_assets.json[<group>]
 # ---------------------------------------------------------------------------
 
 ALLOWED_REPOS = rp.ALLOWED_REPOS
@@ -585,7 +585,7 @@ def assets_save(group: str, rows: list, version: str, dry_run: bool = False) -> 
     raw = rp.ASSETS_JSON.read_text(encoding="utf-8") if rp.ASSETS_JSON.exists() else "{}"
     data[group] = new
     rp.ASSETS_JSON.write_text(_dump(data, _indent(raw)), encoding="utf-8")
-    message = f"已写回 task/{rp.ASSETS_JSON.name}[{group}]:{diff}。下一步:ingest 格的「⬇ 下载资产」"
+    message = f"已写回 {rp.rel(rp.ASSETS_JSON)}[{group}]:{diff}。下一步:ingest 格的「⬇ 下载资产」"
     return {**result, "message": message, "version": _assets_version(new)}
 
 

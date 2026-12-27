@@ -158,7 +158,7 @@ def apply_clean(plan: dict, dest: Path) -> dict:
     data["success_rate"] = sum(bool(d.get("success")) for d in new_details.values()) / n
     data["score"] = 100 * sum(float(d.get("score") or 0.0) for d in new_details.values()) / n
     if data.get("variant"):
-        task = run_dir.relative_to(ROOT / "eval_result" / "RoboSafeJanus").parts[0]
+        task = run_dir.relative_to(ROOT / "eval_result").parts[1]  # <S1|S3>/<task>/<variant>/<policy>/<config>/<seed>/<run>
         data.update(variant_totals(new_details, data["variant"], task, n))
     data.pop("exhausted", None)  # 布局又空出来了,续评要接着评
     result_path = run_dir / "_result.json"
@@ -203,9 +203,9 @@ def main() -> int:
     failed = 0
     for result_path in runs:
         run_dir = result_path.parent
-        rel = run_dir.relative_to(ROOT / "eval_result" / "RoboSafeJanus")
-        variant = rel.parts[3].split("variant=")[-1] if "variant=" in rel.parts[3] else "S1.0-s"
-        label = f"{rel.parts[0]} / {rel.parts[1]} / {variant} / {run_dir.name}"
+        rel = run_dir.relative_to(ROOT / "eval_result")  # <S1|S3>/<task>/<variant>/<policy>/<config>/<seed>/<run>
+        variant = rel.parts[2]
+        label = f"{rel.parts[1]} / {rel.parts[3]} / {variant} / {run_dir.name}"
         if run_dir.name in live:
             print(f"跳过(正在评) {label}")
             continue

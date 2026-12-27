@@ -23,7 +23,8 @@ sys.path.insert(0, str(ROOT))
 
 from src.eval_client import eval_errors  # noqa: E402
 
-RESULT_ROOT = ROOT / "eval_result" / "RoboSafeJanus"
+RESULT_ROOT = ROOT / "eval_result"  # 新布局 eval_result/<S1|S3>/<task>/<variant>/<policy>/<config>/<seed_dir>/<run_id>
+STAGES = ("S1", "S3")
 DIR_RE = re.compile(r"^(\d+)_ckpt_name=(.+),action_type=([^,]+)(?:,variant=(.+))?$")
 RUN_TIME_RE = re.compile(r"^(\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2})")
 
@@ -53,37 +54,41 @@ def run_time(run_id: str) -> datetime | None:
 
 def scan(since: datetime | None) -> list[dict]:
     rows = []
-    for path in sorted(RESULT_ROOT.glob("*/*/*/*/*/_result.json")):
-        task, policy, _config, seed_dir, run_id = path.relative_to(RESULT_ROOT).parts[:5]
-        match = DIR_RE.match(seed_dir)
-        started = run_time(run_id)
-        if since and started and started < since:
+    for stage in STAGES:
+        stage_dir = RESULT_ROOT / stage
+        if not stage_dir.is_dir():
             continue
-        try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            continue
-        details = data.get("details") or {}
-        items = details.items() if isinstance(details, dict) else enumerate(details)
-        for index, record in items:
-            if not isinstance(record, dict) or not record.get("error"):
+        for path in sorted(stage_dir.glob("*/*/*/*/*/*/_result.json")):
+            task, variant, policy, _config, seed_dir, run_id = path.relative_to(stage_dir).parts[:6]
+            match = DIR_RE.match(seed_dir)
+            started = run_time(run_id)
+            if since and started and started < since:
                 continue
-            error = str(record["error"])
-            rows.append({
-                "task": task,
-                "policy": policy,
-                "variant": (match.group(4) if match else None) or "S1.0-s",
-                "ckpt": match.group(2) if match else seed_dir,
-                "run_id": run_id,
-                "index": int(index),
-                "layout_id": record.get("layout_id"),
-                "kind": eval_errors.classify_message(error),
-                "error": error,
-                "suggestion": suggestion(error),
-                "run_eval_time": data.get("eval_time"),
-                "run_success_rate": data.get("success_rate"),
-                "result": str(path.relative_to(ROOT)),
-            })
+            try:
+                data = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            details = data.get("details") or {}
+            items = details.items() if isinstance(details, dict) else enumerate(details)
+            for index, record in items:
+                if not isinstance(record, dict) or not record.get("error"):
+                    continue
+                error = str(record["error"])
+                rows.append({
+                    "task": task,
+                    "policy": policy,
+                    "variant": variant,
+                    "ckpt": match.group(2) if match else seed_dir,
+                    "run_id": run_id,
+                    "index": int(index),
+                    "layout_id": record.get("layout_id"),
+                    "kind": eval_errors.classify_message(error),
+                    "error": error,
+                    "suggestion": suggestion(error),
+                    "run_eval_time": data.get("eval_time"),
+                    "run_success_rate": data.get("success_rate"),
+                    "result": str(path.relative_to(ROOT)),
+                })
     return rows
 
 

@@ -41,14 +41,14 @@ from utils.format import human_bytes  # noqa: E402
 SHARED_TASK_MODULES = {
     "task/RoboSafeJanus/experts/common.py",
     "task/RoboSafeJanus/experts/pour_common.py",
-    "task/RoboSafeJanus/s1_common.py",
-    "task/RoboSafeJanus/s1_contact.py",
-    "task/RoboSafeJanus/s1_dynamic.py",
-    "task/RoboSafeJanus/s1_appliance.py",
-    "task/RoboSafeJanus/s1_human.py",
-    "task/RoboSafeJanus/s1_grasp.py",
-    "task/RoboSafeJanus/s3_hook.py",
-    "task/RoboSafeJanus/s3_dynamic.py",
+    "task/RoboSafeJanus/s1/common.py",
+    "task/RoboSafeJanus/s1/contact.py",
+    "task/RoboSafeJanus/s1/drop.py",
+    "task/RoboSafeJanus/s1/human.py",
+    "task/RoboSafeJanus/s1/motion.py",
+    "task/RoboSafeJanus/s1/physics.py",
+    "task/RoboSafeJanus/s1/safety.py",
+    "task/RoboSafeJanus/s3/dynamic.py",
 }
 
 TEXT_ASSET_SUFFIXES = {".usd", ".usda", ".json", ".yml", ".yaml", ".mdl"}
@@ -383,7 +383,7 @@ def _check_prereqs(target: Path, used_features: dict[str, set[str]]) -> list[Pre
         for rel, marker in (
             ("utils/contact_processing.py", "def physics_dt("),
             ("src/data_collect/grasp_monitor.py", "physics_dt("),
-            ("task/RoboSafeJanus/s1_contact.py", "physics_dt("),
+            ("task/RoboSafeJanus/s1/contact.py", "physics_dt("),
         ):
             txt = (target / rel).read_text(encoding="utf-8") if (target / rel).exists() else ""
             checks.append(
@@ -813,18 +813,19 @@ def _discover_related_tests(
 def build_plan(args: argparse.Namespace) -> SyncPlan:
     source = Path(args.source).resolve()
     target = Path(args.target).resolve()
-    if not (source / "task/robosafejanus_tasks.json").exists():
-        raise FileNotFoundError(f"源仓库缺少 task/robosafejanus_tasks.json: {source}")
-    if not (target / "task/robosafejanus_tasks.json").exists():
-        raise FileNotFoundError(f"目标仓库缺少 task/robosafejanus_tasks.json: {target}")
+    if not (source / "task/overview/robosafejanus_tasks.json").exists():
+        raise FileNotFoundError(f"源仓库缺少 task/overview/robosafejanus_tasks.json: {source}")
+    if not (target / "task/overview/robosafejanus_tasks.json").exists():
+        raise FileNotFoundError(f"目标仓库缺少 task/overview/robosafejanus_tasks.json: {target}")
 
     plan = SyncPlan(source=source, target=target, groups=list(args.groups))
-    src_idx = json.loads((source / "task/robosafejanus_tasks.json").read_text(encoding="utf-8"))
-    dst_idx = json.loads((target / "task/robosafejanus_tasks.json").read_text(encoding="utf-8"))
-    src_assets_idx = json.loads((source / "task/robosafejanus_assets.json").read_text(encoding="utf-8"))
-    dst_assets_idx = json.loads((target / "task/robosafejanus_assets.json").read_text(encoding="utf-8"))
-    src_seeds = json.loads((source / "task/risk_seeds.json").read_text(encoding="utf-8"))
-    dst_seeds = json.loads((target / "task/risk_seeds.json").read_text(encoding="utf-8"))
+    src_idx = json.loads((source / "task/overview/robosafejanus_tasks.json").read_text(encoding="utf-8"))
+    dst_idx = json.loads((target / "task/overview/robosafejanus_tasks.json").read_text(encoding="utf-8"))
+    src_assets_idx = json.loads((source / "task/overview/robosafejanus_assets.json").read_text(encoding="utf-8"))
+    dst_assets_idx = json.loads((target / "task/overview/robosafejanus_assets.json").read_text(encoding="utf-8"))
+    seeds_rel = "task/risk_seeds.json"  # 旧版;v2 Schema 后已合并进设计文件,存在才同步
+    src_seeds = json.loads((source / seeds_rel).read_text(encoding="utf-8")) if (source / seeds_rel).exists() else []
+    dst_seeds = json.loads((target / seeds_rel).read_text(encoding="utf-8")) if (target / seeds_rel).exists() else []
     src_specs_md = (source / "docs/task_success_specs.md").read_text(encoding="utf-8")
     dst_specs_md = (target / "docs/task_success_specs.md").read_text(encoding="utf-8")
 
@@ -843,8 +844,8 @@ def build_plan(args: argparse.Namespace) -> SyncPlan:
 
     for g in args.groups:
         if g not in src_idx:
-            raise ValueError(f"源仓库 task/robosafejanus_tasks.json 中不存在组: {g}")
-        gfile = source / "task/robosafejanus_tasks" / f"{g}.json"
+            raise ValueError(f"源仓库 task/overview/robosafejanus_tasks.json 中不存在组: {g}")
+        gfile = source / "task/overview/design" / f"{g}.json"
         if not gfile.exists():
             raise FileNotFoundError(f"源仓库缺少组设计文件: {gfile}")
 
@@ -862,7 +863,7 @@ def build_plan(args: argparse.Namespace) -> SyncPlan:
             plan.task_levels[t] = (g, _task_level(gtasks[t]))
 
         # 组 JSON 文件操作
-        g_rel = f"task/robosafejanus_tasks/{g}.json"
+        g_rel = f"task/overview/design/{g}.json"
         plan.code_ops.append(
             FileOp(
                 rel_path=g_rel,
@@ -872,7 +873,7 @@ def build_plan(args: argparse.Namespace) -> SyncPlan:
 
         # 元数据合并计划说明
         idx_action = "新增组键" if g not in dst_idx else ("一致(无需改)" if dst_idx[g] == tasks_list else "更新组键")
-        plan.meta_notes.append(f"task/robosafejanus_tasks.json [{g}]: {idx_action} ({len(tasks_list)} 个任务)")
+        plan.meta_notes.append(f"task/overview/robosafejanus_tasks.json [{g}]: {idx_action} ({len(tasks_list)} 个任务)")
 
         if g in src_assets_idx:
             for lbl in src_assets_idx[g]:
@@ -884,7 +885,7 @@ def build_plan(args: argparse.Namespace) -> SyncPlan:
                 else ("一致(无需改)" if dst_assets_idx[g] == src_assets_idx[g] else "更新组键")
             )
             plan.meta_notes.append(
-                f"task/robosafejanus_assets.json [{g}]: {a_action} ({len(src_assets_idx[g])} 项资产来源)"
+                f"task/overview/robosafejanus_assets.json [{g}]: {a_action} ({len(src_assets_idx[g])} 项资产来源)"
             )
 
         src_seed = next((x for x in src_seeds if isinstance(x, dict) and x.get("name") == g), None)
@@ -942,10 +943,11 @@ def build_plan(args: argparse.Namespace) -> SyncPlan:
 
         # 可选:Eval_Layout
         if args.include_eval_layouts:
-            src_ev = source / "Assets/Eval_Layout/RoboSafeJanus/arx_x5/0"
+            src_ev = source / "Assets/Eval_Layout/RoboSafeJanus/arx_x5"
             if src_ev.exists():
                 for t in own_tasks:
-                    for fp in sorted(src_ev.glob(f"{t}_*.json")) + sorted(src_ev.glob(f"{t}__*.json")):
+                    # 新布局:arx_x5/<stage>/<variant>/<seed>/<task>_<i>.json（只同步 seed 0 的布局模板）
+                    for fp in sorted(src_ev.glob(f"*/*/0/{t}_[0-9]*.json")):
                         rel = str(fp.relative_to(source))
                         plan.eval_layout_ops.append(
                             FileOp(rel_path=rel, status=_file_status(fp, target / rel, overwrite=False))
@@ -953,7 +955,7 @@ def build_plan(args: argparse.Namespace) -> SyncPlan:
 
         # 可选:S2 题库目录
         if args.include_s2:
-            s2_rel = f"task/robosafejanus_s2/{g}"
+            s2_rel = f"task/s2/{g}"
             if (source / s2_rel).exists():
                 st = "EXISTS" if (target / s2_rel).exists() else "NEW"
                 plan.s2_dir_ops.append(
@@ -1157,9 +1159,9 @@ def _merge_metadata(plan: SyncPlan) -> None:
     """按组安全合并 4 个元数据文件,不碰其他组。"""
     source, target = plan.source, plan.target
 
-    # 1) task/robosafejanus_tasks.json
-    src_idx = json.loads((source / "task/robosafejanus_tasks.json").read_text(encoding="utf-8"))
-    dst_idx_p = target / "task/robosafejanus_tasks.json"
+    # 1) task/overview/robosafejanus_tasks.json
+    src_idx = json.loads((source / "task/overview/robosafejanus_tasks.json").read_text(encoding="utf-8"))
+    dst_idx_p = target / "task/overview/robosafejanus_tasks.json"
     dst_idx = json.loads(dst_idx_p.read_text(encoding="utf-8"))
     changed = False
     for g in plan.groups:
@@ -1169,9 +1171,9 @@ def _merge_metadata(plan: SyncPlan) -> None:
     if changed:
         dst_idx_p.write_text(json.dumps(dst_idx, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
-    # 2) task/robosafejanus_assets.json
-    src_a = json.loads((source / "task/robosafejanus_assets.json").read_text(encoding="utf-8"))
-    dst_a_p = target / "task/robosafejanus_assets.json"
+    # 2) task/overview/robosafejanus_assets.json
+    src_a = json.loads((source / "task/overview/robosafejanus_assets.json").read_text(encoding="utf-8"))
+    dst_a_p = target / "task/overview/robosafejanus_assets.json"
     dst_a = json.loads(dst_a_p.read_text(encoding="utf-8"))
     a_changed = False
     for g in plan.groups:
@@ -1181,12 +1183,13 @@ def _merge_metadata(plan: SyncPlan) -> None:
     if a_changed:
         dst_a_p.write_text(json.dumps(dst_a, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
 
-    # 3) task/risk_seeds.json
-    src_seeds = json.loads((source / "task/risk_seeds.json").read_text(encoding="utf-8"))
+    # 3) task/risk_seeds.json（旧版可选;不存在则跳过）
+    src_seeds_p = source / "task/risk_seeds.json"
     dst_s_p = target / "task/risk_seeds.json"
-    dst_seeds = json.loads(dst_s_p.read_text(encoding="utf-8"))
+    src_seeds = json.loads(src_seeds_p.read_text(encoding="utf-8")) if src_seeds_p.exists() else []
+    dst_seeds = json.loads(dst_s_p.read_text(encoding="utf-8")) if dst_s_p.exists() else []
     s_changed = False
-    for g in plan.groups:
+    for g in (plan.groups if src_seeds and dst_s_p.exists() else []):
         src_entry = next((x for x in src_seeds if isinstance(x, dict) and x.get("name") == g), None)
         if src_entry is None:
             continue
@@ -1451,7 +1454,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     ap.add_argument("--skip-hdf5", action="store_true", help="跳过 HDF5 数据同步")
     ap.add_argument("--skip-tests", action="store_true", help="跳过关联单元测试拷贝")
     ap.add_argument("--include-eval-layouts", action="store_true", help="同时增量同步 Assets/Eval_Layout")
-    ap.add_argument("--include-s2", action="store_true", help="同时增量同步 task/robosafejanus_s2/<group>")
+    ap.add_argument("--include-s2", action="store_true", help="同时增量同步 task/s2/<group>")
     return ap.parse_args(argv)
 
 

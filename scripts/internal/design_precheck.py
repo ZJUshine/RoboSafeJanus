@@ -41,7 +41,7 @@ sys.path.insert(0, str(ROOT))
 from scripts.internal import rsj_pipeline as rp  # noqa: E402
 from src.data_collect.benchmark_layout import doc_tasks, load_index  # noqa: E402
 
-DESIGN_DIR = ROOT / "task" / "robosafejanus_tasks"
+DESIGN_DIR = ROOT / "task" / "overview" / "design"
 TASK_CONFIG_DIR = ROOT / "task" / "RoboSafeJanus" / "config"
 OBJ_ROOT = ROOT / "Assets" / "Object" / "RoboSafeJanus"
 EVAL_LAYOUT_DIR = ROOT / "Assets" / "Eval_Layout" / "RoboSafeJanus"
@@ -179,7 +179,7 @@ def yaml_task_physics(task: str) -> dict[str, dict]:
 
 def eval_layout_masses(task: str, config_name: str = "arx_x5") -> dict[str, list[float]]:
     """读取已生成的评测布局(不含 S1.x 变体)里各 label 出现过的 ``physics.mass`` 去重列表。"""
-    pattern = str(EVAL_LAYOUT_DIR / config_name / "*" / f"{task}_[0-9]*.json")
+    pattern = str(EVAL_LAYOUT_DIR / config_name / "S1" / "S1.0-s" / "*" / f"{task}_[0-9]*.json")
     seen: dict[str, list[float]] = {}
     for path in sorted(glob.glob(pattern)):
         try:

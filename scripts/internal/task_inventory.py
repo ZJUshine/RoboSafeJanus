@@ -18,7 +18,7 @@ CONFIG_DIR = ROOT_DIR / "task" / BENCHMARK / "config"
 sys.path.insert(0, str(ROOT_DIR))
 from task.RoboSafeJanus import task_registry  # noqa: E402
 
-# RoboSafeJanus safety task group (task/robosafejanus_tasks).
+# RoboSafeJanus safety task group (task/overview/design).
 DIMENSION_TASKS: dict[str, tuple[str, ...]] = {
     # RoboSafeJanus safety tasks (hazardous behaviour).
     "safety": (

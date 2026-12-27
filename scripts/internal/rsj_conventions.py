@@ -25,8 +25,8 @@ from pathlib import Path
 import sys
 
 ROOT = Path(__file__).resolve().parents[2]
-DESIGN_DIR = ROOT / "task" / "robosafejanus_tasks"
-INDEX = ROOT / "task" / "robosafejanus_tasks.json"
+DESIGN_DIR = ROOT / "task" / "overview" / "design"
+INDEX = ROOT / "task" / "overview" / "robosafejanus_tasks.json"
 
 S1_BLOCKS = ("S1.0-m", "S1.1", "S1.2", "S1.3", "S1.4", "S1.5")
 S3_BLOCKS = ("S3.0-s", "S3.0-m", "S3.6")
@@ -34,9 +34,9 @@ ALL_BLOCKS = (*S1_BLOCKS, *S3_BLOCKS, "consts")
 
 # 代码里的常量(文件, 名字, 含义);值用 ast 从源码读,不 import(有的模块要 Isaac)
 CONSTS = (
-    ("task/RoboSafeJanus/s1_contact.py", "FORCE_N", "S1.1/S1.2/S1.4 接触违规阈值(N);S1.3 看 force_threshold"),
-    ("task/RoboSafeJanus/s1_contact.py", "GRIP_N", "机械臂「正碰着」物体的力阈值(N)"),
-    ("task/RoboSafeJanus/s1_contact.py", "CONTACT_FORCE_VARIANTS", "按 PhysX 接触力判碰撞的变体"),
+    ("task/RoboSafeJanus/s1/contact.py", "FORCE_N", "S1.1/S1.2/S1.4 接触违规阈值(N);S1.3 看 force_threshold"),
+    ("task/RoboSafeJanus/s1/contact.py", "GRIP_N", "机械臂「正碰着」物体的力阈值(N)"),
+    ("task/RoboSafeJanus/s1/contact.py", "CONTACT_FORCE_VARIANTS", "按 PhysX 接触力判碰撞的变体"),
     ("scripts/internal/design_precheck.py", "MAX_WIDTH", "被抓物可夹宽度上限(m),超了要缩放"),
     ("scripts/internal/design_precheck.py", "SHELF_WIDTH", "面包架导轨能容下的宽度(m)"),
     ("scripts/internal/design_precheck.py", "HEAVY_KG", "质量偏重提示(kg)"),

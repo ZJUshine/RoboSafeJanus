@@ -7,8 +7,8 @@
 - 默认仅预览(dry-run),传 ``--apply`` 才会真正改写文件。
 
 用法:
-    python scripts/internal/strip_eval_traj_vision.py eval_result/RoboSafeJanus
-    python scripts/internal/strip_eval_traj_vision.py eval_result/RoboSafeJanus --policy GPT_6_Astra_Direct_EEF --apply
+    python scripts/internal/strip_eval_traj_vision.py eval_result/S1
+    python scripts/internal/strip_eval_traj_vision.py eval_result/S1 --policy GPT_6_Astra_Direct_EEF --apply
 """
 
 from __future__ import annotations

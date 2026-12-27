@@ -27,7 +27,7 @@ import sys
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
-EVAL_RESULT = ROOT / "eval_result" / "RoboSafeJanus"
+EVAL_RESULT = ROOT / "eval_result"  # 本机布局 eval_result/<S1|S3>/<task>/<variant>/<policy>/<config>/<seed_dir>/<run_id>
 sys.path.insert(0, str(ROOT))
 from utils.format import human_bytes  # noqa: E402
 from src.data_collect.modelscope_listing import list_repo_files  # noqa: E402
@@ -49,14 +49,13 @@ IGNORE_PATTERNS = ["_stream/*", "_stream/**"]
 
 
 def run_dirs(task: str, policy: str, variant: str) -> list[tuple[str, str, Path]]:
-    """``[(policy, run_id, run_dir), ...]``:有 ``_result.json`` 的 run。``policy`` 为空时所有模型。
-    ``S1.0-s`` 是原任务,结果目录名不带 ``,variant=``。"""
+    """``[(policy, run_id, run_dir), ...]``:有 ``_result.json`` 的 run。``policy`` 为空时所有模型。"""
     import group_jobs as gj
 
     out = []
     for policy_name, run_id, run_dir in gj.eval_upload_runs(task, policy, variant):
         # S1.1–S1.5 的旧 run(没过程记录、要重评的)不传:远端机器上可能还留着,在远端上传时会扫到
-        if not is_stale(f"{run_dir.parent.name}/{run_id}"):
+        if not is_stale(f"{run_dir.parent.name}/{run_id}", variant):
             out.append((policy_name, run_id, run_dir))
     return out
 

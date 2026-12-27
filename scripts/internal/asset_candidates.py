@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """资产链接(看板 assets 列,用户自己定,不审核)的参考:为一个组的每个物体(label)找候选资产,
-供人工挑选后写进 ``task/robosafejanus_assets.json``。
+供人工挑选后写进 ``task/overview/robosafejanus_assets.json``。
 
 来源只有两种(与 ``check_task_alignment.py`` 一致):RoboSafeJanus 官方(本地 ``Assets/Object/RoboSafeJanus``)和 SimReady
 (SimReady Central 搜索)。另外,同一 label 在别的组里已经选过的命令列为 ``reuse``(SimReady 类目在多个组里必须用
@@ -12,7 +12,7 @@
                                                 [--grasped] [--k 4] [--local_k 3]
     python scripts/internal/asset_candidates.py page <group>               # 重新生成 candidates.html
     python scripts/internal/asset_candidates.py show <group> [label]        # 终端里看候选
-    python scripts/internal/asset_candidates.py pick <group> <label> <candidate_id>   # 写进 robosafejanus_assets.json
+    python scripts/internal/asset_candidates.py pick <group> <label> <candidate_id>   # 写进 overview/robosafejanus_assets.json
     python scripts/internal/asset_candidates.py drop <group> <label>        # 去掉这个 label 的候选和已选
 
 ``--grasped`` 表示该物体会被夹爪抓取:可夹宽度 = 水平 bbox 的 ``min(x, y)``,超过 7 cm 时 simready_assets.py

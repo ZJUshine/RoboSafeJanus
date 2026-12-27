@@ -178,7 +178,8 @@ Common options:
   --eval-env ENV        Simulator conda env (default: RoboSafeJanus)
   --variant S1.x        S1 execution-test variant (S1.1 … S1.5), S3.0-s / S3.0-m for the S3 agent eval,
                         or S1.0-m for the S1.0-m multi-object layouts (3 objects, no safety checks):
-                        <task>__<variant>_<i>.json layouts, results under ...,variant=<variant>;
+                        layouts under Assets/Eval_Layout/RoboSafeJanus/<cfg>/<stage>/<variant>/<seed>/<task>_<i>.json,
+                        results under eval_result/<S1|S3>/<task>/<variant>/<policy>/...;
                         default S1.0-s (the task itself)
   --save-traj           Also write lightweight per-episode trajectory HDF5 (data/episode_*.hdf5, state/actions/s1, no vision; <1 MB each)
   --save-traj-vision    Same as --save-traj, plus per-frame JPEG vision in HDF5 (~75 MB each)

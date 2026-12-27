@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""把 S1 评测的接触力过程记录(``<run>/s1_trace/episode_<i>.npz``,见 ``task/RoboSafeJanus/s1_contact.py`` 的
+"""把 S1 评测的接触力过程记录(``<run>/s1_trace/episode_<i>.npz``,见 ``task/RoboSafeJanus/s1/contact.py`` 的
 ``save_trace``)画成 PNG,和 npz 放在一起(``episode_<i>.png``)。看板视频弹窗里有同一份数据的交互时间轴(只画最大接触力)。
 
 - S1.1 / S1.2 / S1.3 / S1.4 接触力:横轴时间(秒,顶上标动作步),纵轴接触力(牛,1 N 以下线性、以上对数);

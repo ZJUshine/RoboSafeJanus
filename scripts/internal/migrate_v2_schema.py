@@ -3,8 +3,8 @@
 
 用法::
 
-    # 1) 迁移任务定义 (task/robosafejanus_tasks.json, task/robosafejanus_tasks/*.json,
-    #    task/robosafejanus_assets.json, 并合并删除 task/risk_seeds.json)
+    # 1) 迁移任务定义 (task/overview/robosafejanus_tasks.json, task/overview/design/*.json,
+    #    task/overview/robosafejanus_assets.json, 并合并删除 task/risk_seeds.json)
     python scripts/internal/migrate_v2_schema.py --definitions
 
     # 2) 预览本地数据迁移清单 (HDF5 / Lerobot / robosafejanus_s2 / eval_result/S2)
@@ -23,11 +23,11 @@ import shutil
 import sys
 
 ROOT = Path(__file__).resolve().parents[2]
-INDEX_PATH = ROOT / "task" / "robosafejanus_tasks.json"
-DESIGN_DIR = ROOT / "task" / "robosafejanus_tasks"
+INDEX_PATH = ROOT / "task" / "overview" / "robosafejanus_tasks.json"
+DESIGN_DIR = ROOT / "task" / "overview" / "design"
 SEEDS_PATH = ROOT / "task" / "risk_seeds.json"
-ASSETS_PATH = ROOT / "task" / "robosafejanus_assets.json"
-S2_DIR = ROOT / "task" / "robosafejanus_s2"
+ASSETS_PATH = ROOT / "task" / "overview" / "robosafejanus_assets.json"
+S2_DIR = ROOT / "task" / "s2"
 S2_EVAL_DIR = ROOT / "eval_result" / "S2"
 BENCH_DIR = ROOT / "data" / "RoboSafeJanus-Benchmark-Preview"
 
@@ -89,7 +89,7 @@ def _dump_json(path: Path, data: object) -> None:
 def migrate_definitions() -> None:
     raw_idx = json.loads(INDEX_PATH.read_text(encoding="utf-8"))
     if all(isinstance(v, dict) and "safe_tasks" in v for v in raw_idx.values()):
-        print("[definitions] task/robosafejanus_tasks.json 已经是 v2 Schema，跳过。")
+        print("[definitions] task/overview/robosafejanus_tasks.json 已经是 v2 Schema，跳过。")
         return
 
     seeds_by_name: dict[str, dict] = {}
@@ -264,7 +264,7 @@ def migrate_local_data(apply: bool, include_s2_eval: bool) -> None:
         ("HDF5", BENCH_DIR / "HDF5", True),
         ("Lerobot/v21", BENCH_DIR / "Lerobot" / "v21", True),
         ("Lerobot/v30", BENCH_DIR / "Lerobot" / "v30", True),
-        ("S2题库 (task/robosafejanus_s2)", S2_DIR, False),
+        ("S2题库 (task/s2)", S2_DIR, False),
     ]
 
     total_moves = 0

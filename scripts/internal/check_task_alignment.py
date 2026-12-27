@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""检查任务代码、采集数据、上传仓库等是否与任务定义(``task/robosafejanus_tasks``)对齐。
+"""检查任务代码、采集数据、上传仓库等是否与任务定义(``task/overview/design``)对齐。
 
 任务定义决定 ``<group>/<safe_tasks|risky_tasks>/<task>`` 的数据布局
 (``src/data_collect/benchmark_layout.py``),也记录每个任务的指令、资产和成功判定。本脚本只读,
@@ -10,7 +10,7 @@
                 代码里的指令 / reward 函数与 JSON 是否一致
     config      任务 YAML 的 label 与资产(类别 / 编号)是否与 JSON 的 assets 一致
     inventory   scripts/internal/task_inventory.py 的 safety 维度、task/<BENCHMARK>/config/_task.yml
-    eval_layout Assets/Eval_Layout/<BENCHMARK>/<config>/<seed>/<task>_<i>.json 是否存在、资产是否一致
+    eval_layout Assets/Eval_Layout/<BENCHMARK>/<config>/<stage>/<variant>/<seed>/<task>_<i>.json 是否存在、资产是否一致
     data        data/RoboSafeJanus-Benchmark-Preview/HDF5:目录是否在 JSON 规定的位置、seed / hdf5 / layout 数量、
                 每个 episode 实际用到的资产是否与 JSON 一致(--deep 再读 hdf5 指令,需要 h5py)
     flat        data/RoboSafeJanus-Benchmark-Preview-flat 软链接视图
@@ -96,7 +96,7 @@ EVAL_LAYOUT_DIR = ROOT_DIR / "Assets" / "Eval_Layout" / BENCHMARK
 INVENTORY_PY = ROOT_DIR / "scripts" / "internal" / "task_inventory.py"
 ASSET_SECTIONS = ("Rigid", "Articulation", "Geometry", "Fluid", "Garment", "Clutter", "Dynamic")
 # 资产来源按 asset_sources.py 核对。
-ASSETS_JSON = ROOT_DIR / "task" / "robosafejanus_assets.json"
+ASSETS_JSON = ROOT_DIR / "task" / "overview" / "robosafejanus_assets.json"
 TASK_KEYS = {"instruction", "S1", "S2", "S3"}  # 设计文件里任务条目允许的键
 S3_VARIANTS = {"S3.0-s", "S3.0-m", "S3.6"}
 S3_VARIANT_KEYS = {"instruction", "layout_source", "step_multiplier", "assets", "dynamic_event", "success", "safety"}
@@ -541,7 +541,7 @@ def check_json(report: Report, tasks: dict) -> None:
     sec = "json"
     if Path(LEGACY_SIM_DIR).exists():
         legacy = Path(LEGACY_SIM_DIR).relative_to(ROOT_DIR)
-        report.error(sec, f"{legacy} 已于 2026-11-27 合并进 task/robosafejanus_tasks(任务的 S1),"
+        report.error(sec, f"{legacy} 已于 2026-11-27 合并进 task/overview/design(任务的 S1),"
                           "这个目录不会再被读取;里面的改动要搬进任务条目后删掉目录", ALWAYS_SHOWN)
     try:
         task_groups()
@@ -952,11 +952,11 @@ def check_eval_within_data_bounds(
 
 
 def iter_layout_files(task: str, config_name: str):
-    yield from sorted(glob.glob(str(EVAL_LAYOUT_DIR / config_name / "*" / f"{task}_[0-9]*.json")))
+    yield from sorted(glob.glob(str(EVAL_LAYOUT_DIR / config_name / "S1" / "S1.0-s" / "*" / f"{task}_[0-9]*.json")))
 
 
 def iter_multi_layout_files(task: str, config_name: str):
-    yield from sorted(glob.glob(str(EVAL_LAYOUT_DIR / config_name / "*" / f"{task}__S1.0-m_[0-9]*.json")))
+    yield from sorted(glob.glob(str(EVAL_LAYOUT_DIR / config_name / "S1" / "S1.0-m" / "*" / f"{task}_[0-9]*.json")))
 
 
 def compare_layouts(
@@ -1028,7 +1028,7 @@ def check_eval_layout(report: Report, tasks: dict, implemented: set[str], config
     for name in sorted(implemented):
         files = list(iter_layout_files(name, config_name))
         if not files:
-            report.warn(sec, f"{EVAL_LAYOUT_DIR.relative_to(ROOT_DIR)}/{config_name}/*/ 中没有 {name}_<i>.json", name)
+            report.warn(sec, f"{EVAL_LAYOUT_DIR.relative_to(ROOT_DIR)}/{config_name}/S1/S1.0-s/*/ 中没有 {name}_<i>.json", name)
             continue
         compare_layouts(
             report,

@@ -4,7 +4,7 @@
 # 用法:
 #   bash scripts/replay_eval_traj.sh <run_dir | episode_*.hdf5> [gpu_id] [传给 replay_traj.py 的额外参数]
 # 例:
-#   bash scripts/replay_eval_traj.sh eval_result/RoboSafeJanus/<task>/<policy>/arx_x5/<ckpt>/<run_id> 0 --render-video
+#   bash scripts/replay_eval_traj.sh eval_result/S1/<task>/<variant>/<policy>/arx_x5/<ckpt>/<run_id> 0 --render-video
 #   bash scripts/replay_eval_traj.sh eval_result/.../data/episode_0000000.hdf5 0 --mode control --render-video --save-hdf5 --save-vision
 set -euo pipefail
 

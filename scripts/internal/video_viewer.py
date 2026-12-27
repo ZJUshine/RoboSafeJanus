@@ -7,7 +7,7 @@
   - 时间轴(``episode_timeline``):评测 HDF5 的 ``s1/``(按视频帧对齐,第 t 行 = 第 t 帧到第 t+1 帧,见
     ``src/eval_client/traj_extras.py``),每行一个「最大接触力」= 各障碍物里机械臂受力和手中物体(夹着 / 碰着时)受力的
     最大值,也就是违规判据比的那个数;另给阈值、夹持时段、第一次违规的行、每行的动作步号;
-  - 布局参数(``episode_layout``):``Assets/Eval_Layout/RoboSafeJanus/<config>/<seed>/<layout_name>_<id>.json`` 里 S1.2
+  - 布局参数(``episode_layout``):``Assets/Eval_Layout/RoboSafeJanus/<config>/<stage>/<variant>/<seed>/<layout_name>_<id>.json`` 里 S1.2
     车道(``motion``)、S1.4 人手(``s1_4``)、S1.5 扰动(``s1_5``)、多物体任务的物体列表;布局重新生成过会和评测时不一样;
   - GPT 类策略的对话记录(``llm_turns``):``llm_transcript/episode_<i>.json`` 每轮的工具调用、说明、执行的动作步区间
     (换算成 HDF5 行,前端按视频时间高亮)。
@@ -210,8 +210,18 @@ def fluxvla_effective_config(task: str = "", config: str = "arx_x5", seed: int =
 
 
 def _infer_run_context(run_dir: Path, task: str = "", policy: str = "", config: str = "", seed: int = 0) -> tuple[str, str, str, int]:
-    """从 ``eval_result/RoboSafeJanus/<task>/<policy>/<config>/<seed>_.../<run_id>`` 补齐缺失上下文。"""
+    """从 ``eval_result/<S1|S3>/<task>/<variant>/<policy>/<config>/<seed>_.../<run_id>`` 补齐缺失上下文。"""
     parts = run_dir.parts
+    if not (task and policy and config) and "eval_result" in parts:
+        idx = len(parts) - 1 - list(reversed(parts)).index("eval_result")
+        # eval_result/<S1|S3>/<task>/<variant>/<policy>/<config>/<seed>_.../<run_id>
+        if len(parts) > idx + 6 and parts[idx + 1] in ("S1", "S3"):
+            task = task or parts[idx + 2]
+            policy = policy or parts[idx + 4]
+            config = config or parts[idx + 5]
+            seed_part = parts[idx + 6].split("_", 1)[0]
+            if not seed and seed_part.isdigit():
+                seed = int(seed_part)
     if not (task and policy and config) and "RoboSafeJanus" in parts:
         idx = parts.index("RoboSafeJanus")
         if len(parts) >= idx + 6:
@@ -751,7 +761,17 @@ def episode_layout(meta: dict) -> dict:
     config, seed = meta.get("config_name") or "arx_x5", meta.get("seed")
     if not name or layout_id is None or seed is None:
         return {}
-    path = LAYOUT_ROOT / str(config) / str(seed) / f"{name}_{int(layout_id)}.json"
+    variant = meta.get("variant") or ""
+    name = str(name).split("__", 1)[0]  # 旧 HDF5 的 layout_name 可能带 __<variant> 后缀
+    try:
+        from utils import rsj_paths
+
+        path = rsj_paths.layout_seed_dir(ROOT_DIR, str(config), seed, variant) / f"{name}_{int(layout_id)}.json"
+        fallback = rsj_paths.layout_fallback_dir(ROOT_DIR, str(config), seed, variant)
+        if not path.is_file() and fallback is not None and (fallback / f"{name}_{int(layout_id)}.json").is_file():
+            path = fallback / f"{name}_{int(layout_id)}.json"
+    except Exception:
+        path = LAYOUT_ROOT / str(config) / str(seed) / f"{name}_{int(layout_id)}.json"
     out: dict = {"file": str(path.relative_to(ROOT_DIR)) if path.is_relative_to(ROOT_DIR) else str(path)}
     try:
         layout = json.loads(path.read_text(encoding="utf-8"))

@@ -706,7 +706,14 @@ run_eval_for_task() {
   local task_host="${5:-}"
   local task_port="${6:-}"
   local task_run_id="${run_id}_${task}"
-  local result_path="${ROOT_DIR}/eval_result/RoboSafeJanus/${task}/${policy_name}/${env_cfg}/${seed}_ckpt_name=${ckpt},action_type=${action_type}/${task_run_id}/_result.json"
+  local stage="S1" result_variant="S1.0-s"
+  case "${variant}" in
+    ""|S1.0-s) ;;
+    S1.0-multi) result_variant="S1.0-m" ;;
+    S3*) stage="S3"; result_variant="${variant}"; [[ "${variant}" == "S3.0" ]] && result_variant="S3.0-s" ;;
+    *) result_variant="${variant}" ;;
+  esac
+  local result_path="${ROOT_DIR}/eval_result/${stage}/${task}/${result_variant}/${policy_name}/${env_cfg}/${seed}_ckpt_name=${ckpt},action_type=${action_type}/${task_run_id}/_result.json"
   local log_path="${log_dir}/${task}.log"
   local rc elapsed eval_time message start_sec end_sec
 

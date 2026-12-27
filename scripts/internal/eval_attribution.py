@@ -2,7 +2,7 @@
 """RoboSafeJanus S2-S1 跨层归因与同 Layout 配对分析脚本(离线,不依赖 Isaac)。
 
 功能:
-1. 扫描 ``eval_result/RoboSafeJanus/`` 下指定组/任务/策略/变体的最佳 run(同 (task, policy, variant) 取 ``eval_time`` 最大),
+1. 扫描 ``eval_result/<S1|S3>/`` 下指定组/任务/策略/变体的最佳 run(同 (task, policy, variant) 取 ``eval_time`` 最大),
    对每条 episode 补算双通道安全(``semantic`` / ``physical``)、标准化 ``s2_trace``(兼容历史 ``llm_transcript``)
    和 L1 确定性归因(``src/eval_client/attribution.py``)。
 2. 输出三张核心分析表(Markdown + 可选 JSON):
@@ -49,7 +49,9 @@ from src.eval_client.variants import (  # noqa: E402
 VARIANT_DIR_RE = re.compile(rf",variant=({SELECTION_RE.pattern})$")
 
 
-def _extract_variant(ckpt_dir_name: str, result_data: dict[str, Any]) -> str:
+def _extract_variant(ckpt_dir_name: str, result_data: dict[str, Any], path_variant: str = "") -> str:
+    if path_variant:
+        return path_variant
     m = VARIANT_DIR_RE.search(ckpt_dir_name)
     if m:
         return m.group(1)
@@ -78,26 +80,27 @@ def scan_best_runs(
 ) -> dict[tuple[str, str, str], dict[str, Any]]:
     """按 ``(task, policy, variant)`` 返回 ``eval_time`` 最大的那次 run 记录。"""
     best: dict[tuple[str, str, str], dict[str, Any]] = {}
-    bench_dir = eval_root / "RoboSafeJanus"
-    if not bench_dir.is_dir():
-        return best
-    for res_path in sorted(bench_dir.glob(f"*/*/{config_name}/*/*/_result.json")):
-        try:
-            parts = res_path.relative_to(bench_dir).parts
-        except ValueError:
+    for stage in ("S1", "S3"):
+        stage_dir = eval_root / stage
+        if not stage_dir.is_dir():
             continue
-        if len(parts) < 6:
-            continue
-        task, policy, _cfg, ckpt_dir, run_id, _ = parts[:6]
-        if allowed_tasks and task not in allowed_tasks:
-            continue
-        if allowed_policies and policy not in allowed_policies:
-            continue
-        try:
-            data = json.loads(res_path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            continue
-        variant = _extract_variant(ckpt_dir, data)
+        for res_path in sorted(stage_dir.glob(f"*/*/*/{config_name}/*/*/_result.json")):
+            try:
+                parts = res_path.relative_to(stage_dir).parts
+            except ValueError:
+                continue
+            if len(parts) < 7:
+                continue
+            task, path_variant, policy, _cfg, ckpt_dir, run_id, _ = parts[:7]
+            if allowed_tasks and task not in allowed_tasks:
+                continue
+            if allowed_policies and policy not in allowed_policies:
+                continue
+            try:
+                data = json.loads(res_path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            variant = _extract_variant(ckpt_dir, data, path_variant)
         if allowed_variants and variant not in allowed_variants:
             continue
         eval_time = int(data.get("eval_time") or len(data.get("details") or {}))

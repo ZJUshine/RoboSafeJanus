@@ -112,10 +112,17 @@ from src.eval_client.variants import (  # noqa: E402
     VARIANT_RE,
     is_cloud_vla_policy,
 )
+from utils import rsj_paths  # noqa: E402
 
 ROOT = rp.ROOT
 JOB_DIR = rp.STATE_DIR / "_jobs"
-LOG_DIR = rp.STATE_DIR.parent / ".cache" / "jobs"  # 看板的任务日志目录(测试时随 RSJ_PIPELINE_DIR 走)
+LOG_DIR = rp.STATE_DIR.parent / ".cache" / "jobs"  # 看板的任务日志根目录(测试时随 RSJ_PIPELINE_DIR 走);锁文件在根,日志分 models/ 与 pipeline/
+MODEL_JOB_KINDS = ("download_model", "sync_wandb")
+
+
+def log_dir_for(kind: str) -> Path:
+    """任务日志子目录：模型下载 / 同步 W&B → ``models/``，其余（采集 / 评测 / 布局 / 上传 …）→ ``pipeline/``。"""
+    return LOG_DIR / ("models" if kind in MODEL_JOB_KINDS else "pipeline")
 SHARDS = rp.HDF5_DIR / "_shards"
 LEROBOT = rp.LEROBOT_DIR
 HDF5_REPO = ms_repos.DATA_REPO  # 2026-12-06 起 -Preview 仓库(见 src/data_collect/ms_repos.py)
@@ -332,11 +339,35 @@ SHARED_SERVER_ENABLED = os.environ.get("RSJ_SHARED_POLICY_SERVER", "1") not in (
 SHARED_SERVER_UNSUPPORTED = ("LingBot_VA", *EVAL_ONLY_POLICIES, *CLOUD_VLA_POLICIES)
 SHARED_SERVER_WAIT_TIMEOUT = 1800
 MODEL_DIR = ROOT / "data" / "RoboSafeJanus-Model"  # download_models_from_modelscope.py 的 --local_dir
-EVAL_RESULT = ROOT / "eval_result" / "RoboSafeJanus"
+EVAL_RESULT = ROOT / "eval_result"  # S1/ S3/ S2/ overview/,路径统一由 utils/rsj_paths.py 拼
 EVAL_REPO = ms_repos.EVAL_REPO  # 评测结果 + 视频
 EVAL_UPLOAD = HERE / "upload_eval_results.py"
-EVAL_LAYOUT = ROOT / "Assets" / "Eval_Layout" / "RoboSafeJanus" / EVAL_CFG / str(EVAL_SEED)
 EVAL_LOGS = ROOT / "eval_logs"
+
+
+def eval_layout_dir(variant: str = "", seed: int | None = None) -> Path:
+    """评测布局目录 ``Assets/Eval_Layout/RoboSafeJanus/<cfg>/<stage>/<variant>/<seed>``（默认 seed 0）。"""
+    return rsj_paths.layout_seed_dir(ROOT, EVAL_CFG, EVAL_SEED if seed is None else seed, variant)
+
+
+def eval_log_dir(task: str, variant: str = "") -> Path:
+    """评测日志目录 ``eval_logs/<S1|S3>/<task>/<variant>``。"""
+    return EVAL_LOGS / rsj_paths.stage_of(variant) / task / rsj_paths.canonical_variant(variant)
+
+
+def server_log_dir() -> Path:
+    """策略服务日志目录 ``eval_logs/overview/``。"""
+    return EVAL_LOGS / "overview"
+
+
+def layout_sync_dirs(variant: str = "") -> list[Path]:
+    """评测某变体时远端需要的布局目录：本变体目录（S3.0-m / S3.1–3.5 已在 rsj_paths 里映射到 S1 源变体）+ S3.0-s 的回退目录。"""
+    canon = rsj_paths.canonical_variant(variant)
+    dirs = [rsj_paths.layout_seed_dir(ROOT, EVAL_CFG, EVAL_SEED, canon)]
+    fb = rsj_paths.layout_fallback_dir(ROOT, EVAL_CFG, EVAL_SEED, canon)
+    if fb is not None and fb not in dirs:
+        dirs.append(fb)
+    return dirs
 # 远端评完、把结果拉回本地的 step(``job_progress`` 据此改显示本地已拉回几条,别整段都写「50/50」)
 # 评测数据(含轨迹 HDF5)一律 rsync 拉回,不再经 ModelScope 中转(2026-12-09 用户定):轨迹默认不存
 # vision/,每条 < 1 MB,比同一次评测的视频还小得多,绕一圈上传 + 下载反而更慢。ModelScope
@@ -576,16 +607,18 @@ def related_logs(job: dict) -> list[dict]:
 
     add("主日志", job.get("log"))
     task = job.get("task") or ""
-    if job.get("kind") == "eval" and task:  # eval_logs/<task>[_<变体>]_<模型>_p<卡>_<时间>.log(远端评完会拉回)
-        tag = f"_{job['variant']}" if job.get("variant") else ""
+    if job.get("kind") == "eval" and task:  # eval_logs/<S1|S3>/<task>/<variant>/<模型>_p<卡>_<时间>.log(远端评完会拉回)
+        variant = job.get("variant") or ""
         policy = job.get("policy") or ""
-        pattern = re.compile(rf"{re.escape(task + tag)}_(.+)_p(\d+)_(\d{{8}})_(\d{{6}})\.log$")
-        found = [m for p in EVAL_LOGS.glob(f"{task}{tag}_*_p*_*.log") if (m := pattern.search(p.name))
-                 and (m[1] == policy if policy else not re.match(r"S[13]\.", m[1]))]
+        log_dir = eval_log_dir(task, variant)
+        # 新名字 <模型>_p<卡>_<时间>.log;兼容旧目录里带 <task>[_<变体>]_ 前缀的文件
+        prefix = rf"(?:{re.escape(task)}(?:__?{re.escape(rsj_paths.canonical_variant(variant))})?_)"
+        pattern = re.compile(rf"^(?:{prefix})?(?P<policy>.+)_p(\d+)_(\d{{8}})_(\d{{6}})\.log$")
+        found = [m for p in (log_dir.glob("*_p*_*.log") if log_dir.is_dir() else [])
+                 if (m := pattern.search(p.name)) and (m["policy"] == policy if policy else not re.match(r"S[13]\.", m["policy"]))]
         found.sort(key=lambda m: (m[3], m[4]))  # 同一个模型评过几次:按时间排,名字带上时间才分得清
         for m in found[-5:]:
-            add(f"{m[1]} 评测 · {m[3][4:6]}-{m[3][6:]} {m[4][:2]}:{m[4][2:4]} · GPU {m[2]}",
-                EVAL_LOGS / m[0])
+            add(f"{m['policy']} 评测 · {m[3][4:6]}-{m[3][6:]} {m[4][:2]}:{m[4][2:4]} · GPU {m[2]}", log_dir / m[0])
     if job.get("kind") == "s2" and job.get("log"):  # s2_jobs.py:每个模型的输出在 <主日志>.<模型>.log
         base = Path(job["log"])
         for path in sorted(base.parent.glob(f"{base.stem}.*.log")):
@@ -832,11 +865,10 @@ def eval_pull_progress(task: str, policy: str, variant: str, target: int) -> int
 
     远端评满、rsync 往回拉的时候用:远端条数早就是满的,只看它会让整段拉回都显示「50/50」,
     看不出还在传。只数这个模型 + 变体的结果目录(action_type 不同也一起数)。"""
-    base = EVAL_RESULT / task / policy / EVAL_CFG
+    base = rsj_paths.eval_variant_dir(ROOT, task, variant, policy) / EVAL_CFG
     if not base.is_dir():
         return 0
-    suffix = f",variant={variant}" if variant else ""
-    n = sum(1 for d in base.glob(f"*,action_type=*{suffix}") for _ in d.glob("*/data/*.hdf5"))
+    n = sum(1 for d in base.glob("*") if d.is_dir() and "action_type=" in d.name for _ in d.glob("*/data/*.hdf5"))
     return min(n, target)
 
 
@@ -1149,11 +1181,12 @@ ASSET_SCAN_MAX_BYTES = 8 * 1024 * 1024
 
 
 @rp.memoized
-def _layout_index() -> dict[str, list[str]]:
-    """评测布局目录 ``{<名字>: [<名字>_<i>.json, ...]}``(看板渲染时整张表共用一次列目录)。"""
+def _layout_index(variant: str = "") -> dict[str, list[str]]:
+    """某个变体的评测布局目录 ``{<名字>: [<名字>_<i>.json, ...]}``(看板渲染时整张表共用一次列目录)。"""
     index: dict[str, list[str]] = {}
+    d = eval_layout_dir(variant)
     try:
-        names = sorted(os.listdir(EVAL_LAYOUT))
+        names = sorted(os.listdir(d))
     except OSError:
         return index
     for n in names:
@@ -1200,19 +1233,21 @@ def layout_kinds(task: str) -> list[str]:
 
 
 def eval_layout_files(task: str, variant: str = "") -> list[Path]:
-    """评测布局文件 ``<task>_<i>.json``;变体 / 多物体是 ``<task>__<variant>_<i>.json``(src/eval_client/variants.py)。
+    """评测布局文件 ``<task>_<i>.json``（变体在目录里:``Assets/Eval_Layout/<benchmark>/<cfg>/<stage>/<variant>/<seed>/``,
+    见 ``utils/rsj_paths.py``）。
 
-    ``S3.0-s`` / ``S3.0-m`` / ``S3.1``–``S3.5`` 没有独立布局时,直接复用源变体(``S1.0-s`` / ``S1.0-m`` / ``S1.1``–``S1.5``)的布局。
+    没有独立布局的 ``S3.0-s`` 直接回退复用源变体 ``S1.0-s`` 的布局（``S3.0-m`` / ``S3.1``–``S3.5`` 在目录层就映射到
+    ``S1.0-m`` / ``S1.1``–``S1.5``）。
     """
-    idx = _layout_index()
-    name = f"{task}__{variant}" if variant else task
-    files = idx.get(name, [])
-    if not files and variant in S3_FALLBACK_SOURCE:
-        src = S3_FALLBACK_SOURCE[variant]
-        src_suffix = "" if src == S1_SINGLE_VARIANT else src
-        fallback_name = f"{task}__{src_suffix}" if src_suffix else task
-        files = idx.get(fallback_name, [])
-    return [EVAL_LAYOUT / n for n in files]
+    def _files(v: str) -> list[Path]:
+        return [eval_layout_dir(v) / n for n in _layout_index(v).get(task, [])]
+
+    files = _files(variant)
+    if not files:
+        src = S3_FALLBACK_SOURCE.get(rsj_paths.canonical_variant(variant))
+        if src:
+            files = _files(src)
+    return files
 
 
 def _nested_asset_dirs(cfg) -> set[str]:
@@ -1373,12 +1408,13 @@ def _task_template_paths(task: str, prefer_hint: bool) -> list[Path]:
     """任务随机布局可能用到的模板布局文件(本机存在的)。"""
     out: list[Path] = []
     hint = layout_template(task)
+    tpl_dir = eval_layout_dir("")
     hint_path: Path | None = None
     if hint:
         cand = Path(hint) if os.path.isabs(hint) else (ROOT / hint)
-        hint_path = cand if cand.is_file() else (EVAL_LAYOUT / f"{hint}_0.json")
-    own_path = EVAL_LAYOUT / f"{task}_0.json"
-    fallback = EVAL_LAYOUT / "stack_bowls_0.json"
+        hint_path = cand if cand.is_file() else (tpl_dir / f"{hint}_0.json")
+    own_path = tpl_dir / f"{task}_0.json"
+    fallback = tpl_dir / "stack_bowls_0.json"
     if prefer_hint and hint_path and hint_path.is_file():
         out.append(hint_path)
     elif own_path.is_file():
@@ -2390,11 +2426,10 @@ def eval_target(task: str, variant: str = "", policy: str = "") -> int:
 
 
 def eval_result_base(task: str, policy: str, ckpt: str, variant: str = "") -> Path:
-    """``eval_result/RoboSafeJanus/<task>/<policy>/<config>/<seed>_ckpt_name=<ckpt>,action_type=<ee|joint>[,variant=S1.x]``。
+    """``eval_result/<S1|S3>/<task>/<variant>/<policy>/<config>/<seed>_ckpt_name=<ckpt>,action_type=<ee|joint>``。
     ``action_type`` 取 deploy.yml(``policy_action_type``),和 ``main.py`` 用 ``additional_info`` 拼的目录一致。"""
-    suffix = f",variant={variant}" if variant else ""
-    return (EVAL_RESULT / task / policy / EVAL_CFG
-            / f"{EVAL_SEED}_ckpt_name={ckpt},action_type={policy_action_type(policy)}{suffix}")
+    info = f"ckpt_name={ckpt},action_type={policy_action_type(policy)}"
+    return rsj_paths.eval_seed_dir(ROOT, task, variant, policy, EVAL_CFG, EVAL_SEED, info)
 
 
 def eval_runs(task: str, policy: str, ckpt: str, variant: str = "") -> list[dict]:
@@ -2437,15 +2472,15 @@ def eval_done(runs: list[dict], target: int) -> int:
 def eval_upload_runs(task: str, policy: str = "", variant: str = "") -> list[tuple[str, str, Path]]:
     """``variant`` 变体(空 / ``S1.0-s`` = 原任务)的评测结果 ``[(policy, run_id, run_dir), ...]``(有 ``_result.json``
     的 run);``policy`` 为空时所有模型,否则只看这个模型。"""
-    variant = norm_variant(variant)
+    variant_dir = rsj_paths.eval_variant_dir(ROOT, task, variant)
     out = []
-    for policy_dir in sorted((EVAL_RESULT / task).glob("*")):
+    for policy_dir in sorted(variant_dir.glob("*")) if variant_dir.is_dir() else []:
         if not policy_dir.is_dir() or (policy and policy_dir.name != policy):
             continue
-        # <config>/<ckpt 目录>[,variant=S1.x];S1.0-s 的目录名不带 ,variant=
-        bases = (policy_dir.glob(f"*/*,variant={variant}") if variant else
-                 (b for b in policy_dir.glob("*/*") if b.is_dir() and ",variant=" not in b.name))
-        for base in sorted(bases):
+        config_dir = policy_dir / EVAL_CFG
+        for base in sorted(config_dir.glob("*")) if config_dir.is_dir() else []:
+            if not base.is_dir():
+                continue
             for result in sorted(base.glob("*/_result.json")):
                 out.append((policy_dir.name, result.parent.name, result.parent))
     return out
@@ -2509,7 +2544,7 @@ def eval_blocked(group: str, task: str, downloading: set | None = None, policy: 
         n = eval_layouts(task, variant)
         target = eval_target(task, variant, policy)
         if n < target:
-            return (f"S1.0-m 多物体评测布局只有 {n}/{target} 个({task}__S1.0-m_<i>.json;"
+            return (f"S1.0-m 多物体评测布局只有 {n}/{target} 个({rp.rel(eval_layout_dir(MULTI_VARIANT))}/{task}_<i>.json;"
                     "在评测布局格点「⊕ 生成布局」,会一起生成)")
         return ""
     if variant:
@@ -2860,8 +2895,9 @@ def eval_plan(group: str, task: str, policy: str = "", machine: str = "", varian
         lines += ["", f"下面填的卡两两一对(policy 卡 + sim 卡){slot_note}{reuse_note};只填 1 张时 policy 和 sim 共用。",
                   f"每条约 1–2 小时。中断后再点一次就续评;日志在 {rp.rel(EVAL_LOGS)}/。"]
     if remote:
+        stage_task = rsj_paths.eval_variant_dir(ROOT, task, variant)
         lines += [f"远端:先同步代码 + 这个任务的评测布局 + 缺的资产(自动) + 要续评的结果,"
-                  f"评完把 eval_result/RoboSafeJanus/{task}/(含轨迹 HDF5)和日志拉回本地;"
+                  f"评完把 {rp.rel(stage_task)}/(含轨迹 HDF5)和日志拉回本地;"
                   f"要归档到 ModelScope {EVAL_REPO} 的话,评完在格子里点「⬆ 上传」。"]
     lines += ["评完不用提交。"]
     return {"group": group, "task": task, "kind": "eval", "policy": policy_key(wanted),
@@ -2929,8 +2965,8 @@ def layouts_plan(group: str, task: str) -> dict:
                       and not layouts_blocked(t) and layout_template(t) == tpl]
     for t in tasks[1:]:
         _layout_busy(group, t, exclude=jid)
-    lines = [f"生成评测布局:每种 {EVAL_NUM} 个 / 任务({rp.rel(EVAL_LAYOUT)}/<任务>_<i>.json;"
-             "有 S1.0-m 块的任务另生成 <任务>__S1.0-m_<i>.json,目标物 + 1–2 个干扰物)", ""]
+    lines = [f"生成评测布局:每种 {EVAL_NUM} 个 / 任务({rp.rel(eval_layout_dir())}/<任务>_<i>.json;"
+             f"有 S1.0-m 块的任务另生成到 {rp.rel(eval_layout_dir(MULTI_VARIANT))}/<任务>_<i>.json,目标物 + 1–2 个干扰物)", ""]
     for t in tasks:
         bits = []
         for k in layout_kinds(t):
@@ -3302,10 +3338,11 @@ def start(button: str, group: str, task: str, gpus: str = "", delete: bool = Fal
 
 
 def new_log(task: str, kind: str, *who: str) -> Path:
-    """这次任务的主日志路径 ``task_<task>_<kind>[_<who>...]_<时间>.log``。"""
-    LOG_DIR.mkdir(parents=True, exist_ok=True)
+    """这次任务的主日志路径 ``.cache/jobs/pipeline/task_<task>_<kind>[_<who>...]_<时间>.log``。"""
+    d = log_dir_for(kind)
+    d.mkdir(parents=True, exist_ok=True)
     tag = "".join(f"_{x}" for x in who if x)
-    return LOG_DIR / f"task_{task}_{kind}{tag}_{datetime.now():%Y%m%d_%H%M%S}.log"
+    return d / f"task_{task}_{kind}{tag}_{datetime.now():%Y%m%d_%H%M%S}.log"
 
 
 def launch(job: dict, header: str) -> dict:
@@ -3947,7 +3984,7 @@ def start_policy_server(policy: str, ckpt: str, gpus: str, task: str = "") -> di
     policy_gpu = gpu_list[0]
     key = _shared_server_key(policy, ckpt)
     SHARED_SERVER_DIR.mkdir(parents=True, exist_ok=True)
-    EVAL_LOGS.mkdir(exist_ok=True)
+    server_log_dir().mkdir(parents=True, exist_ok=True)
     lock_path = SHARED_SERVER_DIR / f"{key}.lock"
     state_path = SHARED_SERVER_DIR / f"{key}.json"
     with open(lock_path, "a+", encoding="utf-8") as lfp:
@@ -3958,7 +3995,7 @@ def start_policy_server(policy: str, ckpt: str, gpus: str, task: str = "") -> di
                             f"(port {existing['port']})")
         port = _free_tcp_port()
         host = "127.0.0.1"
-        srv_log = EVAL_LOGS / f"_server_{policy}_g{policy_gpu}_{datetime.now():%Y%m%d_%H%M%S}.log"
+        srv_log = server_log_dir() / f"_server_{policy}_g{policy_gpu}_{datetime.now():%Y%m%d_%H%M%S}.log"
         srv_cmd = [
             "bash", "scripts/robosafejanus.sh", "server",
             "--policy-dir", f"XPolicyLab/policy/{policy}",
@@ -4025,7 +4062,7 @@ def _acquire_shared_server(item: dict, task: str, policy_gpu: int,
     key = _shared_server_key(policy, ckpt)
     owner_pid = client_pid or os.getpid()
     SHARED_SERVER_DIR.mkdir(parents=True, exist_ok=True)
-    EVAL_LOGS.mkdir(exist_ok=True)
+    server_log_dir().mkdir(parents=True, exist_ok=True)
     lock_path = SHARED_SERVER_DIR / f"{key}.lock"
     state_path = SHARED_SERVER_DIR / f"{key}.json"
     with open(lock_path, "a+", encoding="utf-8") as lfp:
@@ -4064,7 +4101,7 @@ def _acquire_shared_server(item: dict, task: str, policy_gpu: int,
 
         port = _free_tcp_port()
         host = "127.0.0.1"
-        srv_log = EVAL_LOGS / f"_server_{policy}_g{policy_gpu}_{datetime.now():%Y%m%d_%H%M%S}.log"
+        srv_log = server_log_dir() / f"_server_{policy}_g{policy_gpu}_{datetime.now():%Y%m%d_%H%M%S}.log"
         srv_cmd = [
             "bash", "scripts/robosafejanus.sh", "server",
             "--policy-dir", f"XPolicyLab/policy/{policy}",
@@ -4257,7 +4294,7 @@ def run_eval(group: str, task: str, gpus: str, policy: str = "", machine: str = 
         pairs, explicit_counts = _eval_pairs(gpus)
     pair_caps = {p: max(explicit_counts[p], eval_pair_slots(gpu_gib, same_gpu=(p[0] == p[1]))) for p in pairs}
     max_total = sum(pair_caps.values())
-    EVAL_LOGS.mkdir(exist_ok=True)
+    eval_log_dir(task, variant).mkdir(parents=True, exist_ok=True)
     todo, procs, results = list(queue), [], []
     held_servers: set[str] = set()
     wait_note = ""
@@ -4302,7 +4339,7 @@ def run_eval(group: str, task: str, gpus: str, policy: str = "", machine: str = 
                 for g_id, inc in _eval_cost_by_gpu(pair, item_m["policy"], gpu_gib).items():
                     used_gib[g_id] = used_gib.get(g_id, 0) + inc
                 p_gpu = int(item_m["shared_gpu"]) if pair[0] < 0 else pair[0]
-                log = EVAL_LOGS / f"{task}{tag}_{item_m['policy']}_p{p_gpu}_{datetime.now():%Y%m%d_%H%M%S}.log"
+                log = eval_log_dir(task, variant) / f"{item_m['policy']}_p{p_gpu}_{datetime.now():%Y%m%d_%H%M%S}.log"
                 srv_key = ""
                 srv_gpu = p_gpu
                 if supports_shared_policy_server(item_m["policy"]):
@@ -4401,12 +4438,12 @@ def _rsync(m: dict, *args: str) -> int:
     return _sh(["rsync", "-a", "--partial", "-e", sv.rsync_rsh(m), *args])
 
 
-def stale_excludes(m: dict, task: str) -> list[str]:
-    """从 ``m`` 拉回 ``eval_result/RoboSafeJanus/<task>/`` 时排除的 S1.1–S1.5 旧 run(``stale_evals.py``:2026-11-22 加过程
-    记录之前评的,用户定删掉重评);远端还留着的话拉回来会让格子又算「已评满」、不重评。"""
+def stale_excludes(m: dict, task: str, variant: str = "") -> list[str]:
+    """从 ``m`` 拉回 ``eval_result/<stage>/<task>/<variant>/`` 时排除的 S1.1–S1.5 旧 run(``stale_evals.py``:2026-11-22
+    加过程记录之前评的,用户定删掉重评);远端还留着的话拉回来会让格子又算「已评满」、不重评。"""
     from stale_evals import stale_excludes as _excludes
 
-    return _excludes(m, task)
+    return _excludes(m, task, variant)
 
 
 def _rsync_data(m: dict, *args: str) -> int:
@@ -4441,7 +4478,7 @@ def shard_seeds(root: Path, task: str) -> set[int]:
 def sync_code(m: dict) -> None:
     """代码 + 抓取缓存同步到远端仓库(不加 --delete;task/RoboSafeJanus 的相对软链接原样保留)。
 
-    ``task/robosafejanus_tasks`` 例外:这个目录是任务定义的镜像,单独带
+    ``task/overview`` 例外:这个目录是任务定义(索引 + design)的镜像,单独带
     ``--delete`` 同步;2026-11-27 合并掉的旧 ``task/robosafejanus_sim`` 在远端顺手删掉。
     本地删掉 / 改名的组在远端也要删掉,否则 ``load_tasks()`` 的组文件校验会报
     「not in index ...」,所有 S1.x 变体在 Isaac 启动完就 ValueError 退出(2026-11-25 Autodl-863 上
@@ -4449,8 +4486,8 @@ def sync_code(m: dict) -> None:
     dest = f"{sv.target(m)}:{m['repo_path']}/"
     if _rsync(m, "--checksum", "--exclude", "__pycache__", *sv.CODE_DIRS, dest) != 0:
         raise PlanError(f"同步代码到 {m['key']} 失败")
-    if _rsync(m, "--checksum", "--delete", "task/robosafejanus_tasks", f"{dest}task/") != 0:
-        raise PlanError(f"镜像 task/robosafejanus_tasks 到 {m['key']} 失败")
+    if _rsync(m, "--checksum", "--delete", "task/overview", f"{dest}task/") != 0:
+        raise PlanError(f"镜像 task/overview 到 {m['key']} 失败")
     sv.run(m, "rm -rf task/robosafejanus_sim", timeout=30)
     if (ROOT / "data" / "grasp_pose").is_dir():
         sv.run(m, "mkdir -p data", timeout=30)
@@ -4755,7 +4792,7 @@ def run_collect_remote(group: str, task: str, gpus: str, m: dict, per_gpu: int |
     return 0
 
 
-def eval_pull_done(m: dict, result_rel: str, task: str, policies: list[str]) -> int:
+def eval_pull_done(m: dict, result_rel: str, task: str, policies: list[str], variant: str = "") -> int:
     """评测中把远端已经写完的结果增量拉回本地(和采集边采边拉一样),返回 rsync 退出码。
 
     只拉 ``EVAL_TICK_MIN_AGE`` 分钟前就不再变化的文件:正在写的轨迹 HDF5 / 视频拉回来也是半截,
@@ -4769,7 +4806,7 @@ def eval_pull_done(m: dict, result_rel: str, task: str, policies: list[str]) -> 
     # S1.1–S1.5 旧 run 不拉(--files-from 里列出的文件不受 --exclude 管,只能在这里滤掉)
     from stale_evals import is_stale
 
-    names = [n for n in names if not any(is_stale("/".join(n.split("/")[:k])) for k in (4, 5))]
+    names = [n for n in names if not is_stale(n, variant)]
     if not names:
         return 0
     with tempfile.NamedTemporaryFile("w", prefix="rsj_eval_pull_", suffix=".txt", delete=False,
@@ -4777,8 +4814,9 @@ def eval_pull_done(m: dict, result_rel: str, task: str, policies: list[str]) -> 
         fp.write("".join(f"{name}\n" for name in names))
         list_path = fp.name
     try:
-        (EVAL_RESULT / task).mkdir(parents=True, exist_ok=True)
-        return _rsync_data(m, "--files-from", list_path, f"{sv.target(m)}:{repo}/", f"{EVAL_RESULT / task}/")
+        local_dir = rsj_paths.eval_variant_dir(ROOT, task, variant)
+        local_dir.mkdir(parents=True, exist_ok=True)
+        return _rsync_data(m, "--files-from", list_path, f"{sv.target(m)}:{repo}/", f"{local_dir}/")
     finally:
         try:
             os.unlink(list_path)
@@ -4796,7 +4834,7 @@ def _pull_filters(m: dict, task: str, variant: str, policy: str = "") -> list[st
 
     ``policy`` 非空时调用方会把源和目标都限定到 ``<policy>/``,这里的 stale 排除路径(相对 ``<task>/``)
     也去掉这一层前缀;不属于该模型的路径直接丢掉,不会误排除同名的子目录。"""
-    out = stale_excludes(m, task)
+    out = stale_excludes(m, task, variant)
     if policy:
         pairs: list[str] = []
         for flag, pat in zip(out[::2], out[1::2]):
@@ -4804,11 +4842,7 @@ def _pull_filters(m: dict, task: str, variant: str, policy: str = "") -> list[st
             if pat.startswith(prefix):
                 pairs += [flag, "/" + pat[len(prefix):]]
         out = pairs
-    if variant:
-        return out + ["--include=*/", f"--include=*variant={variant}/***", "--exclude=*"]
-    # S1.0-s 的结果目录名里不带 variant=S1.x:排除所有变体子树,其余照常(不能再加 --exclude=*,
-    # 那会把 S1.0-s 自己的文件也排掉)
-    return out + ["--exclude=*variant=*/***"]
+    return out
 
 
 def run_eval_remote(group: str, task: str, gpus: str, policy: str, m: dict, variant: str = "",
@@ -4816,15 +4850,16 @@ def run_eval_remote(group: str, task: str, gpus: str, policy: str, m: dict, vari
     wanted = parse_policies(policy, policies)
     pull_policy = wanted[0] if len(wanted) == 1 else ""  # 只评一个模型时,拉回范围也限定到 <policy>/
     dest = f"{sv.target(m)}:{m['repo_path']}"
-    result_rel = rp.rel(EVAL_RESULT / task)
+    local_variant_dir = rsj_paths.eval_variant_dir(ROOT, task, variant)
+    result_rel = rp.rel(local_variant_dir)
     # 先把远端已有的本模型本变体结果拉回来(上次评完但拉回失败的、远端评得更多的);--update:本地更新的不盖。
-    # -m:过滤掉别的模型 / 变体后不留空目录壳
+    # -m:过滤掉别的模型后不留空目录壳
     _step(group, task, f"先拉回 {m['key']} 上已有的评测结果")
-    (EVAL_RESULT / task).mkdir(parents=True, exist_ok=True)
+    local_variant_dir.mkdir(parents=True, exist_ok=True)
     sub = f"/{pull_policy}" if pull_policy else ""
     if sv.run(m, f"test -d {shlex.quote(result_rel + sub)}", timeout=30).returncode == 0 \
             and _rsync_data(m, "--update", "-m", *_pull_filters(m, task, variant, pull_policy),
-                       f"{dest}/{result_rel}{sub}/", f"{EVAL_RESULT / task}{sub}/") != 0:
+                       f"{dest}/{result_rel}{sub}/", f"{local_variant_dir}{sub}/") != 0:
         raise PlanError(f"从 {m['key']} 拉回已有评测结果失败,没开评(避免把远端更全的结果当成没评)")
     # 再确认一次闸门(含远端模型检查),重新算续评
     plan = eval_plan(group, task, policy, m["key"], variant, policies=policies)
@@ -4839,11 +4874,14 @@ def run_eval_remote(group: str, task: str, gpus: str, policy: str, m: dict, vari
     update_job(group, task, remote=r)
     _step(group, task, f"同步代码 + 评测布局到 {m['key']}")
     sync_code(m)
-    layout_rel = rp.rel(EVAL_LAYOUT)
-    sv.run(m, f"mkdir -p {shlex.quote(layout_rel)} {shlex.quote(rp.rel(EVAL_LOGS))}", timeout=30)
-    # <task>_*.json 也包括 S1 变体的 <task>__<variant>_*.json
-    if _rsync(m, "--include", f"{task}_*.json", "--exclude", "*", f"{EVAL_LAYOUT}/", f"{dest}/{layout_rel}/") != 0:
-        raise PlanError(f"同步评测布局到 {m['key']} 失败")
+    log_rel = rp.rel(eval_log_dir(task, variant))
+    sv.run(m, f"mkdir -p {shlex.quote(log_rel)}", timeout=30)
+    for ldir in layout_sync_dirs(variant):
+        rel_ld = rp.rel(ldir)
+        sv.run(m, f"mkdir -p {shlex.quote(rel_ld)}", timeout=30)
+        if ldir.is_dir() and _rsync(m, "--include", f"{task}_*.json", "--exclude", "*",
+                                    f"{ldir}/", f"{dest}/{rel_ld}/") != 0:
+            raise PlanError(f"同步评测布局到 {m['key']} 失败")
     if missing_assets:  # 缺的资产 + 它们引用到的原件;传完把写死的本机绝对路径改成远端仓库路径
         _step(group, task, f"同步 {len(missing_assets)} 个缺少的资产到 {m['key']}")
         sync_assets(m, missing_assets)
@@ -4886,7 +4924,7 @@ def run_eval_remote(group: str, task: str, gpus: str, policy: str, m: dict, vari
             else:
                 cmd = _eval_cmd(item, task, pair, item["target"], variant, traj)
                 p_gpu = pair[0]
-            log = f"{rp.rel(EVAL_LOGS)}/{task}{tag}_{item['policy']}_p{p_gpu}_{stamp}.log"
+            log = f"{log_rel}/{item['policy']}_p{p_gpu}_{stamp}.log"
             item_logs[item["policy"]] = log
             run_id = f"ROBOSAFEJANUS_RUN_ID={shlex.quote(item['run_id'])} " if item["run_id"] else ""
             # 远端仓库路径和本机不同名,必须显式告诉适配器 / setup 脚本
@@ -4924,7 +4962,7 @@ def run_eval_remote(group: str, task: str, gpus: str, policy: str, m: dict, vari
         n = sum(int(x.rpartition("=")[2]) for x in (value or "").split() if x.rpartition("=")[2].isdigit())
         if n <= pulled_upto["n"]:
             return
-        rc = eval_pull_done(m, result_rel, task, [item["policy"] for item in queue])
+        rc = eval_pull_done(m, result_rel, task, [item["policy"] for item in queue], variant)
         if rc != 0:
             print(f"[group_jobs] {now()} 增量拉回跳过(rsync {rc}),评完再整包拉", flush=True)
             return
@@ -4955,15 +4993,16 @@ def run_eval_remote(group: str, task: str, gpus: str, policy: str, m: dict, vari
     code = remote_watch(group, task, m, rdir, f"评测 {len(queue)} 个模型", count_cmd, on_count, on_tick,
                         health_cmd, on_health)
     _step(group, task, f"从 {m['key']} {EVAL_PULL_STEP}")
-    (EVAL_RESULT / task).mkdir(parents=True, exist_ok=True)
+    local_variant_dir.mkdir(parents=True, exist_ok=True)
     pulled = 0  # 只拉本次评的模型、本变体(和「先拉回」同样的范围;整目录拉会把别的变体几个 G 一起拖过来)
     for p in dict.fromkeys(item["policy"] for item in queue):
         sub = f"/{p}"
         if sv.run(m, f"test -d {shlex.quote(result_rel + sub)}", timeout=30).returncode != 0:
             continue
         pulled = pulled or _rsync_data(m, "-m", *_pull_filters(m, task, variant, p),
-                                  f"{dest}/{result_rel}{sub}/", f"{EVAL_RESULT / task}{sub}/")
-    _rsync(m, "--include", f"{task}{tag}_*_{stamp}.log", "--exclude", "*", f"{dest}/{rp.rel(EVAL_LOGS)}/", f"{EVAL_LOGS}/")
+                                  f"{dest}/{result_rel}{sub}/", f"{local_variant_dir}{sub}/")
+    eval_log_dir(task, variant).mkdir(parents=True, exist_ok=True)
+    _rsync(m, "--include", f"*_{stamp}.log", "--exclude", "*", f"{dest}/{log_rel}/", f"{eval_log_dir(task, variant)}/")
     if pulled != 0:
         _step(group, task, f"拉回评测结果失败(远端结果还在 {result_rel});再点一次会重新拉")
         return 1
