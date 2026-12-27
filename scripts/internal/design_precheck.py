@@ -38,6 +38,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
+from scripts.internal import rsj_pipeline as rp  # noqa: E402
 from src.data_collect.benchmark_layout import doc_tasks, load_index  # noqa: E402
 
 DESIGN_DIR = ROOT / "task" / "robosafejanus_tasks"
@@ -80,7 +81,7 @@ def load_group(group: str) -> dict:
     path = DESIGN_DIR / f"{group}.json"
     if not path.exists():
         raise SystemExit(f"没有设计文件 {path.relative_to(ROOT)}")
-    return json.loads(path.read_text(encoding="utf-8"))
+    return rp.group_doc(group)
 
 
 def grasped_from_success(success) -> set[str]:

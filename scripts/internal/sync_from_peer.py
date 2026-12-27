@@ -34,6 +34,8 @@ import sys
 import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPO_ROOT))
+from utils.format import human_bytes  # noqa: E402
 
 # 共享核心模块:按组同步时绝不静默覆盖,改为在“前置底层依赖体检”里显式报告
 SHARED_TASK_MODULES = {
@@ -124,12 +126,7 @@ class SyncPlan:
 
 
 def _human_size(num_bytes: int) -> str:
-    val = float(num_bytes)
-    for unit in ("B", "KB", "MB", "GB", "TB"):
-        if val < 1024.0 or unit == "TB":
-            return f"{val:.1f} {unit}" if unit != "B" else f"{int(val)} B"
-        val /= 1024.0
-    return f"{num_bytes} B"
+    return human_bytes(num_bytes, base=1024, digits=1, int_bytes=True)
 
 
 def _dir_size(path: Path) -> int:

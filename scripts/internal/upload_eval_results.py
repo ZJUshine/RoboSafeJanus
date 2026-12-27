@@ -29,6 +29,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
 EVAL_RESULT = ROOT / "eval_result" / "RoboDojo"
 sys.path.insert(0, str(ROOT))
+from utils.format import human_bytes  # noqa: E402
 from src.data_collect.modelscope_listing import list_repo_files  # noqa: E402
 
 sys.path.insert(0, str(HERE))
@@ -47,28 +48,16 @@ SECRET_MIN_LEN = 8
 IGNORE_PATTERNS = ["_stream/*", "_stream/**"]
 
 
-def human(size: float) -> str:
-    for unit in ("B", "KB", "MB", "GB"):
-        if size < 1024 or unit == "GB":
-            return f"{size:.1f} {unit}"
-        size /= 1024
-    return f"{size:.1f} GB"
-
-
 def run_dirs(task: str, policy: str, variant: str) -> list[tuple[str, str, Path]]:
     """``[(policy, run_id, run_dir), ...]``:有 ``_result.json`` 的 run。``policy`` 为空时所有模型。
     ``S1.0-s`` 是原任务,结果目录名不带 ``,variant=``。"""
+    import group_jobs as gj
+
     out = []
-    for policy_dir in sorted((EVAL_RESULT / task).glob("*")):
-        if not policy_dir.is_dir() or (policy and policy_dir.name != policy):
-            continue
-        bases = (policy_dir.glob(f"*/*,variant={variant}") if variant != "S1.0-s" else
-                 (b for b in policy_dir.glob("*/*") if b.is_dir() and ",variant=" not in b.name))
-        for base in sorted(bases):
-            for result in sorted(base.glob("*/_result.json")):
-                # S1.1–S1.5 的旧 run(没过程记录、要重评的)不传:远端机器上可能还留着,在远端上传时会扫到
-                if not is_stale(f"{base.name}/{result.parent.name}"):
-                    out.append((policy_dir.name, result.parent.name, result.parent))
+    for policy_name, run_id, run_dir in gj.eval_upload_runs(task, policy, variant):
+        # S1.1–S1.5 的旧 run(没过程记录、要重评的)不传:远端机器上可能还留着,在远端上传时会扫到
+        if not is_stale(f"{run_dir.parent.name}/{run_id}"):
+            out.append((policy_name, run_id, run_dir))
     return out
 
 
@@ -163,11 +152,11 @@ def dry_run(api, repo: str, task: str, variant: str, runs: list[tuple[str, str, 
                 pending += 1
                 pending_bytes += length
         note = f"新增 {new}" if error else f"新增 {new},大小不同 {missing}"
-        print(f"  {policy}/{run_id}: {len(files)} 个文件 {human(size)}(远端 {note})")
+        print(f"  {policy}/{run_id}: {len(files)} 个文件 {human_bytes(size)}(远端 {note})")
     if error:
         print(f"[upload_eval] 远端没列出来({error}),按全部要传算")
-    print(f"[upload_eval] 合计 {total_files} 个文件 {human(total_bytes)};"
-          f"要传 {pending} 个 {human(pending_bytes)}")
+    print(f"[upload_eval] 合计 {total_files} 个文件 {human_bytes(total_bytes)};"
+          f"要传 {pending} 个 {human_bytes(pending_bytes)}")
     print(f"[upload_eval] pending={pending} bytes={pending_bytes}")
     return 0
 
@@ -179,7 +168,7 @@ def upload(api, repo: str, task: str, variant: str, runs: list[tuple[str, str, P
         fcntl.flock(lock, fcntl.LOCK_EX)
         for index, (policy, run_id, run_dir) in enumerate(runs, 1):
             files = local_files(run_dir)
-            print(f"[upload_eval] {policy}/{run_id}:上传 {len(files)} 个文件 {human(sum(n for _, n in files))}",
+            print(f"[upload_eval] {policy}/{run_id}:上传 {len(files)} 个文件 {human_bytes(sum(n for _, n in files))}",
                   flush=True)
 
             last: dict = {}
@@ -191,7 +180,7 @@ def upload(api, repo: str, task: str, variant: str, runs: list[tuple[str, str, P
                     return
                 last["done"] = done
                 print(f"[upload_eval] upload {index}/{len(runs)} · {done}/{total} files "
-                      f"{human(state.get('committed_bytes') or 0)}", flush=True)
+                      f"{human_bytes(state.get('committed_bytes') or 0)}", flush=True)
 
             tracker = CACHE / f"upload_eval_{task}__{variant}__{policy}__{run_id}.json"
             api.upload_folder(

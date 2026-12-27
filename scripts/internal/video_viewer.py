@@ -47,9 +47,11 @@ def _safe_load_yaml(path: Path) -> dict:
     if not path.is_file():
         return {}
     try:
-        import yaml
+        if str(ROOT_DIR) not in sys.path:
+            sys.path.insert(0, str(ROOT_DIR))
+        from utils.load_file import load_yaml
 
-        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+        data = load_yaml(path)
         return data if isinstance(data, dict) else {}
     except Exception:
         return {}

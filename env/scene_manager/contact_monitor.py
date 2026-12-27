@@ -111,14 +111,9 @@ def quat_wxyz_to_matrix(quat):
     norm = np.sqrt(w * w + x * x + y * y + z * z)
     if not np.isfinite(norm) or norm <= 0.0:
         return np.eye(3)
-    w, x, y, z = w / norm, x / norm, y / norm, z / norm
-    return np.array(
-        [
-            [1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
-            [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
-            [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)],
-        ]
-    )
+    from utils.transformer import quat_to_mat
+
+    return quat_to_mat((w / norm, x / norm, y / norm, z / norm))
 
 
 def create_contact_view(prim_path_A, prim_path_B, name, max_contact_count=DEFAULT_MAX_CONTACT_COUNT):

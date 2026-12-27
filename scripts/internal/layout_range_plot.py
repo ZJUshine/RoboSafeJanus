@@ -22,7 +22,6 @@ import argparse
 import json
 import os
 import random
-import re
 import sys
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
@@ -40,11 +39,10 @@ import transforms3d as t3d  # noqa: E402
 
 from src.data_collect import common  # noqa: E402
 from src.data_collect.layout_generator import LayoutGenerator, UnsupportedLayoutError  # noqa: E402
+from scripts.internal.group_jobs import START_SEED, layout_template as yaml_template  # noqa: E402
 from utils.cluttered_generator import UnStableError  # noqa: E402
 
 OBJ_TYPES = ("Articulation", "Geometry", "Rigid")
-TEMPLATE_RE = re.compile(r"--layout_template\s+([^\s,;()。，；（）]+)")  # 与 group_jobs.TEMPLATE_RE 一致
-START_SEED = 100000  # 采集 seed 起点(expert_collection --start_seed / group_jobs.START_SEED)
 TYPE_SHORT = {"Articulation": "关节体", "Geometry": "固定件", "Rigid": "刚体"}
 
 
@@ -55,14 +53,6 @@ def set_cjk_font():
             plt.rcParams["font.sans-serif"] = [name, "DejaVu Sans"]
             break
     plt.rcParams["axes.unicode_minus"] = False
-
-
-def yaml_template(task):
-    """任务 YAML 注释里的 ``--layout_template``(没写就是 None,和采集一样回退到任务自己的模板或 stack_bowls)。"""
-    path = common.task_registry.task_config_path(os.path.join(ROOT, "task", "RoboDojo", "config"), task)
-    with open(path, encoding="utf-8") as f:
-        m = TEMPLATE_RE.search(f.read())
-    return m.group(1) if m else None
 
 
 _orig_metadata = LayoutGenerator._metadata

@@ -327,7 +327,7 @@ def main() -> int:
 
     allowed_tasks: set[str] = set()
     if args.group:
-        tasks_by_group = load_tasks(include_shared=True)
+        tasks_by_group = load_tasks()
         for g in [x.strip() for x in args.group.split(",") if x.strip()]:
             for lvl_tasks in (tasks_by_group.get(g) or {}).values():
                 allowed_tasks.update(lvl_tasks.keys())

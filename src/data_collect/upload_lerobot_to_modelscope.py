@@ -39,6 +39,7 @@ ROOT_DIR = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT_DIR))
 from src.data_collect.benchmark_layout import DEFAULT_LEROBOT_DIR, LEROBOT_NAME, task_groups  # noqa: E402
 from src.data_collect.ms_repos import LEROBOT_REPO  # noqa: E402
+from utils.format import human_bytes as _format_bytes  # noqa: E402
 from src.data_collect.upload_common import (  # noqa: E402
     local_sha256_map,
     plan_sync,
@@ -61,11 +62,7 @@ REMOTE_DIRS = tuple(f"{LEROBOT_NAME}/{version}/" for version in VERSIONS)
 
 
 def human_bytes(value: float) -> str:
-    for unit in ("B", "KB", "MB", "GB", "TB"):
-        if value < 1000 or unit == "TB":
-            return f"{value:.0f} {unit}" if unit == "B" else f"{value:.2f} {unit}"
-        value /= 1000
-    return f"{value:.2f} TB"
+    return _format_bytes(value, base=1000, digits=2, int_bytes=True)
 
 
 def iter_datasets(local_dir: Path, only: set[str] | None = None) -> list[dict]:

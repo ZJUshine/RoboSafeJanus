@@ -40,6 +40,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
 sys.path.insert(0, str(ROOT))
 from src.data_collect.modelscope_listing import force_ipv4, list_repo_files  # noqa: E402
+from utils.format import human_bytes  # noqa: E402
 
 CACHE = ROOT / "data" / ".cache" / "modelscope"
 STAGING = ROOT / "data" / ".cache" / "collect_download"
@@ -52,14 +53,6 @@ IGNORE = [  # upload_folder 的相对路径匹配
     "logs/*", "*/logs/*", "video_fail/*", "*/video_fail/*", ".*", "*/.*",
     "next_seed.txt", "*/next_seed.txt", "inflight_seed.txt", "*/inflight_seed.txt",
 ]
-
-
-def human(size: float) -> str:
-    for unit in ("B", "KB", "MB", "GB"):
-        if size < 1024 or unit == "GB":
-            return f"{size:.1f} {unit}"
-        size /= 1024
-    return f"{size:.1f} GB"
 
 
 def payload(root: Path) -> list[tuple[str, int]]:
@@ -140,7 +133,7 @@ def upload(api, repo: str, run_dir: Path, task: str) -> int:
     total = sum(n for _, _, n in todo)
     name = "分片" if sources[0][1].endswith("/shards") else "合并目录"
     print(f"[transfer] {run_dir.name}:{name} {sum(len(payload(d)) for d, _, _ in sources)} 个文件;"
-          f"要传 {len(todo)} 个 {human(total)} → {repo}", flush=True)
+          f"要传 {len(todo)} 个 {human_bytes(total)} → {repo}", flush=True)
     if not todo:
         print("[transfer] 远端已经是完整的,不用传")
         return verify(api, repo, sources)
@@ -153,7 +146,7 @@ def upload(api, repo: str, run_dir: Path, task: str) -> int:
             if not files:
                 continue
             print(f"[transfer] 上传 {local_dir.name}: {len(files)} 个文件 "
-                  f"{human(sum(n for _, n in files))} → {remote_dir}", flush=True)
+                  f"{human_bytes(sum(n for _, n in files))} → {remote_dir}", flush=True)
 
             last: dict = {}
 
@@ -163,7 +156,7 @@ def upload(api, repo: str, run_dir: Path, task: str) -> int:
                 if done is None or last.get("done") == done:
                     return
                 last["done"] = done
-                print(f"[transfer] upload {index}/{count} · {done}/{files} files {human(committed or 0)}", flush=True)
+                print(f"[transfer] upload {index}/{count} · {done}/{files} files {human_bytes(committed or 0)}", flush=True)
 
             tracker = CACHE / f"transfer_{run_dir.name}__{local_dir.name}.json"
             api.upload_folder(
@@ -217,7 +210,7 @@ def download(api, repo: str, task: str, run_id: str, dest: Path) -> int:
         if not target.is_file() or (size is not None and target.stat().st_size != size):
             todo.append((path, target, size or 0))
     total = sum(n for _, _, n in todo)
-    print(f"[transfer] {run_id}:远端 {len(mine)} 个文件;本机缺 {len(todo)} 个 {human(total)} → {base}",
+    print(f"[transfer] {run_id}:远端 {len(mine)} 个文件;本机缺 {len(todo)} 个 {human_bytes(total)} → {base}",
           flush=True)
     if not todo:
         print("[transfer] 本机已完整,不用下")
@@ -247,7 +240,7 @@ def download(api, repo: str, task: str, run_id: str, dest: Path) -> int:
     if missing:
         print(f"[transfer] missing={missing}:{missing}/{len(todo)} 个文件没下全,再跑一次会续下")
         return 1
-    print(f"[transfer] downloaded {len(todo)} 个文件 {human(total)} → {base}")
+    print(f"[transfer] downloaded {len(todo)} 个文件 {human_bytes(total)} → {base}")
     print("[transfer] pending=0 missing=0")
     return 0
 

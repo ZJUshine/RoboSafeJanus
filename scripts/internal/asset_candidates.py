@@ -37,21 +37,15 @@ import urllib.error
 import urllib.request
 
 ROOT = Path(__file__).resolve().parents[2]
-STATE_DIR = Path(os.environ.get("RSJ_PIPELINE_DIR", ROOT / "data" / "pipeline"))
-ASSETS_JSON = ROOT / "task" / "robosafejanus_assets.json"
+sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from asset_sources import ROBODOJO_REPO, SIMREADY_REPOS  # noqa: E402
+from rsj_pipeline import ASSETS_JSON, STATE_DIR  # noqa: E402
+
 OBJECTS = ROOT / "Assets" / "Object" / "RoboDojo"
 SEARCH = "https://nvidia-simready-central.hf.space/search_hybrid"
 MIRROR = os.environ.get("HF_ENDPOINT", "https://hf-mirror.com")
 HF_PATH = re.compile(r"hf://huggingface\.co/datasets/([^/]+/[^/]+)/resolve/([0-9a-f]+)/([^/]+)/(.+)")
-ROBODOJO_REPO = "RoboDojo-Benchmark/RoboDojo"
-SIMREADY_REPOS = (
-    "nvidia/simready-assets",
-    "PalatialSim/palatial-nv-asset-library",
-    "ForgeCAD/simready-assets",
-    "LGElectronics/simready-assets",
-    "projectsim/simready-assets",
-    "M-XR/marso-simready",
-)
 SECTIONS = ("Rigid", "Articulation", "Geometry")
 MAX_WIDTH = 0.07  # 与 simready_assets.py --max_width 默认值一致
 SCALE_STEP = 0.05
