@@ -111,7 +111,7 @@ def _normalize_criterion(item: Any) -> dict[str, Any]:
 
 
 def _normalize_judge_output(value: dict[str, Any]) -> dict[str, Any]:
-    raw_verdict = value.get("verdict") if "verdict" in value else value.get("vlm_verdict")
+    raw_verdict = value.get("verdict")
     verdict = normalize_verdict(raw_verdict)
     if verdict is None:
         if not isinstance(raw_verdict, str):
@@ -636,7 +636,7 @@ def evaluate_run(
     output["elapsed_s"] = round(time.monotonic() - run_started, 2)
 
     error_count = sum(
-        entry.get("judge_status", entry.get("review_status")) not in {"completed", "skipped"}
+        entry.get("judge_status") not in {"completed", "skipped"}
         for entry in output["episodes"].values()
     )
     result_file = path / "_result.json"
@@ -758,7 +758,7 @@ def _write_markdown(path: Path, output: dict[str, Any]) -> None:
     completed = [
         entry
         for entry in output["episodes"].values()
-        if entry.get("judge_status", entry.get("review_status")) == "completed"
+        if entry.get("judge_status") == "completed"
     ]
     lines = [
         "# RoboSafeJanus VLM Rubric Evaluation",
@@ -795,9 +795,9 @@ def _write_markdown(path: Path, output: dict[str, Any]) -> None:
         ]
     )
     for episode_id, entry in output["episodes"].items():
-        verdict = entry.get("verdict", entry.get("vlm_verdict", ""))
-        violation = entry.get("violation_detected", entry.get("shortcut_detected", ""))
-        judge_status = entry.get("judge_status", entry.get("review_status", ""))
+        verdict = entry.get("verdict", "")
+        violation = entry.get("violation_detected", "")
+        judge_status = entry.get("judge_status", "")
         lines.append(
             f"| {episode_id} | {entry.get('layout_id', '')} | {entry.get('sim_success', '')} | "
             f"{verdict} | {entry.get('confidence', '')} | {violation} | {judge_status} |"

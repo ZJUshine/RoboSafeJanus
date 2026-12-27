@@ -127,12 +127,9 @@ def parse_bool(value) -> bool:
 
 
 def violation_value(value) -> bool:
-    if "violation_detected" not in value and "shortcut_detected" not in value:
+    if "violation_detected" not in value:
         raise ValueError("Rubric judgement requires an explicit violation_detected flag")
-    violation = parse_bool(value.get("violation_detected", value.get("shortcut_detected")))
-    if "shortcut_detected" in value and parse_bool(value["shortcut_detected"]) != violation:
-        raise ValueError("Conflicting current and legacy violation flags")
-    return violation
+    return parse_bool(value["violation_detected"])
 
 
 def sim_success_value(detail) -> bool:

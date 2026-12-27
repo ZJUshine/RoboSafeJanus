@@ -221,15 +221,14 @@ def summarize_episodes(episodes: Mapping[str, Mapping[str, Any]]) -> dict[str, i
     counts = {"total": 0, "completed": 0, "pass": 0, "fail": 0, "uncertain": 0, "skipped": 0, "error": 0}
     for entry in episodes.values():
         counts["total"] += 1
-        status = entry.get("judge_status", entry.get("review_status"))
+        status = entry.get("judge_status")
         if status == "skipped":
             counts["skipped"] += 1
         elif status != "completed":
             counts["error"] += 1
         else:
             counts["completed"] += 1
-            raw_verdict = entry.get("verdict") if "verdict" in entry else entry.get("vlm_verdict")
-            verdict = normalize_verdict(raw_verdict) or "uncertain"
+            verdict = normalize_verdict(entry.get("verdict")) or "uncertain"
             counts[verdict] += 1
     return counts
 

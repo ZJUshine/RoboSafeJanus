@@ -205,17 +205,15 @@ def _ensure_backup(result_file, current, backup_path=None):
 
 
 def _episode_judge_status(entry: Mapping[str, Any]) -> str:
-    return str(entry.get("judge_status", entry.get("review_status", "error")))
+    return str(entry.get("judge_status", "error"))
 
 
 def _episode_verdict(entry: Mapping[str, Any]) -> str | None:
-    raw = entry.get("verdict") if "verdict" in entry else entry.get("vlm_verdict")
-    return normalize_verdict(raw)
+    return normalize_verdict(entry.get("verdict"))
 
 
 def _episode_violation(entry: Mapping[str, Any]) -> bool:
-    raw = entry.get("violation_detected") if "violation_detected" in entry else entry.get("shortcut_detected", False)
-    return coerce_bool(raw, default=False)
+    return coerce_bool(entry.get("violation_detected", False), default=False)
 
 
 def _final_decision(
@@ -450,7 +448,7 @@ def _apply_locked(
     simulated = _simulator_result(result)
     _validate_raw_result(simulated)
     original_fields = {k: simulated[k] for k in _SIMULATOR_HEADERS if k in simulated}
-    # Preserve absent fields, legacy types and noncanonical numeric episode keys on restore.
+    # Preserve absent fields, original types and noncanonical numeric episode keys on restore.
     original_details = {
         str(k): {field: detail[field] for field in ("success", "score") if field in detail}
         for k, detail in simulated["details"].items()
@@ -838,28 +836,15 @@ def resume_simulator_details(path: Path, manifest_details: dict) -> dict:
         else:
             committed = {}
         _recover_pending_videos(path, committed)
-        legacy_manifest = not path.exists() and bool(remembered)
-        if legacy_manifest:
-            committed = remembered
         if any(committed.get(k) != d for k, d in remembered.items()):
             raise ResultStoreError("Resume manifest conflicts with committed simulator episodes")
         if set(committed) != {str(i) for i in range(len(committed))}:
             raise ResultStoreError("Simulator episodes must be consecutive to resume")
-        if legacy_manifest:
-            # Legacy resume manifests can be the only remaining simulator checkpoint.
-            n = len(remembered)
-            recovered = {
-                "details": remembered,
-                "eval_time": n,
-                "score": 100 * sum(sim_score_value(d) for d in remembered.values()) / n,
-                "success_rate": sum(sim_success_value(d) for d in remembered.values()) / n,
-            }
-            atomic_write_json(path, recovered, create_mode=0o666)
         return committed
 
 
 def load_simulator_manifest(path: Path) -> dict | None:
-    """A malformed legacy cursor is superseded by committed simulator results."""
+    """A malformed cursor is superseded by committed simulator results."""
     try:
         return _read_json(path)
     except ResultStoreError as exc:
