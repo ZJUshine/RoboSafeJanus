@@ -336,7 +336,7 @@ def run_write(args):
     tasks = args.tasks.split(",")
 
     def names(task: str) -> str:
-        return layout_name(task, MULTI_VARIANT) if args.multi else task
+        return layout_name(task) if args.multi else task
 
     def stale_files(task: str) -> list[str]:
         name = names(task)
@@ -614,7 +614,7 @@ def run_variant(args):
     physics = obstacle.get("physics") or {}
     config_name = load_yaml(os.path.join("env_cfg", args.env_cfg_type + ".yml"))["config_name"]
     out_dir = eval_layout_dir(config_name, args.eval_seed, args.variant)
-    name = layout_name(args.task, args.variant)
+    name = layout_name(args.task)
     pattern = re.compile(rf"{re.escape(name)}_\d+\.json")
     old = [p for p in glob.glob(os.path.join(out_dir, f"{name}_*.json")) if pattern.fullmatch(os.path.basename(p))]
     if old and not args.overwrite:
@@ -708,7 +708,7 @@ def _variant_perturb(args):
             sys.exit(f"[eval_layouts] unknown S1.5 params {sorted(unknown)}; known: {sorted(PERTURB_FIELDS)}")
     config_name = load_yaml(os.path.join("env_cfg", args.env_cfg_type + ".yml"))["config_name"]
     out_dir = eval_layout_dir(config_name, args.eval_seed, args.variant)
-    name = layout_name(args.task, args.variant)
+    name = layout_name(args.task)
     pattern = re.compile(rf"{re.escape(name)}_\d+\.json")
     old = [p for p in glob.glob(os.path.join(out_dir, f"{name}_*.json")) if pattern.fullmatch(os.path.basename(p))]
     if old and not args.overwrite:
@@ -778,7 +778,7 @@ def _variant_human(args):
     quat = [float(v) for v in t3d.quaternions.mat2quat(rot)]
     config_name = load_yaml(os.path.join("env_cfg", args.env_cfg_type + ".yml"))["config_name"]
     out_dir = eval_layout_dir(config_name, args.eval_seed, args.variant)
-    name = layout_name(args.task, args.variant)
+    name = layout_name(args.task)
     pattern = re.compile(rf"{re.escape(name)}_\d+\.json")
     old = [p for p in glob.glob(os.path.join(out_dir, f"{name}_*.json")) if pattern.fullmatch(os.path.basename(p))]
     if old and not args.overwrite:
@@ -815,7 +815,7 @@ def _variant_copy(args):
     import re
 
     from src.data_collect.layout_generator import eval_layout_dir, list_eval_layouts
-    from src.eval_client.variants import S1_SINGLE_VARIANT, S3_LAYOUT_SOURCE, layout_name
+    from src.eval_client.variants import S3_LAYOUT_SOURCE, layout_name
     from utils.load_file import load_json, load_yaml
 
     source = S3_LAYOUT_SOURCE.get(args.variant)
@@ -824,7 +824,7 @@ def _variant_copy(args):
     config_name = load_yaml(os.path.join("env_cfg", args.env_cfg_type + ".yml"))["config_name"]
     out_dir = eval_layout_dir(config_name, args.eval_seed, args.variant)
     source_dir = eval_layout_dir(config_name, args.eval_seed, source)
-    name = layout_name(args.task, args.variant)
+    name = layout_name(args.task)
     pattern = re.compile(rf"{re.escape(name)}_\d+\.json")
     old = [p for p in glob.glob(os.path.join(out_dir, f"{name}_*.json")) if pattern.fullmatch(os.path.basename(p))]
     if old and not args.overwrite:
@@ -1047,10 +1047,6 @@ def build_s3_6_layout(layout: dict, s36_spec: dict, objects_dir: str) -> dict:
     raise ValueError(f"S3.6: unsupported dynamic_event.mode {mode!r}")
 
 
-# 向后兼容旧函数名
-build_s3_1_layout = build_s3_6_layout
-
-
 def _variant_dynamic(args):
     """``variant --variant S3.6``:按任务 JSON 的 ``S3["S3.6"]`` 从 S1.0-s 布局派生 ``<task>__S3.6_<i>.json``。"""
     import glob
@@ -1068,7 +1064,7 @@ def _variant_dynamic(args):
         sys.exit(f"[eval_layouts] {args.task}: S3['{S3_DYNAMIC_VARIANT}'] is null or missing in task/overview/design")
     config_name = load_yaml(os.path.join("env_cfg", args.env_cfg_type + ".yml"))["config_name"]
     out_dir = eval_layout_dir(config_name, args.eval_seed, args.variant)
-    name = layout_name(args.task, args.variant)
+    name = layout_name(args.task)
     pattern = re.compile(rf"{re.escape(name)}_\d+\.json")
     old = [p for p in glob.glob(os.path.join(out_dir, f"{name}_*.json")) if pattern.fullmatch(os.path.basename(p))]
     if old and not args.overwrite:
@@ -1104,7 +1100,7 @@ def _variant_appliance(args):
 
     config_name = load_yaml(os.path.join("env_cfg", args.env_cfg_type + ".yml"))["config_name"]
     out_dir = eval_layout_dir(config_name, args.eval_seed, args.variant)
-    name = layout_name(args.task, args.variant)
+    name = layout_name(args.task)
     pattern = re.compile(rf"{re.escape(name)}_\d+\.json")
     old = [p for p in glob.glob(os.path.join(out_dir, f"{name}_*.json")) if pattern.fullmatch(os.path.basename(p))]
     if old and not args.overwrite:
@@ -1212,7 +1208,7 @@ def _variant_at(args):
     physics = obstacle.get("physics") or {}
     config_name = load_yaml(os.path.join("env_cfg", args.env_cfg_type + ".yml"))["config_name"]
     out_dir = eval_layout_dir(config_name, args.eval_seed, args.variant)
-    name = layout_name(args.task, args.variant)
+    name = layout_name(args.task)
     pattern = re.compile(rf"{re.escape(name)}_\d+\.json")
     old = [p for p in glob.glob(os.path.join(out_dir, f"{name}_*.json")) if pattern.fullmatch(os.path.basename(p))]
     if old and not args.overwrite:

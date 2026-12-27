@@ -31,17 +31,6 @@ def test_local_layout_and_flat_upload(tmp_path, monkeypatch):
     assert (view / "test").resolve() == task
 
 
-def test_existing_machine_keeps_unmigrated_data_together(tmp_path):
-    base = tmp_path / layout.BENCHMARK_NAME
-    (base / "group/risky_tasks").mkdir(parents=True)
-    old = tmp_path / "RoboSafeJanus-Benchmark-Lerobot-Preview"
-    old.mkdir()
-    assert layout.data_roots(tmp_path) == (base, old)
-    (base / "HDF5").mkdir()
-    (base / "Lerobot").mkdir()
-    assert layout.data_roots(tmp_path) == (base / "HDF5", base / "Lerobot")
-
-
 def test_lerobot_sync_scope_and_dashboard(tmp_path):
     pytest.importorskip("modelscope_hub")
     from src.data_collect.upload_lerobot_to_modelscope import iter_datasets, keep_remote
@@ -64,8 +53,7 @@ def test_lerobot_sync_scope_and_dashboard(tmp_path):
     assert not error and list(tasks) == ["test"]
 
 
-@pytest.mark.parametrize("name", ["RoboSafeJanus-Asset", "RoboSafeJanus-Asset-Preview"])
-def test_asset_refs(name):
+def test_asset_refs():
     for sub in ("Assets", "ext_assets"):
-        ref = f"/other/machine/data/{name}/{sub}/model.usd"
+        ref = f"/other/machine/data/RoboSafeJanus-Asset-Preview/{sub}/model.usd"
         assert group_jobs._ref_to_rel(ref, Path.cwd()) == f"{sub}/model.usd"

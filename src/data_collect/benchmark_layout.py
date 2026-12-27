@@ -40,14 +40,11 @@ ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 #                                  ``assets`` / ``scene`` / ``safety``)、``S2`` 题目
 #                                  (S2.1 的 ground_truth 决定 safe / risky)、``S3`` 级联设置。物体 label 及顺序
 #                                  = ``S1["S1.0-s"].assets`` 的键。
-#                                  共享任务在引用组里只写 ``{"same_as": <归属组>}``。
 #                                  2026-11-27 原 task/robosafejanus_sim/<group>.json 已合并进来并去重;
 #                                  同日删掉任务级 ``setup``(没有代码读,初始状态以任务 YAML / reset 为准)。
 # 两处的组和任务必须一一对应。
 INDEX_JSON = os.path.join(ROOT_DIR, "task", "overview", "robosafejanus_tasks.json")
 DESIGN_DIR = os.path.join(ROOT_DIR, "task", "overview", "design")
-LEGACY_SIM_DIR = os.path.join(ROOT_DIR, "task", "robosafejanus_sim")  # 已合并删除;重新出现说明有人按旧流程写了
-TASKS_JSON = INDEX_JSON  # 旧名,报错信息 / 看板里指向任务定义入口
 BENCHMARK_NAME = "RoboSafeJanus-Benchmark-Preview"
 REMOTE_PREFIX = "HDF5"
 LEROBOT_NAME = "Lerobot"
@@ -92,16 +89,9 @@ RIGID_RECEIVERS = {
 
 
 def data_roots(data_dir):
-    """新机器直接用新布局;未搬迁的机器继续在原目录续采、导出,避免分散同一任务。"""
+    """``(HDF5 根目录, Lerobot 根目录)``。"""
     base = Path(data_dir) / BENCHMARK_NAME
-    hdf5 = base / REMOTE_PREFIX
-    lerobot = base / LEROBOT_NAME
-    legacy = base.with_name("RoboSafeJanus-Benchmark-Lerobot-Preview")
-    if not hdf5.exists() and ((base / "_shards").is_dir() or any(any(base.glob(f"*/{lv}")) for lv in LEVELS)):
-        hdf5 = base
-    if not lerobot.exists() and legacy.is_dir():
-        lerobot = legacy
-    return hdf5, lerobot
+    return base / REMOTE_PREFIX, base / LEROBOT_NAME
 
 
 DEFAULT_SAVE_DIR, DEFAULT_LEROBOT_DIR = (
@@ -137,18 +127,13 @@ def _read_group_dir(path):
 def doc_task_locations(doc):
     """展开一个 v2 安全任务文档里的全部任务条目: ``{task: (level, semantic_risk, entry)}``。"""
     out = {}
-    if "safe_tasks" in doc or "semantic_risks" in doc:
-        for task, entry in (doc.get("safe_tasks") or {}).items():
-            out[task] = ("safe_tasks", None, entry)
-        for risk_id, risk_block in (doc.get("semantic_risks") or {}).items():
-            for task, entry in ((risk_block or {}).get("tasks") or {}).items():
-                if task in out:
-                    raise ValueError(f"{doc.get('safe_task')}: duplicate task {task!r}")
-                out[task] = ("risky_tasks", risk_id, entry)
-        return out
-    for task, entry in (doc.get("tasks") or {}).items():
-        if isinstance(entry, dict) and "same_as" not in entry:
-            out[task] = (_level(entry), None, entry)
+    for task, entry in (doc.get("safe_tasks") or {}).items():
+        out[task] = ("safe_tasks", None, entry)
+    for risk_id, risk_block in (doc.get("semantic_risks") or {}).items():
+        for task, entry in ((risk_block or {}).get("tasks") or {}).items():
+            if task in out:
+                raise ValueError(f"{doc.get('safe_task')}: duplicate task {task!r}")
+            out[task] = ("risky_tasks", risk_id, entry)
     return out
 
 
@@ -204,42 +189,6 @@ def load_index():
 
 
 @lru_cache(maxsize=1)
-def legacy_group_map():
-    """旧风险组名 -> 新安全任务主键 ``{old_group: safe_task}``(供已训模型 / 旧命令回退解析)。"""
-    mapping = {}
-    for group, data in _read_group_dir(DESIGN_DIR).items():
-        for old_g in data.get("legacy_groups") or ():
-            mapping[str(old_g)] = group
-        for risk_id in (data.get("semantic_risks") or {}):
-            mapping.setdefault(str(risk_id), group)
-    return mapping
-
-
-def legacy_groups(safe_task):
-    """一个安全任务主键对应的历史旧组名列表(去重、保序,不含自身)。"""
-    path = os.path.join(DESIGN_DIR, f"{safe_task}.json")
-    if not os.path.isfile(path):
-        return ()
-    with open(path, encoding="utf-8") as fp:
-        data = json.load(fp)
-    out = []
-    for g in [*(data.get("legacy_groups") or ()), *list((data.get("semantic_risks") or {}).keys())]:
-        if g and g != safe_task and g not in out:
-            out.append(g)
-    return tuple(out)
-
-
-def resolve_group_name(name):
-    """将输入组名解析为当前 ``safe_task`` 主键(兼容旧风险组名)。"""
-    if not name:
-        return name
-    idx = load_index_v2()
-    if name in idx:
-        return name
-    return legacy_group_map().get(name, name)
-
-
-@lru_cache(maxsize=1)
 def task_semantic_risks():
     """``{task_name: semantic_risk_id | None}``(安全任务为 None,风险任务为其语义风险分支 id)。"""
     mapping = {}
@@ -264,8 +213,7 @@ def is_variant_key(key):
 
 
 def variant_sim(variant):
-    """一个 S1 变体的仿真设置(``assets`` / ``scene`` / ``safety``);变体为 null 时返回 None。
-    旧设计里的 ``description`` 仍兼容跳过(本次起设计不再写说明文字)。"""
+    """一个 S1 变体的仿真设置(``assets`` / ``scene`` / ``safety``);变体为 null 时返回 None。"""
     if not variant:
         return None
     sim = {k: v for k, v in variant.items() if k != "description"}
@@ -528,7 +476,7 @@ def load_tasks():
 
     组(安全基础任务主键)和任务(及顺序)来自 ``task/overview/robosafejanus_tasks.json`` (v2),
     内容来自 ``task/overview/design/<safe_task>.json`` 的 ``safe_tasks`` 与 ``semantic_risks.<risk>.tasks``。
-    v2 Schema 以安全基础任务为主键,每个任务全局唯一,不再使用 ``same_as`` 引用。
+    v2 Schema 以安全基础任务为主键,每个任务全局唯一。
     """
     index = load_index_v2()
     design = _read_group_dir(DESIGN_DIR)
@@ -625,7 +573,7 @@ def instruction_candidates():
 def task_groups():
     """``{task_name: (group, level)}``,来自任务定义(``load_tasks``)。
 
-    组是任务的归属组;别的组里的 ``same_as`` 引用不在这里(同一任务只有一个数据目录)。
+    组是任务的归属组;同一任务只有一个数据目录。
     """
     mapping = {}
     for group, levels in load_tasks().items():

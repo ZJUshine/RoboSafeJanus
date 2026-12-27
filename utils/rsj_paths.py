@@ -47,12 +47,6 @@ S3_FALLBACK_SOURCE = {
     S3_MULTI_VARIANT: S1_MULTI_VARIANT,
     **S3_PHYSICAL_TO_S1,
 }
-# 旧目录 / 旧日志里出现过的变体名 → 现行名字
-VARIANT_ALIASES = {
-    "": S1_SINGLE_VARIANT,
-    "S1.0-multi": S1_MULTI_VARIANT,
-    "S3.0": S3_SINGLE_VARIANT,
-}
 ALL_VARIANTS = (
     S1_SINGLE_VARIANT, S1_MULTI_VARIANT, *S1_PHYSICAL_VARIANTS,
     S3_SINGLE_VARIANT, S3_MULTI_VARIANT, *S3_PHYSICAL_VARIANTS, S3_DYNAMIC_VARIANT,
@@ -61,20 +55,18 @@ VARIANT_RE = re.compile(r"(?:S1\.0-[sm]|S1\.[1-5]|S3\.0-[sm]|S3\.[1-6])")
 
 
 def canonical_variant(variant: str | None) -> str:
-    """解析成目录用的规范变体名：空串 → ``S1.0-s``，旧名 ``S1.0-multi`` / ``S3.0`` 规整成现行名。"""
+    """解析成目录用的规范变体名：空串（默认变体）→ ``S1.0-s``。"""
     value = "" if variant is None else str(variant).strip()
-    return VARIANT_ALIASES.get(value, value)
+    return value or S1_SINGLE_VARIANT
 
 
 def stage_of(variant: str | None) -> str:
-    """变体所属阶段：``S1`` / ``S3``（旧 ``S2-1.x`` 日志 / 结果 → ``S2``）。"""
+    """变体所属阶段：``S1`` / ``S3``。"""
     value = canonical_variant(variant)
     if value.startswith("S1."):
         return "S1"
     if value.startswith("S3."):
         return "S3"
-    if value.startswith("S2-") or value.startswith("S2."):
-        return "S2"
     raise ValueError(f"unknown variant {variant!r}")
 
 
@@ -191,12 +183,12 @@ _SEED_DIR_RE = re.compile(r"^(?P<seed>\d+)_(?P<info>.*)$")
 
 
 def parse_seed_dir_name(name: str) -> dict | None:
-    """解析种子层目录名 ``<seed>_ckpt_name=<ckpt>,action_type=<type>[,variant=<旧变体>]``（也认 ``<seed>_replay``）。"""
+    """解析种子层目录名 ``<seed>_ckpt_name=<ckpt>,action_type=<type>``（也认 ``<seed>_replay``）。"""
     m = _SEED_DIR_RE.fullmatch(name)
     if not m:
         return None
     info = m.group("info")
-    out = {"seed": int(m.group("seed")), "additional_info": info, "ckpt": "", "action_type": "", "variant": ""}
+    out = {"seed": int(m.group("seed")), "additional_info": info, "ckpt": "", "action_type": ""}
     for part in info.split(",") if info else []:
         key, sep, value = part.partition("=")
         if not sep:
@@ -205,18 +197,15 @@ def parse_seed_dir_name(name: str) -> dict | None:
             out["ckpt"] = value
         elif key == "action_type":
             out["action_type"] = value
-        elif key == "variant":  # 旧布局：变体写在种子目录名里
-            out["variant"] = value
     return out
 
 
 def parse_eval_path(path) -> dict:
-    """解析 ``eval_result`` 下的一条路径（种子层 / run / 文件）::
+    """解析 ``eval_result/<S1|S3>/<task>/<variant>/<policy>/<config>/<seed>.../<run_id>`` 下的一条路径::
 
         {stage, task, variant, policy, config, seed, ckpt, action_type, additional_info, run_id}
 
-    兼容旧布局 ``eval_result/RoboSafeJanus/<task>/<policy>/<config>/<seed>[,variant=X]/<run_id>``
-    （变体取自种子目录名，没有就是 S1.0-s）。不是标准结果路径（例如 S2）返回空字典。
+    不是标准结果路径（例如 S2）返回空字典。
     """
     parts = Path(path).parts
     idx = None
@@ -234,13 +223,9 @@ def parse_eval_path(path) -> dict:
         if seed_info is None:
             continue
         pre = rest[:j]
-        if len(pre) == 5 and pre[0] in STAGES:  # 新布局
+        if len(pre) == 5 and pre[0] in STAGES:
             stage, task, variant, policy, config = pre
             variant = canonical_variant(variant)
-            stage = stage_of(variant)
-        elif len(pre) == 4 and pre[0] == BENCHMARK:  # 旧布局（S1 / S3 混在 eval_result/RoboSafeJanus 下）
-            task, policy, config = pre[1:]
-            variant = canonical_variant(seed_info["variant"])
             stage = stage_of(variant)
         else:
             continue

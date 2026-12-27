@@ -28,7 +28,7 @@ import h5py
 
 ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 sys.path.insert(0, ROOT_DIR)
-from src.data_collect.benchmark_layout import DEFAULT_SAVE_DIR, LEVELS, TASKS_JSON, load_tasks, task_dir  # noqa: E402
+from src.data_collect.benchmark_layout import DEFAULT_SAVE_DIR, INDEX_JSON, LEVELS, load_tasks, task_dir  # noqa: E402
 
 sys.path.insert(0, os.path.join(ROOT_DIR, "scripts", "internal"))
 from check_task_alignment import TaskSource  # noqa: E402
@@ -90,7 +90,7 @@ def main():
     names = {t.strip() for t in (args.task or "").split(",") if t.strip()}
     unknown = (groups - set(tasks.values())) | (names - set(tasks))
     if unknown:
-        parser.error(f"not in {os.path.basename(TASKS_JSON)}: {', '.join(sorted(unknown))}")
+        parser.error(f"not in {os.path.basename(INDEX_JSON)}: {', '.join(sorted(unknown))}")
     selected = sorted(n for n, g in tasks.items() if g in groups or n in names)
     if not selected:
         parser.error("give --group and/or --task")

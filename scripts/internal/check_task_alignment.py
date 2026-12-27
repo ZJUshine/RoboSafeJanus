@@ -59,11 +59,10 @@ from src.data_collect.benchmark_layout import (  # noqa: E402
     BENCHMARK_NAME,
     DEFAULT_SAVE_DIR,
     DESIGN_DIR,
-    LEGACY_SIM_DIR,
+    INDEX_JSON,
     LEROBOT_NAME,
     LEVELS,
     REMOTE_PREFIX,
-    TASKS_JSON,
     data_roots,
     doc_tasks,
     format_quota,
@@ -539,10 +538,6 @@ def check_s3_derivation(report: Report, sec: str, name: str, entry: dict, entrie
 
 def check_json(report: Report, tasks: dict) -> None:
     sec = "json"
-    if Path(LEGACY_SIM_DIR).exists():
-        legacy = Path(LEGACY_SIM_DIR).relative_to(ROOT_DIR)
-        report.error(sec, f"{legacy} 已于 2026-11-27 合并进 task/overview/design(任务的 S1),"
-                          "这个目录不会再被读取;里面的改动要搬进任务条目后删掉目录", ALWAYS_SHOWN)
     try:
         task_groups()
     except ValueError as e:
@@ -726,7 +721,7 @@ def check_code(report: Report, tasks: dict, src: TaskSource) -> set[str]:
                 report.error(sec, f"缺少 {link.relative_to(ROOT_DIR)},组员无法导入", path.stem)
             continue
         if path.stem not in tasks:
-            report.error(sec, f"{rel} 不在 {Path(TASKS_JSON).name} 中,数据会落到扁平目录", path.stem)
+            report.error(sec, f"{rel} 不在 {Path(INDEX_JSON).name} 中,数据会落到扁平目录", path.stem)
     for path in sorted((MIRROR_ROOT / "config").glob("*.yml")):
         if path.stem not in tasks and not (MIRROR_ROOT / "tasks" / f"{path.stem}.py").exists():
             report.warn(sec, f"{path.relative_to(ROOT_DIR)} 没有对应的任务", path.stem)
@@ -1416,7 +1411,7 @@ def main() -> int:
     sections = parse_sections(args.only, remote)
     data_dir = Path(args.data_dir).resolve()
     report = Report()
-    tasks = load_json_tasks(TASKS_JSON)
+    tasks = load_json_tasks(INDEX_JSON)
     src = TaskSource()
 
     if "json" in sections:
