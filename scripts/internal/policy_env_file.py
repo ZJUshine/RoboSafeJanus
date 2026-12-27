@@ -58,20 +58,29 @@ def _value(raw: str, values: dict[str, str]) -> str:
     return _REF.sub(expand, raw)
 
 
+_ENV_CACHE: dict[tuple[str, int, int], dict[str, str]] = {}
+
+
 def load_env_file(path: Path | None) -> dict[str, str]:
-    """读一个 env 文件;不存在 / 读不了时返回空 dict。"""
+    """读一个 env 文件;不存在 / 读不了时返回空 dict(按 mtime / 大小缓存解析结果)。"""
     if path is None:
         return {}
     try:
+        st = path.stat()
         text = path.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError):
         return {}
+    key = (str(path), st.st_mtime_ns, st.st_size)
+    cached = _ENV_CACHE.get(key)
+    if cached is not None:
+        return dict(cached)
     values: dict[str, str] = {}
     for line in text.splitlines():
         found = _LINE.match(line)
         if found:
             name, raw = found.groups()
             values[name] = _value(raw, values)
+    _ENV_CACHE[key] = dict(values)
     return values
 
 

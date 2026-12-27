@@ -74,6 +74,7 @@ ROOT_DIR = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT_DIR))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import policy_env_file as pef  # noqa: E402  读仓库根的 .env.wandb 等 env 文件
+from utils.format import human_bytes as _format_bytes  # noqa: E402
 from ui_icons import icon  # noqa: E402  看板格子里的线性图标
 from video_viewer import (  # noqa: E402  视频弹窗(🎬)的前端和评测详情读取
     VIDEO_CSS,
@@ -479,11 +480,7 @@ JOBS: dict[str, dict] = {
 
 
 def human_bytes(value: float) -> str:
-    for unit in ("B", "KB", "MB", "GB", "TB"):
-        if value < 1000 or unit == "TB":
-            return f"{value:.0f} {unit}" if unit == "B" else f"{value:.2f} {unit}"
-        value /= 1000
-    return f"{value:.2f} TB"
+    return _format_bytes(value, base=1000, digits=2, int_bytes=True)
 
 
 def signed_bytes(value: float) -> str:
@@ -830,43 +827,7 @@ def step_dir_complete(step_dir: Path, remote: list[int] | None) -> tuple[bool, i
 
 # checkpoint step 目录:纯数字(Pi_0 / Pi_05 的 2999)、step_<n> / global_step_<n>(LingBot_VLA)、
 # epoch_<e>_step_<n>(Awomo05)、checkpoint-<n>(GR00T_N17)、final(Era0)、checkpoint(Xiaomi_Robotics_1);
-# 也可以是权重文件:run 根目录下的 checkpoint_step_<n>.safetensors(OpenWAM)、
-# checkpoints/weights/step_<n>.pt(FastWAM)或 checkpoints/model.pt(Meituan_Robotics_0)。
-# 和 scripts/download_models_from_modelscope.py / scripts/internal/group_jobs.py 保持一致。
-STEP_DIR_RE = re.compile(
-    r"^(?:(?:epoch[_-]?\d+[_-])?(?:checkpoint[_-])?(?:global_)?step|checkpoint)[_-]?\d+$|^\d+$|^(?:final|checkpoint)$",
-    re.IGNORECASE,
-)
-STEP_FILE_RE = re.compile(
-    r"^(?:(?:(?:epoch[_-]?\d+[_-])?(?:checkpoint[_-])?(?:global_)?step|checkpoint)[_-]?\d+|model)\.(?:safetensors|pt|pth|ckpt|bin)$",
-    re.IGNORECASE,
-)
-
-
-def is_step(name: str) -> bool:
-    return bool(STEP_DIR_RE.match(name) or STEP_FILE_RE.match(name))
-
-
-def step_relpath(rel_parts: list[str]) -> str | None:
-    """run 目录下一个文件的 step 路径(相对 run 目录,可能带子目录);不是 checkpoint 时 None。
-
-    先看路径里有没有 step 目录(``2999/``、``global_step_3053/``、``epoch_0_step_721/``、
-    ``checkpoint-6000/``、``final/``、``checkpoint/``),再看最后的文件本身是不是权重 step
-    (``checkpoint_step_<n>.safetensors`` / ``checkpoints/weights/step_<n>.pt`` / ``checkpoints/model.pt``)。
-    """
-    for index, part in enumerate(rel_parts[:-1]):
-        if STEP_DIR_RE.match(part):
-            return "/".join(rel_parts[:index + 1])
-    if rel_parts and STEP_FILE_RE.match(rel_parts[-1]):
-        return "/".join(rel_parts)
-    return None
-
-
-def step_num(name: str) -> tuple[int, tuple[int, ...], str]:
-    """step 排序键:数字 step 按提取的整数序列排(如 ``epoch_0_step_721`` < ``epoch_1_step_100``),
-    无数字的最终权重(``final`` / ``checkpoints/model.pt`` / ``checkpoint``)排在数字 step 之后。"""
-    digits = tuple(int(d) for d in re.findall(r"\d+", name or ""))
-    return (0, digits, name or "") if digits else (1, (), name or "")
+from step_names import is_step, step_num, step_relpath  # noqa: E402
 
 
 def collect_models(
@@ -2253,7 +2214,7 @@ def build_snapshot(
     }
     import group_jobs  # 多物体布局是否适用(有 S1.0-m 块且至少 1 个安全干扰物)
 
-    multi_tasks = {name for name in json_tasks if group_jobs.multi_eval_spec(name)}
+    multi_tasks = group_jobs.multi_eval_tasks(json_tasks)
 
     def layout_ready(name: str) -> bool:
         return layout_counts[name] >= eval_num and (
@@ -2267,6 +2228,7 @@ def build_snapshot(
         "eval_num": eval_num,
         "total": len(json_tasks),
         "multi_total": len(multi_tasks),
+        "multi_names": sorted(multi_tasks),
         "ready": sum(1 for name in json_tasks if layout_ready(name)),
         "partial": sum(1 for name in json_tasks if not layout_ready(name) and layout_any(name)),
         "missing": sum(1 for name in json_tasks if not layout_any(name)),
@@ -2579,13 +2541,13 @@ def markdown(snapshot: dict, refresh: int) -> str:
         f"> `评测布局`：`{snapshot['eval_layout_dir']}/{snapshot['eval_seed']}/<task>_<i>.json` 的条数（目标 {layout_stats['eval_num']}）；有 `S1.0-m` 块的任务另有 `<task>__S1.0-m_<i>.json`（目标同样是 {layout_stats['eval_num']}）。`❌ 无` 表示还没冻结评测布局，用 `python src/data_collect/eval_layouts.py check` + `write`（多物体加 `--multi`）生成，见 `docs/data_collection.md` 第 8 节。",
         "",
     ]
-    import group_jobs  # 多物体布局是否适用(有 S1.0-m 块且至少 1 个安全干扰物)
+    multi_tasks = set(layout_stats.get("multi_names") or ())
 
     def layout_short(row: dict) -> bool:
         layout = row.get("eval_layouts") or {}
         if layout.get("count", 0) < layout_stats["eval_num"]:
             return True
-        return group_jobs.multi_eval_spec(row["name"]) and layout.get("multi_count", 0) < layout_stats["eval_num"]
+        return row["name"] in multi_tasks and layout.get("multi_count", 0) < layout_stats["eval_num"]
 
     pending = [
         row for row in snapshot["tasks"]
@@ -2597,7 +2559,7 @@ def markdown(snapshot: dict, refresh: int) -> str:
             layout = row.get("eval_layouts") or {}
             count = layout.get("count", 0)
             state = f"⚠️ {count} 条" if count else "❌ 无"
-            if group_jobs.multi_eval_spec(row["name"]):
+            if row["name"] in multi_tasks:
                 state += f" · 多物体 {layout.get('multi_count', 0)} 条"
             lines.append(f"- `{row['name']}`（{row['group']} / {row['level']}）：{state}")
     else:
@@ -2884,6 +2846,7 @@ def pipeline_parts(out_dir: Path) -> tuple[dict[str, str], str]:
 def html_page(snapshot: dict, refresh: int, out_dir: Path = DEFAULT_OUT) -> str:
     """生成看板页面 PIPELINE.html：只有一张流水线大表（pipeline_page.table_html），本函数算出每个任务的数据格。"""
     summary = snapshot["summary"]
+    multi_tasks = set(summary["eval_layouts"].get("multi_names") or ())
     json_tasks = task_groups()
     wandb_rows = snapshot.get("wandb") or []
     downloading = running_model_downloads()  # 模型格:正在下载的不出「⬇ 下载」按钮
@@ -3078,7 +3041,7 @@ def html_page(snapshot: dict, refresh: int, out_dir: Path = DEFAULT_OUT) -> str:
         layout = row.get("eval_layouts") or {}
         layout_count = layout.get("count", 0)
         multi_count = layout.get("multi_count", 0)
-        multi_applicable = bool(group_jobs.multi_eval_spec(row["name"]))
+        multi_applicable = row["name"] in multi_tasks
         other_seeds = {
             key: value for key, value in (layout.get("seeds") or {}).items()
             if key != str(layout_stats["seed"]) and value

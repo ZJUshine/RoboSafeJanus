@@ -1330,7 +1330,9 @@ def s3_variant_cell(state: dict, by_group: dict, t: dict, scheme: dict, variant:
 
     acts = ""
     if buttons and model and model["ready"] and target and gj.eval_layouts(task, variant) >= target:
-        blocked = gj.eval_blocked(g, task, policy=pol, variant=variant)
+        blocked = _cached(("eval_blocked", g, task, pol, variant),
+                          lambda: gj.eval_blocked(g, task, downloading=_cached("downloading", gj._downloading),
+                                                  policy=pol, variant=variant)) or ""
         if not blocked and done >= target:
             blocked = f"{label} 在 {var_label} 已评满 {done}/{target} 条"
         if gj.task_level(task) == "risky_tasks":

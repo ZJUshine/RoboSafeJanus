@@ -349,12 +349,7 @@ def _ensure_erm_tunnel(entries: dict[str, dict], required_ports: list[int], say)
         cmd = [
             "ssh", "-N", "-f",
             "-o", "ExitOnForwardFailure=yes",
-            "-o", "ServerAliveInterval=30",
-            "-o", "ServerAliveCountMax=3",
-            "-o", "ConnectTimeout=10",
-            "-o", "BatchMode=yes",
-            "-o", "ControlMaster=yes",  # 隧道连接同时当复用主连接
-            "-o", f"ControlPath={ERM_CONTROL_PATH}",
+            *_erm_ssh_opts("yes"),  # 隧道连接同时当复用主连接
             *fwd_args,
             ERM_SSH_HOST,
         ]
@@ -397,18 +392,19 @@ def _ensure_erm_tunnel(entries: dict[str, dict], required_ports: list[int], say)
         return False
 
 
-def _erm_ssh_cmd(remote_cmd: str) -> list[str]:
+def _erm_ssh_opts(master: str = "auto") -> list[str]:
     return [
-        "ssh",
         "-o", "BatchMode=yes",
         "-o", "ConnectTimeout=10",
         "-o", "ServerAliveInterval=30",
         "-o", "ServerAliveCountMax=3",
-        "-o", "ControlMaster=auto",
+        "-o", f"ControlMaster={master}",
         "-o", f"ControlPath={ERM_CONTROL_PATH}",
-        ERM_SSH_HOST,
-        remote_cmd,
     ]
+
+
+def _erm_ssh_cmd(remote_cmd: str) -> list[str]:
+    return ["ssh", *_erm_ssh_opts(), ERM_SSH_HOST, remote_cmd]
 
 
 def _erm_master_up() -> bool:
@@ -437,13 +433,8 @@ def _ensure_erm_master(say) -> bool:
             sock.unlink()  # 残留 socket 会让 ssh 放弃复用
         cmd = [
             "ssh", "-N", "-f",
-            "-o", "BatchMode=yes",
-            "-o", "ConnectTimeout=10",
-            "-o", "ServerAliveInterval=30",
-            "-o", "ServerAliveCountMax=3",
             "-o", "ExitOnForwardFailure=yes",
-            "-o", "ControlMaster=yes",
-            "-o", f"ControlPath={ERM_CONTROL_PATH}",
+            *_erm_ssh_opts("yes"),
             ERM_SSH_HOST,
         ]
         try:
@@ -556,15 +547,7 @@ def _start_erm_vllm_bg(local_models: list[tuple[str, str, str]], say) -> threadi
                  "--timeout", shlex.quote(str(ERM_START_TIMEOUT)),
                  *(shlex.quote(m) for m in need_start)]
             )
-            cmd = [
-                "ssh",
-                "-o", "BatchMode=yes",
-                "-o", "ConnectTimeout=10",
-                "-o", "ServerAliveInterval=30",
-                "-o", "ServerAliveCountMax=3",
-                ERM_SSH_HOST,
-                remote_cmd,
-            ]
+            cmd = ["ssh", *_erm_ssh_opts(), ERM_SSH_HOST, remote_cmd]
             say(f"在 {ERM_SSH_HOST} 启动 vLLM: {', '.join(need_start)}")
             proc = subprocess.Popen(
                 cmd,

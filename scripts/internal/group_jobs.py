@@ -1173,6 +1173,27 @@ def multi_eval_spec(task: str) -> dict | None:
     return spec if multi_eval_distractors(spec) >= 1 else None
 
 
+def multi_eval_tasks(task_names=None) -> set[str]:
+    """有 ``S1.0-m`` 块且至少 1 个安全干扰物的任务集合:一次 ``load_tasks()`` 算完,避免逐任务重复解析设计文件。"""
+    from src.data_collect.benchmark_layout import load_tasks
+
+    names = set(task_names) if task_names is not None else None
+    tasks = load_tasks()
+    out = set()
+    for levels in tasks.values():
+        for items in levels.values():
+            for name in items:
+                if names is not None and name not in names:
+                    continue
+                try:
+                    spec = multi_spec(name, tasks)
+                except ValueError:  # 设计写错时别让看板整页崩;生成布局时 eval_layouts 会报同样的问题
+                    continue
+                if multi_eval_distractors(spec) >= 1:
+                    out.add(name)
+    return out
+
+
 def layout_kinds(task: str) -> list[str]:
     """这个任务要生成的评测布局种类:``""``(单物体,S1.0-s)和 / 或 ``S1.0-m``(多物体)。"""
     return ["", MULTI_VARIANT] if multi_eval_spec(task) else [""]
@@ -2053,28 +2074,7 @@ def _downloading() -> set[tuple[str, str]]:
     return found
 
 
-_STEP_DIR_RE = re.compile(
-    r"^(?:(?:epoch[_-]?\d+[_-])?(?:checkpoint[_-])?(?:global_)?step|checkpoint)[_-]?\d+$|^\d+$|^(?:final|checkpoint)$",
-    re.IGNORECASE,
-)
-_STEP_FILE_RE = re.compile(
-    r"^(?:(?:(?:epoch[_-]?\d+[_-])?(?:checkpoint[_-])?(?:global_)?step|checkpoint)[_-]?\d+|model)\.(?:safetensors|pt|pth|ckpt|bin)$",
-    re.IGNORECASE,
-)
-
-
-def _is_step(name: str) -> bool:
-    """checkpoint step 目录:纯数字、step_<n> / global_step_<n>(LingBot_VLA)、epoch_<e>_step_<n>(Awomo05)、
-    checkpoint-<n>(GR00T_N17)、final(Era0)、checkpoint(Xiaomi_Robotics_1),
-    或权重文件 checkpoint_step_<n>.safetensors(OpenWAM)/ checkpoints/weights/step_<n>.pt(FastWAM)/
-    checkpoints/model.pt(Meituan_Robotics_0);
-    和 download_models_from_modelscope.py / sync_status.py 保持一致。"""
-    return bool(_STEP_DIR_RE.match(name) or _STEP_FILE_RE.match(name))
-
-
-def _step_num(name: str) -> tuple[int, tuple[int, ...], str]:
-    digits = tuple(int(d) for d in re.findall(r"\d+", name or ""))
-    return (0, digits, name or "") if digits else (1, (), name or "")
+from step_names import STEP_DIR_RE as _STEP_DIR_RE, STEP_FILE_RE as _STEP_FILE_RE, step_num as _step_num  # noqa: E402
 
 
 def _step_relpaths(run_dir: Path) -> list[str]:

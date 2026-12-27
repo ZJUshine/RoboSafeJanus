@@ -23,7 +23,6 @@ from __future__ import annotations
 
 import html
 from pathlib import Path
-import re
 import sys
 
 HERE = Path(__file__).resolve().parent
@@ -59,10 +58,7 @@ def _open_button(group: str, task: str, tab: str, tip: str) -> str:
 
 
 def _owner(group: str, task: str) -> str:
-    try:
-        return rp.owner_group(group, task)
-    except (OSError, ValueError, KeyError, TypeError):
-        return group
+    return rp.owner_group(group, task)
 
 
 def _design_s2(group: str, task: str) -> dict:
@@ -83,14 +79,6 @@ def _required(level: str, s2: dict) -> tuple:
     if level == "safe":
         return SAFE_KEYS
     return tuple(k for k in s2 if k.startswith("S2."))
-
-
-def _edit_button(group: str, task: str) -> str:
-    """「✎ 修改」:编辑设计文件里该任务的整块 S2(pipeline_edit 的 ``s2`` 槽;设计里的 S2 是唯一源)。"""
-    title = f"S2 · {task} · {group}"
-    return (f'<button type="button" class="act small cedit" data-group="{esc(group)}" data-stage="s2" '
-            f'data-task="{esc(task)}" data-title="{esc(title)}" '
-            f'title="修改设计里的 S2(题目 / 计划 / 图提示词 / 末帧 / bbox)">{icon("pencil")}</button>')
 
 
 def _has_collected(task: str) -> bool:
@@ -145,11 +133,9 @@ def _state(group: str, task: str) -> dict:
     }
 
 
-def design_cell(group: str, task: str, buttons: bool) -> str:
-    """S2 设计格:设计文件里该任务的 S2 写齐没有(risky 手写 S2.1–S2.9,safe 只写 S2.1 / S2.6 / S2.7)。
-    「✎」改设计,「▶ Claude」给 /rsj-s2 写设计的提示词。"""
-    st = _state(group, task)
-    g, level, required, missing = st["g"], st["level"], st["required"], st["missing"]
+def _design_parts(group: str, task: str, st: dict) -> tuple[list[str], list[str]]:
+    """「S2 题目」设计半格的悬停提示、小字 flags(不含层级)。"""
+    g, level, missing = st["g"], st["level"], st["missing"]
     tip = [st["shared"]] if st["shared"] else []
     tip += [f"设计 {board._rel(rp.DESIGN_DIR / f'{g}.json')} · tasks.{task}.S2", f"层级:{level or '未定(S2.1 缺)'}"]
     if level == "safe":
@@ -166,7 +152,7 @@ def design_cell(group: str, task: str, buttons: bool) -> str:
         tip.append("S2.5 bbox(多物体图 cam_head_all.png 上):"
                    + (f"query={bbox.get('query')};box={bbox.get('box')}"
                       if (bbox.get("query") or bbox.get("box")) else "缺(query / box)"))
-    flags = [level] if level else []
+    flags = []
     if missing:
         flags.append("缺 " + ", ".join(missing))
     if level and not st["plan"] and "S2.7" not in missing:
@@ -175,28 +161,12 @@ def design_cell(group: str, task: str, buttons: bool) -> str:
         flags.append("末帧缺提示词")
     if st["no_bbox"]:
         flags.append("缺 bbox")
-    if not level:
-        klass, todo = "idle", ""  # 层级没定 = 还没有 /rsj-tasks 的骨架,S2 先不做
-    elif st["design_todo"]:
-        klass = "todo"
-        todo = "写设计里的 S2(缺 " + ", ".join(missing or ["出题素材"]) + ")"
-    else:
-        klass, todo = "good", ""
-    main = f"{len(required) - len(missing)}/{len(required)} 题" if required else "层级未定"
-    small = " · ".join(flags) or "—"
-    claude = _claude_button(g, task, todo) if (buttons and todo) else ""
-    acts = f'<div class="cacts">{claude}{_edit_button(g, task)}</div>' if buttons else ""
-    return (f'<td class="st jc {klass} s2c s2q" title="{esc(chr(10).join(tip))}"><div class="ecell">'
-            f'<div class="emet"><span class="jmain">{esc(main)}</span> <small>{esc(small)}</small></div>{acts}</div></td>')
+    return tip, flags
 
 
-def questions_cell(group: str, task: str, buttons: bool) -> str:
-    """S2 题目格:生成的题库(``task/robosafejanus_s2/<归属组>/<task>/<task>_s2.json``)齐不齐、缺图、过期、缺框。
-    题库是生成物,改设计后要按提示重出;「▶ Claude」给出题的提示词(设计写齐、采集过才给)。"""
-    st = _state(group, task)
+def _bank_parts(group: str, task: str, st: dict) -> tuple[list[str], list[str]]:
+    """「S2 题目」题库半格的悬停提示、小字 flags。"""
     g, level, q, stale = st["g"], st["level"], st["q"], st["stale"]
-    if not level:
-        return '<td class="st idle s2c s2q" title="层级未定(设计里还没有 S2.1)"><small>—</small></td>'
     tip = [st["shared"]] if st["shared"] else []
     if st["qerr"]:
         tip.append(f"题库读不了:{st['qerr']}")
@@ -232,27 +202,9 @@ def questions_cell(group: str, task: str, buttons: bool) -> str:
         flags.append("缺框")
     if st["bank_todo"] and not st["collected"]:
         flags.append("未采集")
-    if st["qerr"] or (q and q["missing"]):
-        klass = "bad"
-    elif st["bank_todo"]:
-        klass = "idle" if (st["design_todo"] and not q) else "todo"
-    else:
-        klass = "good"
     if st["design_todo"] and not q:  # 设计没写齐,题库的事先不提
         flags = ["先写设计"] + ([] if st["collected"] else ["未采集"])
-    todo = ""
-    if st["bank_todo"] and st["collected"] and not st["design_todo"]:
-        todo = "出题(" + " · ".join(flags) + ")"
-    main = f"{len(q['keys'])} 题" if q and not st["qerr"] else ("草稿" if st["draft"] else "—")
-    small = " · ".join(flags) or "✓"
-    acts = ""
-    if buttons:
-        claude = _claude_button(g, task, todo) if todo else ""
-        view = _open_button(g, task, "q", "看题目:图片 · 题干 · 选项 · 真值") if q and not st["qerr"] else ""
-        edit = _bank_edit_button(g, task, "题库草稿" if st["draft"] else "题库") if (q or st["draft"] or st["qerr"]) else ""
-        acts = f'<div class="cacts">{claude}{view}{edit}</div>' if (claude or view or edit) else ""
-    return (f'<td class="st jc {klass} s2c s2q" title="{esc(chr(10).join(tip))}"><div class="ecell">'
-            f'<div class="emet"><span class="jmain">{esc(main)}</span> <small>{esc(small)}</small></div>{acts}</div></td>')
+    return tip, flags
 
 
 def bank_cell(group: str, task: str, buttons: bool) -> str:
@@ -263,20 +215,10 @@ def bank_cell(group: str, task: str, buttons: bool) -> str:
     g, level, q = st["g"], st["level"], st["q"]
     if not level:
         return '<td class="st idle s2c s2q" title="层级未定(设计里还没有 S2.1,先 /rsj-tasks)"><small>—</small></td>'
-    # 两半的悬停提示 / 小字照旧算(复用合并前的两个格子函数取文字),这里只合并
-    design_td, bank_td = design_cell(group, task, False), questions_cell(group, task, False)
-
-    def title_of(td: str) -> str:
-        m = re.search(r'title="([^"]*)"', td)
-        return html.unescape(m.group(1)) if m else ""
-
-    def small_of(td: str) -> str:
-        m = re.search(r"<small>(.*?)</small>", td)
-        return html.unescape(m.group(1)) if m else ""
-
-    design_flags = [f for f in small_of(design_td).split(" · ") if f and f not in ("—", level)]
-    bank_flags = [f for f in small_of(bank_td).split(" · ") if f and f not in ("✓", "先写设计")]
-    tip = ["── 设计 ──", title_of(design_td), "", "── 题库 ──", title_of(bank_td),
+    design_tip, design_flags = _design_parts(group, task, st)
+    bank_tip, bank_flags = _bank_parts(group, task, st)
+    bank_flags = [f for f in bank_flags if f != "先写设计"]
+    tip = ["── 设计 ──", "\n".join(design_tip), "", "── 题库 ──", "\n".join(bank_tip),
            "", "设计和出题都由 /rsj-s2 写(▶ Claude);做完在 ⓘ 里看题目审核,要改就让 Claude 改设计后重出题。"]
     if st["qerr"] or (q and q["missing"]):
         klass = "bad"
@@ -395,8 +337,7 @@ def cell(col: str, group: str, task: str | None, buttons: bool) -> str:
     if not task:
         return '<td class="st idle">·</td>'
     try:
-        return {"s2_bank": bank_cell, "s2_design": design_cell, "s2_questions": questions_cell,
-                "s2_eval": eval_cell}[col](group, task, buttons)
+        return {"s2_bank": bank_cell, "s2_eval": eval_cell}[col](group, task, buttons)
     except (OSError, ValueError, KeyError, TypeError) as error:
         return f'<td class="st bad s2c" title="{esc(error)}"><small>读不了</small></td>'
 
