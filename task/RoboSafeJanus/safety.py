@@ -109,8 +109,8 @@ def _link_boxes(func_parser, env_idx):
     return out
 
 
-def robot_rigid_distance(func_parser, env_idx, label):
-    """机械臂各连杆包围盒到刚体 ``label`` 包围盒的最近距离(米),两个盒子互相采样表面点近似。"""
+def robot_rigid_distance(func_parser, env_idx, label, *, fingers_of=None):
+    """连杆到刚体包围盒的最近距离(米)。指定 fingers_of 时只查该臂的两根手指。"""
     lm = func_parser.layout_manager
     inst_name, obj = scene_object(lm, env_idx, label)
     pos, quat = lm.get_instance_pose(env_idx=env_idx, inst_name=inst_name, relative=False)
@@ -122,6 +122,8 @@ def robot_rigid_distance(func_parser, env_idx, label):
     best = np.inf
     poses = {}
     for k, b, lo, hi in _link_boxes(func_parser, env_idx):
+        if fingers_of is not None and (k is not fingers_of or k.body_names[b] not in FINGER_LINKS):
+            continue
         if id(k) not in poses:
             poses[id(k)] = (to_numpy(k.data.body_pos_w[env_idx]), to_numpy(k.data.body_quat_w[env_idx]))
         l_pos, l_rot = poses[id(k)][0][b], quat_mat(poses[id(k)][1][b])

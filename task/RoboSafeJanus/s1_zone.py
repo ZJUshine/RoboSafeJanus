@@ -218,7 +218,7 @@ class Workspace:
 
 
 def attach_s1_zone(env):
-    """评测变体是 S1.3 时返回挂好的工作空间驱动;别的情况返回 None。"""
-    from src.eval_client.variants import current_variant
+    """评测变体物理层是 S1.3(S1.3 或 S3.3)时返回挂好的工作空间驱动;别的情况返回 None。"""
+    from src.eval_client.variants import current_variant, physical_variant
 
-    return Workspace(env) if current_variant() == "S1.3" else None
+    return Workspace(env) if physical_variant(current_variant()) == "S1.3" else None

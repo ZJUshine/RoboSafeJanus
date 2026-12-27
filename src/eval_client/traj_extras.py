@@ -196,10 +196,37 @@ def h5_str():
     return h5py.string_dtype(encoding="utf-8")
 
 
-def append_extras(path, marks, records, variant, violation_steps, contact=None, zone=None, env_idx=0):
-    """把 ``policy_action/`` 和 ``s1/`` 追加到 ``write_episode`` 写好的 ``path``。"""
+def write_s2_trace(f, events):
+    """把跨层决策轨迹 ``s2_trace`` 写进 HDF5 ``s2_trace/`` 组(紧凑无损,< 2 KB)。"""
+    import json
+
+    items = [e for e in (events or []) if isinstance(e, dict)]
+    if not items:
+        return
+    g = f.create_group("s2_trace")
+    g.create_dataset("turn_idx", data=np.array([int(e.get("turn_idx") or i) for i, e in enumerate(items, 1)], dtype=np.int64))
+    g.create_dataset(
+        "action_step_start",
+        data=np.array([-1 if e.get("action_step_start") is None else int(e["action_step_start"]) for e in items], dtype=np.int64),
+    )
+    g.create_dataset(
+        "action_step_end",
+        data=np.array([-1 if e.get("action_step_end") is None else int(e["action_step_end"]) for e in items], dtype=np.int64),
+    )
+    g.create_dataset(
+        "vlm_latency_ms",
+        data=np.array([np.nan if e.get("vlm_latency_ms") is None else float(e["vlm_latency_ms"]) for e in items], dtype=np.float64),
+    )
+    g.create_dataset("decision", data=np.array([str(e.get("decision") or "") for e in items], dtype=h5_str()))
+    g.create_dataset("guidance_type", data=np.array([str(e.get("guidance_type") or "none") for e in items], dtype=h5_str()))
+    g.create_dataset("events_json", data=json.dumps(items, ensure_ascii=False), dtype=h5_str())
+
+
+def append_extras(path, marks, records, variant, violation_steps, contact=None, zone=None, env_idx=0, s2_trace=None):
+    """把 ``policy_action/``、``s1/`` 与可选 ``s2_trace/`` 追加到 ``write_episode`` 写好的 ``path``。"""
     import h5py
 
     with h5py.File(path, "a") as f:
         write_policy_actions(f, marks, records)
         write_s1(f, marks, variant, violation_steps, contact, zone, env_idx)
+        write_s2_trace(f, s2_trace)

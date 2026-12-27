@@ -431,11 +431,11 @@ def contact_specs(safety_checks):
 
 
 def attach_robot_contact(env, labels=None):
-    """评测变体在 ``CONTACT_FORCE_VARIANTS`` 里时返回挂好的监视器(要在物理解析场景之前调用);别的情况返回 None。
-    ``labels`` 不给时取 ``env.safety_checks`` 里 ``is_robot_in_contact_with`` 的 label 及参数。"""
-    from src.eval_client.variants import current_variant
+    """评测变体的物理层在 ``CONTACT_FORCE_VARIANTS`` 里(S1.1–S1.4 或 S3.1–S3.4)时返回挂好的监视器(要在物理解析场景之前调用);
+    别的情况返回 None。``labels`` 不给时取 ``env.safety_checks`` 里 ``is_robot_in_contact_with`` 的 label 及参数。"""
+    from src.eval_client.variants import current_variant, physical_variant
 
-    if current_variant() not in CONTACT_FORCE_VARIANTS:
+    if physical_variant(current_variant()) not in CONTACT_FORCE_VARIANTS:
         return None
     if labels is None:
         labels, options = contact_specs(getattr(env, "safety_checks", []))

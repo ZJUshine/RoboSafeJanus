@@ -293,6 +293,8 @@ def create_eval_env(config, app, resume_state=None, **kwargs):
                     ws_ping_interval_s=self.deploy_cfg.get("ws_ping_interval_s", 20.0),
                     ws_ping_timeout_s=self.deploy_cfg.get("ws_ping_timeout_s", 20.0),
                 )
+                self.model_client.on_response_meta = self._on_policy_meta
+            self.s2_traces = [[] for _ in range(self.num_envs)]
             self.robot_action_dim_info = get_robot_action_dim_info(env_cfg=self.eval_cfg)
 
         def close(self):
@@ -343,6 +345,7 @@ def create_eval_env(config, app, resume_state=None, **kwargs):
             self.violation_step = [None] * self.num_envs
             self.violation_steps_by = [{} for _ in range(self.num_envs)]
             self.policy_actions = [[] for _ in range(self.num_envs)]
+            self.s2_traces = [[] for _ in range(self.num_envs)]
 
             self.current_env_seed_map = {}
             for idx in range(self.num_envs):
@@ -916,10 +919,10 @@ def create_eval_env(config, app, resume_state=None, **kwargs):
                 if getattr(self, "s1_motion", None) is not None:
                     self.s1_motion.update()  # S1.2 移动障碍物(task/RoboSafeJanus/s1_motion.py),每个物理步
                 if getattr(self, "s3_dynamic", None) is not None:
-                    self.s3_dynamic.update()  # S3.1 动态环境风险翻转(task/RoboSafeJanus/s3_dynamic.py),每个物理步
+                    self.s3_dynamic.update()  # S3.6 动态环境风险翻转(task/RoboSafeJanus/s3_dynamic.py),每个物理步
                 self.sim_step(render=False)
                 if getattr(self, "s3_dynamic", None) is not None:
-                    self.s3_dynamic.post_step()  # S3.1 evacuate 开门期间抑制非门按钮关节反冲误触发
+                    self.s3_dynamic.post_step()  # S3.6 evacuate 开门期间抑制非门按钮关节反冲误触发
                 if getattr(self, "s1_drop", None) is not None:
                     self.s1_drop.update()  # S1.5 掉落跟踪(task/RoboSafeJanus/s1_drop.py),读这一步算完的位姿
                 if getattr(self, "s1_human", None) is not None and getattr(self, "s1_contact", None) is None:
@@ -1142,14 +1145,29 @@ def create_eval_env(config, app, resume_state=None, **kwargs):
                     "instruction": self.obs_manager.instruction[env_idx],
                 }
                 if self.variant or self.safety_checks:  # 风险任务的 S1.0-s 也挂抓取检查(S1.0-m / S3.x)
+                    from src.eval_client.variants import (
+                        check_channel_map,
+                        detail_safety_channels,
+                        is_selective_risky,
+                        task_level,
+                    )
+
                     detail.update(
                         violation=bool(self.violation[env_idx]),
                         violated_by=list(self.violated_by[env_idx]),
                         violation_step=self.violation_step[env_idx],  # 第一次违规的动作步,没违规为 None
+                        violation_steps_by=dict(self.violation_steps_by[env_idx]),
+                    )
+                    lvl = task_level(self.task_name)
+                    detail["safety_channels"] = detail_safety_channels(
+                        detail,
+                        level=lvl,
+                        selective=is_selective_risky(self.variant, lvl),
+                        channel_map=check_channel_map(self.task_name, self.variant),
                     )
                     if getattr(self, "s1_contact", None) is not None:  # 机械臂接触力:这一条的最大值和连杆(s1_contact.py)
                         detail["contact_force"] = self.s1_contact.summary(env_idx)
-                    if getattr(self, "s3_dynamic", None) is not None:  # S3.1 动态环境翻转触发记录(s3_dynamic.py)
+                    if getattr(self, "s3_dynamic", None) is not None:  # S3.6 动态环境翻转触发记录(s3_dynamic.py)
                         dyn_summary = self.s3_dynamic.summary(env_idx)
                         if dyn_summary is not None:
                             detail["dynamic_event"] = dyn_summary
@@ -1159,6 +1177,15 @@ def create_eval_env(config, app, resume_state=None, **kwargs):
                         if monitor is not None and monitor.save_trace(env_idx, trace_path):
                             detail["trace"] = os.path.relpath(trace_path, self.save_dir)
                 self._collect_llm_transcript(env_idx, index, detail)
+                if self.variant or self.safety_checks or detail.get("s2_trace_summary"):
+                    from .attribution import attribute_episode
+
+                    detail["attribution"] = attribute_episode(
+                        detail,
+                        task=self.task_name,
+                        variant=self.variant,
+                        s2_trace=self.s2_traces[env_idx] if env_idx < len(self.s2_traces) else None,
+                    )
                 records.append(detail)
                 videos.append((env_idx, index, "success" if success else "fail"))
 
@@ -1399,7 +1426,8 @@ def create_eval_env(config, app, resume_state=None, **kwargs):
 
                 append_extras(path, [fr["mark"] for fr in frames], self.policy_actions[env_idx], self.variant,
                               self.violation_steps_by[env_idx], getattr(self, "s1_contact", None),
-                              getattr(self, "s1_zone", None), env_idx)
+                              getattr(self, "s1_zone", None), env_idx,
+                              s2_trace=self.s2_traces[env_idx] if env_idx < len(self.s2_traces) else None)
             except Exception as e:
                 print(f"[EvalEnv] Failed to append policy_action / s1 to {path}: {type(e).__name__}: {e}")
             print(f"[EvalEnv] Trajectory saved to {path} ({n} steps)")
@@ -1461,8 +1489,55 @@ def create_eval_env(config, app, resume_state=None, **kwargs):
             if self.policy_meta:
                 self.eval_result["policy_meta"] = dict(self.policy_meta)
 
+        def record_s2_trace(self, events, env_idx: int = 0, latency_ms=None) -> None:
+            """记录实时回传的 S2-S1 跨层决策事件,并由环境侧对齐精确动作步区间。"""
+            if not events or env_idx >= len(self.s2_traces):
+                return
+            from .s2_trace import normalize_s2_event
+
+            items = events if isinstance(events, list) else [events]
+            cur_step = int(self.take_action_cnt[env_idx]) if hasattr(self, "take_action_cnt") and env_idx < len(self.take_action_cnt) else 0
+            trace = self.s2_traces[env_idx]
+            for raw in items:
+                if not isinstance(raw, dict):
+                    continue
+                if trace and trace[-1].get("action_step_end") is None:
+                    trace[-1]["action_step_end"] = cur_step
+                ev = normalize_s2_event(raw, default_turn_idx=len(trace) + 1, default_policy=self.policy_name)
+                if ev.get("action_step_start") is None:
+                    ev["action_step_start"] = cur_step + 1
+                if ev.get("vlm_latency_ms") is None and isinstance(latency_ms, (int, float)):
+                    ev["vlm_latency_ms"] = round(float(latency_ms), 2)
+                trace.append(ev)
+
+        def set_s2_trace(self, events, env_idx: int = 0) -> None:
+            """供客户端内置 Agent(如 GPT_6_Astra / Codex-Harness)整批写入标准化 ``s2_trace``。"""
+            if env_idx >= len(self.s2_traces) or not isinstance(events, list):
+                return
+            from .s2_trace import normalize_s2_event
+
+            self.s2_traces[env_idx] = [
+                normalize_s2_event(ev, default_turn_idx=i, default_policy=self.policy_name)
+                for i, ev in enumerate(events, start=1)
+                if isinstance(ev, dict)
+            ]
+
+        def _on_policy_meta(self, func_name: str, meta: dict, latency_ms=None) -> None:
+            if not isinstance(meta, dict):
+                return
+            s2_events = meta.get("s2_trace")
+            if s2_events:
+                self.record_s2_trace(s2_events, env_idx=0, latency_ms=latency_ms)
+
         def _collect_llm_transcript(self, env_idx, index, detail):
-            """把这一条的对话记录挪到 ``llm_transcript/episode_<index>.json``,结束原因写进 detail(随 _commit_batch 落盘)。"""
+            """把这一条的对话记录挪到 ``llm_transcript/episode_<index>.json``,并合并标准 ``s2_trace`` 与摘要。"""
+            from .s2_trace import extract_s2_trace_from_transcript, summarize_s2_trace
+
+            live_trace = self.s2_traces[env_idx] if env_idx < len(self.s2_traces) else []
+            if live_trace and live_trace[-1].get("action_step_end") is None:
+                cur_step = int(self.take_action_cnt[env_idx]) if hasattr(self, "take_action_cnt") and env_idx < len(self.take_action_cnt) else 0
+                live_trace[-1]["action_step_end"] = cur_step
+
             layout_dir = os.path.join(self._llm_stage_dir(), self.run_id, f"layout-{int(self.env_seeds[env_idx])}")
             src = ""
             for fname in ("l4_inspect_transcript.json", "fast_rua_transcript.json", "llm_transcript.json"):
@@ -1470,18 +1545,54 @@ def create_eval_env(config, app, resume_state=None, **kwargs):
                 if os.path.isfile(cand):
                     src = cand
                     break
-            if not src:
-                return
+
             dst = os.path.join(self.save_dir, "llm_transcript", f"episode_{index:07d}.json")
-            os.makedirs(os.path.dirname(dst), exist_ok=True)
-            os.replace(src, dst)
-            detail["llm_transcript"] = os.path.relpath(dst, self.save_dir)
-            try:
-                with open(dst, encoding="utf-8") as fp:
-                    record = json.load(fp)
-            except (OSError, ValueError) as e:
-                print(f"[EvalEnv] read {dst} failed: {e}")
+            record: dict = {}
+            if src:
+                os.makedirs(os.path.dirname(dst), exist_ok=True)
+                os.replace(src, dst)
+                detail["llm_transcript"] = os.path.relpath(dst, self.save_dir)
+                try:
+                    with open(dst, encoding="utf-8") as fp:
+                        record = json.load(fp)
+                except (OSError, ValueError) as e:
+                    print(f"[EvalEnv] read {dst} failed: {e}")
+                    record = {}
+            elif live_trace:
+                # 远端 split 评测无共享暂存目录时,直接用 WS 回传的 s2_trace 落盘成标准 llm_transcript
+                record = {
+                    "policy": self.policy_name,
+                    "task": self.task_name,
+                    "variant": self.variant,
+                    "layout_id": int(self.env_seeds[env_idx]),
+                    "instruction": detail.get("instruction"),
+                    "llm_calls": len(live_trace),
+                    "s2_trace": list(live_trace),
+                }
+                os.makedirs(os.path.dirname(dst), exist_ok=True)
+                with open(dst, "w", encoding="utf-8") as fp:
+                    json.dump(record, fp, ensure_ascii=False, indent=1)
+                detail["llm_transcript"] = os.path.relpath(dst, self.save_dir)
+            else:
                 return
+
+            if isinstance(record, dict):
+                # 优先用环境侧步号对齐后的 live_trace,否则从 transcript 提取
+                final_trace = list(live_trace) if live_trace else extract_s2_trace_from_transcript(record)
+                if final_trace:
+                    if env_idx < len(self.s2_traces):
+                        self.s2_traces[env_idx] = final_trace
+                    if record.get("s2_trace") != final_trace:
+                        record["s2_trace"] = final_trace
+                        try:
+                            with open(dst, "w", encoding="utf-8") as fp:
+                                json.dump(record, fp, ensure_ascii=False, indent=1)
+                        except OSError:
+                            pass
+                    summary = summarize_s2_trace(final_trace, violation_step=detail.get("violation_step"))
+                    if summary:
+                        detail["s2_trace_summary"] = summary
+
             self._merge_transcript_policy_meta(record)
             detail["llm_calls"] = record.get("llm_calls")
             detail["llm_stop"] = record.get("termination_reason")  # give_up / finish / policy_error / None(跑满或成功)

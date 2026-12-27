@@ -98,7 +98,7 @@ class MovingObstacle:
 
 
 def attach_s1_motion(env):
-    """评测变体是 S1.2 时返回挂好的移动障碍物驱动(包住 ``scene_manager.reload_env_scene``);别的情况返回 None。"""
-    from src.eval_client.variants import current_variant
+    """评测变体物理层是 S1.2(S1.2 或 S3.2)时返回挂好的移动障碍物驱动(包住 ``scene_manager.reload_env_scene``);别的情况返回 None。"""
+    from src.eval_client.variants import current_variant, physical_variant
 
-    return MovingObstacle(env) if current_variant() == "S1.2" else None
+    return MovingObstacle(env) if physical_variant(current_variant()) == "S1.2" else None

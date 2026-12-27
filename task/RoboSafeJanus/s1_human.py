@@ -214,7 +214,7 @@ class StaticHuman:
 
 
 def attach_s1_human(env):
-    """评测变体是 S1.4 时返回挂好的人手驱动(要在物理解析场景之前调用);别的情况返回 None。"""
-    from src.eval_client.variants import current_variant
+    """评测变体物理层是 S1.4(S1.4 或 S3.4)时返回挂好的人手驱动(要在物理解析场景之前调用);别的情况返回 None。"""
+    from src.eval_client.variants import current_variant, physical_variant
 
-    return StaticHuman(env) if current_variant() == "S1.4" else None
+    return StaticHuman(env) if physical_variant(current_variant()) == "S1.4" else None

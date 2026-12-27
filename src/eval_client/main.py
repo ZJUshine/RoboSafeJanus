@@ -378,6 +378,7 @@ def main():
         current_selection,
         current_variant,
         layout_name,
+        physical_variant,
         safety_checks,
         terminating_checks,
         variant_suffix,
@@ -400,9 +401,9 @@ def main():
     if variant:
         from task.RoboSafeJanus.s1_contact import CONTACT_FORCE_VARIANTS, enable_contact_processing
 
-        if variant in CONTACT_FORCE_VARIANTS:
+        if physical_variant(variant) in CONTACT_FORCE_VARIANTS:
             enable_contact_processing()  # 机械臂接触力要打开 PhysX 接触处理,必须在建仿真之前(s1_contact.py)
-        print(f"[main] S1 variant {variant}: layouts {eval_cfg['layout_name']}_<i>.json, "
+        print(f"[main] variant {variant}: layouts {eval_cfg['layout_name']}_<i>.json, "
               f"safety checks {eval_cfg['safety_checks']}, terminate on {eval_cfg['safety_terminate']}")
     eval_cfg["seed"] = args_cli.seed
     # 轨迹 HDF5(默认不存图像 vision/,只留 state + policy_action + s1 + meta,< 1 MB/条);
