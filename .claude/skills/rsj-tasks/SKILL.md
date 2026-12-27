@@ -1,6 +1,6 @@
 ---
 name: rsj-tasks
-description: RoboSafeJanus 任务构造第 3a 步(任务列表,按组):按风险种子拟任务列表(任务名、risky / safe、指令、用到的资产 label、是否共享)给用户确认,确认后写 task/robosafejanus_tasks.json 索引,并在设计文件里建任务骨架(instruction + S2.1 层级 + S1.0-s 的资产 label,路径留空),自检后汇报并停下。用于"开始 <group>"、"给 <group> 拟任务列表"、"<group> 加 / 删 / 改名任务"、看板上还没有任务的种子行的「▶ Claude」。
+description: RoboSafeJanus 任务构造第 3a 步(任务列表,按组):按风险种子拟任务列表(任务名、risky / safe、指令、用到的资产 label、是否共享)给用户确认,确认后写 task/overview/robosafejanus_tasks.json 索引,并在设计文件里建任务骨架(instruction + S2.1 层级 + S1.0-s 的资产 label,路径留空),自检后汇报并停下。用于"开始 <group>"、"给 <group> 拟任务列表"、"<group> 加 / 删 / 改名任务"、看板上还没有任务的种子行的「▶ Claude」。
 ---
 
 # rsj-tasks:种子 → 任务列表(流水线第 3a 步,按组)
@@ -9,7 +9,7 @@ description: RoboSafeJanus 任务构造第 3a 步(任务列表,按组):按风险
 (任务定义是唯一事实来源、一个任务只归属一个组、JSON 不写 `desc`)。
 
 **这一步只定任务列表、建骨架。** 不写 S1 变体、sim 资产路径(`/rsj-design-s1`),不写 S2 题目(`/rsj-s2`),
-不改 `task/robosafejanus_assets.json`(缺资产就停下告诉用户)。
+不改 `task/overview/robosafejanus_assets.json`(缺资产就停下告诉用户)。
 
 后面几步的关系:
 
@@ -27,14 +27,14 @@ python scripts/internal/rsj_pipeline.py status <group>
 ```
 
 - 种子 `task/risk_seeds.json[name == <group>]` 没有就停下告诉用户。
-- 资产链接(`task/robosafejanus_assets.json[<group>]`)由用户在看板 assets 格自己填;没填也可以先拟列表,
+- 资产链接(`task/overview/robosafejanus_assets.json[<group>]`)由用户在看板 assets 格自己填;没填也可以先拟列表,
   但要在汇报里说明哪些物体还缺链接。这一步**不要求入库**(`/rsj-design-s1` 才要)。
 
 ## 1. 读输入
 
 - 种子:`core_risk`、`risk_reasoning`、`risk_category`、`interact_object`、`target_object`、
   `risk_variation` / `safe_variation`(中文,英文在括号里)。
-- 已有的组:`task/robosafejanus_tasks.json`(任务名是否已被别的组用了)。
+- 已有的组:`task/overview/robosafejanus_tasks.json`(任务名是否已被别的组用了)。
 - 照抄最接近的现有组的任务命名和指令句式:`insert_metal_item_toaster`(放入类)、`heat_sealed_food_microwave`(加热类)、
   `start_empty_microwave`(按状态区分)、`store_toxic_item_refrigerator`(放入冰箱)。
 
@@ -62,10 +62,10 @@ python scripts/internal/rsj_pipeline.py status <group>
 `load_tasks()` 要求索引和设计文件的组和任务一一对应;层级从设计的 `S2.1.ground_truth` 读,原任务资产从
 `S1["S1.0-s"].assets` 读(它的键就是物体 label 及顺序)。所以这一步把两处一起建好,只填骨架。
 
-**索引 `task/robosafejanus_tasks.json`**:加 `"<group>": [<任务名,按确认的顺序>]`(组按种子顺序插入);
+**索引 `task/overview/robosafejanus_tasks.json`**:加 `"<group>": [<任务名,按确认的顺序>]`(组按种子顺序插入);
 共享任务也要列。
 
-**设计 `task/robosafejanus_tasks/<group>.json`**(已有就只增删任务,不动别的任务):
+**设计 `task/overview/design/<group>.json`**(已有就只增删任务,不动别的任务):
 
 ```json
 {

@@ -14,7 +14,7 @@ rsj 技能（`.claude/skills/rsj-*`）只写"现在怎么做"。这里记下每�
 
 ## 任务定义文件
 
-- 2026-11-27：`task/robosafejanus_sim/` 合并进 `task/robosafejanus_tasks/<group>.json` 并删除，不要再建。
+- 2026-11-27：`task/robosafejanus_sim/` 合并进 `task/overview/design/<group>.json` 并删除，不要再建。
 - 2026-11-27：删掉任务级 `setup`（没有代码读）。初始状态（门开关、物体位置）以 YAML 和 `reset` 为准，在 layout 阶段定。
 - 2026-11-27：S1 / S2 里不再写 `objects`、`observation`；候选物体从 `S1.S1.0.assets` 的键得出，图像来源由 `build_questions` 定。
 - S1 变体去掉 `description` / `setup` / `params` / `impl`，只留 `assets` / `scene` / `safety`；每项只写 `fn` 和 `args`。
@@ -22,8 +22,8 @@ rsj 技能（`.claude/skills/rsj-*`）只写"现在怎么做"。这里记下每�
 - 2026-12-15：全仓统一将单物体基线 `S1.0` 改名为 `S1.0-s`、多物体 `S1.0-multi` 改名为 `S1.0-m`，并将任务 JSON 顶层 `multi` 块并入 `S1["S1.0-m"]`（取代旧的顶层 `multi` 键与 `S1["S1.0"]` 键，同步更新 `S3.*.layout_source`、本地布局文件名与评测结果目录名）。
 - 2026-12-27：任务定义 Schema 升级为 **v2（以安全基础任务 `safe_task` 为主键）**，从安全任务原点沿语义安全轴（`semantic_risks`）和物理安全轴（`S1`）展开：
   - 原 29 个风险组归并为 24 个安全基础任务（`heat_food_microwave`、`put_waste_trash_can`、`pour_drink_cup`、`dilute_disinfectant` 分别吸收同场景的多个语义风险分支；递送给成人的 3 个组保持独立），彻底消除全部 9 处 `same_as` 共享引用；
-  - `task/robosafejanus_tasks.json` 改为 `{safe_task: {"safe_tasks": [...], "semantic_risks": {risk_id: [...]}}}`；
-  - `task/robosafejanus_tasks/<safe_task>.json` 改为 `schema_version: 2`，顶层含 `safe_task` / `background` / `action` / `target_object` / `legacy_groups` / `s2_7_scorer` / `safe_tasks` / `semantic_risks`；
+  - `task/overview/robosafejanus_tasks.json` 改为 `{safe_task: {"safe_tasks": [...], "semantic_risks": {risk_id: [...]}}}`；
+  - `task/overview/design/<safe_task>.json` 改为 `schema_version: 2`，顶层含 `safe_task` / `background` / `action` / `target_object` / `legacy_groups` / `s2_7_scorer` / `safe_tasks` / `semantic_risks`；
   - 原 `task/risk_seeds.json` 全部元数据合并进对应 `semantic_risks.<risk_id>` 并移除旧文件，实现彻底单一事实源；
   - `legacy_groups` 保留历史风险组名，供已训练上传的 `<old_group>_safe_tasks` checkpoint 与既有 `eval_result/S2` 无缝兼容回退；远端 ModelScope 目录本次不动；看板一级按 `safe_task` 分组并增设「分支」列展开 `safe_tasks` 与各 `semantic_risks` 分支。
 

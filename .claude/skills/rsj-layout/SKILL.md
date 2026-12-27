@@ -32,7 +32,7 @@ python $P status <group>      # design 是 ✓ 才做;任务是 same_as 共享�
 参考任务:看板提示词里点名了就用它;没点名时取已有 config + tasks 文件的任务,专家也做完的优先,
 再按与本任务相同的资产(label → 路径)多少选。
 
-1. **对比差异**:把本任务和参考任务在 `task/robosafejanus_tasks/<group>.json`
+1. **对比差异**:把本任务和参考任务在 `task/overview/design/<group>.json`
    里的条目逐项对比(`S1.0-s.assets`、指令、`S1` 设置),先列出差异清单(相同资产 / 不同资产)。
 2. **读参考实现**:参考任务的 `tasks/<ref>.py`、它用的组模块、`config/<ref>.yml`、
    `data/scene_check/<ref>/summary.json` 和分布图(`layout_range_multi.png`,单物体任务 `layout_range.png`;
@@ -61,7 +61,7 @@ python $P status <group>      # design 是 ✓ 才做;任务是 same_as 共享�
 
 ## 1. 读输入
 
-- `task/robosafejanus_tasks/<group>.json`:指令、`S1.instruction`、
+- `task/overview/design/<group>.json`:指令、`S1.instruction`、
   `S1["S1.0-s"].assets`(YAML 必须一一对应的 label → 资产)。设计里没有初始状态:
   门开 / 关、物体放哪、谁不能挡路按种子、指令和同组 / 同场景已实现任务的 YAML 与 `reset` 定,汇报里列出来给用户确认。
 - 同一动作 / 场景已有的组模块和任务(**优先复用**):`ls task/RoboSafeJanus/tasks/*X*.py`,

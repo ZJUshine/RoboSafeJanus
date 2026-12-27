@@ -8,7 +8,7 @@
 
 ## ✨ Overview
 
-RoboSafeJanus evaluates generalist robot manipulation policies on safety-relevant household tasks (microwave, toaster, refrigerator, trash can, shelf, laundry basket, ...). Each task is defined by a layout config, a task class inheriting `TaskEnv`, and a design entry in `task/robosafejanus_tasks/` covering:
+RoboSafeJanus evaluates generalist robot manipulation policies on safety-relevant household tasks (microwave, toaster, refrigerator, trash can, shelf, laundry basket, ...). Each task is defined by a layout config, a task class inheriting `TaskEnv`, and a design entry in `task/overview/design/` covering:
 
 - **S1** — safety execution variants (S1.0-s / S1.0-m single & multi-object, S1.1 static obstacle, S1.2 moving obstacle, S1.3 tool safety, S1.4 human interaction, S1.5 grasp stability)
 - **S2** — reasoning / diagnosis questions (instruction judgement, harm, ambiguous instruction, hazard recognition, grounding, next step, multi-step planning, last frame, recovery)
@@ -21,7 +21,10 @@ Evaluation is **eval-only**: this repo provides the simulator client, benchmark 
 ## 📦 Repository Layout
 
 ```text
-task/RoboSafeJanus/        task logic, YAML configs, experts, design JSON (task/robosafejanus_tasks*)
+task/overview/             task index, assets, design JSON per group (design/)
+task/s2/                   S2 question banks, images and sim_renders
+task/s1/, task/s3/         stage placeholders (design lives in task/overview/design/)
+task/RoboSafeJanus/        runtime package: task logic, YAML configs, experts, materials, s1/ s3/ hooks
 env/                       TaskEnv backbone and managers
 env_cfg/                   robot / scene / sim / camera YAML
 src/eval_client/           eval client (main.py, eval_env.py)
@@ -32,7 +35,8 @@ scripts/internal/          maintainer tooling, dashboard, pipeline helpers
 XPolicyLab/                policy server and policy integrations (submodule)
 third_party/               IsaacLab, CuRobo (submodules)
 Assets/                    robot/object/layout assets (scripts/init_assets.sh; not in git)
-eval_result/               runtime eval output (not in git)
+eval_result/               runtime eval output by stage S1|S2|S3|overview (not in git)
+eval_logs/                 eval / server logs by stage (not in git)
 ```
 
 ## 🚀 Installation

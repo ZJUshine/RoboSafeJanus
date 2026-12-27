@@ -64,7 +64,7 @@ bash scripts/collect_data.sh <task> <小批量条数> <gpu> --save_fail_video --
 
 ```bash
 python scripts/internal/task_success_spec.py --task <task>            # 对照
-python scripts/internal/task_success_spec.py --task <task> --write    # 写进 task/robosafejanus_tasks/<group>.json 该任务的 S1["S1.0-s"].success
+python scripts/internal/task_success_spec.py --task <task> --write    # 写进 task/overview/design/<group>.json 该任务的 S1["S1.0-s"].success
 python scripts/internal/check_task_alignment.py --only code,config --task <task>
 ```
 

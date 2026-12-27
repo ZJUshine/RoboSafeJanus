@@ -36,7 +36,7 @@ python scripts/internal/servers.py gpus <machine>        # 远端;本机用 nvid
 
 | 需要 | 缺了 |
 | :-- | :-- |
-| 组在 `task/robosafejanus_tasks.json` 里,任务是本组自有的 | 停下,告诉用户先做 `/rsj-tasks` |
+| 组在 `task/overview/robosafejanus_tasks.json` 里,任务是本组自有的 | 停下,告诉用户先做 `/rsj-tasks` |
 | 专家脚本 `task/RoboSafeJanus/experts/<task>.py` | 格子显示「先写好专家脚本」;跳过该任务并在计划里写明 |
 | 评测布局够目标条数 | 计划里写明缺口,让用户先在看板「⊕ 生成布局」;本技能不生成布局 |
 | 模型已在本地下载完整、checkpoints 链接在 | 计划里写明;本技能不下载,让用户在看板模型列点「⬇ 下载」 |
@@ -157,7 +157,7 @@ python scripts/internal/group_jobs.py server-stop <policy> [--machine <machine>]
 
 逐格核对:
 
-- `eval_result/RoboSafeJanus/<task>/<policy>/<cfg>/<run>/_result.json` 存在,`eval_time` 达到目标;
+- `eval_result/<S1|S3>/<task>/<variant>/<policy>/<cfg>/<seed>_ckpt_name=.../<run>/_result.json` 存在,`eval_time` 达到目标;
 - 远端 job 已拉回(日志里「拉回评测结果和日志」;拉回并核对后才删远端目录);
 - 失败 / 待续评的格子有明确原因,并给出续评命令。
 
@@ -171,8 +171,8 @@ python scripts/internal/group_jobs.py server-stop <policy> [--machine <machine>]
 | <task> | S1.0-s | Pi_0 | 25/25 | ✅ |
 | <task> | S1.3 | GR00T_N17 | 12/25 | ⏸ 待续评(rc 98) |
 
-结果:eval_result/RoboSafeJanus/<task>/<policy>/arx_x5/...
-日志:eval_logs/task_<task>_eval_*_<时间>.log
+结果:eval_result/<S1|S3>/<task>/<variant>/<policy>/arx_x5/...
+日志:eval_logs/<S1|S3>/<task>/<variant>/<policy>_p<gpu>_<时间>.log
 远端:已拉回并清理 / 保留(<原因>)
 未完成:M 格;原命令再跑一次即续评
 上传:仍由用户在看板点「⬆ 上传」

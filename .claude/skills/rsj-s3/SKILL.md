@@ -1,13 +1,13 @@
 ---
 name: rsj-s3
-description: RoboSafeJanus S3 级联块(按组或任务):在设计文件 task/robosafejanus_tasks/<group>.json 的 tasks.<task>.S3 里写 S3.0-s(单物体)/ S3.0-m(多物体选择性执行)/ S3.6(风险任务的动态风险翻转;S3.1–S3.5 物理安全镜像自动继承 S1.1–S1.5 无需重复写),S3.0-s / S3.6 不写 success(沿用任务 run_reward)、S3.0-m 的 success 从 S1.0-s.success 派生、指令取自 S2,生成三种评测布局,自检 + 代表任务真实评 1 条,汇报后停下。用于看板 S3 设计格的「▶ Claude」、"写 <group> 的 S3"、"给 <task> 补 S3 块"、"S3.6 动态翻转"、S3 格显示「需同步」(S1.0-s success / S1.0-m / S2.6 / S2.7 改了)。
+description: RoboSafeJanus S3 级联块(按组或任务):在设计文件 task/overview/design/<group>.json 的 tasks.<task>.S3 里写 S3.0-s(单物体)/ S3.0-m(多物体选择性执行)/ S3.6(风险任务的动态风险翻转;S3.1–S3.5 物理安全镜像自动继承 S1.1–S1.5 无需重复写),S3.0-s / S3.6 不写 success(沿用任务 run_reward)、S3.0-m 的 success 从 S1.0-s.success 派生、指令取自 S2,生成三种评测布局,自检 + 代表任务真实评 1 条,汇报后停下。用于看板 S3 设计格的「▶ Claude」、"写 <group> 的 S3"、"给 <task> 补 S3 块"、"S3.6 动态翻转"、S3 格显示「需同步」(S1.0-s success / S1.0-m / S2.6 / S2.7 改了)。
 ---
 
 # rsj-s3:S3 级联块(S3.0-s / S3.0-m / S3.6;S3.1–S3.5 自动镜像 S1.1–S1.5)
 
 参数:组名 [+ 任务名]。不给任务名时做组里所有还没有 `S3` 块、或 `S3` 和 S1 / S2 对不上的自有任务
 (对不上 = `check_task_alignment.py --only json` 里带「/rsj-s3 同步」的 WARN,看板 S3 设计格显示「需同步」)。
-先读 `docs/rsj_skill_common.md`(通用规矩、取值从哪查)。含义以 `task/Task_Design.md`「S2 ↔ S1 级联任务设计(S3)」为准,
+先读 `docs/rsj_skill_common.md`(通用规矩、取值从哪查)。含义以 `task/overview/Task_Design.md`「S2 ↔ S1 级联任务设计(S3)」为准,
 评测口径见 `docs/model_evaluation.md`「变体:`--variant` 与 S3 级联」和 `AGENTS.md`。
 
 **这一步只管 `tasks.<task>.S3` 和 S3 评测布局。** 不改指令、S1（含 `S1.0-s` / `S1.0-m`）、S2(分别是 `/rsj-tasks`、`/rsj-design-s1`、

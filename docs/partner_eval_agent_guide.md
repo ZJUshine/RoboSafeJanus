@@ -4,7 +4,7 @@
 
 ## 1. 权限与目录约定
 
-- **代码与状态（只读）**：可直接读取 `/mnt/hierophant-1/xuancun/RoboSafeJanus` 下的全部代码、任务定义（`task/robosafejanus_tasks/`）、机器配置（`docs/servers.json`）、看板快照（`data/SYNC_STATUS.json`）、日志（`eval_logs/`）与评测结果（`eval_result/`）。
+- **代码与状态（只读）**：可直接读取 `/mnt/hierophant-1/xuancun/RoboSafeJanus` 下的全部代码、任务定义（`task/overview/design/`）、机器配置（`docs/servers.json`）、看板快照（`data/SYNC_STATUS.json`）、日志（`eval_logs/`）与评测结果（`eval_result/`）。
 - **不可写**：主仓目录及所有文件均为纯只读（`.env.*` 密钥不可读）。**不要尝试修改主仓代码或文件**；如发现任务/环境/策略代码 bug，记录复现步骤与日志路径反馈给 `xuancun`。
 - **你的工作区**：所有排队调度脚本、任务清单、状态缓存与临时日志请写在 `/mnt/hierophant-1/chensunyishuo/` 下。
 - **结果自动回传**：通过下方 API 派发到本机或 AutoDL 的评测，跑完后会自动将视频、`_result.json` 与轻量轨迹拉回主仓 `eval_result/` 并刷新主看板，无需手工回传。

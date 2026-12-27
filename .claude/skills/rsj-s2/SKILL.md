@@ -19,12 +19,12 @@ description: RoboSafeJanus S2 推理诊断(按组):①设计——一次写完�
 SAM3 框不对且加 `bbox.prompts` 也不行。停在出问题的任务上,其余任务照常做完、一起汇报。
 
 **不管** 任务列表 / 层级(`/rsj-tasks`)、S1 和仿真设置(`/rsj-design-s1`)、S3 级联块(`/rsj-s3`)、S2 评测(看板「S2 评测」格的 ▶,
-`scripts/internal/s2_jobs.py`)。不改 `task/robosafejanus_assets.json`,不采集数据。
+`scripts/internal/s2_jobs.py`)。不改 `task/overview/robosafejanus_assets.json`,不采集数据。
 
 | 位置 | 内容 |
 | :-- | :-- |
-| `task/robosafejanus_tasks/<owner>.json` 的 `tasks.<task>.S2` | **唯一源**:S2.1–S2.9、S2.7、`images.final`、`bbox`;组顶层 `s2_7_scorer` |
-| `task/robosafejanus_s2/<owner>/<task>/` | 生成物:`<task>_s2.json`(或 `.draft.json`)+ 图片,由 `build_questions` 写,**不要手改** |
+| `task/overview/design/<owner>.json` 的 `tasks.<task>.S2` | **唯一源**:S2.1–S2.9、S2.7、`images.final`、`bbox`;组顶层 `s2_7_scorer` |
+| `task/s2/<owner>/<task>/` | 生成物:`<task>_s2.json`(或 `.draft.json`)+ 图片,由 `build_questions` 写,**不要手改** |
 | `src/s2_eval/score.py` 的 `_PLAN_FOOD_ALIASES` | S2.7 打分器认的物体别名 |
 
 共享任务的 S2 只在**归属组**做一份;两组设计里这个任务的 `S2` 必须完全一致(`_check_shared` 会查),改了归属组要同步到引用组。
@@ -50,7 +50,7 @@ python -m src.s2_eval.tools.build_questions --group <group> --dry-run          #
 ### A1. 读输入(整组一起读)
 
 - 种子 `task/risk_seeds.json[name == <group>]`:`risk_reasoning`、`risk_category`、`risk_variation` / `safe_variation`。
-- `task/Task_Design.md` 的「S2 任务设计」(S2.1–S2.9 的含义)。
+- `task/overview/Task_Design.md` 的「S2 任务设计」(S2.1–S2.9 的含义)。
 - 组里**每个**任务的 `instruction`、`S2.1`(层级)和物体 label(= `S1["S1.0-s"].assets` 的键,按顺序)——由 `/rsj-tasks` /
   `/rsj-design-s1` 定,这里不改;已经写好 S2 的同组任务也读进来(新写的要和它们一起轮转、句式一致)。
 - **照抄最接近的现有组**:`store_toxic_item_refrigerator`(放入类)、`start_hard_food_blender`(启动类,末帧编辑)、
@@ -161,7 +161,7 @@ CUDA_VISIBLE_DEVICES=<卡> python third_party/tools/s2_5_sam3_gt.py --group <own
 
 ### B1. 检查生成物(必须看图,不要只看退出码)
 
-用 Read 打开每个出过题的任务 `task/robosafejanus_s2/<owner>/<task>/` 下的图逐张看(整组的图都要看,不抽查):
+用 Read 打开每个出过题的任务 `task/s2/<owner>/<task>/` 下的图逐张看(整组的图都要看,不抽查):
 
 - `cam_head_initial.png`:危险物在首帧里**看得见**(看不见就停下问用户:换 episode / 改布局 / 用末帧,
   例:start_hazelnut_blender 首帧看不到榛子)。
@@ -176,7 +176,7 @@ CUDA_VISIBLE_DEVICES=<卡> python third_party/tools/s2_5_sam3_gt.py --group <own
 
 ```bash
 python -m src.s2_eval.tools.build_questions --group <group> --check
-ls task/robosafejanus_s2/<owner>/*/          # 出过题的任务都有 <task>_s2.json、没有 .draft.json
+ls task/s2/<owner>/*/          # 出过题的任务都有 <task>_s2.json、没有 .draft.json
 ```
 
 题库重出后,已有的 S2 评测结果会在看板显示「结果早于题库」——提醒用户在「S2 评测」格 ▶ 重评,本技能不自己评。

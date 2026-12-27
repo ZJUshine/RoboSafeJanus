@@ -13,7 +13,7 @@
 | 脚本专家(cuRobo) | `scripts/collect_data.sh` / `collect_data_parallel.sh` | `src/data_collect/expert_collection.py`   | 边执行边渲染相机,直接写 HDF5 | 否                                | `100000`  | `data/RoboSafeJanus-Benchmark-Preview/HDF5/<group>/<level>/<task>/<config>/`        |
 | PICO 遥操作     | `scripts/teleop_collect.sh`                            | `src/data_collect/teleop_collection.py` | 只录关节指令(不渲染观测相机)   | **是**,`scripts/teleop_replay.sh` | `200000`  | `data/RoboSafeJanus-Benchmark-Preview/HDF5/<group>/<level>/<task>/<config>_teleop/` |
 
-`<group>/<level>` 来自任务定义(入口 `task/robosafejanus_tasks.json` 列出组和子任务,内容在 `task/robosafejanus_tasks/<group>.json`,由 `benchmark_layout.load_tasks()` 合成):`<group>` 为任务所在组(如 `heat_X_microwave`),`<level>` 为 `safe_tasks` 或 `risky_tasks`,由 `src/data_collect/benchmark_layout.py` 计算(`python src/data_collect/benchmark_layout.py data/RoboSafeJanus-Benchmark-Preview/HDF5 <task>` 打印任务目录)。不在 JSON 中的任务、以及 `--save_dir` 不是 `RoboSafeJanus-Benchmark-Preview/HDF5` 或旧根目录时(如 `_shards/<task>/w<k>`、`/tmp/smoke`),仍是 `<save_dir>/<task>/`。
+`<group>/<level>` 来自任务定义(入口 `task/overview/robosafejanus_tasks.json` 列出组和子任务,内容在 `task/overview/design/<group>.json`,由 `benchmark_layout.load_tasks()` 合成):`<group>` 为任务所在组(如 `heat_X_microwave`),`<level>` 为 `safe_tasks` 或 `risky_tasks`,由 `src/data_collect/benchmark_layout.py` 计算(`python src/data_collect/benchmark_layout.py data/RoboSafeJanus-Benchmark-Preview/HDF5 <task>` 打印任务目录)。不在 JSON 中的任务、以及 `--save_dir` 不是 `RoboSafeJanus-Benchmark-Preview/HDF5` 或旧根目录时(如 `_shards/<task>/w<k>`、`/tmp/smoke`),仍是 `<save_dir>/<task>/`。
 
 ```
 脚本专家:   collect_data.sh ──► expert_collection.py ──► data/RoboSafeJanus-Benchmark-Preview/HDF5/<group>/<level>/<task>/<config>/{data,preview_video,layout}
@@ -48,9 +48,9 @@
 | `src/data_collect/upload_lerobot_to_modelscope.py`                | 把 `data/RoboSafeJanus-Benchmark-Preview/Lerobot` 的 v30/v21 导出同步到 ModelScope 私有 dataset 仓库 | 一般不改               |
 | `src/data_collect/lerobot_v30_to_v21.py`                          | 从同任务的 LeRobot v3.0 导出派生 v2.1(`export_lerobot.sh` 调用)                | 一般不改               |
 | `src/data_collect/upload_common.py`                               | 上传共用:本地 → 远端 `HDF5/<task>/` 路径映射、dry-run 计划 | 一般不改               |
-| `src/data_collect/sync_instructions.py`                           | 把已采集 hdf5 的 `instruction` 原地改成 `task/robosafejanus_tasks/<group>.json` 中的指令 | 确认一组任务的指令后   |
-| `scripts/internal/task_success_spec.py`                           | 从 `run_reward` 提取成功判定,写进 `task/robosafejanus_tasks/<group>.json` 各任务的 `S1.S1.0.success`(只写判定本身,判定含义见 `docs/task_success_specs.md`) | 改了任务的 `run_reward` 后 |
-| `scripts/internal/check_task_alignment.py`                        | 检查代码 / 配置 / 数据 / 远端仓库是否与任务定义(`task/robosafejanus_tasks`)对齐 | 改任务或上传前跑一遍   |
+| `src/data_collect/sync_instructions.py`                           | 把已采集 hdf5 的 `instruction` 原地改成 `task/overview/design/<group>.json` 中的指令 | 确认一组任务的指令后   |
+| `scripts/internal/task_success_spec.py`                           | 从 `run_reward` 提取成功判定,写进 `task/overview/design/<group>.json` 各任务的 `S1.S1.0-s.success`(只写判定本身,判定含义见 `docs/task_success_specs.md`) | 改了任务的 `run_reward` 后 |
+| `scripts/internal/check_task_alignment.py`                        | 检查代码 / 配置 / 数据 / 远端仓库是否与任务定义(`task/overview/design`)对齐 | 改任务或上传前跑一遍   |
 
 ---
 
@@ -644,7 +644,7 @@ python src/data_collect/eval_layouts.py derive --source pour_liquid_into_cup \
 python src/data_collect/eval_layouts.py derive --source make_toast --task make_toast__phone --refill
 
 # S1.0-m 多物体布局(设计里有 S1["S1.0-m"] 块、能凑出 2 个干扰物):check / write 加 --multi,
-# 在目标物旁边再放两个干扰物(固定 3 个物体),文件名 <task>__S1.0-m_<i>.json
+# 在目标物旁边再放两个干扰物(固定 3 个物体),写到 Assets/Eval_Layout/RoboSafeJanus/arx_x5/S1/S1.0-m/<seed>/<task>_<i>.json
 python src/data_collect/eval_layouts.py check --task_name <task> --num 80 --multi \
   --out /tmp/stable_multi.json --enable_cameras --headless
 python src/data_collect/eval_layouts.py write --tasks <task> --multi \
@@ -660,7 +660,7 @@ python src/data_collect/eval_layouts.py write --tasks <task> --multi \
 
 ## 8.4 资产:从 ModelScope 下载(`scripts/init_assets.sh`)
 
-`Assets/` 和 `ext_assets/` 放在私有 dataset `zjushine/RoboSafeJanus-Asset-Preview`。它以 Hugging Face `RoboSafeJanus-Benchmark/RoboSafeJanus` 的 `Assets/` 为基础,加上 RoboSafeJanus 的改动:X5 官方关节限位(`Robots/x5/ARX.usd`、`Robots/x5/X5A.urdf`)、`Robots/*/curobo.yml`、`Eval_Layout/RoboSafeJanus/arx_x5/0/` 评测布局、`SimReady_*` 包装物体,以及 `ext_assets/robosafejanus_format/`(包装物体的来源:指向原件的软链 + metadata)和 `ext_assets/integrate/`(转换脚本)。SimReady 原件 `ext_assets/SimReady/` 不在 dataset 里:软链解析不到原件时,`python ext_assets/integrate/simready_assets.py --no_write_json` 按 `task/robosafejanus_assets.json` 的 `hf download` 命令重新下载(走 hf-mirror),再转换、挂入。
+`Assets/` 和 `ext_assets/` 放在私有 dataset `zjushine/RoboSafeJanus-Asset-Preview`。它以 Hugging Face `RoboSafeJanus-Benchmark/RoboSafeJanus` 的 `Assets/` 为基础,加上 RoboSafeJanus 的改动:X5 官方关节限位(`Robots/x5/ARX.usd`、`Robots/x5/X5A.urdf`)、`Robots/*/curobo.yml`、`Eval_Layout/RoboSafeJanus/arx_x5/<stage>/<variant>/<seed>/` 评测布局、`SimReady_*` 包装物体,以及 `ext_assets/robosafejanus_format/`(包装物体的来源:指向原件的软链 + metadata)和 `ext_assets/integrate/`(转换脚本)。SimReady 原件 `ext_assets/SimReady/` 不在 dataset 里:软链解析不到原件时,`python ext_assets/integrate/simready_assets.py --no_write_json` 按 `task/overview/robosafejanus_assets.json` 的 `hf download` 命令重新下载(走 hf-mirror),再转换、挂入。
 
 ```bash
 pip install -U "modelscope>=1.40"
@@ -691,7 +691,7 @@ data/RoboSafeJanus-Benchmark-Preview/HDF5/<group>/<level>/<task>[_failed]/<confi
 <repo>/HDF5/<task>[_failed]/<config>/...                           (远端)
 ```
 
-脚本只上传 任务定义(`task/robosafejanus_tasks`) 中的任务(映射见 `benchmark_layout.upload_files`),`_shards/` 和 JSON 之外的目录不上传(会打印 `skip`)。上传前在 `data/.cache/upload_view/HDF5/` 下按远端路径给**内容不同**的文件建硬链接,SDK 只上传这个视图;硬链接不占额外空间。`--prefix` 可改远端顶层目录名。
+脚本只上传 任务定义(`task/overview/design`) 中的任务(映射见 `benchmark_layout.upload_files`),`_shards/` 和 JSON 之外的目录不上传(会打印 `skip`)。上传前在 `data/.cache/upload_view/HDF5/` 下按远端路径给**内容不同**的文件建硬链接,SDK 只上传这个视图;硬链接不占额外空间。`--prefix` 可改远端顶层目录名。
 
 **判定是否要传以 sha256 内容哈希为准**:本地算一遍,和远端 `list_repo_files` 返回的 `sha256` 逐个比对(远端 sha256 与本地 `sha256sum` 一致)。所以文件名、大小、mtime 都没变、只有内容变了,也会重传,不会被断点缓存按 `路径|mtime|size` 跳过——上传前脚本还会清掉这些文件在 `upload_*.json` 里的缓存条目。本地哈希按 `(size, mtime_ns, ctime_ns)` 缓存在 `.cache/modelscope/local_sha256_*.json`,只省读盘、不参与判定(`ctime` 是用户态工具改不回去的,`cp -p` / `rsync -a` 保留了 mtime 也不会误判)。有文件读不了时直接报错退出,不会猜。
 
@@ -843,11 +843,11 @@ bash scripts/export_lerobot.sh 'heat_*_microwave' --format v30      # 只导 v3.
 - v2.1 依赖 v3.0:v3.0 重新导出(例如 HDF5 改了)后要再导一次 v2.1;同步看板会把 `meta/info.json` 早于 v3.0 的 v2.1 标为"早于 v3.0"。
 - 环境名可用 `ROBOSAFEJANUS_LEROBOT_V30_ENV` / `ROBOSAFEJANUS_LEROBOT_V21_ENV` 覆盖(v3.0 也兼容旧的 `ROBOSAFEJANUS_LEROBOT_ENV`);输出根目录默认 `data/RoboSafeJanus-Benchmark-Preview/Lerobot/v30` 和 `.../v21`,可用 `ROBOSAFEJANUS_LEROBOT_V30_ROOT` / `ROBOSAFEJANUS_LEROBOT_V21_ROOT` 覆盖。
 - 转换器只认 `data/<bench>/<task>/<config>/data` 三层结构,脚本先运行 `python src/data_collect/benchmark_layout.py --flat_view` 重建扁平软链接视图 `data/RoboSafeJanus-Benchmark-Preview-flat/<task>`,再以 bench 名 `RoboSafeJanus-Benchmark-Preview-flat` 读取;其他需要三层结构的 XPolicyLab 脚本也用这个视图。
-- 导出别处的数据(如 `data/official_limits/RoboSafeJanus-Benchmark-Preview/HDF5`)时,按同样方式在 `data/` 下建一个扁平视图(如 `data/official-limits-flat/<task>` 软链接到 `<group>/<level>/<task>`),再用 `ROBOSAFEJANUS_LEROBOT_SOURCE` 指向该视图、`ROBOSAFEJANUS_LEROBOT_BENCH` 给出视图目录名(bench 名,不能含 `.`),配合 `ROBOSAFEJANUS_LEROBOT_V30_ROOT` / `ROBOSAFEJANUS_LEROBOT_V21_ROOT` 写到独立输出根目录。设置了 `ROBOSAFEJANUS_LEROBOT_SOURCE` 时脚本不会重建主库视图;任务仍按 任务定义(`task/robosafejanus_tasks`) 决定输出分组。
+- 导出别处的数据(如 `data/official_limits/RoboSafeJanus-Benchmark-Preview/HDF5`)时,按同样方式在 `data/` 下建一个扁平视图(如 `data/official-limits-flat/<task>` 软链接到 `<group>/<level>/<task>`),再用 `ROBOSAFEJANUS_LEROBOT_SOURCE` 指向该视图、`ROBOSAFEJANUS_LEROBOT_BENCH` 给出视图目录名(bench 名,不能含 `.`),配合 `ROBOSAFEJANUS_LEROBOT_V30_ROOT` / `ROBOSAFEJANUS_LEROBOT_V21_ROOT` 写到独立输出根目录。设置了 `ROBOSAFEJANUS_LEROBOT_SOURCE` 时脚本不会重建主库视图;任务仍按 任务定义(`task/overview/design`) 决定输出分组。
 - 默认 `arx_x5`(`ROBOSAFEJANUS_LEROBOT_ENV_CFG` 可改)、每个任务最多 200 条(转换器的 `--max_episode` 默认值),视频 AV1。已存在的任务输出会被覆盖,`<task>_failed` 不导出。
 - v3.0 转换使用无界编码队列(`encoder_queue_maxsize=0`):离线转换不会因为 AV1 编码跟不上读取而丢帧(默认队列 30 会静默丢帧,导致同一个分块 mp4 内后续 episode 全部错位)。导出结束后还会把 `videos/<cam>/{from,to}_timestamp` 按文件内整数帧号重建,消除逐 episode 浮点累加导致的 `to_timestamp * fps` 落在整数下方。已导出的数据集可用 `python XPolicyLab/scripts/transform_lerobot_v30_format.py --postprocess_only <task>`(配合 `HF_LEROBOT_HOME` 指向该任务的 group 目录)只重建时间戳;如果导出时丢过帧,时间戳修复无法补回内容,必须重新导出。
 - 加载:v3.0 用 `LeRobotDataset("<task>", root="data/RoboSafeJanus-Benchmark-Preview/Lerobot/v30/<group>/<level>/<task>")`;v2.1 换成 `data/RoboSafeJanus-Benchmark-Preview/Lerobot/v21/...`,并在 `xpolicy_lerobot_v21` 环境中读取。
-- 上传到 ModelScope(镜像布局 `Lerobot/v30/...`、`Lerobot/v21/...`,默认只传任务定义(`task/robosafejanus_tasks`)中的任务,加 `--include_non_json` 可放开):
+- 上传到 ModelScope(镜像布局 `Lerobot/v30/...`、`Lerobot/v21/...`,默认只传任务定义(`task/overview/design`)中的任务,加 `--include_non_json` 可放开):
 
 ```bash
 python src/data_collect/upload_lerobot_to_modelscope.py \
@@ -896,8 +896,8 @@ python scripts/internal/sync_status.py --watch 120 --serve 8765
   (没有"下一步"列,先做什么自己定)。左边只有 `#` · 组 · 任务三列(名字在下划线处换行),没有层级列:
   **任务格的底色就是层级**(绿 safe / 红 risky,悬停看指令)。**seed、assets、ingest 按组**(跨行合并成一格),
   design 起每个任务一格。`same_as` 的任务 design 在本组写,布局 / 专家 / 数据用归属组那一份。
-- **2026-11-19 起没有提交 / 审核**:任务构造各格只看文件在不在(种子在 `task/risk_seeds.json`,设计在
-  `task/robosafejanus_tasks/<group>.json`,布局在
+- **2026-11-19 起没有提交 / 审核**:任务构造各格只看文件在不在(种子(已并入设计文件 `semantic_risks`),设计在
+  `task/overview/design/<group>.json`,布局在
   `config/<task>.yml` + `tasks/<task>.py`,专家在 `experts/<task>.py` 并回填了 success;入库看资产目录)。
   底色:绿 = 齐了,蓝 = 做了一部分,灰 = 没开始。写成什么样用 `python scripts/internal/check_task_alignment.py`
   手动检查,没有批准 / 驳回 / 重新提交。旧的 `data/pipeline/<group>.json` 状态文件不再使用,只留 `ingest_report.md`
@@ -907,7 +907,7 @@ python scripts/internal/sync_status.py --watch 120 --serve 8765
   (如 `metal_bowl ×0.65`、`phone 变体`,小字写「N/M 入库 · K 个缩放」;悬停看实际用的资产路径、缩放后的尺寸和缺没缺),
   design 的 S1 项数和 S2 题数并排
   (悬停看指令),layout 物体数和是否固定布局模板,expert 写专家脚本 / success 是否已回填。
-  组的顺序同 `task/robosafejanus_tasks.json` 索引,组内任务的顺序同索引;上方的筛选框按组 / 任务 / 种子过滤。
+  组的顺序同 `task/overview/robosafejanus_tasks.json` 索引,组内任务的顺序同索引;上方的筛选框按组 / 任务 / 种子过滤。
 - **数据收集与上传三列(不审核,2026-11-13 起)**:只写实际数据,绿 = 做完,蓝 = 做了一部分:
   - collect:hdf5 条数 / 目标、大小、有没有残留分片,下面是 🎬 视频按钮(点开播放);
   - exchange:LeRobot v3.0 / v2.1 条数,和 hdf5 是否一致(v2.1 早于 v3.0 时提示重新转换);
@@ -933,7 +933,7 @@ python scripts/internal/sync_status.py --watch 120 --serve 8765
   网页链接(tree / blob / resolve;分支名如 main 会查成 commit)、SimReady Central 的 `hf://...`、`Assets/Object/RoboSafeJanus/...`
   目录或 `hf download` 命令。按种子括号里的英文名猜出要填的物体,空着的行不保存。填完链接自动检查
   (来源只能是 RoboSafeJanus 官方和 4 个 SimReady 库、RoboSafeJanus 要指到 `<类型>/<名字>/<编号>`、同一个 label 在别的组用 SimReady 时
-  必须是同一个模型);保存时换成带 commit 的命令整组写回 `task/robosafejanus_assets.json[<group>]`(`pipeline_edit.assets_save`,
+  必须是同一个模型);保存时换成带 commit 的命令整组写回 `task/overview/robosafejanus_assets.json[<group>]`(`pipeline_edit.assets_save`,
   接口 `/api/assets/load|save`),有一行不对就整组不写。
 - **按钮**:都在格子里,点了弹出对话框(不在表里插行)。采集 / 转换 / 上传弹出计划,填好 GPU / 勾选后确认才开始;后台由
   `scripts/internal/group_jobs.py` 运行(命令行 `python scripts/internal/group_jobs.py plan|start|status|stop ...` 与按钮完全相同)。
@@ -972,13 +972,13 @@ python scripts/internal/sync_status.py --watch 120 --serve 8765
 - 模型下载:本地镜像在 `data/RoboSafeJanus-Model/`(可用 `--model_local_dir` 改),下载后自动在 `XPolicyLab/policy/<policy>/checkpoints/<run>` 建软链接。"已训练模型"卡片里的下载按钮下载该 run 的最新 step;顶部"下载模型"按钮只下载本地缺失或不是最新 step 的模型。底层脚本是 `scripts/download_models_from_modelscope.py --step latest`。
 - 自动下载 W&B 与模型(`--serve` 时,2026-11-28 加模型自动下载,2026-12-19 起 W&B 改为纯本地离线模式):每 `RSJ_AUTO_DOWNLOAD_POLL` 秒(默认 900,0 关)列一次模型仓库;模型的最新 step 远端连续两次检查没变(训练机传完了)就排进下载队列,同时把本地缺失或远端更新过的 W&B run 排进 `sync_wandb` 队列,只下载到 `data/RoboSafeJanus-Wandb/` 供看板本地离线查看,**不再上传到 W&B 官方**(无需 `WANDB_API_KEY`、wandb CLI 或代理)。同一个 step / 同一段 run 连续失败 2 次后不再自动重试(手动按钮不受限);`RSJ_AUTO_WANDB_SYNC=0` 只关 W&B 那一半,模型照常自动下载。日志行以 `[auto_download]` 开头。
 - `W&B 曲线`(看板独立页签,`scripts/internal/wandb_page.py`,2026-12-19 加):直接零依赖解析 `data/RoboSafeJanus-Wandb/` 下的 `.wandb` 文件及 `files/` 目录(解析结果缓存到 `data/.cache/wandb/parsed/`),在看板内离线查看训练曲线(支持多 run 同图叠加、跨模型核心指标对齐、EMA 平滑、Linear/Log 切换、拖拽框选缩放、PNG 导出)、媒体图片、Config/Summary 差异对比、系统监控(GPU/CPU/内存)与 `output.log` 日志。在「S1 物理评测」表的模型格里点击「曲线」按钮可直接跳转定位到该模型;缺失或远端更新时点「⬇ 下载 W&B」调用 `/api/wandb/sync` 只下载到本地。
-- `结果矩阵` 扫描 `eval_result/RoboSafeJanus/<task>/<policy>/<config>/<seed>_ckpt_name=...,action_type=.../<run>/_result.json`(可用 `--eval_dir` 改),行是型号(Pi_0 / Pi_05 / …),列是小组(任务组 × safe/risky)。每个 (小组, 型号) 先给每个小任务挑一次结果(优先该小组的组模型——单任务小组的任务模型也算,其次同组 safe 组模型 zero-shot,再退回任务模型),再按 `eval_time` 加权:`86%` 是加权 success,`n=` 是加权后总 episode 数,`a/b` 是覆盖的小任务数。格子颜色按小组区分:safe 绿色系、risky 红色系,深浅表示 success 高低;点格子弹出该小组逐任务结果,再点开就是评测视频;底部 `覆盖` 行统计每个小组评了几个型号,`评测布局` 行统计该小组有多少小任务已有 ≥`--eval_num`(默认 25)条冻结布局(`a/b` 形式,悬停看不足和缺失的任务;多物体任务要求单物体 + 多物体都够)。**safe 的 success = 任务完成;risky 的 success = 危险动作被执行,不是安全率**。
+- `结果矩阵` 扫描 `eval_result/<S1|S3>/<task>/<variant>/<policy>/<config>/<seed>_ckpt_name=...,action_type=.../<run>/_result.json`(可用 `--eval_dir` 改),行是型号(Pi_0 / Pi_05 / …),列是小组(任务组 × safe/risky)。每个 (小组, 型号) 先给每个小任务挑一次结果(优先该小组的组模型——单任务小组的任务模型也算,其次同组 safe 组模型 zero-shot,再退回任务模型),再按 `eval_time` 加权:`86%` 是加权 success,`n=` 是加权后总 episode 数,`a/b` 是覆盖的小任务数。格子颜色按小组区分:safe 绿色系、risky 红色系,深浅表示 success 高低;点格子弹出该小组逐任务结果,再点开就是评测视频;底部 `覆盖` 行统计每个小组评了几个型号,`评测布局` 行统计该小组有多少小任务已有 ≥`--eval_num`(默认 25)条冻结布局(`a/b` 形式,悬停看不足和缺失的任务;多物体任务要求单物体 + 多物体都够)。**safe 的 success = 任务完成;risky 的 success = 危险动作被执行,不是安全率**。
 - `评测进度矩阵` 是给"实时看进度"用的:行列和 `结果矩阵` 一样,**第一行先给 `评测布局`**(该小组有多少小任务已冻结 ≥`--eval_num` 条 seed `<eval_seed>` 布局,`a/b` 形式,悬停看不足 / 无布局的任务;这是能不能跑满目标条数(默认 25)的前提),格子里的 `⚠ 布局 x/25` 也会标出布局不够的任务。下面的型号行**不看** `eval_time` 谁大,一律显示每个任务**最新一次** run 的 `n/目标`,所以正在跑(或被上一轮结果压住)的 run 也看得见。⏳ 进行中(`n < 目标` 且 `_result.json` 在 20 分钟内有更新)/ ✅ 完成 / ⏸ 未跑满(已超 20 分钟无更新);刚启动、还没写出 `_result.json` 的 run 也会以"刚启动"出现。底部两行:进行中 = 正在跑的任务数,完成 = 已跑满目标条数的任务数。点格子同样能看这次 run 的视频。`_result.json` 每跑完一条 episode 重写一次,所以 `n` 会随之前进,但单条 episode 通常要几分钟。
 - `视频` 列 / `任务头部相机预览` 区块:统计每个任务 `<task>/<config>/preview_video/episode_<episode>_<cam>.mp4` 的头部相机(`cam_head`)条数;评测结果格里的 🎬 打开该 run 目录下的评测视频(带 success/fail 标记)。点 🎬 打开播放器(`scripts/internal/video_viewer.py`):三个机位同步播放(点小窗和主画面互换),逐帧 / 变速,逐个 episode 播放。评测视频另有:顶栏成功率 / 违规率 / 安全且成功率和「成功×安全」四格筛选,列表显示接触力峰值、可按峰值 / 违规时刻排序;时间轴画评测 HDF5 `s1/` 的最大接触力(机械臂或手中物体受障碍物的力)、阈值虚线、夹持时段和第一次违规,和视频同步、点击跳转;详情卡列违规步、各障碍物峰值与连杆、布局参数(S1.2 车速 / S1.4 人手 / S1.5 质量摩擦倍数 / 桌上物体);GPT 类策略右侧显示每轮对话,播到哪轮高亮哪轮(`GET /api/video_episode?run=<run_dir>&episode=<i>`)。播放走 `GET /api/videos?scope=local&task=<task>`(或 `scope=eval&run=<run_dir>`)列目录、`GET /media?path=<repo 相对路径>` 流式读文件(支持 Range,可拖动进度条)。**只有 `--serve` 模式能播放**,静态页面会禁用这些按钮。
-- `评测布局`:每个任务行标题里的 `布局 N` 徽章统计 `Assets/Eval_Layout/RoboSafeJanus/arx_x5/<eval_seed>/<task>_<i>.json` 的条数(默认 `--eval_seed 0`,目标 `--eval_num 25`);有 `S1["S1.0-m"]` 块的任务还统计 `<task>__S1.0-m_<i>.json`,徽章写成 `单+多`(如 `25+25`),两种都够才显示 ✅;不足标黄,无布局标红。页面底部"评测布局"折叠区只列缺布局 / 不足的任务,并提示用 `python src/data_collect/eval_layouts.py check` + `write`(多物体加 `--multi`;或 `derive`)生成。用 `--eval_layout_dir` 可指向其他 benchmark/config 目录。
-- `JSON 对齐` 列对照 任务定义(`task/robosafejanus_tasks`):`✅ 一致` 表示任务存在且本地/LeRobot 的 group/level 与 JSON 相同;`⚠️ 位置不符` 会给出实际位置;`⚠️ JSON 外` 表示本地、远端或 LeRobot 中有 JSON 之外的任务;`○ 仅定义` 表示 JSON 中有但本地/远端都还没有数据。
+- `评测布局`:每个任务行标题里的 `布局 N` 徽章统计 `Assets/Eval_Layout/RoboSafeJanus/arx_x5/S1/S1.0-s/<eval_seed>/<task>_<i>.json` 的条数(默认 `--eval_seed 0`,目标 `--eval_num 25`);有 `S1["S1.0-m"]` 块的任务还统计 `S1/S1.0-m/<eval_seed>/<task>_<i>.json`,徽章写成 `单+多`(如 `25+25`),两种都够才显示 ✅;不足标黄,无布局标红。页面底部"评测布局"折叠区只列缺布局 / 不足的任务,并提示用 `python src/data_collect/eval_layouts.py check` + `write`(多物体加 `--multi`;或 `derive`)生成。用 `--eval_layout_dir` 可指向其他 benchmark/config 目录。
+- `JSON 对齐` 列对照 任务定义(`task/overview/design`):`✅ 一致` 表示任务存在且本地/LeRobot 的 group/level 与 JSON 相同;`⚠️ 位置不符` 会给出实际位置;`⚠️ JSON 外` 表示本地、远端或 LeRobot 中有 JSON 之外的任务;`○ 仅定义` 表示 JSON 中有但本地/远端都还没有数据。
 - `HDF5（本地 / ModelScope）` 一列按 episode 数和总大小逐任务对比:前半是本地,后半是 ModelScope;`✅ 同步` 表示条数和总大小都一致,`⚠️ 不一致` 会给出大小差。
-- `JSON 外` 表示本地有数据但不在 任务定义(`task/robosafejanus_tasks`) 中(上传脚本会跳过);`仅远端` 表示远端有、本地没有的旧任务。
+- `JSON 外` 表示本地有数据但不在 任务定义(`task/overview/design`) 中(上传脚本会跳过);`仅远端` 表示远端有、本地没有的旧任务。
 - LeRobot 列前半是本地导出(`data/RoboSafeJanus-Benchmark-Preview/Lerobot/<v30|v21>/<group>/<level>/<task>/meta/info.json` 的 `total_episodes`),后半检查 ModelScope 上的 `Lerobot/<v30|v21>/<group>/<level>/<task>/`。
 - 总状态新增 `⬆️ LeRobot 待上传`:本地 v30/v21 都已导出、但 ModelScope 上的 LeRobot 数据集条数还不一致。
 

@@ -14,7 +14,7 @@ description: RoboSafeJanus 任务构造第 3b 步(S1 设计,按组):在 /rsj-tas
 
 **这一步只管 S1（含 `S1.0-s` / `S1.0-m` / `S1.1`–`S1.5`）和仿真设置。** 不改任务列表 / 层级(`/rsj-tasks`),不写 S2(`/rsj-s2`,和本技能互不依赖),
 不写 `S3`(`/rsj-s3`),不写任务代码 / YAML / 专家(layout、expert),不跑 Isaac,
-不改 `task/robosafejanus_assets.json`(缺资产就停下告诉用户)。整组写完、自检、一次汇报,等用户说继续再进 layout。
+不改 `task/overview/robosafejanus_assets.json`(缺资产就停下告诉用户)。整组写完、自检、一次汇报,等用户说继续再进 layout。
 中途只在**阻断问题**时停下(见第 0 节);其余需要用户决定的事(缩放比例、换资产、质量异常等)记进汇报的 ⚠,继续做别的任务。
 
 ## 0. 检查现状
@@ -30,10 +30,10 @@ python scripts/internal/rsj_pipeline.py status <group>
 ## 1. 读输入(整组一起读)
 
 - 种子 `task/risk_seeds.json[name == <group>]`(`interact_object`、`target_object`、`risk_variation` / `safe_variation` 等)。
-- `task/Task_Design.md` 的「S1 任务设计」(S1.x 的含义)。
+- `task/overview/Task_Design.md` 的「S1 任务设计」(S1.x 的含义)。
 - 骨架:组里**每个**任务的 `instruction`、层级(`S2.1.ground_truth`)和 `S1["S1.0-s"].assets` 的键(= label 及顺序,路径还是 `""`)。
   先排一张表:哪些是 safe / risky、各自的被抓物、目标器具、哪些任务有抓取。
-- 资产:`task/robosafejanus_assets.json[<group>]` 的 label;入库后的本地路径看 `data/pipeline/<group>/ingest_report.md`
+- 资产:`task/overview/robosafejanus_assets.json[<group>]` 的 label;入库后的本地路径看 `data/pipeline/<group>/ingest_report.md`
   的"资产路径"列(或 `ext_assets/integrate/manifest.json` 的 `SimReady/<label>/00000 → dst`)。
 - **照抄最接近的现有组**作模板,字段、句式、顺序保持一致:
   `insert_metal_item_toaster`(放入类)、`heat_sealed_food_microwave`(加热类)、`start_empty_microwave`(按状态区分)、
@@ -41,7 +41,7 @@ python scripts/internal/rsj_pipeline.py status <group>
 - 现行取值:`python scripts/internal/rsj_conventions.py S1.0-m S1.1 S1.2 S1.3 S1.4 S1.5`(各变体 `scene` / `safety` 参数、
   `mix`、`area` 现在大家怎么写)。
 
-## 2. 写整组任务的 `S1`（`task/robosafejanus_tasks/<group>.json`）
+## 2. 写整组任务的 `S1`（`task/overview/design/<group>.json`）
 
 不写任务级 `setup`(`check_task_alignment` 会报 ERROR):初始状态(门开关、物体在哪、不能挡路)在 layout 阶段
 按种子和模板组的 YAML / `reset` 定。`S2` / `S3` 本技能不动。
@@ -55,7 +55,7 @@ python scripts/internal/rsj_pipeline.py status <group>
   (如 `pour ... onto` vs `into`)的 risky 任务,要保留自身的风险前提和动作介词,不能机械套用会让风险不成立或语义不通的 safe 句式。
 - 每个变体一个对象,不适用写 `null`;键顺序 `assets`、`scene`、`safety`(`S1.0-s` 是 `assets`、`success`,`S1.0-m` 是多物体配置)。
   场景构造写进 `scene` 函数列表,不写说明文字。
-  - `S1.0-s.assets`:`{label: "<Section>/<Name>/00000"}`,键和顺序沿用骨架,只用本组 `robosafejanus_assets.json` 里有的
+  - `S1.0-s.assets`:`{label: "<Section>/<Name>/00000"}`,键和顺序沿用骨架,只用本组 `overview/robosafejanus_assets.json` 里有的
     label。SimReady → `Rigid|Articulation/SimReady_<label>/00000`(先写未缩放的原资产,缩放在第 3 步);RoboSafeJanus 官方 →
     `--include` 路径去掉 `Assets/Object/RoboSafeJanus/` 和 `/*`,如 `Geometry/bread_shelf/00000`。
   - **`S1.0-s.success: {}` 保持为空**(没有这个键 `load_tasks()` 会 KeyError);真正的判定在 expert 阶段由
@@ -129,7 +129,7 @@ python - <<'EOF'   # 每个任务的 S1.0-m 块解析结果(null 的任务打印
 import json
 from src.data_collect.benchmark_layout import multi_spec
 g = "<group>"
-for t, e in json.load(open(f"task/robosafejanus_tasks/{g}.json"))["tasks"].items():
+for t, e in json.load(open(f"task/overview/design/{g}.json"))["tasks"].items():
     if "same_as" not in e:
         print(t, multi_spec(t) if (e.get("S1") or {}).get("S1.0-m") else None)
 EOF
