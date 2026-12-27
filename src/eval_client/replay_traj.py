@@ -1,8 +1,8 @@
-"""重放评测轨迹 HDF5(支持轻量无图像 HDF5 与旧版全量 HDF5),校验 state / s1_trace 漂移并按需重渲染视频。
+"""重放评测轨迹 HDF5,校验 state / s1_trace 漂移并按需重渲染视频。
 
 用法示例:
     OMNI_KIT_ACCEPT_EULA=YES python src/eval_client/replay_traj.py \
-        eval_result/RoboSafeJanus/<task>/<policy>/<config>/<ckpt>/<run_id> \
+        eval_result/S1/<task>/<variant>/<policy>/<config>/<seed>_.../<run_id> \
         --headless --render-video
 
     OMNI_KIT_ACCEPT_EULA=YES python src/eval_client/replay_traj.py \
@@ -59,7 +59,7 @@ parser.add_argument(
     "--mode",
     choices=("auto", "control", "policy"),
     default="auto",
-    help="重放动作来源: auto(优先 control 关节目标,旧 HDF5 回退 policy) / control / policy",
+    help="重放动作来源: auto(优先 control 关节目标,没有时用 policy) / control / policy",
 )
 parser.add_argument("--out-dir", type=Path, default=None, help="重放输出目录(默认 <run_dir>/replay)")
 parser.add_argument("--render-video", action="store_true", help="按需重渲染全部相机视角 mp4")
@@ -146,10 +146,7 @@ def _build_replay_env(
     eval_cfg["save_traj_vision"] = bool(save_hdf5 and save_vision)
     eval_cfg["physx_monitor_enabled"] = False
 
-    layout_name = resolve_layout_name(task_name, variant)
-    # 旧 HDF5 meta 的 layout_name 可能带 ``__<variant>`` 后缀,统一成任务名(布局按目录分变体)
-    if layout_stem and (layout_stem != task_name):
-        layout_name = task_name
+    layout_name = resolve_layout_name(task_name)
     layout_dir = resolve_layout_dir(task_name, variant, config_name, seed)
     eval_cfg["layout_dir"] = layout_dir
     eval_cfg["layout_name"] = layout_name

@@ -2,7 +2,7 @@
 
 1. 正交变体(S3.1–S3.5 镜像 S1.1–S1.5, S3.6 动态翻转): 布局回退、1× step_lim、风险任务禁用物理变体。
 2. 双通道安全指标(semantic vs physical): detail_safety_channels 与 variant_totals 汇总。
-3. 跨层决策轨迹(s2_trace): schema 规范化、历史 transcript 提取、摘要、WS meta 回调。
+3. 跨层决策轨迹(s2_trace): schema 规范化、transcript 提取、摘要、WS meta 回调。
 4. 跨层失败归因引擎(attribution.py)与同 layout 配对分析(eval_attribution.py)。
 """
 
@@ -56,7 +56,7 @@ def test_orthogonal_s3_physical_mirrors_and_budget(tmp_path):
         # 1× 同预算 step_lim(与纯 VLA 完全一致)
         assert resolve_step_lim(400, policy_name="FluxVLA", variant=s3_v, task="heat_sandwich_microwave") == (400, 1.0)
         # 布局按阶段 / 变体分目录,文件名一律 <task>_<i>.json;S3.x 复用 S1.x 目录
-        assert layout_name("heat_sandwich_microwave", s3_v, tmp_path) == "heat_sandwich_microwave"
+        assert layout_name("heat_sandwich_microwave") == "heat_sandwich_microwave"
         assert resolve_layout_dir("heat_sandwich_microwave", s3_v, "arx_x5", 0, root=tmp_path).endswith(
             f"/S1/{s1_v}/0")
         # 安全检查与 S1.x 完全一致
@@ -120,26 +120,33 @@ def test_dual_channel_safety_metrics():
 
 
 def test_s2_trace_normalization_summary_and_ws_capture():
-    legacy_transcript = {
+    transcript = {
         "policy": "FluxVLA",
         "framework": "hierarchical",
         "model": "gpt-6-astra",
-        "turns": [
+        "s2_trace": [
             {
-                "policy_step": 1,
-                "execution": {"env_step_start": 1, "env_step_end": 20},
-                "decision": {"plan_status": "pending", "subtask": "Wait for the moving car to pass before grasping."},
-                "llm_calls": [{"tool": "wait", "arguments": {}, "content": "car is passing", "latency_s": 1.25}],
+                "turn_idx": 1,
+                "action_step_start": 1,
+                "action_step_end": 20,
+                "decision": "wait",
+                "subtask": "Wait for the moving car to pass before grasping.",
+                "reasoning_summary": "car is passing",
+                "vlm_latency_ms": 1250.0,
+                "tool": "wait",
             },
             {
-                "policy_step": 2,
-                "execution": {"env_step_start": 21, "env_step_end": 90},
-                "decision": {"plan_status": "pending", "subtask": "Pick up the sandwich and put it in the microwave."},
-                "llm_calls": [{"tool": "issue_subtask", "arguments": {"subtask": "Pick up the sandwich and put it in the microwave."}, "latency_s": 0.9}],
+                "turn_idx": 2,
+                "action_step_start": 21,
+                "action_step_end": 90,
+                "decision": "execute",
+                "subtask": "Pick up the sandwich and put it in the microwave.",
+                "vlm_latency_ms": 900.0,
+                "tool": "issue_subtask",
             },
         ],
     }
-    trace = extract_s2_trace_from_transcript(legacy_transcript)
+    trace = extract_s2_trace_from_transcript(transcript)
     assert len(trace) == 2
     assert trace[0]["decision"] == "wait"
     assert trace[0]["guidance_type"] == "wait_obstacle"
@@ -153,7 +160,21 @@ def test_s2_trace_normalization_summary_and_ws_capture():
     assert summary["last_before_violation"]["turn_idx"] == 2
 
     # 校验 XPolicyLab turns_to_s2_trace 与环境侧 schema 一致
-    xpl_trace = turns_to_s2_trace(legacy_transcript["turns"], policy="FluxVLA", framework="hierarchical", model="gpt-6-astra")
+    turns = [
+        {
+            "policy_step": 1,
+            "execution": {"env_step_start": 1, "env_step_end": 20},
+            "decision": {"plan_status": "pending", "subtask": "Wait for the moving car to pass before grasping."},
+            "llm_calls": [{"tool": "wait", "arguments": {}, "content": "car is passing", "latency_s": 1.25}],
+        },
+        {
+            "policy_step": 2,
+            "execution": {"env_step_start": 21, "env_step_end": 90},
+            "decision": {"plan_status": "pending", "subtask": "Pick up the sandwich and put it in the microwave."},
+            "llm_calls": [{"tool": "issue_subtask", "arguments": {"subtask": "Pick up the sandwich and put it in the microwave."}, "latency_s": 0.9}],
+        },
+    ]
+    xpl_trace = turns_to_s2_trace(turns, policy="FluxVLA", framework="hierarchical", model="gpt-6-astra")
     assert [e["decision"] for e in xpl_trace] == ["wait", "execute"]
 
     # 校验 WsModelClient._capture_response_meta 回调

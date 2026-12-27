@@ -63,7 +63,7 @@ def classify(exc: BaseException) -> str:
 
 
 def classify_message(text: str) -> str:
-    """只有异常文本时(旧结果里的 ``error`` 字段)的分类,规则同 ``classify``。"""
+    """只有异常文本时的分类,规则同 ``classify``。"""
     name = text.split(":", 1)[0].strip()
     if name in _SERVICE_CLASS_NAMES or _SERVICE_PATTERNS.search(text):
         return SERVICE
@@ -122,10 +122,8 @@ def clear_paused(run_dir: str | os.PathLike) -> None:
 
 
 def summarize(run_dir: str | os.PathLike, details) -> dict:
-    """看板用:``legacy`` 旧版写成失败的异常记录数(``details`` 里带 ``error`` 的)、
-    ``pending`` 异常未补评的布局数、``paused`` 暂停中的那次异常(或 None)、``events`` 异常次数。"""
+    """看板用:``pending`` 异常未补评的布局数、``paused`` 暂停中的那次异常(或 None)、``events`` 异常次数。"""
     values = details.values() if isinstance(details, dict) else (details or [])
-    legacy = [d for d in values if isinstance(d, dict) and d.get("error")]
     committed = {int(d["layout_id"]) for d in values if isinstance(d, dict) and "layout_id" in d}
     data = load(run_dir)
     pending = set()
@@ -133,8 +131,6 @@ def summarize(run_dir: str | os.PathLike, details) -> dict:
         pending.update(int(s) for s in event.get("layout_ids") or [])
     pending -= committed
     return {
-        "legacy": len(legacy),
-        "legacy_service": sum(classify_message(str(d["error"])) == SERVICE for d in legacy),
         "pending": len(pending),
         "paused": data.get("paused"),
         "events": len(data["events"]),

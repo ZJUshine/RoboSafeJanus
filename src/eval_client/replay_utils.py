@@ -2,7 +2,7 @@
 
 职责:
 - 扫描输入路径(单个 HDF5 或 run 目录)得到待重放轨迹清单;
-- 读取 HDF5 的 ``meta/``、``state/``、``policy_action/``(支持 ``control/``、``steps/`` 及旧版按帧动作);
+- 读取 HDF5 的 ``meta/``、``state/``、``policy_action/``(``control/`` 或 ``steps/``);
 - 计算重放前后 ``state/``、``s1_trace/*.npz`` 与结果标签(success / violation / violated_by)的漂移。
 """
 
@@ -59,8 +59,7 @@ def discover_traj_files(
 def infer_run_context(hdf5_path: Path) -> dict[str, Any]:
     """从标准评测目录路径
     ``.../eval_result/<S1|S3>/<task>/<variant>/<policy>/<config>/<seed>_.../<run_id>/data/episode_<i>.hdf5``
-    （兼容旧 ``.../eval_result/RoboSafeJanus/<task>/<policy>/<config>/<seed>[,variant=X]/<run_id>``）
-    兜底推断旧 HDF5 缺失的 ``config_name`` / ``seed`` / ``variant`` / ``run_dir``。"""
+    推断 ``config_name`` / ``seed`` / ``variant`` / ``run_dir``。"""
     from utils import rsj_paths
 
     p = Path(hdf5_path).resolve()
@@ -76,20 +75,6 @@ def infer_run_context(hdf5_path: Path) -> dict[str, Any]:
             out["variant"] = parsed["variant"]
         elif parsed["stage"] != "S1":
             out["variant"] = parsed["variant"]
-    else:
-        parts = run_dir.parts
-        # 典型结构: .../<task>/<policy>/<config>/<seed>_.../<run_id>
-        if len(parts) >= 5:
-            ckpt_dir = parts[-2]
-            out["config_name"] = parts[-3]
-            out["policy_name"] = parts[-4]
-            out["task_name"] = parts[-5]
-            m_seed = re.match(r"^(\d+)_", ckpt_dir)
-            if m_seed:
-                out["seed"] = int(m_seed.group(1))
-            m_var = re.search(r",variant=([^,]+)$", ckpt_dir)
-            if m_var:
-                out["variant"] = m_var.group(1)
     idx = parse_episode_index(p)
     if idx is not None:
         trace_path = run_dir / "s1_trace" / f"episode_{idx:07d}.npz"
@@ -100,7 +85,7 @@ def infer_run_context(hdf5_path: Path) -> dict[str, Any]:
 
 def load_eval_traj(hdf5_path: Path, mode: str = "auto") -> dict[str, Any]:
     """读取一条评测轨迹 HDF5,返回:
-    - ``meta``: 补齐兜底字段后的元信息字典
+    - ``meta``: 轨迹元信息字典
     - ``mode``: 实际选用的动作来源(``"control"`` 或 ``"policy"``)
     - ``action_type``: ``"joint"`` / ``"ee"`` / ``""``
     - ``actions``: 逐 step 动作列表 ``[{key: np.ndarray}, ...]``
@@ -131,7 +116,7 @@ def load_eval_traj(hdf5_path: Path, mode: str = "auto") -> dict[str, Any]:
 
         if mode == "control":
             if not has_control:
-                raise ValueError(f"{path} has no 'policy_action/control' group (recorded with older version)")
+                raise ValueError(f"{path} has no 'policy_action/control' group")
             chosen_mode = "control"
         elif mode == "policy":
             chosen_mode = "policy"
@@ -170,19 +155,6 @@ def load_eval_traj(hdf5_path: Path, mode: str = "auto") -> dict[str, Any]:
                 if step_act:
                     actions.append(step_act)
 
-    # 兜底补齐旧 HDF5 缺失的元信息,并将历史旧变体名规范化到现行名:
-    # S3.0 -> S3.0-s; 历史上曾用 S3.1 指代多物体或动态风险翻转(现为 S3.6),若目录名已改名为 S3.0-m / S3.6 则由 inferred 覆盖。
-    for key in ("task_name", "policy_name", "config_name", "seed", "variant"):
-        if not meta.get(key) and inferred.get(key) is not None:
-            meta[key] = inferred[key]
-    raw_var = str(meta.get("variant") or "").strip()
-    if raw_var == "S3.0":
-        meta["variant"] = inferred.get("variant") or "S3.0-s"
-    elif raw_var == "S3.1" and inferred.get("variant") in ("S3.0-m", "S3.6"):
-        meta["variant"] = inferred["variant"]
-    meta.setdefault("variant", "")
-    meta.setdefault("config_name", "arx_x5")
-    meta.setdefault("seed", 0)
     if "violated_by" in meta and isinstance(meta["violated_by"], str):
         meta["violated_by_list"] = [x for x in meta["violated_by"].split(",") if x]
     else:

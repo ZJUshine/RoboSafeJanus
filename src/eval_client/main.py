@@ -1,6 +1,5 @@
 import argparse
 import importlib
-import json
 import os
 from pathlib import Path
 import subprocess
@@ -159,8 +158,8 @@ from omegaconf import OmegaConf
 from env.global_configs import *
 from src.eval_client.eval_env import create_eval_env
 from src.vlm_rubric.result_store import ResultStoreError, load_simulator_manifest
-from utils.cluttered_generator import UnStableError
 from utils import rsj_paths
+from utils.cluttered_generator import UnStableError
 from utils.load_file import load_yaml
 from utils.pipeline_utils import *
 
@@ -189,62 +188,11 @@ def _resume_manifest_path(eval_cfg, run_id):
     ))
 
 
-def _resume_state_from_result(eval_cfg, run_id):
-    """Rebuild resume state from ``_resume_<run_id>``'s sibling run dir when the manifest is gone.
-
-    ``main.py`` deletes the manifest after a normal finish, and a run that ran out
-    of usable seeds (PhysX-broken / unstable layouts) finishes "normally" with
-    ``eval_time < eval_num``. Without this fallback the harness can only start a
-    brand-new run and throw away the episodes it already has. ``abandoned_layout_ids``
-    is left empty on purpose: layouts skipped last time get one more attempt.
-    """
-    run_dir = str(rsj_paths.eval_run_dir(
-        "", eval_cfg["task_name"], eval_cfg.get("variant", ""), eval_cfg["policy_name"],
-        eval_cfg["config_name"], eval_cfg.get("seed", 0), eval_cfg.get("additional_info", ""), run_id,
-    ))
-    result_path = os.path.join(run_dir, "_result.json")
-    if not os.path.exists(result_path):
-        return None
-    try:
-        with open(result_path, encoding="utf-8") as fp:
-            data = json.load(fp)
-    except Exception as e:
-        print(f"[main] failed to load {result_path}: {e}; starting from scratch.")
-        return None
-    details = data.get("details") or {}
-    evaluated = [d for d in details.values() if isinstance(d, dict) and "layout_id" in d]
-    # details 是唯一能对上视频 / 布局的进度,条数以它为准(每个 batch 结束时才会写 _result.json,两者一致)
-    eval_time = len(evaluated)
-    if eval_time <= 0:
-        return None
-    success = sum(1 for d in evaluated if d.get("success"))
-    total_score = sum(float(d.get("score") or 0.0) for d in evaluated)
-    print(f"[main] no resume manifest; rebuilding progress from {result_path} (eval_time={eval_time})")
-    return {
-        "run_id": run_id,
-        "save_dir": run_dir,
-        "task_name": eval_cfg["task_name"],
-        "policy_name": eval_cfg["policy_name"],
-        "config_name": eval_cfg["config_name"],
-        "eval_seed": eval_cfg.get("seed", 0),
-        "additional_info": eval_cfg.get("additional_info", ""),
-        "success_nums": success,
-        "fail_nums": eval_time - success,
-        "total_score": total_score,
-        "details": details,
-        "abandoned_layout_ids": [],
-        "restart_count": 0,
-    }
-
-
 def _load_resume_manifest(eval_cfg, run_id):
     """Return parsed manifest dict, or None if no resume is in progress."""
     path = _resume_manifest_path(eval_cfg, run_id)
     data = load_simulator_manifest(Path(path))
     if data is None:
-        if not os.path.exists(path):
-            # 旧 run 没有 manifest:从 _result.json 恢复进度(不再重头评)
-            return _resume_state_from_result(eval_cfg, run_id)
         return None
     print(
         f"[main] resuming from manifest {path} "
@@ -383,7 +331,7 @@ def main():
     # 布局 / 结果目录按阶段和变体分开(见 utils/rsj_paths.py);文件名一律 <task>_<i>.json。
     layout_dir = resolve_layout_dir(task_name, selection, eval_cfg["config_name"], args_cli.seed)
     eval_cfg["layout_dir"] = layout_dir
-    eval_cfg["layout_name"] = layout_name(task_name, selection)
+    eval_cfg["layout_name"] = layout_name(task_name)
     # 风险任务的 S1.0-s / S1.0-m / S3.x 也挂抓取检查(抓到风险物体算违规);safe 任务返回空列表,
     # 所以这里不再按 variant 是否为空跳过(见 variants.safety_checks / violation_metrics)。
     eval_cfg["safety_checks"] = [list(c) for c in safety_checks(task_name, variant)]

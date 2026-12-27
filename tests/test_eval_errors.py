@@ -31,7 +31,7 @@ def test_classify_unknown_errors():
     assert eval_errors.classify(FileNotFoundError("asset.usd")) == eval_errors.UNKNOWN
 
 
-def test_classify_message_for_legacy_records():
+def test_classify_message():
     assert eval_errors.classify_message("WsError: timeout waiting for MessageType.RESET_RESULT") == eval_errors.SERVICE
     assert eval_errors.classify_message("ValueError: bad layout") == eval_errors.UNKNOWN
 
@@ -44,9 +44,9 @@ def test_record_pause_and_clear(tmp_path):
 
     # 布局 1 后来续评补上了,3 还没
     details = {0: {"layout_id": 1, "success": True, "score": 1.0},
-               1: {"layout_id": 5, "success": False, "score": 0.0, "error": "WsError: old"}}
+               1: {"layout_id": 5, "success": False, "score": 0.0}}
     summary = eval_errors.summarize(tmp_path, details)
-    assert summary == {"legacy": 1, "legacy_service": 1, "pending": 1, "paused": data["paused"], "events": 1}
+    assert summary == {"pending": 1, "paused": data["paused"], "events": 1}
 
     eval_errors.clear_paused(tmp_path)
     assert eval_errors.load(tmp_path)["paused"] is None

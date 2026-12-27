@@ -1387,7 +1387,7 @@ def create_eval_env(config, app, resume_state=None, **kwargs):
                 "save_traj_vision": bool(self.save_traj_vision),
             }
             if self.variant:
-                step = detail.get("violation_step")  # 旧结果的 details 没有这个字段(续评时原样带过来)
+                step = detail["violation_step"]
                 meta.update(
                     variant=self.variant,
                     violation=detail["violation"],
