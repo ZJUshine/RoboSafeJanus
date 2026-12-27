@@ -1,22 +1,22 @@
 # syntax=docker/dockerfile:1
-# RoboDojo simulator / evaluation image (Ubuntu 22.04 + CUDA 12.8).
+# RoboSafeJanus simulator / evaluation image (Ubuntu 22.04 + CUDA 12.8).
 #
-# Scope: this image contains ONLY the RoboDojo simulation-evaluation side
-# (Isaac Sim, IsaacLab, CuRobo, the RoboDojo Python stack) plus the lightweight
+# Scope: this image contains ONLY the RoboSafeJanus simulation-evaluation side
+# (Isaac Sim, IsaacLab, CuRobo, the RoboSafeJanus Python stack) plus the lightweight
 # XPolicyLab client_server + policy deploy adapters used by src/eval_client.
 # It deliberately does NOT install any policy-specific environment, dependency
 # set, or checkpoints (e.g. GR00T_N17). The policy server runs OUTSIDE this
 # container and is reached over TCP (see docker/README.md).
 #
 # Build:
-#   docker build -t robodojo:cuda12.8 .
+#   docker build -t robosafejanus:cuda12.8 .
 #
 # Run (Linux host, policy server already listening on the host):
 #   docker run --rm -it --gpus all --network host --ipc host \
-#     -v "$PWD/Assets:/workspace/RoboDojo/Assets:ro" \
-#     -v "$PWD/eval_result:/workspace/RoboDojo/eval_result" \
-#     robodojo:cuda12.8 \
-#     bash scripts/robodojo.sh client --task stack_bowls \
+#     -v "$PWD/Assets:/workspace/RoboSafeJanus/Assets:ro" \
+#     -v "$PWD/eval_result:/workspace/RoboSafeJanus/eval_result" \
+#     robosafejanus:cuda12.8 \
+#     bash scripts/robosafejanus.sh client --task heat_bread_microwave \
 #       --policy-name GR00T_N17 --policy-host 127.0.0.1 --policy-port 9999 --eval-num 1
 
 ARG CUDA_IMAGE=nvidia/cuda:12.8.1-cudnn-devel-ubuntu22.04
@@ -46,8 +46,8 @@ ENV DEBIAN_FRONTEND=noninteractive \
 #     --build-arg PIP_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple \
 #     --build-arg MINICONDA_URL=https://mirrors.tuna.tsinghua.edu.cn/anaconda/miniconda/Miniconda3-latest-Linux-x86_64.sh \
 #     --build-arg CONDA_CHANNEL_MIRROR=https://mirrors.tuna.tsinghua.edu.cn/anaconda \
-#     -t robodojo:cuda12.8 .
-# (docker/smoke_docker.sh sets all of these when ROBODOJO_CN_MIRRORS=1.)
+#     -t robosafejanus:cuda12.8 .
+# (docker/smoke_docker.sh sets all of these when ROBOSAFEJANUS_CN_MIRRORS=1.)
 ARG UBUNTU_MIRROR=""
 ARG PIP_INDEX_URL="https://pypi.org/simple"
 ARG MINICONDA_URL="https://repo.anaconda.com/miniconda/Miniconda3-latest-Linux-x86_64.sh"
@@ -116,11 +116,11 @@ RUN mkdir -p /usr/share/vulkan/icd.d && \
 }
 EOF
 
-WORKDIR /workspace/RoboDojo
+WORKDIR /workspace/RoboSafeJanus
 
-# ── Miniconda + RoboDojo env ─────────────────────────────────────────────────
+# ── Miniconda + RoboSafeJanus env ─────────────────────────────────────────────────
 # setup_conda() from scripts/install.sh: Miniconda under $HOME/miniconda3 and a
-# Python 3.11 env named `RoboDojo` (the simulator conda env used by all scripts).
+# Python 3.11 env named `RoboSafeJanus` (the simulator conda env used by all scripts).
 RUN wget -q "${MINICONDA_URL}" -O /tmp/miniconda.sh && \
     bash /tmp/miniconda.sh -b -p /root/miniconda3 && \
     rm -f /tmp/miniconda.sh && \
@@ -133,16 +133,16 @@ RUN wget -q "${MINICONDA_URL}" -O /tmp/miniconda.sh && \
     fi && \
     (conda tos accept --override-channels --channel https://repo.anaconda.com/pkgs/main || true) && \
     (conda tos accept --override-channels --channel https://repo.anaconda.com/pkgs/r || true) && \
-    conda create -n RoboDojo python=3.11 -y && \
+    conda create -n RoboSafeJanus python=3.11 -y && \
     conda clean -afy
 
-# Run every subsequent build step inside the RoboDojo env.
-SHELL ["conda", "run", "--no-capture-output", "-n", "RoboDojo", "/bin/bash", "-c"]
+# Run every subsequent build step inside the RoboSafeJanus env.
+SHELL ["conda", "run", "--no-capture-output", "-n", "RoboSafeJanus", "/bin/bash", "-c"]
 
 # ── Base pip dependencies ────────────────────────────────────────────────────
 # setup_base_deps() from scripts/install.sh. requirements.txt is copied on its
 # own so this layer caches independently of the rest of the source tree.
-COPY scripts/requirements.txt /workspace/RoboDojo/scripts/requirements.txt
+COPY scripts/requirements.txt /workspace/RoboSafeJanus/scripts/requirements.txt
 RUN python -m pip install --upgrade pip && \
     python -m pip install -r scripts/requirements.txt && \
     python -m pip install opencv-python-headless==4.11.0.86 pillow matplotlib "scipy==1.15.3" scikit-learn && \
@@ -161,9 +161,9 @@ RUN python -m pip install "numpy==1.26.0" "typing_extensions==4.12.2" "filelock=
 # files are stripped later (see below) so we never touch git at build/run time.
 # Only third_party/ is copied here so a source edit does not invalidate these
 # expensive build layers.
-COPY third_party/ /workspace/RoboDojo/third_party/
+COPY third_party/ /workspace/RoboSafeJanus/third_party/
 # `--install none` installs all core IsaacLab extensions but skips the RL learning
-# frameworks (rl_games/rsl_rl/skrl/sb3). RoboDojo eval does not use them, and
+# frameworks (rl_games/rsl_rl/skrl/sb3). RoboSafeJanus eval does not use them, and
 # rl_games is pulled from git+github (unreachable/timeouts on some networks).
 RUN cd third_party/IsaacLab && ./isaaclab.sh --install none
 RUN cd third_party/curobo && \
@@ -178,18 +178,18 @@ RUN python -m pip install \
         "scipy==1.15.3" \
         "warp-lang==1.11.0"
 
-# ── RoboDojo source + XPolicyLab client/adapter code ─────────────────────────
+# ── RoboSafeJanus source + XPolicyLab client/adapter code ─────────────────────────
 # Explicit copies (not `COPY .`) so we do not clobber the compiled artifacts
 # already built under third_party/. Heavy policy source, weights, checkpoints,
 # assets, and runtime outputs are excluded via .dockerignore.
-COPY env/ /workspace/RoboDojo/env/
-COPY env_cfg/ /workspace/RoboDojo/env_cfg/
-COPY task/ /workspace/RoboDojo/task/
-COPY src/ /workspace/RoboDojo/src/
-COPY utils/ /workspace/RoboDojo/utils/
-COPY scripts/ /workspace/RoboDojo/scripts/
-COPY XPolicyLab/ /workspace/RoboDojo/XPolicyLab/
-COPY pyproject.toml README.md LICENSE /workspace/RoboDojo/
+COPY env/ /workspace/RoboSafeJanus/env/
+COPY env_cfg/ /workspace/RoboSafeJanus/env_cfg/
+COPY task/ /workspace/RoboSafeJanus/task/
+COPY src/ /workspace/RoboSafeJanus/src/
+COPY utils/ /workspace/RoboSafeJanus/utils/
+COPY scripts/ /workspace/RoboSafeJanus/scripts/
+COPY XPolicyLab/ /workspace/RoboSafeJanus/XPolicyLab/
+COPY pyproject.toml README.md LICENSE /workspace/RoboSafeJanus/
 
 # ── Strip broken submodule .git pointers ─────────────────────────────────────
 # Vendored submodules are copied with their `.git` files (a submodule `.git` is a
@@ -198,7 +198,7 @@ COPY pyproject.toml README.md LICENSE /workspace/RoboDojo/
 # import time in-image (no real git repo behind the pointer) and crashes eval.
 # Removing them makes curobo fall back to the installed package version. This is a
 # late, cheap layer so the expensive IsaacLab/curobo build layers stay cached.
-RUN find /workspace/RoboDojo/third_party -name .git -prune -exec rm -rf {} + 2>/dev/null; true
+RUN find /workspace/RoboSafeJanus/third_party -name .git -prune -exec rm -rf {} + 2>/dev/null; true
 
 # ── Headless RTX render deps + single Vulkan ICD (late, cheap layers) ─────────
 SHELL ["/bin/bash", "-c"]
@@ -223,7 +223,7 @@ ENV VK_ICD_FILENAMES=/etc/vulkan/icd.d/nvidia_icd.json \
 COPY docker/entrypoint.sh /usr/local/bin/entrypoint.sh
 RUN chmod +x /usr/local/bin/entrypoint.sh
 
-ENV PYTHONPATH=/workspace/RoboDojo
+ENV PYTHONPATH=/workspace/RoboSafeJanus
 
 ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
 CMD ["bash"]

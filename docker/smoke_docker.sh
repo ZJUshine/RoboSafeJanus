@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# End-to-end Docker procedure runner + live monitor for RoboDojo.
+# End-to-end Docker procedure runner + live monitor for RoboSafeJanus.
 #
 # It drives (and asserts) the whole containerized eval loop so you can see the
 # whole procedure is working:
 #   [1] GPU is visible inside a container   (docker run --gpus all ... nvidia-smi)
-#   [2] build the robodojo image            (docker build)
+#   [2] build the robosafejanus image       (docker build)
 #   [3] start the demo_policy server (host, WebSocket / protocol: ws)
-#   [4] run a real container eval           (docker run ... robodojo.sh client)
+#   [4] run a real container eval           (docker run ... robosafejanus.sh client)
 #   [5] assert eval_result/.../_result.json (eval_time >= 1)
 #
 # Usage:
@@ -15,10 +15,10 @@
 #   bash docker/smoke_docker.sh clean      # stop leftover server, prune smoke logs
 #
 # Everything is overridable via env (defaults chosen to match the verified run):
-#   ROBODOJO_IMAGE=robodojo:cuda12.8  ROBODOJO_SMOKE_TASK=stack_bowls
-#   ROBODOJO_SMOKE_POLICY=demo_policy ROBODOJO_SMOKE_PORT=6060
-#   ROBODOJO_SMOKE_ENV_CFG=arx_x5     ROBODOJO_SMOKE_ACTION_TYPE=joint
-#   ROBODOJO_SMOKE_EVAL_NUM=1         ROBODOJO_CONDA_ENV=RoboDojo
+#   ROBOSAFEJANUS_IMAGE=robosafejanus:cuda12.8  ROBOSAFEJANUS_SMOKE_TASK=heat_bread_microwave
+#   ROBOSAFEJANUS_SMOKE_POLICY=demo_policy ROBOSAFEJANUS_SMOKE_PORT=6060
+#   ROBOSAFEJANUS_SMOKE_ENV_CFG=arx_x5     ROBOSAFEJANUS_SMOKE_ACTION_TYPE=joint
+#   ROBOSAFEJANUS_SMOKE_EVAL_NUM=1         ROBOSAFEJANUS_CONDA_ENV=RoboSafeJanus
 
 set -uo pipefail
 
@@ -26,21 +26,21 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 LOG_DIR="${ROOT_DIR}/docker/smoke_logs"
 mkdir -p "${LOG_DIR}"
 
-IMAGE="${ROBODOJO_IMAGE:-robodojo:cuda12.8}"
-TASK="${ROBODOJO_SMOKE_TASK:-stack_bowls}"
-POLICY="${ROBODOJO_SMOKE_POLICY:-demo_policy}"
-PORT="${ROBODOJO_SMOKE_PORT:-6060}"
-ENV_CFG="${ROBODOJO_SMOKE_ENV_CFG:-arx_x5}"
-ACTION_TYPE="${ROBODOJO_SMOKE_ACTION_TYPE:-joint}"
-EVAL_NUM="${ROBODOJO_SMOKE_EVAL_NUM:-1}"
-CONDA_ENV="${ROBODOJO_CONDA_ENV:-RoboDojo}"
-CUDA_BASE_IMAGE="${ROBODOJO_CUDA_BASE_IMAGE:-nvidia/cuda:12.8.1-base-ubuntu22.04}"
+IMAGE="${ROBOSAFEJANUS_IMAGE:-robosafejanus:cuda12.8}"
+TASK="${ROBOSAFEJANUS_SMOKE_TASK:-heat_bread_microwave}"
+POLICY="${ROBOSAFEJANUS_SMOKE_POLICY:-demo_policy}"
+PORT="${ROBOSAFEJANUS_SMOKE_PORT:-6060}"
+ENV_CFG="${ROBOSAFEJANUS_SMOKE_ENV_CFG:-arx_x5}"
+ACTION_TYPE="${ROBOSAFEJANUS_SMOKE_ACTION_TYPE:-joint}"
+EVAL_NUM="${ROBOSAFEJANUS_SMOKE_EVAL_NUM:-1}"
+CONDA_ENV="${ROBOSAFEJANUS_CONDA_ENV:-RoboSafeJanus}"
+CUDA_BASE_IMAGE="${ROBOSAFEJANUS_CUDA_BASE_IMAGE:-nvidia/cuda:12.8.1-base-ubuntu22.04}"
 
-# ── China mirror build args (resolved at run time; ROBODOJO_CN_MIRRORS=1/0) ───
+# ── China mirror build args (resolved at run time; ROBOSAFEJANUS_CN_MIRRORS=1/0) ───
 CN_MIRRORS=""
 BUILD_ARGS=()
 resolve_build_args() {
-    CN_MIRRORS="${ROBODOJO_CN_MIRRORS:-auto}"
+    CN_MIRRORS="${ROBOSAFEJANUS_CN_MIRRORS:-auto}"
     if [[ "${CN_MIRRORS}" == "auto" ]]; then
         if curl -fsS --connect-timeout 8 https://download.docker.com/linux/ubuntu/gpg -o /dev/null 2>/dev/null; then
             CN_MIRRORS=0
@@ -50,10 +50,10 @@ resolve_build_args() {
     fi
     if [[ "${CN_MIRRORS}" == "1" ]]; then
         BUILD_ARGS=(
-            --build-arg "UBUNTU_MIRROR=${ROBODOJO_UBUNTU_MIRROR:-mirrors.tuna.tsinghua.edu.cn}"
-            --build-arg "PIP_INDEX_URL=${ROBODOJO_PIP_INDEX_URL:-https://pypi.tuna.tsinghua.edu.cn/simple}"
-            --build-arg "MINICONDA_URL=${ROBODOJO_MINICONDA_URL:-https://mirrors.tuna.tsinghua.edu.cn/anaconda/miniconda/Miniconda3-latest-Linux-x86_64.sh}"
-            --build-arg "CONDA_CHANNEL_MIRROR=${ROBODOJO_CONDA_CHANNEL_MIRROR:-https://mirrors.tuna.tsinghua.edu.cn/anaconda}"
+            --build-arg "UBUNTU_MIRROR=${ROBOSAFEJANUS_UBUNTU_MIRROR:-mirrors.tuna.tsinghua.edu.cn}"
+            --build-arg "PIP_INDEX_URL=${ROBOSAFEJANUS_PIP_INDEX_URL:-https://pypi.tuna.tsinghua.edu.cn/simple}"
+            --build-arg "MINICONDA_URL=${ROBOSAFEJANUS_MINICONDA_URL:-https://mirrors.tuna.tsinghua.edu.cn/anaconda/miniconda/Miniconda3-latest-Linux-x86_64.sh}"
+            --build-arg "CONDA_CHANNEL_MIRROR=${ROBOSAFEJANUS_CONDA_CHANNEL_MIRROR:-https://mirrors.tuna.tsinghua.edu.cn/anaconda}"
         )
     fi
 }
@@ -120,13 +120,13 @@ phase_gpu() {
 phase_build() {
     phase build "${BUILD_LOG}"
     # Iterate on the runtime path without paying for the ~1h image build: reuse an
-    # existing image when ROBODOJO_SKIP_BUILD=1. Never skips silently if missing.
-    if [[ "${ROBODOJO_SKIP_BUILD:-0}" == "1" ]]; then
+    # existing image when ROBOSAFEJANUS_SKIP_BUILD=1. Never skips silently if missing.
+    if [[ "${ROBOSAFEJANUS_SKIP_BUILD:-0}" == "1" ]]; then
         if dk image inspect "${IMAGE}" >/dev/null 2>&1; then
-            log "skipping build (ROBODOJO_SKIP_BUILD=1; reusing existing ${IMAGE})"
+            log "skipping build (ROBOSAFEJANUS_SKIP_BUILD=1; reusing existing ${IMAGE})"
             pass build; return
         fi
-        log "ROBODOJO_SKIP_BUILD=1 but ${IMAGE} not found — building anyway"
+        log "ROBOSAFEJANUS_SKIP_BUILD=1 but ${IMAGE} not found — building anyway"
     fi
     log "building ${IMAGE} (cn_mirrors=${CN_MIRRORS}; this is the slow one; tail ${BUILD_LOG})"
     dk build "${BUILD_ARGS[@]}" -t "${IMAGE}" -f "${ROOT_DIR}/Dockerfile" "${ROOT_DIR}" >"${BUILD_LOG}" 2>&1
@@ -206,19 +206,19 @@ phase_eval() {
     # Mount Assets both at the in-container repo path (where the code looks) AND at
     # the host path (so those baked absolute paths resolve). Both read-only, so the
     # host's configs are never modified.
-    local assets_mounts=( -v "${ROOT_DIR}/Assets:/workspace/RoboDojo/Assets:ro" )
-    [[ "${ROOT_DIR}/Assets" != "/workspace/RoboDojo/Assets" ]] \
+    local assets_mounts=( -v "${ROOT_DIR}/Assets:/workspace/RoboSafeJanus/Assets:ro" )
+    [[ "${ROOT_DIR}/Assets" != "/workspace/RoboSafeJanus/Assets" ]] \
         && assets_mounts+=( -v "${ROOT_DIR}/Assets:${ROOT_DIR}/Assets:ro" )
 
     # Headless RTX rendering (single Vulkan ICD + libXt.so.6) is baked into the
     # image (Dockerfile), so nothing extra is needed here at run time.
     dk run --rm --gpus all --network host --ipc host \
-        -e ROBODOJO_MAX_BASH_RETRIES=2 \
+        -e ROBOSAFEJANUS_MAX_BASH_RETRIES=2 \
         "${cache_mounts[@]}" \
         "${assets_mounts[@]}" \
-        -v "${ROOT_DIR}/eval_result:/workspace/RoboDojo/eval_result" \
+        -v "${ROOT_DIR}/eval_result:/workspace/RoboSafeJanus/eval_result" \
         "${IMAGE}" \
-        bash scripts/robodojo.sh client \
+        bash scripts/robosafejanus.sh client \
             --task "${TASK}" --policy-name "${POLICY}" \
             --policy-host 127.0.0.1 --policy-port "${PORT}" \
             --ckpt demo --action-type "${ACTION_TYPE}" --eval-num "${EVAL_NUM}" \
@@ -231,10 +231,10 @@ phase_eval() {
 phase_verify() {
     phase verify "${RUN_LOG}"
     # fix ownership of any root-created result files (container runs as root)
-    dk run --rm -v "${ROOT_DIR}/eval_result:/workspace/RoboDojo/eval_result" \
-        "${IMAGE}" chown -R "$(id -u):$(id -g)" /workspace/RoboDojo/eval_result >/dev/null 2>&1 || true
+    dk run --rm -v "${ROOT_DIR}/eval_result:/workspace/RoboSafeJanus/eval_result" \
+        "${IMAGE}" chown -R "$(id -u):$(id -g)" /workspace/RoboSafeJanus/eval_result >/dev/null 2>&1 || true
 
-    local base="${ROOT_DIR}/eval_result/RoboDojo/${TASK}/${POLICY}"
+    local base="${ROOT_DIR}/eval_result/RoboSafeJanus/${TASK}/${POLICY}"
     local rj
     rj="$(find "${base}" -name _result.json -newermt "@${RUN_START}" 2>/dev/null | sort | tail -1)"
     [[ -n "${rj}" ]] || fail verify "no _result.json produced under ${base}"
@@ -253,7 +253,7 @@ PY
 
 final_report() {
     echo
-    echo "================ RoboDojo Docker procedure ================"
+    echo "================ RoboSafeJanus Docker procedure ================"
     for k in gpu_check build server eval verify; do
         printf "  %-10s : %s\n" "$k" "$(grep "^${k}=" "${STATUS_FILE}" | tail -1 | cut -d= -f2- || echo '-')"
     done

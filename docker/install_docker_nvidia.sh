@@ -11,7 +11,7 @@
 # disable with USE_CN_MIRRORS=0.
 #
 # After it finishes, log out/in (or run `newgrp docker`) so your shell picks up
-# the `docker` group, or let the RoboDojo agent drive `docker` via `sg docker`.
+# the `docker` group, or let the RoboSafeJanus agent drive `docker` via `sg docker`.
 set -euo pipefail
 
 if [[ "$(id -u)" -ne 0 ]]; then

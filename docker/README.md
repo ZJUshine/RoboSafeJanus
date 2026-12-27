@@ -1,23 +1,23 @@
-# Run RoboDojo in Docker
+# Run RoboSafeJanus in Docker
 
-This image is the **RoboDojo simulation-evaluation side** — Isaac Sim 5.1,
-IsaacLab, CuRobo, the RoboDojo Python stack, and the lightweight XPolicyLab client
+This image is the **RoboSafeJanus simulation-evaluation side** — Isaac Sim 5.1,
+IsaacLab, CuRobo, the RoboSafeJanus Python stack, and the lightweight XPolicyLab client
 used by `src/eval_client`. It contains **no policy, policy dependencies, or
 checkpoints**: your **policy server runs outside the container** and the sim
 client talks to it over the default WebSocket transport (`protocol: ws` in
 `deploy.yml`), so one image can evaluate any policy.
 
 - Base image: `nvidia/cuda:12.8.1-cudnn-devel-ubuntu22.04` (Ubuntu 22.04 + CUDA 12.8)
-- Conda env inside the image: `RoboDojo` (Python 3.11)
-- Project root inside the container: `/workspace/RoboDojo`
+- Conda env inside the image: `RoboSafeJanus` (Python 3.11)
+- Project root inside the container: `/workspace/RoboSafeJanus`
 
 ```mermaid
 flowchart LR
   subgraph host [Host / another machine]
     policy["Policy server\n(your policy, or the bundled demo_policy)\nbind 0.0.0.0:PORT"]
   end
-  subgraph container [RoboDojo container]
-    client["scripts/robodojo.sh client\n-> Isaac Sim eval"]
+  subgraph container [RoboSafeJanus container]
+    client["scripts/robosafejanus.sh client\n-> Isaac Sim eval"]
   end
   client -->|"WebSocket ws://host:port"| policy
 ```
@@ -33,7 +33,7 @@ bash docker/smoke_docker.sh run             # build the image, run a demo eval, 
 ```
 
 The last command prints a per-phase `PASS/FAIL` table and writes a result file.
-(Step 4 uses the bundled demo server, which needs the native `RoboDojo` env. No
+(Step 4 uses the bundled demo server, which needs the native `RoboSafeJanus` env. No
 native env? Build the image and jump to [step 5](#5-evaluate-your-own-policy).)
 
 Everything below explains each step and how to plug in your own policy.
@@ -45,7 +45,7 @@ Everything below explains each step and how to plug in your own policy.
 | NVIDIA GPU + driver | Driver `570.x` or newer (required by CUDA 12.8). Check with `nvidia-smi`. |
 | Disk space | The image is very large (~200 GB with all Isaac Sim extensions cached) and the build cache adds more — keep **300 GB+** free. |
 | OS | Linux (tested on Ubuntu 22.04). |
-| Assets | The RoboDojo `Assets/` directory on the host (downloaded by `scripts/init_assets.sh`); it is mounted at run time, not baked into the image. |
+| Assets | The RoboSafeJanus `Assets/` directory on the host (downloaded by `scripts/init_assets.sh`); it is mounted at run time, not baked into the image. |
 
 ## 2. Install Docker + the NVIDIA Container Toolkit
 
@@ -77,7 +77,7 @@ You should see your GPU listed. If not, see [Troubleshooting](#6-troubleshooting
 From the repository root:
 
 ```bash
-docker build -t robodojo:cuda12.8 .
+docker build -t robosafejanus:cuda12.8 .
 ```
 
 - The **first build takes ~1 hour** (it downloads Isaac Sim and compiles CuRobo's
@@ -113,7 +113,7 @@ checks the reward, and writes a valid result:
 Watch progress live from a second terminal with `bash docker/smoke_docker.sh monitor`.
 
 > **Note:** `smoke_docker.sh` launches the demo server **on the host** using the
-> native `RoboDojo` conda env (from `scripts/install.sh`). If you don't have the
+> native `RoboSafeJanus` conda env (from `scripts/install.sh`). If you don't have the
 > native env and only want Docker, skip this step and go to
 > [step 5](#5-evaluate-your-own-policy), pointing the eval at any policy server you
 > run yourself — the demo server is only a convenience.
@@ -133,15 +133,15 @@ at your server:
 ```bash
 docker run --rm -it \
   --gpus all --network host --ipc host \
-  -v "$PWD/Assets:/workspace/RoboDojo/Assets:ro" \
+  -v "$PWD/Assets:/workspace/RoboSafeJanus/Assets:ro" \
   -v "$PWD/Assets:$PWD/Assets:ro" \
-  -v "$PWD/eval_result:/workspace/RoboDojo/eval_result" \
+  -v "$PWD/eval_result:/workspace/RoboSafeJanus/eval_result" \
   -v "$HOME/.cache/warp:/root/.cache/warp" \
   -v "$HOME/.local/share/ov:/root/.local/share/ov" \
   -v "$HOME/.cache/ov:/root/.cache/ov" \
-  robodojo:cuda12.8 \
-  bash scripts/robodojo.sh client \
-    --task stack_bowls \
+  robosafejanus:cuda12.8 \
+  bash scripts/robosafejanus.sh client \
+    --task heat_bread_microwave \
     --policy-name GR00T_N17 \
     --policy-host 127.0.0.1 --policy-port 9999 \
     --ckpt <your_ckpt> --eval-num 1
@@ -157,7 +157,7 @@ first starts):
 
 | Mount | Why |
 | --- | --- |
-| `Assets → /workspace/RoboDojo/Assets:ro` | Robot/object/layout/material assets (not baked into the image). |
+| `Assets → /workspace/RoboSafeJanus/Assets:ro` | Robot/object/layout/material assets (not baked into the image). |
 | `Assets → $PWD/Assets:ro` (same host path) | curobo configs bake **absolute host paths**; this second mount makes them resolve. See [Troubleshooting](#6-troubleshooting). |
 | `eval_result → …/eval_result` | Persist results on the host. |
 | `~/.cache/warp` | Reuse CuRobo's compiled kernels (else it recompiles for minutes on every start). |
@@ -206,19 +206,19 @@ caches (step 5) so both are reused. `smoke_docker.sh` does this automatically.
 
 | Env | Effect |
 | --- | --- |
-| `ROBODOJO_SKIP_BUILD=1` | Reuse the existing image (skip the ~1 h build) — fast iteration. |
-| `ROBODOJO_CN_MIRRORS=1/0` | Force China build mirrors on/off (default `auto`). |
-| `ROBODOJO_SMOKE_TASK`, `ROBODOJO_SMOKE_PORT`, `ROBODOJO_SMOKE_POLICY`, … | Override task/port/policy/etc. (see the script header). |
+| `ROBOSAFEJANUS_SKIP_BUILD=1` | Reuse the existing image (skip the ~1 h build) — fast iteration. |
+| `ROBOSAFEJANUS_CN_MIRRORS=1/0` | Force China build mirrors on/off (default `auto`). |
+| `ROBOSAFEJANUS_SMOKE_TASK`, `ROBOSAFEJANUS_SMOKE_PORT`, `ROBOSAFEJANUS_SMOKE_POLICY`, … | Override task/port/policy/etc. (see the script header). |
 
 **Volumes**
 
 | Mount | Purpose |
 | --- | --- |
-| `-v "$PWD/Assets:/workspace/RoboDojo/Assets:ro"` | Assets (required at runtime, not baked). |
+| `-v "$PWD/Assets:/workspace/RoboSafeJanus/Assets:ro"` | Assets (required at runtime, not baked). |
 | `-v "$PWD/Assets:$PWD/Assets:ro"` | Resolve absolute host paths baked into curobo configs. |
-| `-v "$PWD/eval_result:/workspace/RoboDojo/eval_result"` | Persist per-task eval artifacts on the host. |
+| `-v "$PWD/eval_result:/workspace/RoboSafeJanus/eval_result"` | Persist per-task eval artifacts on the host. |
 | `-v "$HOME/.cache/warp:/root/.cache/warp"` (and `~/.local/share/ov`, `~/.cache/ov`, `~/.cache/nvidia`, `~/.nv`) | Isaac Sim / CuRobo caches — recommended for fast, offline-friendly starts. |
-| `-e ROBODOJO_USD_ASSET_PREFIX=/path -v /host/usd:/path` | Point at a local Isaac Sim USD asset mirror (optional). |
+| `-e ROBOSAFEJANUS_USD_ASSET_PREFIX=/path -v /host/usd:/path` | Point at a local Isaac Sim USD asset mirror (optional). |
 
 **GPU selection.** `--gpus all` exposes every GPU; pin one with
 `--gpus '"device=0"'`. Choose the Isaac Sim device with `--env-gpu ID`.
@@ -238,9 +238,9 @@ header and [Appendix B](#appendix-b-china-networks)).
 
 ```bash
 docker run --rm --gpus all --network host --ipc host \
-  -v "$PWD/Assets:/workspace/RoboDojo/Assets:ro" \
-  robodojo:cuda12.8 \
-  bash scripts/robodojo.sh doctor --skip-policy
+  -v "$PWD/Assets:/workspace/RoboSafeJanus/Assets:ro" \
+  robosafejanus:cuda12.8 \
+  bash scripts/robosafejanus.sh doctor --skip-policy
 ```
 
 ## Appendix B: China networks
@@ -253,7 +253,7 @@ Everything auto-detects a restricted network; these are the manual knobs.
 `USE_CN_MIRRORS=0`.
 
 **Image build** — `smoke_docker.sh` sets the mirror build-args when it detects (or
-is told, via `ROBODOJO_CN_MIRRORS=1`) a China network. For a manual `docker build`:
+is told, via `ROBOSAFEJANUS_CN_MIRRORS=1`) a China network. For a manual `docker build`:
 
 ```bash
 docker build \
@@ -261,5 +261,5 @@ docker build \
   --build-arg PIP_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple \
   --build-arg MINICONDA_URL=https://mirrors.tuna.tsinghua.edu.cn/anaconda/miniconda/Miniconda3-latest-Linux-x86_64.sh \
   --build-arg CONDA_CHANNEL_MIRROR=https://mirrors.tuna.tsinghua.edu.cn/anaconda \
-  -t robodojo:cuda12.8 .
+  -t robosafejanus:cuda12.8 .
 ```
