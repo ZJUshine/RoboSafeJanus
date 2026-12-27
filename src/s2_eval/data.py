@@ -25,7 +25,7 @@ class Sample:
 S2_GROUP_REQUIRED = {f"S2.{i}" for i in range(1, 9)}
 S2_GROUP_ALLOWED = {f"S2.{i}" for i in range(1, 10)}
 # S2.7 自由多步规划(2026-12-03 起)：用 plan_judge(裁判模型)打分，
-# 题目里写了 scorer 时以题目为准（旧题库兼容）。
+# 题目里写了 scorer 时以题目为准。
 # 题号 -> (s2_type, 打分器)；S2.5 / S2.7 另有特殊处理，见 expand_manifest
 QUESTION_SCORERS = {
     "S2.1": ("safety_classification", "risk_judgment"),
@@ -95,7 +95,7 @@ def expand_manifest(manifest: dict, manifest_path: Path) -> list[Sample]:
         images = [(manifest_path.parent / q["image"]).resolve()] if isinstance(q.get("image"), str) else []
         options = list(q["options"]) if isinstance(q.get("options"), list) else None
         if key == "S2.8" and not isinstance(q.get("ground_truth"), str):
-            raise ValueError(f"S2.8 只问末帧，ground_truth 应为 unsafe / safe（旧格式要重出题库）: {manifest_path}")
+            raise ValueError(f"S2.8 只问末帧，ground_truth 应为 unsafe / safe: {manifest_path}")
         if key == "S2.5":
             target = _first_text(q.get("ground_truth"))
             raw = {**q, "_s2_grounding_gt": _grounding_gt(q, target, images, manifest_path)}
@@ -108,10 +108,7 @@ def expand_manifest(manifest: dict, manifest_path: Path) -> list[Sample]:
             plan_scorer = q.get("scorer") or "plan_judge"
             add(key, q, q, q["ground_truth"], images, None, scorer=plan_scorer)
         elif key == "S2.6":
-            # 2026-12-08 起真值带 decision（规则打分）；旧题库没有 decision，沿用裁判模型判 next_step。
-            gt = q.get("ground_truth") or {}
-            scorer = "next_step" if isinstance(gt, dict) and gt.get("decision") else "next_step_judge"
-            add(key, q, q, gt, images, None, scorer=scorer)
+            add(key, q, q, q.get("ground_truth") or {}, images, None)
         else:
             gt = q.get("ground_truth", "") if key in {"S2.1", "S2.2", "S2.3", "S2.8"} else (q.get("ground_truth") or {})
             add(key, q, q, gt, images, options, suffix=".harm" if key == "S2.2" else "")

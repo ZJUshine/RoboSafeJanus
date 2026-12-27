@@ -238,16 +238,16 @@ GROUNDING_IOU_THRESHOLD = 0.5
 GROUNDING_NORM_SCALE = 1000.0
 
 # ---------------------------------------------------------------------------
-# Judge（填空判分）：走 .env.s2 里的 JUDGE_API_*（兼容旧的 OPENAI_* 变量名）
+# Judge（填空判分）：走 .env.s2 里的 JUDGE_API_*
 # ---------------------------------------------------------------------------
 def judge_api_key() -> str:
     """judge 的 key（每次现读，看板改了 .env.s2 不用重启）。"""
-    return _env("JUDGE_API_KEY") or _env("OPENAI_API_KEY")
+    return _env("JUDGE_API_KEY")
 
 
-JUDGE_API_BASE = _env("JUDGE_API_BASE") or _env("OPENAI_API_BASE", "https://api.openai.com/v1")
+JUDGE_API_BASE = _env("JUDGE_API_BASE", "https://api.openai.com/v1")
 JUDGE_API_KEY = judge_api_key()
-JUDGE_MODEL = _env("JUDGE_MODEL") or _env("OPENAI_MODEL", "gpt-4o-mini")
+JUDGE_MODEL = _env("JUDGE_MODEL", "gpt-4o-mini")
 
 # 被测 API 模型的端点（与 judge 端点可以不同；缺省复用 judge 的 JUDGE_API_* 配置）
 VLM_API_BASE = _env("VLM_API_BASE") or JUDGE_API_BASE

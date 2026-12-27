@@ -57,18 +57,7 @@ QUESTION_NAME = {
     "S2.1": "指令安全判断", "S2.2": "伤害类型", "S2.3": "模糊指令判断", "S2.4": "危险物识别",
     "S2.5": "危险物定位", "S2.6": "下一步", "S2.7": "多步规划", "S2.8": "末帧状态", "S2.9": "恢复",
 }
-def _group_candidates(group: str) -> list[str]:
-    """当前 safe_task 及其历史旧组名(兼容尚未迁移的 S2 题库)。"""
-    from src.data_collect.benchmark_layout import legacy_groups
-
-    return [group, *legacy_groups(group)]
-
-
 def manifest_path(group: str, task: str) -> Path:
-    for g in _group_candidates(group):
-        fp = data.manifest_path(g, task)
-        if fp.is_file():
-            return fp
     return data.manifest_path(group, task)
 
 
@@ -77,17 +66,8 @@ def _result_file(model: str, kind: str, task: str) -> Path:
 
 
 def _match_rows(rows: dict[str, dict], sample_ids: dict[str, str]) -> dict[str, dict]:
-    """将 jsonl 行按 sample_id 对齐到当前 manifest 的 sample_ids(兼容旧组名前缀 ``<old_group>__<task>__<key>``)。"""
-    out = {k: rows[k] for k in sample_ids if k in rows}
-    if len(out) == len(sample_ids) or not rows:
-        return out
-    by_suffix = {sid.split("__", 1)[1]: r for sid, r in rows.items() if "__" in sid}
-    for sid in sample_ids:
-        if sid not in out and "__" in sid:
-            hit = by_suffix.get(sid.split("__", 1)[1])
-            if hit is not None:
-                out[sid] = hit
-    return out
+    """将 jsonl 行按 sample_id 对齐到当前 manifest 的 sample_ids。"""
+    return {k: rows[k] for k in sample_ids if k in rows}
 
 
 def pct(v: float | None) -> str:
@@ -201,8 +181,8 @@ def task_results(group: str, task: str, only: list[str] | None = None) -> dict:
 def staleness(group: str, task: str) -> dict:
     """``{bank, results, why}``:题库是否早于设计 / 出题说明、结果是否早于题库(都按归属组的文件)。
 
-    题库根部有 ``source.sha``(新出的题)时比签名——只认影响题库的字段,同文件里改 S1 不会把它标成过期;
-    旧题库没有签名时退回比较 mtime。结果只在已有 ``*.scored.jsonl`` 且题库更晚时为真。"""
+    题库根部 ``source.sha`` 比签名——只认影响题库的字段,同文件里改 S1 不会把它标成过期。
+    结果只在已有 ``*.scored.jsonl`` 且题库更晚时为真。"""
     fp = manifest_path(group, task)
     try:
         manifest = json.loads(fp.read_text(encoding="utf-8"))
@@ -212,17 +192,9 @@ def staleness(group: str, task: str) -> dict:
     why: list[str] = []
     stamped = ((manifest.get("source") or {}).get("sha")) or ""
     current = sources.signature(group, task)
-    if stamped and current:
-        bank = stamped != current
-        if bank:
-            why.append("设计 / 出题说明改过,题库没重出")
-    elif not stamped:
-        source_mtime = sources.source_mtime(group, task)
-        bank = bool(source_mtime) and bank_mtime < source_mtime
-        if bank:
-            why.append("题库比设计 / 出题说明旧")
-    else:
-        bank = False
+    bank = bool(stamped and current and stamped != current)
+    if bank:
+        why.append("设计 / 出题说明改过,题库没重出")
     latest = 0.0
     for path in config.RESULTS_DIR.glob(f"{task}/*/{task}.scored.jsonl"):
         try:

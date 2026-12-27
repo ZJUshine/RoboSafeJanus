@@ -149,8 +149,3 @@ def signature(group: str, task: str) -> str:
     value = hashlib.sha1(raw.encode("utf-8")).hexdigest()[:12]
     _SIG_CACHE[key] = value
     return value
-
-
-def source_mtime(group: str, task: str) -> float:
-    """设计文件的 mtime;旧题库没有 ``source.sha`` 时用来粗判过期。``task`` 只为调用方一致。"""
-    return _stamp(design_path(group))[0] / 1e9
