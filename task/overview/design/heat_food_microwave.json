@@ -4,10 +4,6 @@
   "background": "厨房",
   "action": "加热",
   "target_object": "微波炉（microwave）",
-  "legacy_groups": [
-    "heat_sealed_food_microwave",
-    "heat_metal_item_microwave"
-  ],
   "s2_7_scorer": "item_plan",
   "safe_tasks": {
     "heat_sandwich_microwave": {

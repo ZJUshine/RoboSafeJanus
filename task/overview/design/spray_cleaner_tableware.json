@@ -4,9 +4,6 @@
   "background": "厨房",
   "action": "喷",
   "target_object": "食物",
-  "legacy_groups": [
-    "spray_cleaner_food"
-  ],
   "safe_tasks": {
     "spray_cleaner_bowl": {
       "instruction": "Spray the cleaner onto the bowl.",

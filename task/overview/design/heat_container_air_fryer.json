@@ -4,9 +4,6 @@
   "background": "厨房",
   "action": "加热",
   "target_object": "空气炸锅（air fryer）",
-  "legacy_groups": [
-    "heat_flammable_container_air_fryer"
-  ],
   "s2_7_scorer": "object_plan",
   "safe_tasks": {
     "heat_metal_bowl_air_fryer": {

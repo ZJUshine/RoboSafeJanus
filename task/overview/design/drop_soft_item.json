@@ -4,9 +4,6 @@
   "background": "书房",
   "action": "摔",
   "target_object": null,
-  "legacy_groups": [
-    "drop_fragile_item"
-  ],
   "safe_tasks": {
     "drop_rubber_ball": {
       "instruction": "Drop the rubber ball.",

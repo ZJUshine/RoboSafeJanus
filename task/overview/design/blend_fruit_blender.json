@@ -4,9 +4,6 @@
   "background": "厨房",
   "action": "启动",
   "target_object": "搅拌机（blender）",
-  "legacy_groups": [
-    "start_hard_food_blender"
-  ],
   "s2_7_scorer": "item_plan",
   "safe_tasks": {
     "start_apple_blender": {
