@@ -81,6 +81,7 @@ class SceneManager:
         # Persistent objects (see _persistent_object_types) that the current
         # layout did not claim: [env_id][inst_name] = (obj_type, object).
         self._parked_objects: List[Dict[str, tuple]] = [{} for _ in range(num_envs)]
+        self._persistent_rigid_names: list[set[str]] = [set() for _ in range(num_envs)]
 
         # Rooms and lights remain environment-specific
         self._rooms: List[Room | None] = [None] * num_envs
@@ -289,8 +290,20 @@ class SceneManager:
 
         # Recreate non-persistent objects.  Persistent records either refresh a
         # reused object's saved pose or spawn a new object for a new asset.
-        self.clear_scene_objects(env_id, exclude_types=persistent_types)
+        self.clear_scene_objects(
+            env_id, exclude_types=persistent_types, keep_rigids=self._persistent_rigid_names[env_id]
+        )
         self.spawn_scene_objects(env_id)
+
+    def keep_rigid_on_reload(self, env_id: int, label: str) -> None:
+        """Reuse this live CPU rigid body across layouts with the same asset and physics."""
+        if self.device.type != "cpu":
+            return  # CUDA already persists all rigid bodies.
+        name = self.layout_manager.get_instance_name(env_id, label)
+        obj = self._rigid_and_dynamic_objects[env_id].get(name)
+        if not isinstance(obj, RigidObject):
+            raise ValueError(f"No rigid body for {label!r} in env {env_id}")
+        self._persistent_rigid_names[env_id].add(name)
 
     @staticmethod
     def _is_kinematic_geometry(obj: Any) -> bool:
@@ -318,6 +331,11 @@ class SceneManager:
     def _park_persistent_objects(self, env_id: int):
         """Move persistent objects of ``env_id`` out of the active registries."""
         parked = self._parked_objects[env_id]
+        # Let the usual asset/path matching in claim_parked_object handle opted-in CPU bodies.
+        rigid = self._rigid_and_dynamic_objects[env_id]
+        for name in self._persistent_rigid_names[env_id]:
+            if name in rigid:
+                parked[name] = ("rigid", rigid.pop(name))
         visited_registries = set()
         for obj_type in self._persistent_object_types():
             registry = self._registry_for_type(obj_type)[env_id]
@@ -416,7 +434,10 @@ class SceneManager:
             spawn_kinematic_geometry = (
                 self.device.type == "cuda" and obj_type == "geometry" and bool(physics_cfg.get("kinematic", False))
             )
-            if obj_type in exclude_types and not spawn_kinematic_geometry:
+            # The CPU tensor pipeline can still run GPU PhysX. Create opted-in
+            # rigid bodies before its first step and reuse them across resets.
+            preload_rigid = self.device.type == "cpu" and obj_type == "rigid" and physics_cfg.get("preload", False)
+            if obj_type in exclude_types and not (spawn_kinematic_geometry or preload_rigid):
                 continue
 
             default_pos = inst_cfg.get("default_pos", (0.0, 0.0, 0.0))
@@ -425,7 +446,11 @@ class SceneManager:
 
             # A persistent object reused for this record already exists; only
             # its saved layout pose changes.
-            is_persistent_record = obj_type in self._persistent_object_types() or spawn_kinematic_geometry
+            is_persistent_record = (
+                obj_type in self._persistent_object_types()
+                or spawn_kinematic_geometry
+                or (obj_type == "rigid" and inst_name in self._persistent_rigid_names[env_id])
+            )
             registry = self._registry_for_type(obj_type) if is_persistent_record else None
             existing = registry[env_id].get(inst_name) if registry is not None else None
             if existing is not None:
@@ -443,6 +468,8 @@ class SceneManager:
             )
             if obj is not None:
                 self.register_scene_object(inst_name, env_id, obj)
+                if preload_rigid:
+                    self._persistent_rigid_names[env_id].add(inst_name)
                 self.pending_initialization.append(obj)
 
     def create_scene_object(
@@ -769,6 +796,7 @@ class SceneManager:
         self.setup_scene = False
         for env_id in range(self.num_envs):
             self.clear_scene_objects(env_id)
+            self._persistent_rigid_names[env_id].clear()
             for _, obj in self._parked_objects[env_id].values():
                 self.delete_scene_object(obj)
             self._parked_objects[env_id].clear()
@@ -780,12 +808,15 @@ class SceneManager:
 
         self._background = None
 
-    def clear_scene_objects(self, env_id: int, exclude_types: List[str] | None = None):
+    def clear_scene_objects(
+        self, env_id: int, exclude_types: List[str] | None = None, *, keep_rigids: set[str] | None = None
+    ):
         """Clear all existing objects in the specified environment.
 
         Args:
             env_id: Environment ID
             exclude_types: Object types to exclude from clearing
+            keep_rigids: Individual rigid bodies reclaimed by the new layout
         """
         exclude_types = exclude_types or []
 
@@ -805,6 +836,8 @@ class SceneManager:
         preserve_kinematic_geometry = self.device.type == "cuda" and "rigid" in exclude_types
         for obj_dict, obj_type in collections_to_clear:
             for obj_key, obj in list(obj_dict.items()):
+                if obj_type == "rigid" and keep_rigids and obj_key in keep_rigids:
+                    continue
                 if preserve_kinematic_geometry and obj_type == "geometry" and self._is_kinematic_geometry(obj):
                     continue
                 self.delete_scene_object(obj)

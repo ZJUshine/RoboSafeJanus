@@ -159,12 +159,13 @@ class LayoutManager:
                 for cat, inst_list in value.items():
                     for inst in inst_list:
                         cat_idx = inst.get("category_idx", None)
-                        if "type" in inst and inst["type"] == "cluttered":
-                            usd_path = f"{OBJECTS_PATH}/Clutter/{cat}/{cat_idx:05d}/object.usdz"
-                        else:
-                            usd_path = f"{OBJECTS_PATH}/{key}/{cat}/{cat_idx:05d}/object.usdz"
+                        section = "Clutter" if inst.get("type") == "cluttered" else key
+                        modeldir = os.path.join(OBJECTS_PATH, section, cat)
+                        asset_pose = inst.get("asset_pose")
+                        model = object_asset_dir(modeldir, cat_idx, asset_pose)
+                        usd_path = str(model / "object.usdz")
                         if not os.path.exists(usd_path):
-                            usd_path = f"{OBJECTS_PATH}/{key}/{cat}/{cat_idx:05d}/object.usd"
+                            usd_path = str(model / "object.usd")
                         # Objects that persist across reloads (e.g. rigid bodies
                         # on CUDA) keep their prim; reuse its name so layout
                         # records keep resolving to the live scene object.
@@ -188,11 +189,7 @@ class LayoutManager:
                         inst["prim_path"] = prim_path
                         inst["usd_path"] = usd_path
                         inst["inst_name"] = inst_name
-                        if "type" in inst and inst["type"] == "cluttered":
-                            modeldir = f"{OBJECTS_PATH}/Clutter/{cat}"
-                        else:
-                            modeldir = f"{OBJECTS_PATH}/{key}/{cat}"
-                        data = load_object_metadata(modeldir, cat_idx)
+                        data = load_object_metadata(modeldir, cat_idx, asset_pose)
                         data["model_name"] = cat
                         data["model_id"] = cat_idx
                         info = load_desc_info(modeldir, cat_idx, key)

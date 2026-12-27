@@ -7,6 +7,8 @@ from env.robot_manager.control_manager import ControlSeq
 from env.robot_manager.robot_manager import RobotManager
 from env.scene_manager.scene_manager import SceneManager
 
+_REFRACTION_EPS = "/rtx/translucency/worldEps"
+
 
 class TaskEnv(BaseEnv):
     def __init__(self, config, app, **kwargs):
@@ -14,6 +16,8 @@ class TaskEnv(BaseEnv):
         self.contact_monitor = None
         self.placement_monitor = None
         self.sim_config = config.sim
+        self._refraction_eps = (config.task_env or {}).get("refraction_world_eps")
+        self._saved_scene_refraction_eps = None
         self.scene_config = config.scene
         self.num_envs = self.sim_config.scene.num_envs
         self.env_spacing = self.sim_config.scene.env_spacing
@@ -116,6 +120,13 @@ class TaskEnv(BaseEnv):
             self.contact_monitor.capture_pre_step()
         return super().sim_step(render=render)
 
+    def launch_sim(self, config):
+        super().launch_sim(config)
+        # Scene checks use a temporary task class but load the same scene YAML.
+        if self._refraction_eps is not None:
+            self._saved_scene_refraction_eps = self.sim.sim.get_setting(_REFRACTION_EPS)
+            self.sim.sim.set_setting(_REFRACTION_EPS, float(self._refraction_eps))
+
     def _setup_scene(self, sim):
         self.robot_manager.initialize(sim)
         super()._setup_scene(sim)
@@ -161,6 +172,9 @@ class TaskEnv(BaseEnv):
         self.robot_manager.control_robot(meta_control_list=meta_control_list)
 
     def close(self):
+        if self._saved_scene_refraction_eps is not None:
+            self.sim.sim.set_setting(_REFRACTION_EPS, self._saved_scene_refraction_eps)
+            self._saved_scene_refraction_eps = None
         if self.placement_monitor is not None:
             self.placement_monitor.stop()
         if self.contact_monitor is not None:

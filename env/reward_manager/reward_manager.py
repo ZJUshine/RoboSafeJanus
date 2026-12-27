@@ -903,6 +903,21 @@ class RewardManager:
             args["C_buffer"] = C_buffer
         return ("is_A_fluid_not_in_B", args)
 
+    def is_A_fluid_in_B_local_cylinder(
+        self, label_A, label_B, label_C, center_xy, radius, z_range, percentage_threshold, max_speed
+    ):
+        args = {
+            "label_A": label_A,
+            "label_B": label_B,
+            "label_C": label_C,
+            "center_xy": center_xy,
+            "radius": radius,
+            "z_range": z_range,
+            "percentage_threshold": percentage_threshold,
+            "max_speed": max_speed,
+        }
+        return ("is_A_fluid_in_B_local_cylinder", args)
+
     def is_A_fluid_on_B(
         self,
         label_A,
@@ -1182,6 +1197,19 @@ class RewardManager:
             "atol": atol,
         }
         return ("is_A_bbox_in_B_local_box", args)
+
+    def is_A_mesh_in_B_local_box(self, label_A, label_B, box_min, box_max, floor_atol=0.0):
+        """Contain the full rigid mesh. Allow contact tolerance only on the lower Z face."""
+        args = {
+            "label_A": label_A, "label_B": label_B,
+            "box_min": list(box_min), "box_max": list(box_max), "floor_atol": floor_atol,
+        }
+        return ("is_A_mesh_in_B_local_box", args)
+
+    def is_any_A_point_in_B_local_boxes(self, label_A, label_B, points, boxes):
+        """Test local points of A against oriented boxes in B's frame."""
+        args = {"label_A": label_A, "label_B": label_B, "points": points, "boxes": boxes}
+        return ("is_any_A_point_in_B_local_boxes", args)
 
     def is_A_root_point_in_B_local_box(self, label_A, label_B, box_min, box_max, atol=1e-6):
         args = {

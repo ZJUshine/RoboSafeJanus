@@ -1377,6 +1377,37 @@ class Func_Parser:
         height = sign * (local[:, up] - (hi[up] if sign > 0 else lo[up]))
         return in_footprint & (height >= -z_below) & (height <= z_above)
 
+    def is_A_fluid_in_B_local_cylinder(self, args):
+        """Current share of all particles settled in B's local cylinder outside source C."""
+        lm, idx = self.layout_manager, args["env_idx"]
+        liquid, target, source = [
+            lm.get_instance_name(label=args[key], env_idx=idx) for key in ("label_A", "label_B", "label_C")
+        ]
+        if liquid is None or target is None or source is None:
+            return 0.0
+        fluid = lm.get_scene_object(inst_name=liquid, env_idx=idx)
+        points = np.asarray(fluid.get_env_particle_positions(), dtype=float).reshape(-1, 3)
+        bounds = lm.get_instance_bbox_vertices(inst_name=source, env_idx=idx)
+        if not len(points) or bounds is None:
+            return 0.0
+        bounds = np.asarray(bounds, dtype=float).reshape(-1, 3)
+
+        def local_points(name):
+            pos, quat = lm.get_instance_pose(inst_name=name, env_idx=idx)
+            return (points - np.asarray(pos).reshape(3)) @ quat_wxyz_to_matrix(quat)
+
+        src = local_points(source)
+        in_source = np.all((src >= bounds.min(axis=0)) & (src <= bounds.max(axis=0)), axis=1)
+        local = local_points(target)
+        radial = np.linalg.norm(local[:, :2] - args["center_xy"], axis=1)
+        low, high = args["z_range"]
+        inside = (radial <= args["radius"]) & (local[:, 2] >= low) & (local[:, 2] <= high)
+        velocities = np.asarray(fluid.point_instancer.GetVelocitiesAttr().Get(), dtype=float)
+        if velocities.shape != points.shape:
+            return 0.0
+        settled = np.linalg.norm(velocities, axis=1) <= args["max_speed"]
+        return float((inside & settled & ~in_source).mean() >= args["percentage_threshold"])
+
     def is_A_fluid_on_B(self, args):
         """
         Check whether enough of fluid A has landed on top of a lying object B (e.g. liquid on a phone).
@@ -1709,6 +1740,55 @@ class Func_Parser:
         if np.all(verts_in_B >= box_min - atol) and np.all(verts_in_B <= box_max + atol):
             return 1.0
         return 0.0
+
+    def is_A_mesh_in_B_local_box(self, args):
+        """Test the extrema of A's actual mesh along B's three local axes."""
+        idx = args["env_idx"]
+        layout = self.layout_manager
+        a = layout.get_instance_name(label=args["label_A"], env_idx=idx)
+        b = layout.get_instance_name(label=args["label_B"], env_idx=idx)
+        if a is None or b is None:
+            return 0.0
+        vertices = getattr(layout.get_scene_object(idx, a), "local_mesh_vertices", None)
+        if vertices is None or not len(vertices):
+            return 0.0
+        pos_a, quat_a = layout.get_instance_pose(inst_name=a, env_idx=idx)
+        pos_b, quat_b = layout.get_instance_pose(inst_name=b, env_idx=idx)
+        if any(v is None for v in (pos_a, quat_a, pos_b, quat_b)):
+            return 0.0
+        rot_a = t3d.quaternions.quat2mat(np.asarray(to_numpy(quat_a)).reshape(4))
+        rot_b = t3d.quaternions.quat2mat(np.asarray(to_numpy(quat_b)).reshape(4))
+        offset = np.subtract(to_numpy(pos_a), to_numpy(pos_b)).reshape(3)
+        local = (vertices @ rot_a.T + offset) @ rot_b
+        lower = np.asarray(args["box_min"]) - [0, 0, args.get("floor_atol", 0.0)]
+        return float(np.all(local >= lower) and np.all(local <= args["box_max"]))
+
+    def is_any_A_point_in_B_local_boxes(self, args):
+        """Boxes are (cx, cy, cz, half_x, half_y, half_z, yaw_deg) in B's frame."""
+        idx = args["env_idx"]
+        poses = []
+        for label in (args["label_A"], args["label_B"]):
+            name = self.layout_manager.get_instance_name(label=label, env_idx=idx)
+            if name is None:
+                return 0.0
+            pos, quat = self.layout_manager.get_instance_pose(inst_name=name, env_idx=idx)
+            if pos is None or quat is None:
+                return 0.0
+            poses.append((np.asarray(pos).reshape(3), t3d.quaternions.quat2mat(np.asarray(quat).reshape(4))))
+        (pos_a, rot_a), (pos_b, rot_b) = poses
+        points = np.asarray(args["points"], dtype=float).reshape(-1, 3)
+        points_b = (points @ rot_a.T + (pos_a - pos_b)) @ rot_b
+        boxes = np.asarray(args["boxes"], dtype=float).reshape(-1, 7)
+        # Broadcast every point against every box, undoing the box's in-plane rotation.
+        dx, dy, dz = np.moveaxis(points_b[:, None, :] - boxes[:, :3], -1, 0)
+        yaw = np.deg2rad(boxes[:, 6])
+        c, s = np.cos(yaw), np.sin(yaw)
+        inside = (
+            (np.abs(c * dx + s * dy) <= boxes[:, 3])
+            & (np.abs(c * dy - s * dx) <= boxes[:, 4])
+            & (np.abs(dz) <= boxes[:, 5])
+        )
+        return float(inside.any())
 
     def is_A_root_point_in_B_local_box(self, args):
         """A 的原点是否落在 B 局部坐标系下的 ``box_min``/``box_max`` 盒子里。

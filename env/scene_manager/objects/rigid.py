@@ -1,3 +1,4 @@
+from functools import cached_property
 import random
 
 from isaacsim.core.prims import SingleGeometryPrim, SingleRigidPrim
@@ -92,6 +93,16 @@ class RigidObject(SingleRigidPrim, SingleGeometryPrim):
         else:
             self.mass = MAX_RIGID_MASS
         self.visible = self.visual_config.get("visible", True)
+        # Transparent glass can cast an opaque RTX shadow on the table below it.
+        # Scope this to the requested child so sibling labels still cast shadows.
+        shadowless = self.visual_config.get("shadowless_subtree")
+        if shadowless:
+            subtree = prim.GetChild(shadowless)
+            if not subtree:
+                raise ValueError(f"Unknown shadowless subtree {shadowless!r} on {prim_path}")
+            for part in Usd.PrimRange(subtree):
+                if part == subtree or part.IsA(UsdGeom.Mesh):
+                    part.CreateAttribute("primvars:doNotCastShadows", Sdf.ValueTypeNames.Bool).Set(True)
 
         self.physics_material_path = find_unique_string_name(
             prim_path + "/physics_material",
@@ -164,8 +175,11 @@ class RigidObject(SingleRigidPrim, SingleGeometryPrim):
             # Dynamic bodies report contacts on the rigid-body prim.
             enable_contact_report(root_prim, threshold=0.0, include_colliders=False)
         self._mass_inertia_synced = False
-        self._default_linear_velocity = [0.0, 0.0, 0.0]
-        self._default_angular_velocity = [0.0, 0.0, 0.0]
+        # PhysX rejects velocity writes on kinematic bodies, including those
+        # created at reset instead of preloaded when the scene starts.
+        pose_only = self.physics_config.get("kinematic", False)
+        self._default_linear_velocity = None if pose_only else [0.0, 0.0, 0.0]
+        self._default_angular_velocity = None if pose_only else [0.0, 0.0, 0.0]
 
         self._setup_physics()
 
@@ -201,13 +215,24 @@ class RigidObject(SingleRigidPrim, SingleGeometryPrim):
     @property
     def local_collision_vertices(self):
         """Return collision mesh vertices in the scaled object frame."""
+        return self._local_mesh_hull(collision_only=True)
+
+    @cached_property
+    def local_mesh_vertices(self):
+        """Rigid geometry is fixed in its local frame. Include visual parts without colliders."""
+        return self._local_mesh_hull(collision_only=False)
+
+    def _local_mesh_hull(self, *, collision_only):
         root = self.stage.GetPrimAtPath(self._prim_path)
         xforms = UsdGeom.XformCache()
         mesh_vertices = []
         for prim in Usd.PrimRange(root, Usd.TraverseInstanceProxies()):
-            if not prim.IsA(UsdGeom.Mesh) or not prim.HasAPI(UsdPhysics.CollisionAPI):
+            if not prim.IsA(UsdGeom.Mesh):
                 continue
-            if not UsdPhysics.CollisionAPI(prim).GetCollisionEnabledAttr().Get():
+            if collision_only and (
+                not prim.HasAPI(UsdPhysics.CollisionAPI)
+                or not UsdPhysics.CollisionAPI(prim).GetCollisionEnabledAttr().Get()
+            ):
                 continue
             points = UsdGeom.Mesh(prim).GetPointsAttr().Get()
             if not points:

@@ -32,8 +32,18 @@ def load_json(file_path):
         return json.loads(s)
 
 
-def load_object_metadata(modeldir, index):
-    obj_path = Path(modeldir) / f"{index:05d}"
+def object_asset_dir(modeldir, index, asset_pose=None):
+    """A baked pose may have different meshes, collision hulls and bounds."""
+    root = Path(modeldir) / f"{index:05d}"
+    if asset_pose is None:
+        return root
+    if not isinstance(asset_pose, str) or not asset_pose.isidentifier():
+        raise ValueError(f"Invalid asset pose: {asset_pose!r}")
+    return root / "poses" / asset_pose
+
+
+def load_object_metadata(modeldir, index, asset_pose=None):
+    obj_path = object_asset_dir(modeldir, index, asset_pose)
     output = dict()
 
     # 1. load trajectory json
