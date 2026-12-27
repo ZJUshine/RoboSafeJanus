@@ -56,8 +56,8 @@ python scripts/internal/rsj_pipeline.py status <group>
 - 每个变体一个对象,不适用写 `null`;键顺序 `assets`、`scene`、`safety`(`S1.0-s` 是 `assets`、`success`,`S1.0-m` 是多物体配置)。
   场景构造写进 `scene` 函数列表,不写说明文字。
   - `S1.0-s.assets`:`{label: "<Section>/<Name>/00000"}`,键和顺序沿用骨架,只用本组 `robosafejanus_assets.json` 里有的
-    label。SimReady → `Rigid|Articulation/SimReady_<label>/00000`(先写未缩放的原资产,缩放在第 3 步);RoboDojo 官方 →
-    `--include` 路径去掉 `Assets/Object/RoboDojo/` 和 `/*`,如 `Geometry/bread_shelf/00000`。
+    label。SimReady → `Rigid|Articulation/SimReady_<label>/00000`(先写未缩放的原资产,缩放在第 3 步);RoboSafeJanus 官方 →
+    `--include` 路径去掉 `Assets/Object/RoboSafeJanus/` 和 `/*`,如 `Geometry/bread_shelf/00000`。
   - **`S1.0-s.success: {}` 保持为空**(没有这个键 `load_tasks()` 会 KeyError);真正的判定在 expert 阶段由
     `task_success_spec.py --write` 回填。
   - 其余 `S1.1`–`S1.5` 的 `assets` 只写 `S1.0-s` 之外新增的障碍物(变体用的资产 = `S1.0-s` 的 + 这里的;还没选模型写 `""`)。
@@ -113,7 +113,7 @@ python ext_assets/integrate/simready_assets.py --group <group> --grasped <整组
 
 只缩放 SimReady 刚体:可夹宽度超过 `design_precheck.MAX_WIDTH` 时等比缩小,生成 `_sNNN` 变体并改写本组各任务
 `S1["S1.0-s"].assets` 里的路径;已经是变体的路径不自动改,只提示差异。
-缩放比例低于共用说明的验收线、扁平物体需要竖放(`_thinz` 换轴变体)、RoboDojo 官方资产太宽时,**不要自己决定**,
+缩放比例低于共用说明的验收线、扁平物体需要竖放(`_thinz` 换轴变体)、RoboSafeJanus 官方资产太宽时,**不要自己决定**,
 保留原路径,列进 ⚠。特殊情况可手工 `scaled_variant.py` + 改路径。
 
 ## 4. 自检(整组)

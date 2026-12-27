@@ -1,6 +1,6 @@
 ---
 name: rsj-layout
-description: RoboSafeJanus 任务构造第 4 步(layout 阶段,按任务):按 design 为一个任务写 task/RoboSafeJanus/config/<task>.yml 和 tasks/<task>.py(含组模块 *_X_*.py 与 task/RoboDojo 软链接),离线画布局分布图调范围,用 scene_check 看布局是否稳定、截图,自检后汇报(最后附布局分布图)并停下。用于"开始 <group> 的布局阶段 (<task>)"、"写 <task> 的布局/任务代码"、layout 要重做。
+description: RoboSafeJanus 任务构造第 4 步(layout 阶段,按任务):按 design 为一个任务写 task/RoboSafeJanus/config/<task>.yml 和 tasks/<task>.py(含组模块 *_X_*.py 与 task/RoboSafeJanus 软链接),离线画布局分布图调范围,用 scene_check 看布局是否稳定、截图,自检后汇报(最后附布局分布图)并停下。用于"开始 <group> 的布局阶段 (<task>)"、"写 <task> 的布局/任务代码"、layout 要重做。
 ---
 
 # rsj-layout:任务 YAML + 任务代码(任务构造第 4 步)
@@ -102,10 +102,10 @@ python $P status <group>      # design 是 ✓ 才做;任务是 same_as 共享�
 ## 3. 软链接
 
 ```bash
-cd task/RoboDojo/tasks  && ln -s ../../RoboSafeJanus/tasks/<task>.py  <task>.py  && cd -
-cd task/RoboDojo/config && ln -s ../../RoboSafeJanus/config/<task>.yml <task>.yml && cd -
-# 新组模块也要链接:task/RoboDojo/tasks/<模块>.py
-ls -l task/RoboDojo/tasks/<task>.py task/RoboDojo/config/<task>.yml   # 确认是链接,不是普通文件
+cd task/RoboSafeJanus/tasks  && ln -s ../../RoboSafeJanus/tasks/<task>.py  <task>.py  && cd -
+cd task/RoboSafeJanus/config && ln -s ../../RoboSafeJanus/config/<task>.yml <task>.yml && cd -
+# 新组模块也要链接:task/RoboSafeJanus/tasks/<模块>.py
+ls -l task/RoboSafeJanus/tasks/<task>.py task/RoboSafeJanus/config/<task>.yml   # 确认是链接,不是普通文件
 ```
 
 ## 4. 离线自检(不启动 Isaac)

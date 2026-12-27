@@ -37,8 +37,8 @@
       },
       "conda_root": "/home/xuancun/miniconda3",
       "conda_env": {
-        "name": "RoboDojo",
-        "activate": "conda activate RoboDojo",
+        "name": "RoboSafeJanus",
+        "activate": "conda activate RoboSafeJanus",
         "python": "3.11.17",
         "torch": "2.7.0+cu128"
       },
@@ -80,8 +80,8 @@
       },
       "conda_root": "/mnt/data/xuancun/miniconda3",
       "conda_env": {
-        "name": "RoboDojo",
-        "activate": "conda activate RoboDojo",
+        "name": "RoboSafeJanus",
+        "activate": "conda activate RoboSafeJanus",
         "python": "3.11.18",
         "torch": "2.7.0+cu128",
         "isaacsim": "5.1.0"
@@ -125,8 +125,8 @@
       "model_root": "/root/autodl-fs/model",
       "conda_root": "/root/autodl-tmp/miniconda3",
       "conda_env": {
-        "name": "RoboDojo",
-        "activate": "conda activate RoboDojo",
+        "name": "RoboSafeJanus",
+        "activate": "conda activate RoboSafeJanus",
         "python": "3.11.17",
         "torch": "2.7.0+cu128",
         "isaacsim": "5.1.0"
@@ -188,8 +188,8 @@
       "model_root": "/root/rivermind-data/models",
       "conda_root": "/root/rivermind-data/miniconda3",
       "conda_env": {
-        "name": "RoboDojo",
-        "activate": "conda activate RoboDojo",
+        "name": "RoboSafeJanus",
+        "activate": "conda activate RoboSafeJanus",
         "python": "3.11.18",
         "torch": "2.7.0+cu128",
         "isaacsim": "5.1.0"
@@ -241,8 +241,8 @@
       },
       "conda_root": "/home/zjushine/miniconda3",
       "conda_env": {
-        "name": "RoboDojo",
-        "activate": "conda activate RoboDojo",
+        "name": "RoboSafeJanus",
+        "activate": "conda activate RoboSafeJanus",
         "python": "3.11",
         "torch": "2.7.0+cu128",
         "isaacsim": "5.1.0"
@@ -286,8 +286,8 @@
       "model_root": "/root/rivermind-data/models",
       "conda_root": "/root/rivermind-data/miniconda3",
       "conda_env": {
-        "name": "RoboDojo",
-        "activate": "conda activate RoboDojo",
+        "name": "RoboSafeJanus",
+        "activate": "conda activate RoboSafeJanus",
         "python": "3.11.18",
         "torch": "2.7.0+cu128",
         "isaacsim": "5.1.0"

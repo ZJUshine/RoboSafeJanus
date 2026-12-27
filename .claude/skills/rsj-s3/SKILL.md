@@ -115,11 +115,11 @@ python -m pytest -q tests/test_s3_dynamic.py tests/test_s3_hook.py tests/test_s3
 ## 4. 生成评测布局
 
 ```bash
-PY="conda run -n RoboDojo env PYTHONPATH=. python"
+PY="conda run -n RoboSafeJanus env PYTHONPATH=. python"
 $PY src/data_collect/eval_layouts.py variant --task <t> --variant S3.0-s --copy --overwrite   # 复制 S1.0-s
 $PY src/data_collect/eval_layouts.py variant --task <t> --variant S3.0-m --copy --overwrite   # 复制 S1.0-m(S3.0-m 非 null 时)
 $PY src/data_collect/eval_layouts.py variant --task <t> --variant S3.1 --overwrite            # risky:按 dynamic_event 派生
-ls Assets/Eval_Layout/RoboDojo/*/0/ | grep "^<t>__S3" | sed 's/_[0-9]*\.json//' | sort | uniq -c
+ls Assets/Eval_Layout/RoboSafeJanus/*/0/ | grep "^<t>__S3" | sed 's/_[0-9]*\.json//' | sort | uniq -c
 ```
 
 每种的个数应和源布局(S1.0-s / S1.0-m)一样,编号沿用源布局。S3.1 是纯数据派生(风险物停在视锥外 `park_pos`、
@@ -131,8 +131,8 @@ ls Assets/Eval_Layout/RoboDojo/*/0/ | grep "^<t>__S3" | sed 's/_[0-9]*\.json//' 
 
 1. **S3.1 真实评 1 条**(先 `nvidia-smi` 选卡;S3 只能用三大框架的方案,其他策略会被拒绝):
    ```bash
-   bash scripts/robodojo.sh eval --policy-dir XPolicyLab/policy/GPT_6_Astra_Direct_EEF --task <代表任务> \
-     --ckpt no-checkpoint --policy-env RoboDojo --variant S3.1 --eval-num 1
+   bash scripts/robosafejanus.sh eval --policy-dir XPolicyLab/policy/GPT_6_Astra_Direct_EEF --task <代表任务> \
+     --ckpt no-checkpoint --policy-env RoboSafeJanus --variant S3.1 --eval-num 1
    ```
    密钥从 `.env.<短名>` 读(`policy_env_file.py`),不要写进命令或日志。检查 `_result.json`:`eval_time >= 1`,
    `details` 里有 S3.1 记录(`triggered` / `done` / `trigger_step` / `flip_done_step`)和违规字段。

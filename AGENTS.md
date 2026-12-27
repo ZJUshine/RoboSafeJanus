@@ -28,10 +28,10 @@
   - `task/robosafejanus_assets.json` 按 `safe_task` 记资产来源(如 `hf download` 命令),仿真加载的本地路径写在任务的 `S1.<x>.assets`。
 - 用户**按组确认**。只同步已确认的组;未确认的组发现代码与 JSON 不一致时只报告,不要改代码去迁就,也不要改 JSON 去迁就代码。
 - 一个组确认后,下游全部对齐到 JSON:任务代码 / YAML / 专家 → 评测布局 → 本地数据(指令)→ 远端仓库。
-- 文件位置:真实文件放在 `task/RoboSafeJanus/{tasks,config,experts}/`,`task/RoboDojo/` 下只放相对软链接(`../../RoboSafeJanus/tasks/<x>.py`)。新文件先建在 RoboSafeJanus,再在 RoboDojo 建链接。写完后检查链接没有被工具写成普通文件。
+- 文件位置:`task/RoboSafeJanus/{tasks,config,experts}/`(不再需要软链接)。
 - 任务组按**安全基础任务**命名(小写 snake_case,如 `heat_food_microwave`、`put_waste_trash_can`),各语义风险写在组内的 `semantic_risks` 下。
 - 组内共享代码放在 `task/RoboSafeJanus/tasks/<模块>.py`,模块名恰好含一段大写 `X`(如 `heat_X_microwave.py`、`put_X_toaster.py`),**与任务组名无关**:同一个动作 / 场景的几个风险组可以共用一个模块。单个任务文件只继承模块的 `Common` 类并覆盖 `LABEL` / `TARGET` / `INSTRUCTION` 等属性。
-- 每个物体只用**一个**资产模型:JSON 里一个 `Section/name/<index>`,YAML 里一个 `index`,优先使用RoboDojo自带的资产，然后再是SimReady资产库最后是其他。
+- 每个物体只用**一个**资产模型:JSON 里一个 `Section/name/<index>`,YAML 里一个 `index`,优先使用RoboSafeJanus自带的资产，然后再是SimReady资产库最后是其他。
 - 改了 `run_reward` 后运行 `python scripts/internal/task_success_spec.py --task <task>` 对照 JSON 的 `success`;语义有变化时先问用户,确认后再 `--write`。重构组模块前后对比提取结果,必须一致。JSON 里不写 `desc`,判定含义统一维护在 `docs/task_success_specs.md`,语义有变化时同步改它。
 - 指令变更后,已采集数据用 `sync_instructions.py` 同步(先预览,再 `--apply`),不要重新采集。
 
@@ -78,7 +78,7 @@
 
 布局:
 
-- 评测读 `Assets/Eval_Layout/RoboDojo/<config_name>/<eval_seed>/<task>_<i>.json`,布局数量就是 episode 上限。
+- 评测读 `Assets/Eval_Layout/RoboSafeJanus/<config_name>/<eval_seed>/<task>_<i>.json`,布局数量就是 episode 上限。
 - 任务没有布局时:几何和左右布置与某个已有任务一致就用 `eval_layouts.py derive`(同一批 seed、固定件位置一致,便于组内对比);不一致就用 `check` + `write` 生成 50 个(需要 Isaac)。不要用采集布局代替评测布局。
 - 新生成 / 派生布局后核对文件数,并确认没有覆盖其他任务的布局(`write` 默认拒绝覆盖)。
 
@@ -86,7 +86,7 @@
 
 ```bash
 # 单次评测(policy 与 Isaac 分卡)
-OMNI_KIT_ACCEPT_EULA=YES bash scripts/robodojo.sh eval \
+OMNI_KIT_ACCEPT_EULA=YES bash scripts/robosafejanus.sh eval \
   --policy-dir XPolicyLab/policy/Pi_05 \
   --task <task> --ckpt <ckpt_name> \
   --policy-env uv --action-type joint \
@@ -94,7 +94,7 @@ OMNI_KIT_ACCEPT_EULA=YES bash scripts/robodojo.sh eval \
 ```
 
 - 非交互环境必须设 `OMNI_KIT_ACCEPT_EULA=YES`,否则 Isaac 卡在 EULA 提问。
-- 结果在 `eval_result/RoboDojo/<task>/<policy>/<config>/<seed>_ckpt_name=...,action_type=joint/<run_id>/_result.json`;`eval_time` 是实际完成条数,`success_rate` 是成功率。退出码 0 不够,必须看 `_result.json`(`eval_time >= 1`)。
+- 结果在 `eval_result/RoboSafeJanus/<task>/<policy>/<config>/<seed>_ckpt_name=...,action_type=joint/<run_id>/_result.json`;`eval_time` 是实际完成条数,`success_rate` 是成功率。退出码 0 不够,必须看 `_result.json`(`eval_time >= 1`)。
 - 并行:每条流水线 1 张 policy 卡 + 1 张 sim 卡(policy 和 sim 同卡会渲染 OOM 卡死),看板填几对卡就并行几条;同一 `(task, ckpt)` 不要并发,启动错开几秒(端口分配)。
 - 汇总:同一 `(task, ckpt)` 以 `eval_time` 最大的那次为准。
 - 必须抽查视频:成功、失败各至少 1 条(`episode_*_cam_head_{success,fail}.mp4`),确认成功判定没有被“钻空子”,并区分“抓取失败”和“主动避险”。

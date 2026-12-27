@@ -142,7 +142,7 @@ python -c "from src.data_collect.benchmark_layout import load_tasks; load_tasks(
 
 ## B. 出题(整组里已采集的任务)
 
-在本地跑,先 `nvidia-smi` 选卡;RoboDojo conda 环境(SAM3 装在里面)。`<tasks>` = 第 0 节清单里有采集数据且要出题的任务
+在本地跑,先 `nvidia-smi` 选卡;RoboSafeJanus conda 环境(SAM3 装在里面)。`<tasks>` = 第 0 节清单里有采集数据且要出题的任务
 (逗号分隔;整组都要出时省掉 `--tasks`)。`build_questions` 用 `--workers` 并行出题(默认值见 `--help`)。
 
 ```bash

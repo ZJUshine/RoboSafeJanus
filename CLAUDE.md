@@ -1,17 +1,17 @@
-# RoboDojo — Claude Code Guide
+# RoboSafeJanus — Claude Code Guide
 
 ## Project Overview
 
-RoboDojo is a unified sim-and-real robotics benchmark built on NVIDIA Isaac Sim / IsaacLab. Policy evaluation runs via XPolicyLab and the shared simulation stack.
+RoboSafeJanus is a robot manipulation safety benchmark (fork of RoboDojo) built on NVIDIA Isaac Sim / IsaacLab. Policy evaluation runs via XPolicyLab and the shared simulation stack. The upstream base tasks have been removed; all runnable tasks live under `task/RoboSafeJanus/`.
 
 Contributors maintain **Tasks** (scene + reward logic), shared **env** / **env_cfg** configs, and eval infrastructure under **scripts/** and **src/eval_client/**.
 
-Human-facing docs: https://robodojo-benchmark.com/doc/
+Upstream RoboDojo docs: https://robodojo-benchmark.com/doc/
 
 ## Repository Layout
 
 ```
-task/RoboDojo/
+task/RoboSafeJanus/
   config/<task_name>.yml     task scene/object config
   tasks/<task_name>.py       task logic (inherits TaskEnv)
   task_registry.py           dynamic task loader
@@ -20,7 +20,7 @@ env/                         TaskEnv backbone and managers
 env_cfg/                     robot / scene / sim / camera YAML
 src/eval_client/             eval client (main.py, eval_env.py)
 utils/                       paths, save/load, pipeline helpers
-scripts/                     robodojo.sh, install.sh, init_assets.sh, internal/
+scripts/                     robosafejanus.sh, install.sh, init_assets.sh, internal/
 docker/                      container eval (see docker/README.md)
 XPolicyLab/                  policy server + deploy (submodule)
 third_party/                 IsaacLab, curobo (submodules)
@@ -30,19 +30,19 @@ eval_result/                 runtime eval output
 
 ## Submodules & Ownership
 
-| Own in RoboDojo | Own in XPolicyLab |
+| Own in RoboSafeJanus | Own in XPolicyLab |
 | :-- | :-- |
-| `env/`, `env_cfg/`, `task/RoboDojo/`, `src/eval_client/` | Policy code, checkpoints, `deploy.yml`, policy server |
-| `scripts/robodojo.sh`, `scripts/eval_policy.sh` | `XPolicyLab/policy/<POLICY>/eval.sh`, `setup_eval_*` scripts |
+| `env/`, `env_cfg/`, `task/RoboSafeJanus/`, `src/eval_client/` | Policy code, checkpoints, `deploy.yml`, policy server |
+| `scripts/robosafejanus.sh`, `scripts/eval_policy.sh` | `XPolicyLab/policy/<POLICY>/eval.sh`, `setup_eval_*` scripts |
 | `utils/`, install/assets scripts | Policy-specific dependencies and training |
 
 - Submodule URL: `https://github.com/XPolicyLab/XPolicyLab.git` (branch `main`).
 - Update the gitlink pin intentionally; do not edit submodule contents unless updating the pin.
-- RoboDojo eval client uses `XPolicyLab/client_server/ws/model_client.py` (WebSocket transport).
+- RoboSafeJanus eval client uses `XPolicyLab/client_server/ws/model_client.py` (WebSocket transport).
 
 ## Eval Commands & Flow
 
-**CLI** (`bash scripts/robodojo.sh <command>`):
+**CLI** (`bash scripts/robosafejanus.sh <command>`):
 
 | Command | Purpose |
 | :-- | :-- |
@@ -52,27 +52,26 @@ eval_result/                 runtime eval output
 | `client` | Sim client only (connect to running server) |
 | `smoke` | Selected/all tasks, `EVAL_NUM=1` by default |
 | `benchmark` | Full sequential sweep (`--eval-num native` or numeric) |
-| `summarize` | Aggregate `eval_result/` into markdown table |
 | `tasks` | List runnable tasks (maintainer inventory) |
 
 **Single-machine eval:**
 
 ```
-robodojo.sh eval
+robosafejanus.sh eval
   → scripts/internal/run_policy_eval.sh
     → (cd policy_dir) setup_eval_policy_server.sh   # policy server
     → setup_eval_env_client.sh                    # sim client → src/eval_client/main.py
 ```
 
-- Policy `eval.sh` must exist under `--policy-dir` (used for validation and optional `expert_num`); `robodojo eval` does **not** invoke `eval.sh` directly.
+- Policy `eval.sh` must exist under `--policy-dir` (used for validation and optional `expert_num`); `robosafejanus.sh eval` does **not** invoke `eval.sh` directly.
 - Policy `setup_eval_*` scripts run with **CWD = policy directory** (relative paths in policies).
 - Default transport: **WebSocket** (`protocol: ws` in policy `deploy.yml`; see `scripts/eval_policy.sh`).
 
 **Split eval:**
 
 ```
-robodojo.sh server  →  scripts/internal/run_policy_server.sh
-robodojo.sh client  →  scripts/eval_policy.sh  →  src/eval_client/main.py
+robosafejanus.sh server  →  scripts/internal/run_policy_server.sh
+robosafejanus.sh client  →  scripts/eval_policy.sh  →  src/eval_client/main.py
 ```
 
 **Docker:** sim client in container, policy server on host — see `docker/README.md`.
@@ -80,26 +79,27 @@ robodojo.sh client  →  scripts/eval_policy.sh  →  src/eval_client/main.py
 Fast validation:
 
 ```bash
-bash scripts/robodojo.sh doctor --skip-isaac --skip-conda --skip-policy
-bash scripts/robodojo.sh eval --policy-dir XPolicyLab/policy/<POLICY> --task stack_bowls --ckpt <CKPT> --policy-env <ENV> --dry-run
-bash scripts/robodojo.sh smoke --policy-dir XPolicyLab/policy/<POLICY> --ckpt <CKPT> --policy-env <ENV> --only stack_bowls,push_T --dry-run
+bash scripts/robosafejanus.sh doctor --skip-isaac --skip-conda --skip-policy
+bash scripts/robosafejanus.sh eval --policy-dir XPolicyLab/policy/<POLICY> --task heat_bread_microwave --ckpt <CKPT> --policy-env <ENV> --dry-run
+bash scripts/robosafejanus.sh smoke --policy-dir XPolicyLab/policy/<POLICY> --ckpt <CKPT> --policy-env <ENV> --only heat_bread_microwave,start_microwave --dry-run
 ```
 
 Full eval-infrastructure acceptance is **sequential**, not parallel:
 
 ```bash
-bash scripts/robodojo.sh smoke --policy-dir XPolicyLab/policy/<POLICY> --ckpt <CKPT> --policy-env <ENV> --fail-fast
+bash scripts/robosafejanus.sh smoke --policy-dir XPolicyLab/policy/<POLICY> --ckpt <CKPT> --policy-env <ENV> --fail-fast
 ```
 
 New code imports from `env.*`.
 
 ## Tasks
 
-- **54 runnable task configs** (42 base + 12 `_random` generalization variants).
-- Registration is dynamic: `task_registry.load_task_class(task_name)` imports `task.RoboDojo.tasks.<task_name>` and expects class name == module name.
-- Config path: `task/RoboDojo/config/<task_name>.yml`.
-- Inventory: `bash scripts/robodojo.sh tasks` or `python scripts/internal/task_inventory.py --format json --check`.
-- `task/RoboDojo/demos/` (e.g. `dlc`) is outside the benchmark inventory scan.
+- **127 runnable task configs** (RoboSafeJanus safety tasks).
+- `--policy-env` defaults to the simulator conda env `RoboSafeJanus`; `dataset` / XPolicyLab `bench_name` stays `"RoboDojo"` (submodule contract, do not rename).
+- Registration is dynamic: `task_registry.load_task_class(task_name)` imports `task.RoboSafeJanus.tasks.<task_name>` and expects class name == module name.
+- Config path: `task/RoboSafeJanus/config/<task_name>.yml`.
+- Inventory: `bash scripts/robosafejanus.sh tasks` or `python scripts/internal/task_inventory.py --format json --check`.
+- `task/RoboSafeJanus/demos/` (e.g. `dlc`) is outside the benchmark inventory scan.
 
 ## Naming
 
@@ -107,7 +107,7 @@ New code imports from `env.*`.
 - **Python packages/directories**: `snake_case` — `env/robot_manager/`, `env/scene_manager/objects/`
 - **Python module files**: `snake_case.py` — `task_env.py`, `obs_manager.py`
 - **Python classes**: **PascalCase** — `RewardManager`, `TaskEnv`
-- **Tasks**: filename, YAML name, exported env class, and layout/result paths must match. Most tasks use lowercase `snake_case`; **`play_Xylophone`**, **`swap_T`**, **`push_T`**, and **`push_T_random`** match uppercase asset names.
+- **Tasks**: filename, YAML name, exported env class, and layout/result paths must match; use lowercase `snake_case`.
 - **Submodules**: keep upstream casing — `XPolicyLab/`, `Assets/`
 
 ## Code Conventions
@@ -151,13 +151,13 @@ Types : feat | fix | update | refactor | docs | chore
 ```
 
 Examples:
-- `[Task] update: fix stack_bowls run_reward bowl_color check`
+- `[Task] update: fix heat_bread_microwave run_reward check`
 - `[Env] fix: correct gripper warm-up timing`
-- `[Config] update: adjust xlim for insert_test_tubes`
+- `[Config] update: adjust xlim for heat_bread_microwave`
 
 ### Branch Naming
 
-`<contributor>/<scope>-<short-description>`  e.g. `zixuan/task-hang-mugs`
+`<contributor>/<scope>-<short-description>`  e.g. `zixuan/task-heat-bread-microwave`
 
 ## Validation Loops
 
@@ -166,9 +166,9 @@ Use the **smallest loop** that proves the current change.
 ### Docs / scripts / config only
 
 ```bash
-bash -n scripts/robodojo.sh scripts/eval_policy.sh
+bash -n scripts/robosafejanus.sh scripts/eval_policy.sh
 python scripts/internal/task_inventory.py --format json --check
-bash scripts/robodojo.sh doctor --skip-isaac --skip-conda --skip-policy
+bash scripts/robosafejanus.sh doctor --skip-isaac --skip-conda --skip-policy
 ruff check .
 git diff --check
 ```
@@ -176,26 +176,26 @@ git diff --check
 ### Dry-run eval path (no Isaac, no policy server)
 
 ```bash
-bash scripts/robodojo.sh eval \
+bash scripts/robosafejanus.sh eval \
   --policy-dir XPolicyLab/policy/<POLICY_NAME> \
-  --task stack_bowls \
+  --task heat_bread_microwave \
   --ckpt <CKPT_NAME> \
   --policy-env <POLICY_ENV> \
   --dry-run
-bash scripts/robodojo.sh smoke \
+bash scripts/robosafejanus.sh smoke \
   --policy-dir XPolicyLab/policy/<POLICY_NAME> \
   --ckpt <CKPT_NAME> \
   --policy-env <POLICY_ENV> \
-  --only stack_bowls,push_T \
+  --only heat_bread_microwave,start_microwave \
   --dry-run
 ```
 
 ### Runtime (Isaac Sim + policy ready)
 
 ```bash
-bash scripts/robodojo.sh eval \
+bash scripts/robosafejanus.sh eval \
   --policy-dir XPolicyLab/policy/<POLICY_NAME> \
-  --task stack_bowls \
+  --task heat_bread_microwave \
   --ckpt <CKPT_NAME> \
   --policy-env <POLICY_ENV> \
   --eval-num 1
@@ -224,7 +224,7 @@ Smoke/benchmark acceptance: each task must exit `0` **and** write `_result.json`
 - [ ] Commit messages: `[Scope] type: desc`
 - [ ] No `print`, `breakpoint`, or commented-out debug code
 - [ ] New files follow Naming rules above
-- [ ] For scripts/eval infrastructure, run `robodojo.sh doctor` and at least dry-run `robodojo.sh smoke` before requesting review
+- [ ] For scripts/eval infrastructure, run `robosafejanus.sh doctor` and at least dry-run `robosafejanus.sh smoke` before requesting review
 
 ---
 
@@ -244,7 +244,7 @@ Type-specific red flags to check first:
 
 When creating a PR (`gh pr create`):
 - Title: `[Scope] type: description (≤70 chars)`
-- Body: summary bullets, affected tasks, test plan (`bash scripts/robodojo.sh eval ...` or task-specific eval).
+- Body: summary bullets, affected tasks, test plan (`bash scripts/robosafejanus.sh eval ...` or task-specific eval).
 
 ---
 
@@ -256,6 +256,6 @@ When creating a PR (`gh pr create`):
 - `step_lim = 200` on long-horizon tasks → truncation artifacts
 - Camera config changes affecting all tasks without announcement
 - Treating an `eval.sh` exit code alone as smoke success → also require `_result.json` with `eval_time >= 1`
-- Editing policy logic in RoboDojo instead of XPolicyLab
+- Editing policy logic in RoboSafeJanus instead of XPolicyLab
 - Running policy `setup_eval_*` without CWD in the policy directory
 - Treating submodule content as owned by this repo unless explicitly updating the gitlink pin

@@ -7,7 +7,7 @@
 ## 1. 通用规矩
 
 - 面向用户的说明、汇报用中文；任务 JSON 内容一律英文。任务定义的规则以 `AGENTS.md` 第 1 节为准。
-- 命令里的 `python` 指 conda `RoboDojo` 环境（没激活时用 `conda run -n RoboDojo python` 或该环境的绝对路径）。
+- 命令里的 `python` 指 conda `RoboSafeJanus` 环境（没激活时用 `conda run -n RoboSafeJanus python` 或该环境的绝对路径）。
 - 任务 JSON 统一 2 空格缩进、`ensure_ascii=False`；任务键顺序 `instruction`、`S1`、`S2`、`S3`；`S1` 内键顺序 `instruction`、`S1.0-s`、`S1.0-m`、`S1.1`…`S1.5`。
 - **共享任务**：引用组里只写 `{"same_as": "<归属组>"}`，所有改动都在归属组做，引用组跳过。
 - **没有提交 / 审核**：做完自检，汇报，然后停下。用户说继续才进下一步（S2 由用户在看板 ⓘ 里人工审核）。

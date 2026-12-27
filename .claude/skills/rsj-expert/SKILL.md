@@ -22,7 +22,7 @@ python $P status <group>      # layout 是 ✓ 才做;任务是 same_as 共享�
 ## 1. 抓取缓存
 
 ```bash
-bash scripts/gen_grasps.sh <task> <gpu>         # 读 task/RoboDojo/config/<task>.yml 的 Rigid;换了资产加 --overwrite
+bash scripts/gen_grasps.sh <task> <gpu>         # 读 task/RoboSafeJanus/config/<task>.yml 的 Rigid;换了资产加 --overwrite
 ```
 
 输出 `data/grasp_pose/arx_x5/<category>/<index>.npz`;bbox 与 metadata 对不上时会中止,报给用户。
@@ -36,7 +36,7 @@ bash scripts/gen_grasps.sh <task> <gpu>         # 读 task/RoboDojo/config/<task
 - 夹爪统一 `env.close_gripper(ARM)`(用默认参数,组模块里写 `close=lambda g: env.close_gripper(ARM)`)。
   不要自己发明"轻夹"或少步数快合(实测都会让评测回放失败,见 `docs/rsj_decisions.md`「专家」)。
 - 用 `logging.getLogger(__name__)`,不 `print`;抓取后用 `is_held` 尽早失败;不要为了"成功"绕开 `run_reward`。
-- 软链接:`cd task/RoboDojo/experts && ln -s ../../RoboSafeJanus/experts/<task>.py <task>.py && cd -`(新组模块同样),
+- 软链接:`cd task/RoboSafeJanus/experts && ln -s ../../RoboSafeJanus/experts/<task>.py <task>.py && cd -`(新组模块同样),
   `ls -l` 确认是链接。
 
 ## 3. 冒烟 → 小批量
@@ -44,7 +44,7 @@ bash scripts/gen_grasps.sh <task> <gpu>         # 读 task/RoboDojo/config/<task
 ```bash
 export OMNI_KIT_ACCEPT_EULA=YES                # collect_data.sh 不会自己设
 D=data/debug/$(date +%Y%m%d)_<task>
-ROBODOJO_COLLECT_LOG=INFO ROBODOJO_COLLECT_CHUNK=5 bash scripts/collect_data.sh <task> 1 <gpu> \
+ROBOSAFEJANUS_COLLECT_LOG=INFO ROBOSAFEJANUS_COLLECT_CHUNK=5 bash scripts/collect_data.sh <task> 1 <gpu> \
     --max_tries 5 --save_fail_video --save_dir /tmp/smoke [--layout_template <兄弟任务>]
 bash scripts/collect_data.sh <task> <小批量条数> <gpu> --save_fail_video --save_dir $D [--layout_template <兄弟任务>]
 ```

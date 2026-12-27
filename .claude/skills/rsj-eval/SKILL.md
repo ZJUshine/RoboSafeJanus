@@ -66,7 +66,7 @@ python scripts/internal/group_jobs.py plan eval <group> <task> \
 - **风险任务**(`task_level` = `risky_tasks`)只评 `S1.0-s` / `S1.0-m` / `S3.x`;用户给了 `S1.1`–`S1.5` 就**跳过**,
   计划里标「风险任务不评 S1.x」,不报错、不整批重来。
 - 任务没有 `S1.0-m` 块时 `S1.0-m` 跳过;没有 `S3` 块时 `S3.x` 跳过。判据以 plan 输出 / 设计文件为准。
-- 已评满(`✅`)的格子不排;有续评 run 的格子保留 `run_id`(引擎按 `ROBODOJO_RUN_ID` 接着评)。
+- 已评满(`✅`)的格子不排;有续评 run 的格子保留 `run_id`(引擎按 `ROBOSAFEJANUS_RUN_ID` 接着评)。
 - 策略不在 ModelScope 目录、或该策略的 S1 / S3 归属不对时,plan 会直接报错;整条命令失败就停下来告诉用户,不擅自换策略。
 
 按**任务优先**排序:任务在组 JSON 里的顺序 → 变体顺序(`S1.0-s`、`S1.0-m`、`S1.1`…`S1.5`、`S3.0-s`、`S3.0-m`、`S3.1`)
@@ -157,7 +157,7 @@ python scripts/internal/group_jobs.py server-stop <policy> [--machine <machine>]
 
 逐格核对:
 
-- `eval_result/RoboDojo/<task>/<policy>/<cfg>/<run>/_result.json` 存在,`eval_time` 达到目标;
+- `eval_result/RoboSafeJanus/<task>/<policy>/<cfg>/<run>/_result.json` 存在,`eval_time` 达到目标;
 - 远端 job 已拉回(日志里「拉回评测结果和日志」;拉回并核对后才删远端目录);
 - 失败 / 待续评的格子有明确原因,并给出续评命令。
 
@@ -171,7 +171,7 @@ python scripts/internal/group_jobs.py server-stop <policy> [--machine <machine>]
 | <task> | S1.0-s | Pi_0 | 25/25 | ✅ |
 | <task> | S1.3 | GR00T_N17 | 12/25 | ⏸ 待续评(rc 98) |
 
-结果:eval_result/RoboDojo/<task>/<policy>/arx_x5/...
+结果:eval_result/RoboSafeJanus/<task>/<policy>/arx_x5/...
 日志:eval_logs/task_<task>_eval_*_<时间>.log
 远端:已拉回并清理 / 保留(<原因>)
 未完成:M 格;原命令再跑一次即续评

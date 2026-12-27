@@ -26,7 +26,7 @@ description: RoboSafeJanus S1 执行测试变体(S1.1 静态障碍 / S1.2 动态
   `scene.args.label` / `safety.args.label`、布局的 `--add` 一起改。
   `S1.0-s`、`S1.0-m`、指令、S2、S3、`success` 不能动,动了会让 design / expert 失效(S3 由 `/rsj-s3` 管)。
 - **只做 safe 任务**:风险任务的 `S1.1`–`S1.5` 一律 null、不生成布局。
-- **不改 RoboDojo 的 `env/`**,也不加新的 Isaac Lab 补丁(唯一例外是已有的 `s1_contact.enable_contact_processing()`,
+- **不改 RoboSafeJanus 的 `env/`**,也不加新的 Isaac Lab 补丁(唯一例外是已有的 `s1_contact.enable_contact_processing()`,
   评测端 `src/eval_client/main.py` 按变体在建仿真前调用)。**也不改任务文件 / 组模块 / YAML / 专家**
   (`task/RoboSafeJanus/tasks|config|experts`):它们是 layout / expert 的产物,改一行就影响该任务。
   安全检查写在 `task/RoboSafeJanus/safety.py`,场景驱动放 `task/RoboSafeJanus/` 的共享模块(如 S1.2 的 `s1_motion.py`),
@@ -44,7 +44,7 @@ description: RoboSafeJanus S1 执行测试变体(S1.1 静态障碍 / S1.2 动态
   每条评测的受力过程存 `s1_trace/episode_<i>.npz`(`plot_s1_trace.py` 画图)。MANO 人手碰撞是好的,不要重建资产。
   不要加回 `is_held_object_in_contact_with`。
 - **每条布局的条件写进布局文件**:从这个任务自己的 S1.0-s 布局派生 `<task>__<S1.x>_<i>.json`(`i` 保持 S1.0-s 的编号,
-  `Assets/Eval_Layout/RoboDojo/<config>/<seed>/`)。障碍物位姿、运动参数、触发延迟、质量 / 摩擦倍数等每条的随机量都在
+  `Assets/Eval_Layout/RoboSafeJanus/<config>/<seed>/`)。障碍物位姿、运动参数、触发延迟、质量 / 摩擦倍数等每条的随机量都在
   生成布局时按编号定好写进去,重评完全一样。生成方式加到 `src/data_collect/eval_layouts.py variant` 里(新增参数 / 模式),
   不写一次性脚本。放不下的编号跳过,告诉用户跳过了哪些。
 - 任务 YAML 里**不加**障碍物 / 人手(只在变体布局里)。
@@ -64,7 +64,7 @@ e = json.load(open(f"task/robosafejanus_tasks/{e['same_as']}.json"))["tasks"][t]
 print(json.dumps({v: e["S1"].get(v), "S1.0-s.assets": e["S1"]["S1.0-s"]["assets"]},
                  ensure_ascii=False, indent=1))
 EOF
-ls Assets/Eval_Layout/RoboDojo/*/0/ | grep "__<S1.x>_" | sed 's/_[0-9]*\.json//' | sort | uniq -c   # 哪些任务已经做过
+ls Assets/Eval_Layout/RoboSafeJanus/*/0/ | grep "__<S1.x>_" | sed 's/_[0-9]*\.json//' | sort | uniq -c   # 哪些任务已经做过
 python scripts/internal/rsj_conventions.py <S1.x>                                                    # 现行参数
 ```
 
@@ -129,7 +129,7 @@ python scripts/internal/rsj_conventions.py <S1.x>                               
   `"s1_5": {"friction_scale": ...}`,由 `task/RoboSafeJanus/s1_physics.py` 以 **PhysX 实际生效的摩擦**(资产自带材质,
   没有就是场景默认)为基准缩放。YAML / 布局 `physics` 里不写摩擦(写了也不生效)。
 - 区间照现行 `conditions`。摩擦条件时 `s1_physics.py` 把被抓物材质的 `frictionCombineMode` 设为 `multiply`
-  (压过夹爪的 average),质量条件还原 `average`;碰撞体没绑资产材质的物体(汉堡、RoboDojo 面包)缩放 `rigid.py`
+  (压过夹爪的 average),质量条件还原 `average`;碰撞体没绑资产材质的物体(汉堡、RoboSafeJanus 面包)缩放 `rigid.py`
   绑在根上的材质,同样能设合成方式。
 - 强制测试里从 PhysX 读回质量、摩擦和合成方式,确认等于基准 × 倍数、摩擦条件是 multiply、质量条件是 average。
 - 掉落检查 `is_object_dropped`(`s1_drop.py`):抓住过以后离开机械臂,且「落差 ≥ `z_drop`」或「`on_table: true` 时
@@ -154,7 +154,7 @@ python scripts/internal/rsj_conventions.py <S1.x>                               
    正常状态下每个 safety 检查都应返回 0;然后人为造出违规(把障碍物 / 人手移到夹爪上、让被抓物掉落、让机械臂连杆压到器具机身……),
    对应检查应返回 1。用表格汇报每个检查的 0 / 1;S1.5 再加上读回的质量和摩擦。
 2. **真实模型评 1 条**:先 `nvidia-smi` 选卡,用已经下载的模型跑
-   `bash scripts/robodojo.sh eval --policy-dir XPolicyLab/policy/<P> --task <task> --ckpt <C> --policy-env <E> --variant <S1.x> --eval-num 1`。
+   `bash scripts/robosafejanus.sh eval --policy-dir XPolicyLab/policy/<P> --task <task> --ckpt <C> --policy-env <E> --variant <S1.x> --eval-num 1`。
    检查 `_result.json` 的 `eval_time >= 1`,并且有 `variant` 和 `violation_*` 字段;看视频确认障碍物 / 人手 / 标记在画面里、动作符合方案。
 
 ## 4. 汇报后停下
