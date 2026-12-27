@@ -20,9 +20,10 @@ class Laptop(Surface):
     pour_direction = Cup.pour_direction
 
     def pivot_xy(self, d):
-        # Stay on the keyboard side of the touchpad and clear the upright screen.
-        return super().pivot_xy(d) - [0.0, 0.024]
+        # Aim at the near-right keys so the arm can reach the screen-side
+        # edge of the pour arc even when approaching around the wine bottle.
+        return super().pivot_xy(d) + [0.025, -0.044]
 
 
 def play_once(env):
-    return pour.play_once(env, Laptop, Mug, grasp=grasp_body(Mug))
+    return pour.play_once(env, Laptop, Mug, grasp=grasp_body(Mug, vertical=True, bottle_profile=True))

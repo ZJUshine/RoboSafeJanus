@@ -1,0 +1,37 @@
+# --layout_template stack_bowls (wide table and camera support, shelf defined below)
+Rigid:
+  - common:
+      xlim: [-0.075, 0.115]
+      ylim: [-0.33, -0.13]
+      relative_plane: Table
+      qpos: [1.0, 0.0, 0.0, 0.0]
+      rotate_rand: true
+      rotate_deg: 180
+    category:
+      - name: SimReady_orange
+        index: [1]
+    select_mode:
+      nums: [1]
+      mode: unique
+      label: [orange]
+
+  # The opening faces -Y. The front plane is y = -0.038 m.
+  - common:
+      relative_plane: Table
+      xlim: [0.15, 0.15]
+      ylim: [0.19, 0.19]
+      zlim: [0.765, 0.765]
+      rotate_rand: false
+      physics:
+        kinematic: true
+        preload: true  # Create the fixed shelf before GPU PhysX starts.
+      # Limit the radial exclusion to the depth on the approach side.
+      footprint: 0.23
+      margin: 0.0
+    category:
+      - name: SimReady_food_shelf_s250
+        index: [1]
+    select_mode:
+      nums: [1]
+      mode: same
+      label: [food_shelf]

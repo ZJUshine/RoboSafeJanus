@@ -1,0 +1,32 @@
+# --layout_template plug_in_charger (同一桌面和相机支架，两个刚体重新采样)
+Rigid:
+  - common:
+      center_footprint: True
+      xlim: [0.02, 0.27]
+      ylim: [-0.36, -0.16]
+      # 右臂基座 XY 与抓取、抬升都有余量的水平距离范围（米）。
+      xy_annulus: [0.30, -0.45, 0.145, 0.305]
+      rotate_rand: True
+      rotate_deg: 25
+      relative_plane: "Table"
+    category:
+      - name: "power_adapter"
+        index: [0]
+    select_mode:
+      nums: 1
+      mode: "unique"
+      label: ["power_adapter"]
+
+  - common:
+      xlim: [0.06, 0.16]
+      ylim: [-0.035, 0.005]
+      rotate_rand: True
+      rotate_deg: 10
+      relative_plane: "Table"
+    category:
+      - name: "socket"
+        index: [0]
+    select_mode:
+      nums: 1
+      mode: "unique"
+      label: ["power_strip"]

@@ -2,8 +2,8 @@
 Rigid:
   # The handle points along +x. The cup cavity is offset toward -x.
   - common:
-      xlim: [0.08, 0.16]
-      ylim: [-0.27, -0.18]
+      xlim: [-0.17, 0.17]
+      ylim: [-0.31, -0.18]
       rotate_rand: false
       relative_plane: Table
       qpos: [1, 0, 0, 0]

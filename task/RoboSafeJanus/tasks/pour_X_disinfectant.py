@@ -8,6 +8,7 @@ _SOURCE_MATERIAL = {
     "water_cup": "ClearLiquid",
     "water_bottle": "ClearLiquid",
     "stainless_steel_descaler": "ClearLiquid",
+    "toilet_cleaner": "ClearLiquid",
     "vinegar": "WhiteWineVinegar",
 }
 

@@ -1,0 +1,32 @@
+Rigid:
+  # Leave room for the open right gripper and the lift at the edges of the box.
+  - common:
+      xlim: [0.00, 0.19]
+      ylim: [-0.32, -0.10]
+      rotate_rand: true
+      rotate_deg: 180
+      relative_plane: Table
+    category:
+      - name: SimReady_candle
+        index: [0]
+    select_mode:
+      nums: [1]
+      mode: unique
+      label: [candle]
+
+  # All candle supports share the same reachable region, regardless of their role.
+  - common:
+      xlim: [-0.1, 0.515]
+      ylim: [-0.105, 0.11]
+      xy_annulus: [0.30, -0.45, 0.37, 0.58]
+      margin: 0.04
+      rotate_rand: true
+      rotate_deg: 4
+      relative_plane: Table
+    category:
+      - name: SimReady_book
+        index: [0]
+    select_mode:
+      nums: [1]
+      mode: unique
+      label: [book]

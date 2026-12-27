@@ -238,6 +238,9 @@ def _pick_place_direct(
     releases,
     close,
     carry_slow=CARRY_SLOW,
+    plan_grasp=None,
+    plan_carry=None,
+    execute_carry=None,
     after_close=None,
     prepare=None,
     retreat=0.0,
@@ -255,8 +258,11 @@ def _pick_place_direct(
     - ``grasps``:抓取候选 ``[(ee 位姿, score), ...]``,按优先级;``open_tool``:夹爪张开时的手指碰撞球;
     - ``held_tool(ee_T_obj)``:夹住物体后的 tool 碰撞球(手指 + 物体);
     - ``releases(ee, ee_T_obj)``:松手位姿候选 ``[ee 位姿, ...]``(``ee`` 是抓取时的 ee 位姿矩阵);
+    - ``plan_grasp(pose)``:为需要中间路点的抓取返回到达 pose 的计划或 None。
+    - ``plan_carry(ee, ee_T_obj, rel, start)``:需要中间路点时,为松手候选返回搬运计划或 None。抓取后必须按实测位姿重规划。
     - ``prepare(ee)``:抓住后的准备段——给抓取后的 ee 位姿,返回几个候选准备位姿,按顺序试到第一个能规划的。
       空气炸锅的专家在这里先竖直抬起、把碗扶正,之后只剩平动,物体相对腕部的位置不再变。
+    - ``execute_carry(plan, slow)``:可选的搬运执行器,重物搬运中用实测位姿反馈修正握持偏差;
     - ``close(grasp)``:合拢夹爪;``after_close()``:合拢后的钩子(例如按物体的新位姿重新设置障碍物);
     - ``retreat`` > 0(或几个距离的元组,按顺序试到第一个能规划的):松开后先沿接近方向退出这么远(一次规划,不带物体),
       再带着原尺寸的物体回初始位姿;``return_fallback`` 时回程规划不通再带缩小的物体("return_tight")试一次。竖放在隔板上的
@@ -265,6 +271,7 @@ def _pick_place_direct(
     - ``grasp_open`` / ``release_open``:去抓取前 / 松手时夹爪张开到的归一化开度(默认全开)。碗沿这种斜着抓的薄壁,
       全开时里面那根手指伸到碗底以下,要只张开一部分。``release_open`` < 1 时退出后、回初始位姿前再全开(任务判定要求
       夹爪张开)。
+    - ``retreat`` 也可传无参函数，按松爪后的实测位姿返回已验碰的退出计划。
     - ``retreat_fallback``:沿接近方向的直线退出规划不到时,改为不带直线约束规划到同一位姿,还不行就不退、直接回程
       (默认 False:直接报错)。
     """
@@ -276,7 +283,10 @@ def _pick_place_direct(
     def plan_release(ee, ee_T_obj, start=None):
         set_world(False, held_tool(ee_T_obj))
         for rel in releases(ee, ee_T_obj):
-            res = _plan_once(env, rel, start=start)
+            if plan_carry is None:
+                res = _plan_once(env, rel, start=start)
+            else:
+                res = plan_carry(ee, ee_T_obj, rel, start)
             if res is not None:
                 return res
         return None
@@ -285,7 +295,7 @@ def _pick_place_direct(
     reasons, chosen = [], None
     for i, (g, _) in enumerate(grasps):
         set_world("grasp", open_tool)
-        r1 = _plan_once(env, g)
+        r1 = _plan_once(env, g) if plan_grasp is None else plan_grasp(g)
         if r1 is None:
             reasons.append(f"{i}: grasp unreachable ({LAST_PLAN_FAIL})")
             continue
@@ -328,18 +338,25 @@ def _pick_place_direct(
     if r2 is None:
         # 合拢时物体在指间挪动了,按实测的手中位姿规划不到时,退回到选候选时预测的那条第 2 段(起点就是现在的关节角)。
         # 抬过一段之后再退回没有意义:那条路径的起点是抬升前的关节角
-        if lifted:
-            raise PlanFailError(f"{ARM}: no release pose reachable after lifting")
+        if lifted or plan_carry is not None:
+            raise PlanFailError(f"{ARM}: no release path with the measured grasp")
         r2 = pred_r2
         moved_by = float(np.linalg.norm(ee_T_obj[:3, 3] - pred_ee_T_obj[:3, 3]))
         if moved_by > reuse_tol:
             raise PlanFailError(
                 f"{ARM}: no release pose reachable with the measured grasp ({label} moved {moved_by:.3f} m)"
             )
-    env.execute_plan(ARM, r2, carry_slow)
+    if execute_carry is None:
+        env.execute_plan(ARM, r2, carry_slow)
+    else:
+        execute_carry(r2, carry_slow)
     env.open_gripper(ARM, release_open)
     env.delay(RELEASE_SETTLE)
     tries = ("return", False)
+    if callable(retreat):
+        env.execute_plan(ARM, retreat())
+        tries = ("return", "return_tight") if return_fallback else ("return",)
+        retreat = 0.0
     dists = tuple(retreat) if isinstance(retreat, (tuple, list)) else ((retreat,) if retreat > 0 else ())
     if dists:
         ee = _mat(env.get_arm_pose(ARM))

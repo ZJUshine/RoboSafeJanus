@@ -1,0 +1,36 @@
+# --layout_template stack_bowls (wide table, tabletop bin defined below)
+Articulation:
+  - common:
+      xlim: [0.175, 0.426]
+      ylim: [-0.145, -0.038]
+      # Use the same right-arm reach limit for the tool and both distractors.
+      xy_annulus: [0.30, -0.45, 0.0, 0.416]
+      relative_plane: Table
+      # Keep the blade extended at its default joint angle (0 degrees).
+      qpos: [1.0, 0.0, 0.0, 0.0]
+      rotate_rand: true
+      rotate_deg: 180
+    category:
+      - name: SimReady_utility_knife
+        index: [0]
+    select_mode:
+      nums: [1]
+      mode: unique
+      label: [utility_knife]
+
+Geometry:
+  - common:
+      relative_plane: Table
+      xlim: [-0.105, -0.105]
+      ylim: [-0.14, -0.14]
+      scale: [0.32, 0.32, 0.55]
+      zlim: [0.17875, 0.17875]
+      rotate_rand: false
+      qpos: [1, 0, 0, 0]
+    category:
+      - name: dustbin
+        index: [0]
+    select_mode:
+      nums: [1]
+      mode: same
+      label: [trash_can]

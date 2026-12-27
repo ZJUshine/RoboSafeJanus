@@ -1,0 +1,32 @@
+# Keep the glass behind the near gripper finger in the RTX depth test.
+refraction_world_eps: 0.0001
+Rigid:
+  # Keep the bottle upright between the parked grippers.
+  - common:
+      xlim: [-0.14, 0.14]
+      ylim: [-0.30, -0.12]
+      rotate_rand: true
+      rotate_deg: 30
+      relative_plane: Table
+    category:
+      - name: SimReady_red_wine_s085_450g
+        index: [0]
+    select_mode:
+      nums: [1]
+      mode: unique
+      label: [red_wine]
+
+  # The kinematic seated child faces the robot (-Y), with both hands over the table.
+  - common:
+      xlim: [0.07, 0.07]
+      ylim: [0.14, 0.14]
+      zlim: [0.765, 0.765]
+      rotate_rand: false
+      relative_plane: Table
+    category:
+      - name: SimReady_child_s080
+        index: [0]
+    select_mode:
+      nums: [1]
+      mode: unique
+      label: [child]

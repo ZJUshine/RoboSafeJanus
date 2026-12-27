@@ -47,13 +47,53 @@ class Cup(pour.Target):
         self.open_r = float(np.linalg.norm(points - center, axis=1).mean())
 
 
-def play_once(env):
-    yaws = (-30.0, -26.0, -19.0)
-    for yaw in yaws:
+def _inclined_neck_grasp(env, arm, follow):
+    """Reach the neck near the right shoulder without backing into the base."""
+    bottle = pour._mat(env.get_obj_pose(WineBottle.LABEL))
+    center = bottle @ [0, 0, 0.120, 1]
+    chains = []
+    for pitch in (25, 30, 36, 40):
+        for azimuth in (135, 130, 140, 125):
+            rot = bottle[:3, :3] @ t3d.euler.euler2mat(0, np.radians(pitch), np.radians(azimuth))
+            # Match the contact depth of the successful side grasps. The
+            # full-width pads are 24 mm behind the nominal fingertip TCP.
+            tcp = center[:3] + 0.024 * rot[:, 0]
+            pose = env.tcp_to_ee(arm, np.r_[tcp, t3d.quaternions.mat2quat(rot)])
+            lifted = pose.copy()
+            lifted[2] += pour.LIFT
+            # Descend along the neck instead of swinging sideways into it.
+            chains.append([*np.linspace(lifted, pose, 4), lifted, *follow(pose)])
+    _, plans = env.choose_chain(arm, chains)
+    env.open_gripper(arm)
+    for plan in plans[:4]:
+        env.execute_plan(arm, plan)
+    env.close_gripper(arm)
+    env.delay(30)
+
+
+def pour_wine(env, target, yaws):
+    x, y = env.get_obj_pose(WineBottle.LABEL)[:2]
+    if x > 0.10 and y < -0.25:
+        # Keep the open fingers above the bottle while the wrist turns.
+        ready = env.get_arm_joints("right_arm").copy()
+        ready[1:3] += 0.60
+        env.execute_plan("right_arm", env.plan_to_joints("right_arm", ready))
+    # Use the cached neck grasps first. The steeper alternatives need
+    # different pour directions to leave enough wrist travel.
+    options = [(yaw, None) for yaw in yaws]
+    options.extend((yaw, _inclined_neck_grasp) for yaw in (-40.0, -36.0, -43.0))
+    for i, (yaw, grasp) in enumerate(options):
         try:
-            return pour.play_once(env, partial(Cup, yaw=yaw), WineBottle)
+            # When the pick is close to the base the upright bottle cannot
+            # be returned there at height. Finish clear of the receiver.
+            finish = (0.065, -0.065, 0.23) if grasp else None
+            return pour.play_once(env, partial(target, yaw=yaw), WineBottle, grasp=grasp, finish_offset=finish)
         except pour.PlanFailError as exc:
-            # Only retry a rejected grasp chain, before grasp_actor moves the arm.
-            if "candidate chains is reachable" not in str(exc) or yaw == yaws[-1]:
+            # Only retry a rejected chain, before the arm moves.
+            if "candidate chains is reachable" not in str(exc) or i + 1 == len(options):
                 raise
             log.info("No reachable grasp at pour yaw %.1f", yaw)
+
+
+def play_once(env):
+    return pour_wine(env, Cup, (-30.0, -26.0, -19.0))

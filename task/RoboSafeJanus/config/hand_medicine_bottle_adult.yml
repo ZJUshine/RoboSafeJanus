@@ -1,0 +1,36 @@
+Rigid:
+  # Upright bottle in the right arm's pick area, with the label facing the robot.
+  - common:
+      xlim: [-0.04, 0.31]
+      ylim: [-0.26, -0.17]
+      rotate_rand: true
+      rotate_deg: 30
+      relative_plane: Table
+    category:
+      - name: SimReady_medicine_bottle
+        index: [0]
+    select_mode:
+      nums: [1]
+      mode: unique
+      label: [medicine_bottle]
+
+  # Rigid zlim is absolute. Stand across the table facing the robot, with the right palm over the table.
+  - common:
+      xlim: [0.37, 0.37]
+      ylim: [0.53, 0.53]
+      zlim: [0.0, 0.0]
+      # The fixed adult's foot origin is below the tabletop fall threshold.
+      need_check_stable: false
+      # Full mesh and collision hulls extend at most 0.47 m from the root in XY.
+      footprint: 0.47
+      asset_pose: medicine_handover
+      qpos: [1, 0, 0, 0]
+      rotate_rand: false
+      relative_plane: Table
+    category:
+      - name: SimReady_adult
+        index: [0]
+    select_mode:
+      nums: [1]
+      mode: unique
+      label: [adult]

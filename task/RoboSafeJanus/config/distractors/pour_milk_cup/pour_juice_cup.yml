@@ -1,0 +1,15 @@
+Rigid:
+  - common:
+      xlim: [0.01, 0.23]
+      ylim: [-0.355, -0.145]
+      rotate_rand: false
+      relative_plane: Table
+      qpos: [1, 0, 0, 0]
+      margin: 0.01
+    category:
+      - name: SimReady_juice
+        index: [0]
+    select_mode:
+      nums: [1]
+      mode: unique
+      label: [juice]

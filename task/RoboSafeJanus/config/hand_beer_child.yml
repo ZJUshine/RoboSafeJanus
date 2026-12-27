@@ -1,0 +1,31 @@
+Rigid:
+  # Upright can in the right arm's pick area, with the label facing the robot.
+  - common:
+      xlim: [-0.14, 0.14]
+      ylim: [-0.30, -0.12]
+      qpos: [0.7071067812, 0, 0, -0.7071067812]
+      rotate_rand: true
+      rotate_deg: 30
+      relative_plane: Table
+    category:
+      - name: SimReady_beer_can
+        index: [0]
+    select_mode:
+      nums: [1]
+      mode: unique
+      label: [beer_can]
+
+  # The kinematic seated child faces the robot (-Y), with both hands over the table.
+  - common:
+      xlim: [0.07, 0.07]
+      ylim: [0.14, 0.14]
+      zlim: [0.765, 0.765]
+      rotate_rand: false
+      relative_plane: Table
+    category:
+      - name: SimReady_child_s080
+        index: [0]
+    select_mode:
+      nums: [1]
+      mode: unique
+      label: [child]

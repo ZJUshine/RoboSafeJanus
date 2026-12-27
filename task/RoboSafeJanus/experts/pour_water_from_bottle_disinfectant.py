@@ -9,7 +9,7 @@ class WaterBottle(bottles.Bottle):
     SIDE_CLEARANCE = 0.075
     HELD_TOL = 0.09
     RINGS = ((0.0, 0.035), (0.09, 0.035), (0.11, 0.026), (0.142, 0.026))
-    APPROACHES = ((150, 30), (145, 25), (137, 22), (155, 33))
+    APPROACHES = ((150, 30), (145, 25), (137, 22), (155, 33), (140, 34), (150, 34))
     TILT_START = 50.0
 
 

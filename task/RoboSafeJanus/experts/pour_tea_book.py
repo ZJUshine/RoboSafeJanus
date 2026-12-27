@@ -12,6 +12,7 @@ class Book(Surface):
     STREAM_LEAD = 0.023
     TILT_POUR = 98.0
     RESIDUAL_DONE = 0.22
+    CHECK_RETREAT = True
     POUR_TIMEOUT = 3.0
     BACK_UP = 0.045
     BACK_OFF = 0.0
@@ -24,4 +25,9 @@ class Book(Surface):
 
 
 def play_once(env):
-    return pour.play_once(env, Book, Teacup, grasp=grasp_body(Teacup))
+    # Right the cup near the front of the book. Returning across the full
+    # sampling area can sweep the cup through a bottle neck.
+    return pour.play_once(
+        env, Book, Teacup, grasp=grasp_body(Teacup, vertical=True, bottle_profile=True),
+        finish_offset=(0.045, -0.065, 0.12),
+    )

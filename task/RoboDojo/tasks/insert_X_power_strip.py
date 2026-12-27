@@ -1,0 +1,1 @@
+../../RoboSafeJanus/tasks/insert_X_power_strip.py

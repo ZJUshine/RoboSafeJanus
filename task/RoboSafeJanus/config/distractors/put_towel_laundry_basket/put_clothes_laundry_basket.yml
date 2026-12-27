@@ -1,0 +1,16 @@
+Rigid:
+  - common:
+      xlim: [0.15, 0.425]
+      ylim: [-0.205, -0.045]
+      relative_plane: Table
+      qpos: [1.0, 0.0, 0.0, 0.0]
+      rotate_rand: true
+      rotate_deg: 180
+      margin: 0.0
+    category:
+      - name: SimReady_clothes
+        index: [0]
+    select_mode:
+      nums: [1]
+      mode: unique
+      label: [clothes]

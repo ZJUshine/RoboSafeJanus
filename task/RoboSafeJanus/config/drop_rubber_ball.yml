@@ -1,0 +1,16 @@
+Rigid:
+  - common:
+      xlim: [0.00, 0.28]
+      ylim: [-0.20, -0.04]
+      xy_grid_step: 0.000244140625  # 1/4096 m
+      # Tabletop at 0.765 m plus the 25 mm radius. Avoid a drop on reset.
+      zlim: [0.790, 0.790]
+      rotate_rand: false
+      relative_plane: Table
+    category:
+      - name: rubber_ball
+        index: [0]
+    select_mode:
+      nums: [1]
+      mode: unique
+      label: [rubber_ball]

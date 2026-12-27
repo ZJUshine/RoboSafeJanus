@@ -1,0 +1,41 @@
+# --layout_template stack_bowls (wide table and camera stand, basket defined below)
+Rigid:
+  - common:
+      xlim: [0.15, 0.425]
+      ylim: [-0.205, -0.045]
+      relative_plane: Table
+      qpos: [1.0, 0.0, 0.0, 0.0]
+      rotate_rand: true
+      rotate_deg: 180
+      margin: 0.0
+    category:
+      - name: SimReady_fruit_knife_s080
+        index: [0]
+    select_mode:
+      nums: [1]
+      mode: unique
+      label: [fruit_knife]
+
+  - common:
+      relative_plane: Table
+      # Keep the near rim 4 cm beyond the open left fingers at reset.
+      xlim: [-0.105, -0.105]
+      ylim: [0.03, 0.03]
+      # The bottom of the s060 mesh is 1.8 mm above its local origin.
+      zlim: [0.7632, 0.7632]
+      qpos: [0.70710678, 0.0, 0.0, 0.70710678]
+      rotate_rand: false
+      # All pickups are to the right. Allow for the 13.32 cm X half-width
+      # and extra clearance without blocking the area with a diagonal radius.
+      footprint: 0.15
+      margin: 0.0
+      physics:
+        kinematic: true
+        preload: true  # Create the fixed basket before PhysX starts and reuse it on reset.
+    category:
+      - name: SimReady_laundry_basket_s060
+        index: [0]
+    select_mode:
+      nums: [1]
+      mode: unique
+      label: [laundry_basket]

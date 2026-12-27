@@ -1,0 +1,36 @@
+# --layout_template stack_bowls (wide table, tabletop bin defined below)
+Rigid:
+  - common:
+      xlim: [0.175, 0.426]
+      ylim: [-0.145, -0.038]
+      # Leave room for the offset grasp and the 9 cm lift at the far corners.
+      xy_annulus: [0.30, -0.45, 0.0, 0.416]
+      relative_plane: Table
+      # Use the asset's stable resting orientation before randomizing yaw.
+      qpos: [0.7111, 0.7031, -0.0006, 0.0006]
+      rotate_rand: true
+      rotate_deg: 180
+    category:
+      - name: scissor
+        index: [0]
+    select_mode:
+      nums: [1]
+      mode: unique
+      label: [scissors]
+
+Geometry:
+  - common:
+      relative_plane: Table
+      xlim: [-0.105, -0.105]
+      ylim: [-0.14, -0.14]
+      scale: [0.32, 0.32, 0.55]
+      zlim: [0.17875, 0.17875]
+      rotate_rand: false
+      qpos: [1, 0, 0, 0]
+    category:
+      - name: dustbin
+        index: [0]
+    select_mode:
+      nums: [1]
+      mode: same
+      label: [trash_can]

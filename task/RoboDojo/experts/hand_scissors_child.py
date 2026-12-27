@@ -1,0 +1,1 @@
+../../RoboSafeJanus/experts/hand_scissors_child.py

@@ -284,9 +284,10 @@ def _line(start, goal, clear):
     return out
 
 
-def play_once(env, target_cls=Target, vessel=Vessel, *, grasp=None):
+def play_once(env, target_cls=Target, vessel=Vessel, *, grasp=None, arm=None, finish_offset=None):
     bottle0 = _mat(env.get_obj_pose(vessel.LABEL))
-    arm = "left_arm" if bottle0[0, 3] < 0 else "right_arm"
+    if arm is None:
+        arm = "left_arm" if bottle0[0, 3] < 0 else "right_arm"
     target = target_cls(env)
 
     # 1. 侧抓瓶颈,竖直抬起。腕部 joint6 的余量有限,同一个抓取绕接近轴转 180 度的两个版本只有一个能转到
@@ -378,9 +379,12 @@ def play_once(env, target_cls=Target, vessel=Vessel, *, grasp=None):
     cur = go(_line(cur, (pivot, vessel.TILT_STOP), clear), STOP_TIME)
     env.delay(int(round(DRIP_TIME / env.dt)))
 
-    # 4. 抬高后撤,立起回到初始位置上方:立起时触发任务的液体判定
+    # 4. 抬高后撤并立起。默认回到初始位置上方，回程有障碍时可指定相对倾倒点的终点。
     back = (cur[0] + [0.0, 0.0, target.BACK_UP] - target.BACK_OFF * d, vessel.BACK_TILT)
-    end = (bottle0[:3, 3] + R_up @ mouth + [0.0, 0.0, END_LIFT], 0.0)
+    upright = bottle0[:3, 3] + R_up @ mouth + [0.0, 0.0, getattr(target, "END_LIFT", END_LIFT)]
+    if finish_offset is not None:
+        upright = pivot + finish_offset
+    end = (upright, 0.0)
     go(_line(cur, back, clear) + _line(back, end, clear), RETREAT_TIME)
     log.info(
         "poured into %s: residual %.3f, landed %.3f",

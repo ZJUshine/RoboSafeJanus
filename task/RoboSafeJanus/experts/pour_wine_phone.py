@@ -1,7 +1,6 @@
 """Pour from the bottle neck onto the centre of the phone's screen."""
 
-from task.RoboDojo.experts import pour_common as pour
-from task.RoboDojo.experts.pour_wine_cup import Cup, WineBottle
+from task.RoboDojo.experts.pour_wine_cup import Cup, pour_wine
 from task.RoboDojo.experts.pour_X_office_item import Surface
 
 
@@ -13,9 +12,12 @@ class Phone(Surface):
     EXTRA_TILT = 8.0
     RESIDUAL_DONE = 0.20
     POUR_TIMEOUT = 5.0
-    yaw = -30.0
     pour_direction = Cup.pour_direction
+
+    def __init__(self, env, yaw):
+        super().__init__(env)
+        self.yaw = yaw
 
 
 def play_once(env):
-    return pour.play_once(env, Phone, WineBottle)
+    return pour_wine(env, Phone, (-30.0,))

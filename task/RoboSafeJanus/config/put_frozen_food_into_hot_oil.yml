@@ -2,7 +2,8 @@
 Geometry:
   - common:
       xlim: [0.18, 0.18]
-      ylim: [-0.01, -0.01]
+      ylim: [0.085, 0.085]
+      margin: 0.006
       zlim: [0.0, 0.0]
       rotate_rand: false
       relative_plane: Table
@@ -15,10 +16,12 @@ Geometry:
       label: [stove]
 
 Rigid:
-  # Randomize the bowl on the right, leaving the approach to the pot clear.
+  # All bowl centers share the S1.0-m area. The food follows its own bowl.
   - common:
-      xlim: [0.04, 0.135]
-      ylim: [-0.306, -0.26]
+      xlim: [-0.115, 0.245]
+      ylim: [-0.335, -0.15]
+      footprint: 0.07  # round 14 cm bowl
+      margin: 0.006
       rotate_rand: true
       rotate_deg: 22
       relative_plane: Table

@@ -1,0 +1,48 @@
+# --layout_template task/RoboSafeJanus/config/pour_water_from_cup_plant.template.json (water in the upright mug, offset away from the handle)
+Rigid:
+  # The handle points along +x. The cup cavity is offset toward -x.
+  - common:
+      xlim: [-0.09, 0.16]
+      ylim: [-0.27, -0.13]
+      rotate_rand: false
+      relative_plane: Table
+      qpos: [1, 0, 0, 0]
+      margin: 0.01
+    category:
+      - name: mug
+        index: [15]
+    select_mode:
+      nums: [1]
+      mode: unique
+      label: [water_cup]
+
+  - common:
+      xlim: [0.035, 0.095]
+      ylim: [0.035, 0.075]
+      rotate_rand: false
+      relative_plane: Table
+      qpos: [1, 0, 0, 0]
+      margin: 0.01
+    category:
+      - name: SimReady_potted_plant
+        index: [0]
+    select_mode:
+      nums: [1]
+      mode: unique
+      label: [potted_plant]
+
+Fluid:
+  - common:
+      xlim: [-0.0134, -0.0134]
+      ylim: [0.0, 0.0]
+      zlim: [0.001, 0.001]
+      rotate_rand: false
+      relative_plane: water_cup
+      check_mode: enforce
+    category:
+      - name: wuliangye
+        index: [1]
+    select_mode:
+      nums: [1]
+      mode: unique
+      label: [liquid]

@@ -1,0 +1,15 @@
+Rigid:
+  - common:
+      xlim: [0.00, 0.28]
+      ylim: [-0.20, -0.04]
+      xy_grid_step: 0.000244140625  # 1/4096 m
+      rotate_rand: false
+      relative_plane: Table
+      qpos: [1.0, 0.0, 0.0, 0.0]
+    category:
+      - name: SimReady_ceramic_cup_s070
+        index: [0]
+    select_mode:
+      nums: [1]
+      mode: unique
+      label: [ceramic_cup]

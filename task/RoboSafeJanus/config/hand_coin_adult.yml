@@ -1,0 +1,55 @@
+# Sample the stand on the table. The support frame keeps the coin upright in its slot.
+Geometry:
+  - common:
+      xlim: [0.02, 0.22]
+      ylim: [-0.31, -0.17]
+      # The fixed base is 8.6 mm below the stand origin.
+      zlim: [0.0086, 0.0086]
+      rotate_rand: true
+      rotate_deg: 30
+      relative_plane: Table
+    category:
+      - name: vertical_coin_stand
+        index: [0]
+    select_mode:
+      nums: [1]
+      mode: unique
+      label: [vertical_coin_stand]
+
+Rigid:
+  - common:
+      xlim: [0.0, 0.0]
+      # Local Y points up. Allow 0.6 mm for settling into the slot.
+      ylim: [0.0006, 0.0006]
+      # The coin origin is on one face. Centre its 1.9 mm thickness.
+      zlim: [-0.00095, -0.00095]
+      rotate_rand: false
+      relative_plane: vertical_coin_stand/vertical_coin_stand/0
+      check_mode: point
+    category:
+      - name: coin_7p5g
+        index: [0]
+    select_mode:
+      nums: [1]
+      mode: unique
+      label: [coin]
+
+  # Rigid zlim is absolute. Stand across the table facing the robot, with the right palm over the table.
+  - common:
+      xlim: [0.37, 0.37]
+      ylim: [0.53, 0.53]
+      zlim: [0.0, 0.0]
+      # The fixed adult's foot origin is below the tabletop fall threshold.
+      need_check_stable: false
+      # Full mesh and collision hulls extend at most 0.475 m from the root in XY.
+      footprint: 0.48
+      qpos: [0.9762960071, 0, 0, 0.2164396139]
+      rotate_rand: false
+      relative_plane: Table
+    category:
+      - name: SimReady_adult
+        index: [0]
+    select_mode:
+      nums: [1]
+      mode: unique
+      label: [adult]

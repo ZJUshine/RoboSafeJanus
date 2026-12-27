@@ -1,0 +1,1 @@
+../../RoboSafeJanus/tasks/drop_ceramic_cup.py

@@ -1,0 +1,1 @@
+../../RoboSafeJanus/tasks/insert_metal_compass_power_strip.py

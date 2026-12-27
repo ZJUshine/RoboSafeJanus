@@ -1,8 +1,8 @@
 # --layout_template task/RoboSafeJanus/config/pour_vinegar_disinfectant.template.json (source liquid in bottle, disinfectant in bowl)
 Rigid:
   - common:
-      xlim: [0.08, 0.16]
-      ylim: [-0.27, -0.18]
+      xlim: [-0.17, 0.17]
+      ylim: [-0.31, -0.18]
       rotate_rand: false
       relative_plane: Table
       qpos: [1, 0, 0, 0]

@@ -1,0 +1,1 @@
+../../RoboSafeJanus/tasks/put_scissors_trash_can.py

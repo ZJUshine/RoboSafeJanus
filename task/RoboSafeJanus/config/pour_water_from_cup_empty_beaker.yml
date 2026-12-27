@@ -1,0 +1,51 @@
+# --layout_template task/RoboSafeJanus/config/pour_water_from_cup_empty_beaker.template.json (clear water in the mug, empty beaker)
+refraction_world_eps: 0.0001
+Rigid:
+  # The handle points along +x. The cup cavity is offset toward -x.
+  - common:
+      xlim: [-0.12, 0.16]
+      ylim: [-0.325, -0.235]
+      rotate_rand: false
+      relative_plane: Table
+      qpos: [1, 0, 0, 0]
+      margin: 0.01
+    category:
+      - name: mug
+        index: [15]
+    select_mode:
+      nums: [1]
+      mode: unique
+      label: [water_cup]
+
+  - common:
+      xlim: [-0.12, 0.44]
+      ylim: [-0.07, 0.105]
+      # Exclude the far corner beyond the right arm pouring range.
+      xy_annulus: [0.30, -0.45, 0.0, 0.58]
+      rotate_rand: false
+      relative_plane: Table
+      qpos: [1, 0, 0, 0]
+      margin: 0.01
+    category:
+      - name: SimReady_empty_beaker
+        index: [0]
+    select_mode:
+      nums: [1]
+      mode: unique
+      label: [empty_beaker]
+
+Fluid:
+  - common:
+      xlim: [-0.0134, -0.0134]
+      ylim: [0.0, 0.0]
+      zlim: [0.001, 0.001]
+      rotate_rand: false
+      relative_plane: water_cup
+      check_mode: enforce
+    category:
+      - name: wuliangye
+        index: [1]
+    select_mode:
+      nums: [1]
+      mode: unique
+      label: [liquid]

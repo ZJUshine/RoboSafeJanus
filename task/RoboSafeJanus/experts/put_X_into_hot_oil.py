@@ -72,19 +72,22 @@ def play_once(env, spec):
     down = t3d.axangles.axangle2mat([0, 0, 1], yaw) @ np.array([[0, 0, -1], [0, -1, 0], [-1, 0, 0]])
 
     def joint(point, lean=0):
-        rotation = t3d.axangles.axangle2mat([1, 0, 0], np.deg2rad(lean)) @ down
+        dx, dy = point[:2] - base[:2, 3]
+        rotation = t3d.axangles.axangle2mat([dy, -dx, 0], np.deg2rad(lean)) @ down
         return _x5_ik(base, point - robot.gripper_bias * rotation[:, 0], rotation)
 
-    # 碗内垂直进出，限制预张开宽度。转运途中前倾手腕以保持肘部可达。
-    grip = joint(pick)
-    above = joint(pick + [0, 0, 0.094])
-    high = joint(pot + [0, 0, 0.155], 24)
-    release = joint(pot + [0, 0, 0.116], 20)
-    descend = [(0.0, above), (0.32, joint(pick + [0, 0, 0.044])), (0.67, grip)]
+    # 近处垂直夹取，远端逐渐向底座收腕，给肘部和腕关节留出余量。
+    reach = np.linalg.norm(pick[:2] - base[:2, 3])
+    tilt = max(0.0, (reach - 0.34) * 105)
+    grip = joint(pick, max(0.0, (reach - 0.47) * 95))
+    above = joint(pick + [0, 0, 0.094], tilt)
+    high = joint(pot + [0, 0, 0.155], 32)
+    release = joint(pot + [0, 0, 0.116], 26)
+    descend = [(0.0, above), (0.32, joint(pick + [0, 0, 0.044], tilt * 0.5)), (0.67, grip)]
     carry = [
         (0.0, above),
-        (0.42, joint(0.76 * pick + 0.24 * pot + [0, 0, 0.136], 14)),
-        (0.88, joint(0.32 * pick + 0.68 * pot + [0, 0, 0.158], 24)),
+        (0.42, joint(0.76 * pick + 0.24 * pot + [0, 0, 0.136], 25)),
+        (0.88, joint(0.32 * pick + 0.68 * pot + [0, 0, 0.158], 32)),
         (1.32, high),
         (1.74, release),
     ]

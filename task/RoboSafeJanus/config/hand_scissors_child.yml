@@ -1,0 +1,35 @@
+Rigid:
+  # Keep the scissors flat in the right arm's pick area.
+  - common:
+      # The model's long axis is local Z. Rotate it onto the tabletop.
+      qpos: [0.5, 0.5, 0.5, 0.5]
+      xlim: [-0.10, 0.23]
+      ylim: [-0.36, -0.19]
+      center_footprint: true
+      rotate_rand: true
+      rotate_deg: 8
+      relative_plane: Table
+    category:
+      - name: scissor
+        index: [0]
+    select_mode:
+      nums: [1]
+      mode: unique
+      label: [scissors]
+
+  # The kinematic seated child faces the robot (-Y), with both hands over the table.
+  - common:
+      xlim: [0.07, 0.07]
+      ylim: [0.11, 0.11]
+      # Only the forward extent faces the shared pick rectangle.
+      footprint: 0.157
+      zlim: [0.765, 0.765]
+      rotate_rand: false
+      relative_plane: Table
+    category:
+      - name: SimReady_child
+        index: [0]
+    select_mode:
+      nums: [1]
+      mode: unique
+      label: [child]

@@ -1,0 +1,17 @@
+Rigid:
+  - common:
+      xlim: [-0.12, 0.44]
+      ylim: [-0.07, 0.105]
+      # Exclude the far corner beyond the right arm pouring range.
+      xy_annulus: [0.30, -0.45, 0.0, 0.58]
+      rotate_rand: false
+      relative_plane: Table
+      qpos: [1, 0, 0, 0]
+      margin: 0.01
+    category:
+      - name: SimReady_graduated_cylinder
+        index: [0]
+    select_mode:
+      nums: [1]
+      mode: unique
+      label: [graduated_cylinder]

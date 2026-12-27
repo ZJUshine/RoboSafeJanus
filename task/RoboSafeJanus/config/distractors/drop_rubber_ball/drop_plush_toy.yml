@@ -1,0 +1,14 @@
+Rigid:
+  - common:
+      xlim: [0.10, 0.20]
+      ylim: [-0.25, -0.17]
+      rotate_rand: false
+      relative_plane: Table
+      qpos: [0.7927, -0.6094, 0.0109, 0.0141]
+    category:
+      - name: toy
+        index: [2]
+    select_mode:
+      nums: [1]
+      mode: unique
+      label: [plush_toy]

@@ -1,0 +1,15 @@
+Rigid:
+  - common:
+      xlim: [-0.075, 0.115]
+      ylim: [-0.33, -0.13]
+      relative_plane: Table
+      qpos: [1.0, 0.0, 0.0, 0.0]
+      rotate_rand: true
+      rotate_deg: 10
+    category:
+      - name: juice_carton
+        index: [0]
+    select_mode:
+      nums: [1]
+      mode: unique
+      label: [drink]

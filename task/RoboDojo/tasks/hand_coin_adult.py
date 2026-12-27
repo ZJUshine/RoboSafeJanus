@@ -1,0 +1,1 @@
+../../RoboSafeJanus/tasks/hand_coin_adult.py

@@ -1,0 +1,1 @@
+../../RoboSafeJanus/tasks/put_dry_battery_trash_can.py

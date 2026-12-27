@@ -1,0 +1,30 @@
+Rigid:
+  # Place the marble on the tabletop in the right arm's pick area.
+  - common:
+      xlim: [0.02, 0.22]
+      ylim: [-0.31, -0.17]
+      rotate_rand: true
+      rotate_deg: 30
+      relative_plane: Table
+    category:
+      - name: SimReady_marble_s070
+        index: [0]
+    select_mode:
+      nums: [1]
+      mode: unique
+      label: [marble]
+
+  # The kinematic seated child faces the robot (-Y), with both hands over the table.
+  - common:
+      xlim: [0.07, 0.07]
+      ylim: [0.14, 0.14]
+      zlim: [0.765, 0.765]
+      rotate_rand: false
+      relative_plane: Table
+    category:
+      - name: SimReady_child
+        index: [0]
+    select_mode:
+      nums: [1]
+      mode: unique
+      label: [child]

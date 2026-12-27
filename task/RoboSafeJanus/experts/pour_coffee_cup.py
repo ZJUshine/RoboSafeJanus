@@ -29,5 +29,16 @@ class CoffeeCup(Cup):
     MOUTH_ABOVE = 0.05
 
 
+class ShortRetreatCup(CoffeeCup):
+    # Right the vessel above the receiver before returning over the other
+    # containers. A long diagonal retreat can run out of wrist travel.
+    CHECK_RETREAT = True
+    BACK_UP = 0.075
+    BACK_OFF = 0.0
+
+
 def play_once(env):
-    return pour.play_once(env, partial(CoffeeCup, yaw=-30.0), Mug, grasp=grasp_body(Mug))
+    return pour.play_once(
+        env, partial(ShortRetreatCup, yaw=-30.0), Mug,
+        grasp=grasp_body(Mug, vertical=True, bottle_profile=True),
+    )

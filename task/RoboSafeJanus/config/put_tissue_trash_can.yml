@@ -1,0 +1,34 @@
+# --layout_template stack_bowls (wide table, tabletop bin defined below)
+Rigid:
+  - common:
+      xlim: [0.175, 0.426]
+      ylim: [-0.145, -0.038]
+      relative_plane: Table
+      # Use the asset's stable resting orientation before randomizing yaw.
+      qpos: [0.8999, -0.4238, -0.103, 0.0036]
+      rotate_rand: true
+      rotate_deg: 180
+    category:
+      - name: tissue_10g
+        index: [0]
+    select_mode:
+      nums: [1]
+      mode: unique
+      label: [tissue]
+
+Geometry:
+  - common:
+      relative_plane: Table
+      xlim: [-0.105, -0.105]
+      ylim: [-0.14, -0.14]
+      scale: [0.32, 0.32, 0.55]
+      zlim: [0.17875, 0.17875]
+      rotate_rand: false
+      qpos: [1, 0, 0, 0]
+    category:
+      - name: dustbin
+        index: [0]
+    select_mode:
+      nums: [1]
+      mode: same
+      label: [trash_can]

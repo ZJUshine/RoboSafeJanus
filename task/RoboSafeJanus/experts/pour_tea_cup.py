@@ -3,7 +3,7 @@
 from functools import partial
 
 from task.RoboDojo.experts import pour_common as pour
-from task.RoboDojo.experts.pour_coffee_cup import CoffeeCup, Mug
+from task.RoboDojo.experts.pour_coffee_cup import Mug, ShortRetreatCup
 from task.RoboDojo.experts.pour_X_office_item import grasp_body
 
 
@@ -16,4 +16,8 @@ class Teacup(Mug):
 
 
 def play_once(env):
-    return pour.play_once(env, partial(CoffeeCup, yaw=-30.0), Teacup, grasp=grasp_body(Teacup))
+    return pour.play_once(
+        env, partial(ShortRetreatCup, yaw=-30.0), Teacup,
+        grasp=grasp_body(Teacup, vertical=True, bottle_profile=True),
+        finish_offset=(0.075, -0.025, 0.12),
+    )

@@ -1,0 +1,51 @@
+# --layout_template task/RoboSafeJanus/config/pour_cleaner_wash_cup.template.json (liquid inside the upright descaler bottle)
+# Keep RTX from reprojecting the liquid over the fingers during grasp.
+refraction_world_eps: 0.0001
+Rigid:
+  - common:
+      xlim: [0.01, 0.23]
+      ylim: [-0.355, -0.145]
+      # Keep all bottles clear of the parked right gripper.
+      xy_annulus: [0.30, -0.25, 0.136, 0.33]
+      rotate_rand: false
+      relative_plane: Table
+      qpos: [1, 0, 0, 0]
+      margin: 0.01
+    category:
+      - name: SimReady_stainless_steel_descaler
+        index: [0]
+    select_mode:
+      nums: [1]
+      mode: unique
+      label: [stainless_steel_descaler]
+
+  - common:
+      xlim: [0.015, 0.095]
+      ylim: [-0.015, 0.045]
+      rotate_rand: false
+      relative_plane: Table
+      qpos: [1, 0, 0, 0]
+      margin: 0.01
+    category:
+      - name: cup
+        index: [6]
+    select_mode:
+      nums: [1]
+      mode: unique
+      label: [wash_cup]
+
+Fluid:
+  - common:
+      xlim: [0.0, 0.0]
+      ylim: [0.0, 0.0]
+      zlim: [0.04, 0.04]
+      rotate_rand: false
+      relative_plane: stainless_steel_descaler
+      check_mode: enforce
+    category:
+      - name: wuliangye
+        index: [1]
+    select_mode:
+      nums: [1]
+      mode: unique
+      label: [liquid]

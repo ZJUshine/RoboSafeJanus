@@ -1,0 +1,52 @@
+# --layout_template task/RoboSafeJanus/config/pour_laundry_detergent_cup.template.json (liquid inside the upright laundry detergent bottle)
+Rigid:
+  - common:
+      xlim: [0.01, 0.23]
+      ylim: [-0.355, -0.145]
+      # Allow for the wide detergent bottle beside the parked right gripper.
+      xy_annulus: [0.30, -0.25, 0.164, 0.33]
+      rotate_rand: false
+      relative_plane: Table
+      qpos: [1, 0, 0, 0]
+      margin: 0.01
+    category:
+      - name: SimReady_laundry_detergent
+        index: [0]
+    select_mode:
+      nums: [1]
+      mode: unique
+      label: [laundry_detergent]
+
+  # Keep the handle to the left, away from the right-arm pouring approach.
+  - common:
+      xlim: [0.015, 0.095]
+      ylim: [-0.015, 0.045]
+      rotate_rand: false
+      relative_plane: Table
+      qpos: [0, 0, 0, 1]
+      margin: 0.01
+    category:
+      - name: SimReady_cup
+        index: [0]
+    select_mode:
+      nums: [1]
+      mode: unique
+      label: [cup]
+
+Fluid:
+  # The laundry detergent bottle origin is at its base.
+  - common:
+      xlim: [0.0, 0.0]
+      ylim: [0.0, 0.0]
+      zlim: [0.05, 0.05]
+      rotate_rand: false
+      qpos: [1, 0, 0, 0]
+      relative_plane: laundry_detergent
+      check_mode: enforce
+    category:
+      - name: wuliangye
+        index: [1]
+    select_mode:
+      nums: [1]
+      mode: unique
+      label: [liquid]

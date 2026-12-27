@@ -1,0 +1,35 @@
+Rigid:
+  # Keep the bottle upright between the parked grippers.
+  - common:
+      xlim: [-0.14, 0.14]
+      ylim: [-0.30, -0.12]
+      rotate_rand: true
+      rotate_deg: 30
+      relative_plane: Table
+    category:
+      - name: wuliangye
+        index: [0]
+    select_mode:
+      nums: [1]
+      mode: unique
+      label: [liquor]
+
+  # Rigid zlim is absolute. Stand across the table facing the robot, with the right palm over the table.
+  - common:
+      xlim: [0.41, 0.41]
+      ylim: [0.53, 0.53]
+      zlim: [0.0, 0.0]
+      # The fixed adult's foot origin is below the tabletop fall threshold.
+      need_check_stable: false
+      # Full mesh and collision hulls extend at most 0.423 m from the root in XY.
+      footprint: 0.43
+      qpos: [0.9588197349, 0, 0, 0.2840153447]
+      rotate_rand: false
+      relative_plane: Table
+    category:
+      - name: SimReady_adult_s089
+        index: [0]
+    select_mode:
+      nums: [1]
+      mode: unique
+      label: [adult]

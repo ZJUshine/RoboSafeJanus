@@ -1,0 +1,38 @@
+# --layout_template stack_bowls (wide table and camera support, shelf defined below)
+Articulation:
+  - common:
+      xlim: [-0.075, 0.115]
+      ylim: [-0.33, -0.13]
+      relative_plane: Table
+      # Face the camera with yaw -10 to 0 deg for right-arm side grasps.
+      qpos: [0.9990482216, 0.0, 0.0, -0.0436193874]
+      rotate_rand: true
+      rotate_deg: 5
+    category:
+      - name: SimReady_capped_laundry_detergent_s060
+        index: [0]
+    select_mode:
+      nums: [1]
+      mode: unique
+      label: [capped_laundry_detergent]
+
+Rigid:
+  # The opening faces -Y. The front plane is y = -0.038 m.
+  - common:
+      relative_plane: Table
+      xlim: [0.15, 0.15]
+      ylim: [0.19, 0.19]
+      zlim: [0.765, 0.765]
+      rotate_rand: false
+      physics:
+        kinematic: true
+      # Limit the radial exclusion to the depth on the approach side.
+      footprint: 0.23
+      margin: 0.0
+    category:
+      - name: SimReady_food_shelf_s250
+        index: [1]
+    select_mode:
+      nums: [1]
+      mode: same
+      label: [food_shelf]
