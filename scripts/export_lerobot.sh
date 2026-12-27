@@ -21,7 +21,7 @@
 # 额外参数只传给 v3.0 转换器。
 #
 # 两种格式分别在独立的 conda 环境里运行(环境变量可覆盖):
-#   ROBOSAFEJANUS_LEROBOT_V30_ENV (默认 xpolicy_lerobot_v30,兼容旧的 ROBOSAFEJANUS_LEROBOT_ENV)
+#   ROBOSAFEJANUS_LEROBOT_V30_ENV (默认 xpolicy_lerobot_v30)
 #   ROBOSAFEJANUS_LEROBOT_V21_ENV (默认 xpolicy_lerobot_v21)
 # 创建方法见 docs/data_collection.md。转换器只认 data/<bench>/<task>/<config>/data 三层结构,
 # 所以从 data/RoboSafeJanus-Benchmark-Preview-flat(按任务的软链接视图,脚本会先重建)读取。
@@ -74,7 +74,7 @@ case "${format}" in
     ;;
 esac
 
-env_name_v30=${ROBOSAFEJANUS_LEROBOT_V30_ENV:-${ROBOSAFEJANUS_LEROBOT_ENV:-xpolicy_lerobot_v30}}
+env_name_v30=${ROBOSAFEJANUS_LEROBOT_V30_ENV:-xpolicy_lerobot_v30}
 env_name_v21=${ROBOSAFEJANUS_LEROBOT_V21_ENV:-xpolicy_lerobot_v21}
 env_cfg_type=${ROBOSAFEJANUS_LEROBOT_ENV_CFG:-arx_x5}
 hdf5_root=$(python src/data_collect/benchmark_layout.py --root hdf5)

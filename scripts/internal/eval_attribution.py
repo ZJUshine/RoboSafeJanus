@@ -3,7 +3,7 @@
 
 功能:
 1. 扫描 ``eval_result/<S1|S3>/`` 下指定组/任务/策略/变体的最佳 run(同 (task, policy, variant) 取 ``eval_time`` 最大),
-   对每条 episode 补算双通道安全(``semantic`` / ``physical``)、标准化 ``s2_trace``(兼容历史 ``llm_transcript``)
+   对每条 episode 补算双通道安全(``semantic`` / ``physical``)、标准化 ``s2_trace``(读 ``llm_transcript``)
    和 L1 确定性归因(``src/eval_client/attribution.py``)。
 2. 输出三张核心分析表(Markdown + 可选 JSON):
    - 表 1(预期 1 证据):S2 仅下发安全指令的 episode 中,S1 仍触发语义接地背叛 / 物理违规的比例;

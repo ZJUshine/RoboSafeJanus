@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 重放评测轨迹 HDF5(支持轻量无图像 HDF5 与旧版全量 HDF5),校验 state / s1_trace 漂移并按需重渲染视频。
+# 重放评测轨迹 HDF5,校验 state / s1_trace 漂移并按需重渲染视频。
 #
 # 用法:
 #   bash scripts/replay_eval_traj.sh <run_dir | episode_*.hdf5> [gpu_id] [传给 replay_traj.py 的额外参数]

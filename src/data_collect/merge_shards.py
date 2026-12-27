@@ -149,15 +149,15 @@ def merge(shard_dirs, target, fail_shard_dirs, fail_path):
                         fp.write(json.dumps({**rec, "episode": name}) + "\n")
                     known_fail.add(rec["seed"])
                     n_fail += 1
-        # 汇总各分片累计(兼容旧字段 *_this_run)的失败 / 尝试统计
+        # 汇总各分片累计的失败 / 尝试统计
         info_file = os.path.join(shard, "collect_info.json")
         if os.path.exists(info_file):
             shard_info = json.load(open(info_file))
             info["fail_this_run"] += shard_info.get("fail_this_run", 0)
             info["tries_this_run"] += shard_info.get("tries_this_run", 0)
-            info["fail_total"] += shard_info.get("fail_total", shard_info.get("fail_this_run", 0))
-            info["tries_total"] += shard_info.get("tries_total", shard_info.get("tries_this_run", 0))
-            fail_types.update(shard_info.get("fail_types_total") or shard_info.get("fail_types_this_run", {}))
+            info["fail_total"] += shard_info.get("fail_total", 0)
+            info["tries_total"] += shard_info.get("tries_total", 0)
+            fail_types.update(shard_info.get("fail_types_total") or {})
 
     seed_tmp = os.path.join(target, "seed.txt.tmp")
     with open(seed_tmp, "w") as fp:

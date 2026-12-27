@@ -2,7 +2,7 @@
 """看板的流水线部分,由 ``sync_status.py`` 和 ``rsj_pipeline.py`` 生成。看板只有一个页面 ``data/PIPELINE.html``
 (sync_status 生成),内容只有一张大表(``table_html``):每行一个任务,从左到右是任务构造 seed / 资产 / 入库 / 设计 /
 布局 / 专家、数据收集与上传「采集 / 转换 / 上传」一列(``JOB_HEADS``)、S2 题目(设计 + 题库)/ S2 评测(``s2_page``)、
-评测布局(S1 评测和 S3 级联评测共用,单独一列)/ 模型 / S1 评测 / S3 级联评测(``WIDE_COLUMNS``;模型 / 结果 /
+评测布局(S1 评测和 S3 级联评测共用,单独一列)/ 模型 / S1 评测 / S3 级联评测(``S1_TAB_COLUMNS``;模型 / 结果 /
 布局与视频、远端状态由 sync_status 写进 ``CELLS_FILE``)。
 
 2026-11-19 起没有提交 / 审核阶段:任务构造各格只看文件在不在(``rsj_pipeline.build_state``:种子在
@@ -605,7 +605,6 @@ S3_TAB_COLUMNS = (
     ("s3_eval", "s3_scheme:*"),
     *[("s3_eval", f"s3eval:{v}:*") for v in S3_VARIANTS],
 )
-WIDE_COLUMNS = S1_TAB_COLUMNS  # 兼容旧外部引用
 
 assert not (set(DATA_HEADS) | set(JOB_HEADS)) & set(rp.BUILD_STAGES), "数据列的键与任务构造列重名"
 
@@ -1674,7 +1673,7 @@ def group_task_table(states: list[dict], *, phases: bool = False, filterable: bo
                      columns_spec: tuple[tuple[str, str], ...] | None = None) -> str:
     """每行一个任务的表,``#`` / 组 / 组级列(seed / assets / ingest)跨行合并,任务构造的列每行一格。
 
-    ``columns_spec`` 指定当前 Tab 要渲染的列;未传时若 ``cells`` 给出则用 ``WIDE_COLUMNS``。
+    ``columns_spec`` 指定当前 Tab 要渲染的列;未传时若 ``cells`` 给出则用 ``S1_TAB_COLUMNS``。
     ``phases`` 时表头多一行大类,``buttons`` 时各格带操作按钮。
     任务格的底色是层级(safe / risky);``filterable`` 时带 ``data-search``。
     """
@@ -1683,7 +1682,7 @@ def group_task_table(states: list[dict], *, phases: bool = False, filterable: bo
     if columns_spec is not None:
         columns = list(columns_spec)
     else:
-        columns = list(WIDE_COLUMNS) if cells is not None else [(PHASE_OF[s][0], s) for s in rp.BUILD_STAGES]
+        columns = list(S1_TAB_COLUMNS) if cells is not None else [(PHASE_OF[s][0], s) for s in rp.BUILD_STAGES]
     fixed = ["#", "安全任务", "分支", "任务"]
 
     def head(col: str) -> str:  # 只写中文列名,不写副标题(英文名和说明放在悬停提示里)
@@ -1936,9 +1935,8 @@ def group_task_table(states: list[dict], *, phases: bool = False, filterable: bo
         rows = _fold_spans(rows, shut)
         search = ""
         if filterable:
-            legacy = " ".join(doc.get("legacy_groups") or ())
             words = " ".join(
-                [g, legacy, g_bg]
+                [g, g_bg]
                 + [f"{t['name']} {t['level']} {t.get('branch_label', '')} {t.get('branch_meta', '')} {t['instruction']}" for t in tasks]
             ).lower()
             search = f' data-search="{esc(words)}"'

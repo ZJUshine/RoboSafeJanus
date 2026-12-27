@@ -6,7 +6,7 @@
 ``2026-11-18_21-13-57``),传 run 目录顶层的 ``_result.json``、全部 ``*.mp4``、``data/*.hdf5``(评测时加了
 ``--save-traj`` 才有轨迹)、``s1_trace/*.npz``(S1.1–S1.4 每个物理步的接触力 / 位置过程)和
 ``llm_transcript/*.json``(GPT 这类 LLM 策略每条的完整对话记录;上传前查一遍里面没有 API key),
-``_stream/`` 不传;S1.1–S1.5 的旧 run(``stale_evals.is_stale``)不传。远端评测的数据评完就 rsync 回本机了,
+``_stream/`` 不传。远端评测的数据评完就 rsync 回本机了,
 看板的「⬆ 上传」只在本机跑这个脚本。按 (路径, 大小) 和远端比对,只传新增 / 变化的文件;
 中断后再跑会续传。上传完重新列一遍远端逐文件核对。
 
@@ -29,11 +29,10 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
 EVAL_RESULT = ROOT / "eval_result"  # 本机布局 eval_result/<S1|S3>/<task>/<variant>/<policy>/<config>/<seed_dir>/<run_id>
 sys.path.insert(0, str(ROOT))
-from utils.format import human_bytes  # noqa: E402
 from src.data_collect.modelscope_listing import list_repo_files  # noqa: E402
+from utils.format import human_bytes  # noqa: E402
 
 sys.path.insert(0, str(HERE))
-from stale_evals import is_stale  # noqa: E402
 
 CACHE = ROOT / "data" / ".cache" / "modelscope"
 from src.data_collect import ms_repos  # noqa: E402
@@ -54,9 +53,7 @@ def run_dirs(task: str, policy: str, variant: str) -> list[tuple[str, str, Path]
 
     out = []
     for policy_name, run_id, run_dir in gj.eval_upload_runs(task, policy, variant):
-        # S1.1–S1.5 的旧 run(没过程记录、要重评的)不传:远端机器上可能还留着,在远端上传时会扫到
-        if not is_stale(f"{run_dir.parent.name}/{run_id}", variant):
-            out.append((policy_name, run_id, run_dir))
+        out.append((policy_name, run_id, run_dir))
     return out
 
 

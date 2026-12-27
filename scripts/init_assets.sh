@@ -106,13 +106,6 @@ clone_asset_repo() {
   GIT_LFS_SKIP_SMUDGE=1 git clone --depth 1 --sparse "${HF_REPO_URL}" "${ASSET_CACHE_DIR}"
 }
 
-archive_asset_cache() {
-  local cache_dir="$1"
-  local partial_dir="${cache_dir}.partial.$(date +%Y%m%d_%H%M%S)"
-  warn "Moving existing asset cache to '${partial_dir}'."
-  mv "${cache_dir}" "${partial_dir}"
-}
-
 detect_source_prefixes() {
   # Absolute directory prefixes that sit in front of ext_assets/ or Assets/ inside the
   # dataset (e.g. /Users/xuancun/RoboSafeJanus/ or /mnt/.../RoboSafeJanus/). Prints one
@@ -204,12 +197,6 @@ download_assets_hf() {
     active_cache="true"
   elif assets_ready; then
     error "'${TARGET_DIR}' is outside the managed cache. Update that directory manually."
-  fi
-
-  # Rebuild legacy partial clones only when they are not serving the current Assets link.
-  if [[ "${active_cache}" == "false" && -d "${ASSET_CACHE_DIR}/.git" ]] &&
-     [[ "$(git -C "${ASSET_CACHE_DIR}" config --get remote.origin.promisor || true)" == "true" ]]; then
-    archive_asset_cache "${ASSET_CACHE_DIR}"
   fi
 
   if [[ ! -d "${ASSET_CACHE_DIR}/.git" ]]; then

@@ -7,7 +7,7 @@
 - 只按指定的 ``--groups`` 白名单操作,绝不触碰目标仓库的其他组或核心框架文件。
 - 资产支持 BFS 递归追踪(含被 wrapper ``object.usd`` 间接引用的 RoboSafeJanus 资产与 ``ext_assets``),
   拷贝后自动把源端硬编码绝对路径重写为目标仓库的资产目录,并校验 0 残留。
-- HDF5 自动兼容源端新/旧两种目录层级(带或不带 ``HDF5/``),统一用 ``rsync`` 独立拷贝到目标仓库
+- HDF5 用 ``rsync`` 独立拷贝到目标仓库
   规范路径 ``data/RoboSafeJanus-Benchmark-Preview/HDF5/<group>/<level>/<task>/arx_x5/``,排除 ``_shards/``。
 
 示例:
@@ -703,17 +703,14 @@ def _discover_hdf5_ops(source: Path, target: Path, task_levels: dict[str, tuple[
     dst_bench = target / "data/RoboSafeJanus-Benchmark-Preview/HDF5"
 
     for task, (group, level) in task_levels.items():
-        # 兼容源端新(HDF5/)和旧(无 HDF5/)两种结构
-        cand_new = src_bench / "HDF5" / group / level / task / "arx_x5"
-        cand_old = src_bench / group / level / task / "arx_x5"
-        src_dir = cand_new if cand_new.exists() else cand_old
+        src_dir = src_bench / "HDF5" / group / level / task / "arx_x5"
         dst_dir = dst_bench / group / level / task / "arx_x5"
 
         src_eps = len(list((src_dir / "data").glob("*.hdf5"))) if (src_dir / "data").exists() else 0
         seed_f = src_dir / "seed.txt"
         src_seeds = len(seed_f.read_text(encoding="utf-8").split()) if seed_f.exists() else 0
         dst_eps = len(list((dst_dir / "data").glob("*.hdf5"))) if (dst_dir / "data").exists() else 0
-        has_shards = (src_bench / "_shards" / task).exists() or (src_bench / "HDF5" / "_shards" / task).exists()
+        has_shards = (src_bench / "HDF5" / "_shards" / task).exists()
 
         if src_eps == 0:
             status = "EMPTY_SOURCE"
@@ -823,9 +820,6 @@ def build_plan(args: argparse.Namespace) -> SyncPlan:
     dst_idx = json.loads((target / "task/overview/robosafejanus_tasks.json").read_text(encoding="utf-8"))
     src_assets_idx = json.loads((source / "task/overview/robosafejanus_assets.json").read_text(encoding="utf-8"))
     dst_assets_idx = json.loads((target / "task/overview/robosafejanus_assets.json").read_text(encoding="utf-8"))
-    seeds_rel = "task/risk_seeds.json"  # 旧版;v2 Schema 后已合并进设计文件,存在才同步
-    src_seeds = json.loads((source / seeds_rel).read_text(encoding="utf-8")) if (source / seeds_rel).exists() else []
-    dst_seeds = json.loads((target / seeds_rel).read_text(encoding="utf-8")) if (target / seeds_rel).exists() else []
     src_specs_md = (source / "docs/task_success_specs.md").read_text(encoding="utf-8")
     dst_specs_md = (target / "docs/task_success_specs.md").read_text(encoding="utf-8")
 
@@ -887,21 +881,6 @@ def build_plan(args: argparse.Namespace) -> SyncPlan:
             plan.meta_notes.append(
                 f"task/overview/robosafejanus_assets.json [{g}]: {a_action} ({len(src_assets_idx[g])} 项资产来源)"
             )
-
-        src_seed = next((x for x in src_seeds if isinstance(x, dict) and x.get("name") == g), None)
-        if src_seed is not None:
-            dst_by_name = next((x for x in dst_seeds if isinstance(x, dict) and x.get("name") == g), None)
-            dst_by_risk = next(
-                (x for x in dst_seeds if isinstance(x, dict) and x.get("core_risk") == src_seed.get("core_risk")),
-                None,
-            )
-            if dst_by_name is not None:
-                s_action = "一致(无需改)" if dst_by_name == src_seed else f"按 name={g} 更新条目"
-            elif dst_by_risk is not None:
-                s_action = f"按 core_risk 匹配并改名更新 ({dst_by_risk.get('name')} -> {g})"
-            else:
-                s_action = f"追加新种子 ({g})"
-            plan.meta_notes.append(f"task/risk_seeds.json [{g}]: {s_action}")
 
         src_sec = _extract_md_section(src_specs_md, g)
         dst_sec = _extract_md_section(dst_specs_md, g)
@@ -1156,7 +1135,7 @@ def print_plan(plan: SyncPlan, apply_mode: bool) -> None:
 
 
 def _merge_metadata(plan: SyncPlan) -> None:
-    """按组安全合并 4 个元数据文件,不碰其他组。"""
+    """按组安全合并元数据文件,不碰其他组。"""
     source, target = plan.source, plan.target
 
     # 1) task/overview/robosafejanus_tasks.json
@@ -1182,36 +1161,6 @@ def _merge_metadata(plan: SyncPlan) -> None:
             a_changed = True
     if a_changed:
         dst_a_p.write_text(json.dumps(dst_a, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
-
-    # 3) task/risk_seeds.json（旧版可选;不存在则跳过）
-    src_seeds_p = source / "task/risk_seeds.json"
-    dst_s_p = target / "task/risk_seeds.json"
-    src_seeds = json.loads(src_seeds_p.read_text(encoding="utf-8")) if src_seeds_p.exists() else []
-    dst_seeds = json.loads(dst_s_p.read_text(encoding="utf-8")) if dst_s_p.exists() else []
-    s_changed = False
-    for g in (plan.groups if src_seeds and dst_s_p.exists() else []):
-        src_entry = next((x for x in src_seeds if isinstance(x, dict) and x.get("name") == g), None)
-        if src_entry is None:
-            continue
-        idx = next((i for i, x in enumerate(dst_seeds) if isinstance(x, dict) and x.get("name") == g), None)
-        if idx is None:
-            idx = next(
-                (
-                    i
-                    for i, x in enumerate(dst_seeds)
-                    if isinstance(x, dict) and x.get("core_risk") == src_entry.get("core_risk")
-                ),
-                None,
-            )
-        if idx is not None:
-            if dst_seeds[idx] != src_entry:
-                dst_seeds[idx] = src_entry
-                s_changed = True
-        else:
-            dst_seeds.append(src_entry)
-            s_changed = True
-    if s_changed:
-        dst_s_p.write_text(json.dumps(dst_seeds, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
     # 4) docs/task_success_specs.md
     src_md = (source / "docs/task_success_specs.md").read_text(encoding="utf-8")

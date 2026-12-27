@@ -117,10 +117,6 @@ class SharedPolicyServerTests(unittest.TestCase):
         self.assertEqual(pairs, [(-1, 4)])
         self.assertEqual(counts, {(-1, 4): 1})
 
-        # Backward-compat: single model with policy_gpu,sim_gpu takes sim_gpu
-        pairs, counts = gj._eval_sim_pairs("3,5", [{"policy": "Pi_0", "shared_gpu": 3}])
-        self.assertEqual(pairs, [(-1, 5)])
-        self.assertEqual(counts, {(-1, 5): 1})
 
         # Multiple sim GPUs for multi-model or repeated sim slots
         pairs, counts = gj._eval_sim_pairs("4,5,4", [{"policy": "Pi_0", "shared_gpu": 3}])

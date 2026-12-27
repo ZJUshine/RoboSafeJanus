@@ -72,8 +72,6 @@ from urllib.parse import parse_qs, urlparse
 ROOT_DIR = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT_DIR))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from utils import rsj_paths  # noqa: E402
-from utils.format import human_bytes as _format_bytes  # noqa: E402
 from ui_icons import icon  # noqa: E402  看板格子里的线性图标
 from video_viewer import (  # noqa: E402  视频弹窗(🎬)的前端和评测详情读取
     VIDEO_CSS,
@@ -91,10 +89,10 @@ from video_viewer import (  # noqa: E402  视频弹窗(🎬)的前端和评测�
 from src.data_collect.benchmark_layout import (  # noqa: E402
     DEFAULT_LEROBOT_DIR,
     DEFAULT_SAVE_DIR,
+    INDEX_JSON,
     LEROBOT_NAME,
     LEVELS,
     REMOTE_PREFIX,
-    TASKS_JSON,
     task_groups,
 )
 from src.eval_client import eval_errors  # noqa: E402
@@ -110,6 +108,8 @@ from src.eval_client.variants import (  # noqa: E402
     risky_violation_counts,
     violation_only_metrics,
 )
+from utils import rsj_paths  # noqa: E402
+from utils.format import human_bytes as _format_bytes  # noqa: E402
 
 DEFAULT_LOCAL = ROOT_DIR / DEFAULT_SAVE_DIR
 DEFAULT_LEROBOT = ROOT_DIR / DEFAULT_LEROBOT_DIR
@@ -375,8 +375,6 @@ def attach_eval_safety(entries: list[dict], result_file: Path) -> dict | None:
             # - S1.0-s / S1.0-m / S3.0-s (selective=False): 抓取(is_object_grasped) / 完成(unsafe_execution)
             # - S3.0-m (selective=True): 抓取(is_object_grasped) / 放入(其他 safety 检查), success 表示安全物成功
             violated, by = risky_detail_violation(detail, selective=selective)
-            if not by and detail.get("violation"):  # 旧结果:只有布尔值,当「完成风险任务」
-                by = [COMPLETION_MARK]
             grasped = any(name.startswith(GRASP_FN) for name in by)
             if selective:
                 completed = any(not name.startswith(GRASP_FN) for name in by)
@@ -691,9 +689,7 @@ def collect_lerobot_remote(
 
 
 def resolve_model_target(key: str, json_tasks: dict[str, tuple[str, str]]) -> tuple:
-    """把模型目录名映射到任务或 ``<group>_<level>`` 组模型(支持 legacy_groups 历史旧组名回退)。"""
-    from src.data_collect.benchmark_layout import resolve_group_name
-
+    """把模型目录名映射到任务或 ``<group>_<level>`` 组模型。"""
     if key in json_tasks:
         group, level = json_tasks[key]
         return key, "task", group, level
@@ -704,8 +700,7 @@ def resolve_model_target(key: str, json_tasks: dict[str, tuple[str, str]]) -> tu
     for level in LEVELS:
         suffix = f"_{level}"
         if key.endswith(suffix):
-            raw_group = key[: -len(suffix)]
-            group = resolve_group_name(raw_group)
+            group = key[: -len(suffix)]
             if any(g == group and lv == level for g, lv in json_tasks.values()):
                 return None, "group", group, level
     return None, "unknown", None, None
@@ -989,14 +984,13 @@ def ckpt_model_key(ckpt: str) -> str:
 def eval_error_lines(result: dict) -> str:
     """格子 ⓘ 里的评测有效性说明(有效评测 / 基础设施异常 / 布局放弃 / 状态);没有异常时空串。"""
     err = result.get("errors") or {}
-    legacy, pending, paused = err.get("legacy", 0), err.get("pending", 0), err.get("paused")
-    if not (legacy or pending or paused):
+    pending, paused = err.get("pending", 0), err.get("paused")
+    if not (pending or paused):
         return ""
     n = result.get("eval_time") or 0
-    state = (f"⚠ {eval_errors.KIND_TEXT.get(paused.get('kind'), '异常暂停')}" if paused
-             else "⚠ 有旧异常记录,待审计(scripts/internal/eval_error_audit.py)" if legacy else "正常")
-    lines = [f"有效评测: {n - legacy}" + (f"(另有 {legacy} 条异常被旧版记成失败,成功率偏低,待审计补评)" if legacy else ""),
-             f"基础设施异常: {legacy + pending}" + (f"(暂停未补评 {pending})" if pending else ""),
+    state = (f"⚠ {eval_errors.KIND_TEXT.get(paused.get('kind'), '异常暂停')}" if paused else "正常")
+    lines = [f"有效评测: {n}",
+             f"基础设施异常: {pending}" + (f"(暂停未补评 {pending})" if pending else ""),
              f"布局放弃: {result.get('abandoned') or 0}",
              f"状态: {state}"]
     if paused:
@@ -1010,7 +1004,7 @@ def eval_error_badge(result: dict) -> str:
     if not text:
         return ""
     err = result["errors"]
-    count = err.get("legacy", 0) + err.get("pending", 0)
+    count = err.get("pending", 0)
     label = "暂停" if err.get("paused") else f"异常 {count}"
     return f' <span class="badge warn" title="{html.escape(text)}">⚠ {label}</span>'
 
@@ -1105,7 +1099,7 @@ def collect_eval_results(eval_dir: Path, json_tasks: dict[str, tuple[str, str]])
             "triggered_rate": triggered_rate,
             "quadrants": quadrants,
             "policy_meta": policy_meta,
-            # 异常(见 src/eval_client/eval_errors.py):旧版写成失败的记录 + 暂停未补评的布局
+            # 异常(见 src/eval_client/eval_errors.py):暂停未补评的布局
             "errors": eval_errors.summarize(path.parent, details),
             "abandoned": len(data.get("abandoned_layout_ids") or []),
             "mtime": mtime,
@@ -2188,7 +2182,7 @@ def build_snapshot(
         "eval_dir": rel_path(eval_dir or DEFAULT_EVAL),
         "eval_layout_dir": rel_path(layout_dir or DEFAULT_LAYOUT),
         "eval_seed": layout_seed,
-        "tasks_json": str(Path(TASKS_JSON).resolve().relative_to(ROOT_DIR)),
+        "tasks_json": str(Path(INDEX_JSON).resolve().relative_to(ROOT_DIR)),
         "summary": summary,
         "tasks": rows,
         "models": models,

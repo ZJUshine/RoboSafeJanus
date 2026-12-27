@@ -47,7 +47,6 @@ from src.data_collect.benchmark_layout import (  # noqa: E402
     DEFAULT_LEROBOT_DIR,
     DEFAULT_SAVE_DIR,
     doc_tasks,
-    legacy_groups,
     load_index,
     load_index_v2,
 )
@@ -143,7 +142,7 @@ def groups() -> list[str]:
 
 
 def all_groups() -> list[dict]:
-    """看板要的组列表(每项只带 ``group``,与以前 ``all_states`` 的用法兼容)。"""
+    """看板要的组列表(每项只带 ``group``)。"""
     return [{"group": g} for g in groups()]
 
 
@@ -216,7 +215,7 @@ def owner_group(group: str, task: str) -> str:
 
 
 def borrow_group(group: str) -> str | None:
-    """v2 每个 safe_task 自带 safe_tasks 与 semantic_risks,不再跨组借模型(历史权重走 legacy_groups)。"""
+    """v2 每个 safe_task 自带 safe_tasks 与 semantic_risks,不再跨组借模型。"""
     _ = group
     return None
 

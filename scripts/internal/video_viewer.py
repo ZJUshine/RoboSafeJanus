@@ -762,7 +762,6 @@ def episode_layout(meta: dict) -> dict:
     if not name or layout_id is None or seed is None:
         return {}
     variant = meta.get("variant") or ""
-    name = str(name).split("__", 1)[0]  # 旧 HDF5 的 layout_name 可能带 __<variant> 后缀
     try:
         from utils import rsj_paths
 

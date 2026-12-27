@@ -197,8 +197,8 @@ def main():
         except (OSError, ValueError):
             prev_info = {}
     prev_tries = int(prev_info.get("tries_total", prev_info.get("tries_this_run", 0))) + crashed_prev
-    prev_fail = int(prev_info.get("fail_total", prev_info.get("fail_this_run", 0))) + crashed_prev
-    prev_fail_types = Counter(prev_info.get("fail_types_total") or prev_info.get("fail_types_this_run") or {})
+    prev_fail = int(prev_info.get("fail_total", 0)) + crashed_prev
+    prev_fail_types = Counter(prev_info.get("fail_types_total") or {})
     if crashed_prev:
         prev_fail_types["crash_or_hang"] += 1
     suc_num, fail_num, tries = len(seed_list), 0, 0
