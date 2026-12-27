@@ -1,1 +1,0 @@
-../../RoboSafeJanus/experts/put_action_camera_trash_can.py

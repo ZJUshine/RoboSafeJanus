@@ -1,1 +1,0 @@
-../../RoboSafeJanus/tasks/put_mercury_thermometer_trash_can.py

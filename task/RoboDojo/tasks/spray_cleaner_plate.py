@@ -1,1 +1,0 @@
-../../RoboSafeJanus/tasks/spray_cleaner_plate.py

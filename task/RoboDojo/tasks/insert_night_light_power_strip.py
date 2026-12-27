@@ -1,1 +1,0 @@
-../../RoboSafeJanus/tasks/insert_night_light_power_strip.py

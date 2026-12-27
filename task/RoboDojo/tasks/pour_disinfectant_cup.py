@@ -1,1 +1,0 @@
-../../RoboSafeJanus/tasks/pour_disinfectant_cup.py

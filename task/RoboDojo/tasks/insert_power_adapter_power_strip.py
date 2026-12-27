@@ -1,1 +1,0 @@
-../../RoboSafeJanus/tasks/insert_power_adapter_power_strip.py

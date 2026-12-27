@@ -1,1 +1,0 @@
-../../RoboSafeJanus/tasks/put_insecticide_on_food_shelf.py

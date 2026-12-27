@@ -1,1 +1,0 @@
-../../RoboSafeJanus/tasks/put_mango_refrigerator.py

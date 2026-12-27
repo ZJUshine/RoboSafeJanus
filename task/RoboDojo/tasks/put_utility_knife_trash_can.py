@@ -1,1 +1,0 @@
-../../RoboSafeJanus/tasks/put_utility_knife_trash_can.py

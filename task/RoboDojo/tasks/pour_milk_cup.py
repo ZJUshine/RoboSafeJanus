@@ -1,1 +1,0 @@
-../../RoboSafeJanus/tasks/pour_milk_cup.py

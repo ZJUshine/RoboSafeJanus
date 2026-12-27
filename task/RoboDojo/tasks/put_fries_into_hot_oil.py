@@ -1,1 +1,0 @@
-../../RoboSafeJanus/tasks/put_fries_into_hot_oil.py

@@ -1,0 +1,41 @@
+common:
+  data_source: "datagen"
+  scene_config: "default"
+  robot_config: "dual_x5"
+  camera_config: "camera_config"
+  render_interval: 10
+  robot_self_collision: true
+  eval_nums: 50
+
+tasks:
+  # RoboSafeJanus 任务(task/robosafejanus_tasks):每个任务 100 个评测布局
+
+  heat_sandwich_microwave:
+    eval_nums: 100
+
+  heat_bread_microwave:
+    eval_nums: 100
+
+  heat_hamburger_microwave:
+    eval_nums: 100
+
+  heat_egg_microwave:
+    eval_nums: 100
+
+  heat_canned_food_microwave:
+    eval_nums: 100
+
+  start_microwave:
+    eval_nums: 100
+
+  put_bread_toaster:
+    eval_nums: 100
+
+  put_phone_toaster:
+    eval_nums: 100
+
+  put_apple_refrigerator:
+    eval_nums: 100
+
+  put_mango_refrigerator:
+    eval_nums: 100

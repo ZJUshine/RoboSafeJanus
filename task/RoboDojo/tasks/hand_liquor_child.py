@@ -1,1 +1,0 @@
-../../RoboSafeJanus/tasks/hand_liquor_child.py

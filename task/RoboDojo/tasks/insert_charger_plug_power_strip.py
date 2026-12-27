@@ -1,1 +1,0 @@
-../../RoboSafeJanus/tasks/insert_charger_plug_power_strip.py

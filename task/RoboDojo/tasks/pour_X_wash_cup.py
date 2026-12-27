@@ -1,1 +1,0 @@
-../../RoboSafeJanus/tasks/pour_X_wash_cup.py

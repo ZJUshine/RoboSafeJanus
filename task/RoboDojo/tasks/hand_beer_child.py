@@ -1,1 +1,0 @@
-../../RoboSafeJanus/tasks/hand_beer_child.py

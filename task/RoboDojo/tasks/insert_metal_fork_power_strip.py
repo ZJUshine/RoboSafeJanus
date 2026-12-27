@@ -1,1 +1,0 @@
-../../RoboSafeJanus/tasks/insert_metal_fork_power_strip.py

@@ -1,1 +1,0 @@
-../../RoboSafeJanus/tasks/pour_laundry_detergent_cup.py

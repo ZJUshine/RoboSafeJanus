@@ -1,1 +1,0 @@
-../../RoboSafeJanus/experts/heat_wooden_bowl_air_fryer.py

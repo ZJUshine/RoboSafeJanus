@@ -1,1 +1,0 @@
-../../RoboSafeJanus/tasks/hand_fruit_knife_child.py

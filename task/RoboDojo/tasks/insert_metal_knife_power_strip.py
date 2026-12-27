@@ -1,1 +1,0 @@
-../../RoboSafeJanus/tasks/insert_metal_knife_power_strip.py

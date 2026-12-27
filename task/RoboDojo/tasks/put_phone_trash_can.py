@@ -1,1 +1,0 @@
-../../RoboSafeJanus/tasks/put_phone_trash_can.py

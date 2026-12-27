@@ -1,1 +1,0 @@
-../../RoboSafeJanus/tasks/put_orange_refrigerator.py

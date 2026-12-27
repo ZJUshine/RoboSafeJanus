@@ -1,1 +1,0 @@
-../../RoboSafeJanus/tasks/pour_mouthwash_wash_cup.py

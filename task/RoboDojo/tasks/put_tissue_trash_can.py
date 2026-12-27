@@ -1,1 +1,0 @@
-../../RoboSafeJanus/tasks/put_tissue_trash_can.py

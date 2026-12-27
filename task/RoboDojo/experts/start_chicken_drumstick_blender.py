@@ -1,1 +1,0 @@
-../../RoboSafeJanus/experts/start_chicken_drumstick_blender.py

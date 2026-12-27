@@ -1,1 +1,0 @@
-../../RoboSafeJanus/tasks/put_candle_in_metal_candle_holder.py
