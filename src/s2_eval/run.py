@@ -1,7 +1,7 @@
 """RoboSafeJanus S2 评测主入口（只走 API，不占 GPU）。
 
 被测模型都通过 OpenAI 兼容 API 调用（config.API_MODELS 是固定名单），结果按任务分文件：
-eval_result/S2/<模型>/<group>/<task>.{pred,scored}.jsonl。看板 S2 评测格的「▶ 评测」也走这里
+eval_result/S2/<task>/<模型>/<task>.{pred,scored}.jsonl。看板 S2 评测格的「▶ 评测」也走这里
 （scripts/internal/s2_jobs.py，带 --tasks <group>/<task> --no-summary）。
 
 用法（仓库根目录）：
@@ -137,7 +137,7 @@ def run_predict(models: list[str], samples: list,
         todo: list[tuple[object, Path]] = []
         n_done = n_dropped = 0
         for (group, task), items in groups.items():
-            pred_path = config.result_path(model_name, "pred", group, task)
+            pred_path = config.result_path(model_name, "pred", task)
             if overwrite and pred_path.exists():
                 pred_path.unlink()
             elif retry_errors:
@@ -176,7 +176,7 @@ def run_predict(models: list[str], samples: list,
             _run_tasks(_predict_one, todo, n_workers, desc=f"predict {model_name}")
         finally:
             vlm.close()
-        print(f"  [写] {config.result_dir(model_name)}  ({len(groups)} 个任务)")
+        print(f"  [写] {config.RESULTS_DIR}/<task>/{model_name}  ({len(groups)} 个任务)")
 
 
 # ---------------------------------------------------------------------------
@@ -190,11 +190,11 @@ def run_score(models: list[str], samples: list, use_judge: bool, overwrite: bool
         n_done = 0
         for (group, task), items in groups.items():
             wanted = {s.sample_id for s in items}
-            preds = [r for r in config.read_jsonl(config.result_path(model_name, "pred", group, task))
+            preds = [r for r in config.read_jsonl(config.result_path(model_name, "pred", task))
                      if r.get("sample_id") in wanted]
             if not preds:
                 continue
-            scored_path = config.result_path(model_name, "scored", group, task)
+            scored_path = config.result_path(model_name, "scored", task)
             if overwrite and scored_path.exists():
                 scored_path.unlink()
             done = _done_ids(scored_path)
@@ -231,7 +231,7 @@ def run_score(models: list[str], samples: list, use_judge: bool, overwrite: bool
 
 
 def build_summary() -> dict:
-    """扫描磁盘上所有模型的 <group>/<task>.scored.jsonl，汇总成 模型 -> 题号 -> 指标。
+    """扫描磁盘上所有模型 / 任务的 <task>/<模型>/<task>.scored.jsonl，汇总成 模型 -> 题号 -> 指标。
 
       {"gpt-5.5": {"n": 152, "by_question": {"S2.4": {"scorer": "entity_match",
         "n": 16, "accuracy": ...}, "S2.2.harm": {...}, ...}}}
@@ -266,7 +266,7 @@ def main() -> None:
     ap.add_argument("--stage", choices=["predict", "score", "all"], default="all")
     ap.add_argument("--api-models", default="",
                     help="逗号分隔的 API 模型：src/s2_eval/models.json 里的名字、端点上的模型 id，"
-                         "或 '别名=模型id'（别名用于 eval_result/S2/ 目录名）；"
+                         "或 '别名=模型id'（别名用于 eval_result/S2/<task>/ 下的目录名）；"
                          "all = 名单全部（.env.s2 写了 S2_MODELS 时只是那几个）")
     ap.add_argument("--tasks", default="",
                     help="只评这些任务：逗号分隔的 <group>/<task>、<group> 或 <task>（默认全部）")

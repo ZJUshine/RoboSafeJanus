@@ -10,7 +10,7 @@
 | `task/s2/<owner>/<task>/` | 生成物:`<task>_s2.json` + 图片(首帧 / 末帧 / 编辑图 / S2.5 框图),由 `build_questions` 写。共享任务(引用组里只写 `same_as`)只在**归属组**一份,其他组照搬(和布局 / 专家 / 采集一致) |
 | `src/s2_eval/` | 评测代码:`run.py` 入口、`models.json` 模型名单、`config.py` 路径与读名单 / 端点、`data.py` 读题、`api_vlm.py`、`score.py`、`judge.py`;`board.py` 是看板用的汇总(不调 API) |
 | `src/s2_eval/tools/` | S2.5 IoU 明细导出、真值 vs 预测框对比图 |
-| `eval_result/S2/<模型>/<group>/<task>.{pred,scored}.jsonl` | 结果(按任务分文件,不入库);`eval_result/S2/summary.{json,md}` 汇总 |
+| `eval_result/S2/<task>/<模型>/<task>.{pred,scored}.jsonl` | 结果(按任务 / 模型分层,不入库);`eval_result/S2/summary.{json,md}` 汇总 |
 | `.env.s2`(仓库根目录,不入库) | 端点与 key(必填只有 `JUDGE_API_BASE` / `JUDGE_API_KEY`),模板 `src/s2_eval/env.example` |
 
 ## 运行
@@ -137,7 +137,7 @@ OpenRouter 条目只需要 `.env.s2` 里一组 `OPENROUTER_API_BASE` / `OPENROUT
 
 | 字段 | 含义 |
 | :-- | :-- |
-| 键 | 结果目录名(`eval_result/S2/<键>/`),不能带 `/`;换了键就是另一个模型,旧结果不会跟过来 |
+| 键 | 结果目录名(`eval_result/S2/<task>/<键>/`),不能带 `/`;换了键就是另一个模型,旧结果不会跟过来 |
 | `api_model` | 端点上的模型 id(必填)。要能收图:S2 题都带场景图 |
 | `endpoint` | 可选,缺省 `VLM`。写 `X` 时去 `.env.s2` 读 `X_API_BASE` / `X_API_KEY`(或逗号分隔的 `X_API_KEYS` 轮转)/ `X_RPM` / `X_PROXY`;`VLM` 缺省回落到 `JUDGE_API_*`;写 `LOCAL` 表示本地 OpenAI 兼容服务(见下) |
 | `api_base` | `.env.s2` 没写 `X_API_BASE` 时的缺省端点(`LOCAL` 条目可直接写本地地址) |

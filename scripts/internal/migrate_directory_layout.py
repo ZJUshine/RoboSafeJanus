@@ -14,6 +14,9 @@
         -> eval_result/<S1|S3>/<task>/<variant>/<policy>/<config>/<seed>_ckpt_name=...,action_type=.../...
     (无 variant → S1.0-s；S1.0-multi → S1.0-m；S3.0 → S3.0-s；新建 eval_result/overview/)
 
+    eval_result/S2/<model>/<group>/<task>.{pred,scored}.jsonl
+        -> eval_result/S2/<task>/<model>/<task>.{pred,scored}.jsonl
+
     eval_logs/<task>[_<variant>]_<policy>_p<gpu>_<ts>.log
         -> eval_logs/<S1|S3|S2>/<task>/<variant>/<policy>_p<gpu>_<ts>.log
     eval_logs/_server_*.log -> eval_logs/overview/
@@ -52,6 +55,7 @@ TASK_PATH_REWRITES = (
     ("task/robosafejanus_s2", "task/s2"),
 )
 LOG_VARIANT_RE = re.compile(r"^(S1\.0-multi|S1\.0-m|S1\.[1-5]|S3\.0-s|S3\.0-m|S3\.[1-6]|S2-[0-9]+(?:\.[0-9]+)?)_")
+S2_RESULT_RE = re.compile(r"^(?P<task>.+)\.(?P<kind>pred|scored)\.jsonl$")
 LAYOUT_RE = re.compile(r"^(?P<task>.+?)(?:__(?P<variant>[^_]+(?:_[^_]+)*))?_(?P<idx>\d+)\.json$")
 
 
@@ -196,6 +200,40 @@ def migrate_eval_result(root: Path, plan: Plan) -> None:
                 d.rmdir()
         if old_root.is_dir() and not any(old_root.iterdir()):
             old_root.rmdir()
+
+
+def migrate_eval_s2(root: Path, plan: Plan) -> None:
+    """旧 S2 结果 ``eval_result/S2/<model>/<group>/<task>.{pred,scored}.jsonl``
+    -> 新布局 ``eval_result/S2/<task>/<model>/<task>.{pred,scored}.jsonl``（和 S1 / S3 一样按 task/model）。"""
+    s2 = rsj_paths.eval_s2_root(root)
+    if not s2.is_dir():
+        return
+    for top in sorted(s2.iterdir()):
+        if not top.is_dir():
+            continue
+        # 已经是新布局（顶层是 task 目录，下面直接是 <task>.{pred,scored}.jsonl 的 model 目录）
+        if any(child.is_dir() and any((child / f"{top.name}.{kind}.jsonl").is_file()
+                                      for kind in ("pred", "scored"))
+               for child in top.iterdir()):
+            continue
+        for group_dir in sorted(top.iterdir()):
+            if not group_dir.is_dir():
+                plan.warnings.append(f"eval_result/S2: 忽略未知文件 {group_dir}")
+                continue
+            for fp in sorted(group_dir.iterdir()):
+                if not fp.is_file():
+                    plan.warnings.append(f"eval_result/S2: 忽略未知目录/文件 {fp}")
+                    continue
+                m = S2_RESULT_RE.fullmatch(fp.name)
+                if not m:
+                    plan.warnings.append(f"eval_result/S2: 无法解析结果文件名 {fp}")
+                    continue
+                dst = rsj_paths.eval_s2_result_path(root, m.group("task"), top.name, m.group("kind"))
+                plan.move(fp, dst, "eval_result/S2")
+            if plan.apply and group_dir.is_dir() and not any(group_dir.iterdir()):
+                group_dir.rmdir()
+        if plan.apply and top.is_dir() and not any(top.iterdir()):
+            top.rmdir()
 
 
 # --------------------------------------------------------------------------- eval_logs/
@@ -382,6 +420,7 @@ def migrate(root: Path, apply: bool) -> Plan:
     plan = Plan(root, apply)
     migrate_task(root, plan)
     migrate_eval_result(root, plan)
+    migrate_eval_s2(root, plan)
     migrate_eval_logs(root, plan)
     migrate_eval_layout(root, plan)
     migrate_jobs_cache(root, plan)

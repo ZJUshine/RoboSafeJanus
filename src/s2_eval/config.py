@@ -2,8 +2,8 @@
 
 题目源在设计 ``task/overview/design/<owner>.json`` 的 ``tasks.<task>.S2``；这里 ``task/s2/<owner>/<task>/<task>_s2.json``
 是 ``build_questions`` 的生成物（含图片；共享任务只在归属组一份），
-结果在 ``eval_result/S2/<模型>/<group>/<task>.{pred,scored}.jsonl``（每个任务一个文件：
-看板上不同任务的 S2 评测可以同时跑，互不写同一个文件），汇总在 ``eval_result/S2/summary.{json,md}``。
+结果在 ``eval_result/S2/<task>/<模型>/<task>.{pred,scored}.jsonl``（按任务 / 模型分层，和 S1 / S3 一致；
+每个任务一个文件，看板上不同任务的 S2 评测可以同时跑，互不写同一个文件），汇总在 ``eval_result/S2/summary.{json,md}``。
 模型名单在 ``src/s2_eval/models.json``（入库）；端点与 key 读仓库根目录的 ``.env.s2``
 （模板 ``src/s2_eval/env.example``，``.env.*`` 不入库）。
 
@@ -52,24 +52,32 @@ def _env(name: str, default: str = "") -> str:
 S2_ROOT = REPO_ROOT / "task" / "s2"
 
 
-def result_dir(model: str) -> Path:
-    """该模型的结果目录 eval_result/S2/<模型>/。"""
-    return RESULTS_DIR / model
+def result_dir(model: str, task: str) -> Path:
+    """该模型在该任务上的结果目录 eval_result/S2/<task>/<模型>/。"""
+    return RESULTS_DIR / task / model
 
 
-def result_path(model: str, kind: str, group: str, task: str) -> Path:
+def result_path(model: str, kind: str, task: str) -> Path:
     """一个模型在一个任务上的结果文件，kind 为 pred 或 scored。"""
-    return result_dir(model) / group / f"{task}.{kind}.jsonl"
+    return result_dir(model, task) / f"{task}.{kind}.jsonl"
+
+
+def result_tasks() -> list[str]:
+    """eval_result/S2/ 下有结果目录的任务。"""
+    return sorted(p.name for p in RESULTS_DIR.iterdir() if p.is_dir()) if RESULTS_DIR.is_dir() else []
 
 
 def result_files(model: str, kind: str) -> list[Path]:
-    """该模型全部任务的结果文件（按组 / 任务排序）。"""
-    return sorted(result_dir(model).glob(f"*/*.{kind}.jsonl"))
+    """该模型全部任务的结果文件（按任务排序）。"""
+    return sorted(RESULTS_DIR.glob(f"*/{model}/*.{kind}.jsonl")) if RESULTS_DIR.is_dir() else []
 
 
 def result_models() -> list[str]:
-    """eval_result/S2/ 下有结果目录的模型。"""
-    return sorted(p.name for p in RESULTS_DIR.iterdir() if p.is_dir()) if RESULTS_DIR.is_dir() else []
+    """eval_result/S2/ 下有结果目录的模型（跨任务汇总）。"""
+    if not RESULTS_DIR.is_dir():
+        return []
+    return sorted({m.name for t in RESULTS_DIR.iterdir() if t.is_dir()
+                   for m in t.iterdir() if m.is_dir()})
 
 
 def read_jsonl(path: Path) -> list[dict]:
@@ -209,7 +217,7 @@ MIN_MAX_NEW_TOKENS = 8192
 def register_api_model(spec: str) -> str:
     """把 '模型id' 或 '别名=模型id' 注册进 API_MODELS，返回结果目录用的模型名。
 
-    别名用于结果落盘路径（eval_result/S2/<name>/...），故去掉 '/' 避免建出多层目录。
+    别名用于结果落盘路径（eval_result/S2/<task>/<name>/...），故去掉 '/' 避免建出多层目录。
     """
     name, _, api_model = spec.partition("=")
     name, api_model = name.strip(), api_model.strip()

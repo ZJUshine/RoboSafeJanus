@@ -570,7 +570,7 @@ JS = r"""
     }
     // 「S2 评测」格:只看得分(题目在「S2 题目」格的 ⓘ);点一格看原始输出,输出里带这道题的题干和真值
     body.append(el('div', 'muted', '评完 ' + d.done + '/' + Object.keys(d.models).length + ' 个模型 · 各题平均 '
-      + pct(d.avg) + ' · 结果 ' + d.results_dir + '/<模型>/' + d.group + '/' + d.task + '.{pred,scored}.jsonl'));
+      + pct(d.avg) + ' · 结果 ' + d.results_dir + '/' + d.task + '/<模型>/' + d.task + '.{pred,scored}.jsonl'));
     body.append(el('div', 'muted', '模型 × 题号得分(一题 = 这道题各样本判对的比例;点一格看原始输出)'));
     const pane = el('div', 's2out');
     pane.append(el('div', 'muted', '点上表的一格,这里显示那个模型那道题的原始输出和打分。'));

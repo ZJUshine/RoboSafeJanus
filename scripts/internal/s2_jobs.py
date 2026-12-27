@@ -6,7 +6,7 @@
 (这样 ``group_jobs`` 的存活判断、停止、日志都照常用)。
 
 每个模型起一个 ``python -m src.s2_eval.run --stage all --api-models <模型> --tasks <group>/<task> --no-summary
---retry-errors``,最多 ``PARALLEL`` 个同时跑;结果按任务分文件(``eval_result/S2/<模型>/<group>/<task>.*.jsonl``),
+--retry-errors``,最多 ``PARALLEL`` 个同时跑;结果按任务分文件(``eval_result/S2/<task>/<模型>/<task>.*.jsonl``),
 所以不同任务的 S2 评测可以同时跑。每个模型的输出在 ``<任务日志>.<模型>.log``,主日志里记每个模型的开始 / 结束;
 全部结束后重写一次 ``eval_result/S2/summary.{json,md}``。已评过的题续跑时跳过,``__ERROR__`` 的题重跑。
 
@@ -109,7 +109,7 @@ def plan(group: str, task: str) -> dict:
     todo = [r["name"] for r in rows if not r["complete"]]
     lines = [f"{group}/{task}:{len(q['keys'])} 题({', '.join(q['keys'])}),{q['n_samples']} 个样本",
              f"题目 {board._rel(board.manifest_path(group, task))}",
-             f"结果 {board._rel(config.RESULTS_DIR)}/<模型>/{group}/{task}.{{pred,scored}}.jsonl",
+             f"结果 {board._rel(config.RESULTS_DIR)}/{task}/<模型>/{task}.{{pred,scored}}.jsonl",
              "",
              f"固定名单 {len(rows)} 个模型,已评完 {len(rows) - len(todo)} 个。勾选要评的模型(默认勾上没评完的):"
              "已评过的题跳过,报错的题重跑;S2.6 / S2.9 由 judge 判分。"]

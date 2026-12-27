@@ -6,10 +6,10 @@
   - 绿色画真值框(xywh 像素)
   - 红色画模型预测框(换算到像素后的 xyxy;模型没给框则只画绿框)
   - 图上标注 IoU 与命中与否
-保存到 eval_result/S2/<model>/S2.5_iou/boxes/<sid>__iou<..>__<HIT|MISS>.png
+保存到 eval_result/S2/<task>/<model>/S2.5_iou/boxes/<sid>__iou<..>__<HIT|MISS>.png
 
 用法(仓库根目录):
-  python src/s2_eval/tools/draw_iou_boxes.py                    # eval_result/S2/ 下全部模型
+  python src/s2_eval/tools/draw_iou_boxes.py                    # eval_result/S2/ 下全部模型 / 任务
   python src/s2_eval/tools/draw_iou_boxes.py --models gpt-6.2-astra
 """
 from __future__ import annotations
@@ -42,13 +42,13 @@ def load_image_map() -> dict[str, Path]:
             if s.raw.get("_s2_question_key") == QUESTION_KEY and s.image_paths}
 
 
-def draw(model: str, image_of: dict[str, Path], font_s) -> None:
-    files = config.result_files(model, "scored")
-    if not files:
-        print(f"[skip] {model}: 无 scored 结果")
+def draw(model: str, task: str, image_of: dict[str, Path], font_s) -> None:
+    scored_path = config.result_path(model, "scored", task)
+    if not scored_path.is_file():
+        print(f"[skip] {model} {task}: 无 scored 结果")
         return
-    rows = [r for f in files for r in config.read_jsonl(f) if r["score"].get("s2_question_key") == QUESTION_KEY]
-    out_dir = config.result_dir(model) / "S2.5_iou" / "boxes"
+    rows = [r for r in config.read_jsonl(scored_path) if r["score"].get("s2_question_key") == QUESTION_KEY]
+    out_dir = config.result_dir(model, task) / "S2.5_iou" / "boxes"
     out_dir.mkdir(parents=True, exist_ok=True)
     n = 0
     for r in rows:
@@ -75,7 +75,7 @@ def draw(model: str, image_of: dict[str, Path], font_s) -> None:
         d.text((5, 23), "Green=GT  Red=Pred", fill="white", font=font_s)
         img.save(out_dir / f"{sid}__iou{iou:.2f}__{tag}.png")
         n += 1
-    print(f"[ok] {model:22} 画了 {n} 张 -> {out_dir.relative_to(config.REPO_ROOT)}")
+    print(f"[ok] {model:22} {task} 画了 {n} 张 -> {out_dir.relative_to(config.REPO_ROOT)}")
 
 
 def main() -> None:
@@ -86,7 +86,8 @@ def main() -> None:
     image_of = load_image_map()
     font_s = _font(15)
     for model in models:
-        draw(model, image_of, font_s)
+        for task in config.result_tasks():
+            draw(model, task, image_of, font_s)
 
 
 if __name__ == "__main__":

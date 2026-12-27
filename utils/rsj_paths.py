@@ -13,7 +13,7 @@
       RoboSafeJanus/                          运行时代码：config/ tasks/ experts/ materials/ s1/ s3/
     eval_result/
       S1/<task>/<variant>/<policy>/<config>/<seed>_ckpt_name=<ckpt>,action_type=<type>/<run_id>/
-      S2/<model>/<group>/<task>.{pred,scored}.jsonl
+      S2/<task>/<model>/<task>.{pred,scored}.jsonl
       S3/<task>/<variant>/<policy>/<config>/<seed>_ckpt_name=<ckpt>,action_type=<type>/<run_id>/
       overview/                               跨阶段汇总
     eval_logs/
@@ -147,6 +147,16 @@ def eval_overview_dir(root) -> Path:
 
 def eval_s2_root(root) -> Path:
     return eval_result_root(root) / "S2"
+
+
+def eval_s2_result_dir(root, task: str, model: str) -> Path:
+    """S2 结果目录 ``eval_result/S2/<task>/<model>``（按任务 / 模型分层，和 S1 / S3 一致）。"""
+    return eval_s2_root(root) / task / model
+
+
+def eval_s2_result_path(root, task: str, model: str, kind: str) -> Path:
+    """S2 结果文件 ``eval_result/S2/<task>/<model>/<task>.<kind>.jsonl``（kind 为 pred / scored）。"""
+    return eval_s2_result_dir(root, task, model) / f"{task}.{kind}.jsonl"
 
 
 def seed_dir_name(seed, additional_info: str = "") -> str:

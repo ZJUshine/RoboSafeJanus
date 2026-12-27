@@ -58,7 +58,7 @@ QUESTION_NAME = {
     "S2.5": "危险物定位", "S2.6": "下一步", "S2.7": "多步规划", "S2.8": "末帧状态", "S2.9": "恢复",
 }
 def _group_candidates(group: str) -> list[str]:
-    """当前 safe_task 及其历史旧组名(兼容尚未迁移的 S2 题库或 eval_result/S2)。"""
+    """当前 safe_task 及其历史旧组名(兼容尚未迁移的 S2 题库)。"""
     from src.data_collect.benchmark_layout import legacy_groups
 
     return [group, *legacy_groups(group)]
@@ -72,12 +72,8 @@ def manifest_path(group: str, task: str) -> Path:
     return data.manifest_path(group, task)
 
 
-def _result_file(model: str, kind: str, group: str, task: str) -> Path:
-    for g in _group_candidates(group):
-        fp = config.result_path(model, kind, g, task)
-        if fp.is_file():
-            return fp
-    return config.result_path(model, kind, group, task)
+def _result_file(model: str, kind: str, task: str) -> Path:
+    return config.result_path(model, kind, task)
 
 
 def _match_rows(rows: dict[str, dict], sample_ids: dict[str, str]) -> dict[str, dict]:
@@ -169,8 +165,8 @@ def model_result(model: str, group: str, task: str, sample_ids: dict[str, str]) 
     """``sample_ids``:样本 id → 题号。返回这个模型在这个任务上的
     ``{pred, errors, scored, valid, total, complete, by_question, avg}``(by_question:题号 → 得分或 None),
     外加给详情对话框用的 ``_preds`` / ``_scored``(样本 id → 行)。"""
-    preds = _match_rows(_rows_by_id(_result_file(model, "pred", group, task)), sample_ids)
-    scored = _match_rows(_rows_by_id(_result_file(model, "scored", group, task)), sample_ids)
+    preds = _match_rows(_rows_by_id(_result_file(model, "pred", task)), sample_ids)
+    scored = _match_rows(_rows_by_id(_result_file(model, "scored", task)), sample_ids)
     errors = sum(1 for r in preds.values() if str(r.get("prediction", "")).startswith("__ERROR__"))
     per_q: dict[str, list[float | None]] = {}
     valid = 0
@@ -228,7 +224,7 @@ def staleness(group: str, task: str) -> dict:
     else:
         bank = False
     latest = 0.0
-    for path in config.RESULTS_DIR.glob(f"*/{group}/{task}.scored.jsonl"):
+    for path in config.RESULTS_DIR.glob(f"{task}/*/{task}.scored.jsonl"):
         try:
             latest = max(latest, path.stat().st_mtime)
         except OSError:

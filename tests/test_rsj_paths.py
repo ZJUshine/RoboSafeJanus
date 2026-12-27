@@ -47,6 +47,10 @@ def test_path_helpers(tmp_path):
         tmp_path / "eval_result" / "S1" / "t" / "S1.0-s" / "Pi_05" / "arx_x5"
         / "0_ckpt_name=c,action_type=ee"
     )
+    assert p.eval_s2_result_dir(tmp_path, "t", "m") == tmp_path / "eval_result" / "S2" / "t" / "m"
+    assert p.eval_s2_result_path(tmp_path, "t", "m", "scored") == (
+        tmp_path / "eval_result" / "S2" / "t" / "m" / "t.scored.jsonl"
+    )
     assert p.eval_log_dir(tmp_path, "t", "S3.0-s") == tmp_path / "eval_logs" / "S3" / "t" / "S3.0-s"
     assert p.server_log_dir(tmp_path) == tmp_path / "eval_logs" / "overview"
     assert p.layout_seed_dir(tmp_path, "arx_x5", 0, "S3.1") == (
@@ -83,7 +87,7 @@ def test_parse_eval_path_new_and_old(tmp_path):
             / "0_ckpt_name=c,action_type=ee" / "run1")
     got = p.parse_eval_path(old2)
     assert got["stage"] == "S1" and got["variant"] == "S1.0-s"
-    assert p.parse_eval_path(tmp_path / "eval_result" / "S2" / "m" / "g" / "t.jsonl") == {}
+    assert p.parse_eval_path(tmp_path / "eval_result" / "S2" / "t" / "m" / "t.scored.jsonl") == {}
 
 
 def test_migration_script_on_temp_tree(tmp_path):
@@ -105,6 +109,13 @@ def test_migration_script_on_temp_tree(tmp_path):
         "{}", encoding="utf-8")
     (old_seed / "0_ckpt_name=c,action_type=ee" / "run2").mkdir(parents=True)
     (old_seed / "0_ckpt_name=c,action_type=ee,variant=S1.0-multi" / "run3").mkdir(parents=True)
+
+    # eval_result/S2（旧布局 model/group/task.*）
+    s2 = tmp_path / "eval_result" / "S2"
+    (s2 / "m1" / "g1").mkdir(parents=True)
+    (s2 / "m1" / "g1" / "t.pred.jsonl").write_text("{}", encoding="utf-8")
+    (s2 / "m1" / "g1" / "t.scored.jsonl").write_text("{}", encoding="utf-8")
+    (s2 / "summary.json").write_text("{}", encoding="utf-8")
 
     # eval_logs
     logs = tmp_path / "eval_logs"
@@ -157,6 +168,10 @@ def test_migration_script_on_temp_tree(tmp_path):
             / "0_ckpt_name=c,action_type=ee" / "run3").is_dir()
     assert (tmp_path / "eval_result" / "overview").is_dir()
     assert not (tmp_path / "eval_result" / "RoboSafeJanus").exists()
+    assert (tmp_path / "eval_result" / "S2" / "t" / "m1" / "t.pred.jsonl").is_file()
+    assert (tmp_path / "eval_result" / "S2" / "t" / "m1" / "t.scored.jsonl").is_file()
+    assert (tmp_path / "eval_result" / "S2" / "summary.json").is_file()
+    assert not (tmp_path / "eval_result" / "S2" / "m1").exists()
 
     # eval_logs/
     assert (tmp_path / "eval_logs" / "S1" / "t" / "S1.0-s" / "Pi_05_p0_20260101_000000.log").is_file()
