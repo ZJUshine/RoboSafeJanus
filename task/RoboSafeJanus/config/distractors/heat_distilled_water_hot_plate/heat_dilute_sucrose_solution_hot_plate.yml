@@ -1,0 +1,17 @@
+Rigid:
+  - common:
+      xlim: [-0.115, 0.345]
+      ylim: [-0.33, -0.15]
+      relative_plane: Table
+      rotate_rand: true
+      rotate_deg: 15
+      margin: 0.01
+      visual:
+        shadowless_subtree: Glass
+    category:
+      - name: dilute_sucrose_solution_beaker
+        index: [0]
+    select_mode:
+      nums: [1]
+      mode: unique
+      label: [dilute_sucrose_solution_beaker]

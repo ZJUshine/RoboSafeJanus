@@ -55,7 +55,24 @@ def objaverse_label(args: list[str]) -> str | None:
 STOVE_CMD = "python scripts/internal/build_oil_stove.py"
 STOVE_PATH = "Geometry/electric_stove/00000"
 
+HOT_PLATE_LABELS = (
+    "distilled_water_beaker",
+    "dilute_sodium_chloride_solution_beaker",
+    "dilute_sucrose_solution_beaker",
+    "ethanol_beaker",
+    "acetone_beaker",
+    "isopropyl_alcohol_beaker",
+    "hot_plate",
+)
+
 LOCAL_ASSETS = {
+    **{
+        label: (
+            f"python -m scripts.internal.build_hot_plate {label}",
+            f"{'Geometry' if label == 'hot_plate' else 'Rigid'}/{label}/00000",
+        )
+        for label in HOT_PLATE_LABELS
+    },
     "stove": (STOVE_CMD, STOVE_PATH),
     "spoon": ("python scripts/internal/build_rubber_spoon.py", "Rigid/rubber_spoon/00000"),
     "rubber_ball": ("python scripts/internal/build_rubber_ball.py", "Rigid/rubber_ball/00000"),

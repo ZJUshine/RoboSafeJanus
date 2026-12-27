@@ -149,6 +149,7 @@ def make_multi_layout_getter(get_layout, env_cfg, task_name, cfg_name):
         CANDLE_GROUP,
         DISINFECTANT_GROUPS,
         FOOD_SHELF_GROUP,
+        HOT_PLATE_GROUP,
         LAB_POUR_GROUP,
         LAUNDRY_GROUP,
         OFFICE_POUR_GROUP,
@@ -170,7 +171,10 @@ def make_multi_layout_getter(get_layout, env_cfg, task_name, cfg_name):
     group = task_groups().get(task_name, (None,))[0]
     scatter_options = None
     beaker_shadowless = None
-    if group == LAB_POUR_GROUP:
+    if group == HOT_PLATE_GROUP:
+        if area != _yaml_area(env_cfg, spec["target"]):
+            raise ValueError(f"{task_name}: all beakers must share the S1.0-m area")
+    elif group == LAB_POUR_GROUP:
         if area != _yaml_area(env_cfg, scatter_label):
             raise ValueError(f"{task_name}: receiver bounds must match S1.0-m.area")
         receiver = next(g.common for g in env_cfg.task_env.Rigid if scatter_label in g.select_mode.label)
@@ -373,6 +377,17 @@ def make_multi_layout_getter(get_layout, env_cfg, task_name, cfg_name):
             fits = not placed or place_random(layout, placed, area, spec["clearance"], rng, footprints=footprints)
         if not fits:
             raise UnStableError(f"seed {seed}: distractors do not fit in the multi area {area}")
+        if placed and group == HOT_PLATE_GROUP:
+            # All six dry beakers have the same cavity. Copy the centered dose
+            # after scattering so the fill level cannot reveal the target.
+            water = next(r for records in layout["Fluid"].values() for r in records if r["label"] == "liquid")
+            origin = find_record(layout, spec["target"])[1]["default_pos"]
+            offset = np.asarray(water["default_pos"]) - origin
+            for label, _, beaker in placed:
+                center = np.asarray(beaker["default_pos"])
+                dose = deepcopy(water)
+                dose.update(label=f"liquid_{label}", relative_plane=label, default_pos=(center + offset).tolist())
+                layout["Fluid"][water["category"]].append(dose)
         get.last = labels
         return layout
 

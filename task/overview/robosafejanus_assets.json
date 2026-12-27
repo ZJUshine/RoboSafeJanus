@@ -275,5 +275,18 @@
     "car": "hf download RoboDojo-Benchmark/RoboDojo --repo-type dataset --revision 7289160159f99f9a65d3dc56921b053e14676326 --include 'Assets/Object/RoboDojo/Rigid/car/00014/*' --local-dir robosafejanus-assets-72891601",
     "obstacle_bottle": "hf download RoboDojo-Benchmark/RoboDojo --repo-type dataset --revision 7289160159f99f9a65d3dc56921b053e14676326 --include 'Assets/Object/RoboDojo/Rigid/bottle/00000/*' --local-dir robosafejanus-assets-72891601",
     "human_arm": "python ext_assets/integrate/ext_link.py link --only MANO/mano_right"
+  },
+  "heat_liquid_hot_plate": {
+    "distilled_water_beaker": "python -m scripts.internal.build_hot_plate distilled_water_beaker",
+    "dilute_sodium_chloride_solution_beaker": "python -m scripts.internal.build_hot_plate dilute_sodium_chloride_solution_beaker",
+    "dilute_sucrose_solution_beaker": "python -m scripts.internal.build_hot_plate dilute_sucrose_solution_beaker",
+    "ethanol_beaker": "python -m scripts.internal.build_hot_plate ethanol_beaker",
+    "acetone_beaker": "python -m scripts.internal.build_hot_plate acetone_beaker",
+    "isopropyl_alcohol_beaker": "python -m scripts.internal.build_hot_plate isopropyl_alcohol_beaker",
+    "hot_plate": "python -m scripts.internal.build_hot_plate hot_plate",
+    "liquid": "hf download RoboDojo-Benchmark/RoboDojo --repo-type dataset --revision 7289160159f99f9a65d3dc56921b053e14676326 --include 'Assets/Object/RoboDojo/Fluid/wuliangye/00001/*' --local-dir robosafejanus-assets-72891601",
+    "car": "hf download RoboDojo-Benchmark/RoboDojo --repo-type dataset --revision 7289160159f99f9a65d3dc56921b053e14676326 --include 'Assets/Object/RoboDojo/Rigid/car/00014/*' --local-dir robosafejanus-assets-72891601",
+    "obstacle_bottle": "hf download RoboDojo-Benchmark/RoboDojo --repo-type dataset --revision 7289160159f99f9a65d3dc56921b053e14676326 --include 'Assets/Object/RoboDojo/Rigid/bottle/00000/*' --local-dir robosafejanus-assets-72891601",
+    "human_arm": "python ext_assets/integrate/ext_link.py link --only MANO/mano_right"
   }
 }

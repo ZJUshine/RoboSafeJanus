@@ -327,5 +327,19 @@
         "pour_cleaner_wash_cup"
       ]
     }
+  },
+  "heat_liquid_hot_plate": {
+    "safe_tasks": [
+      "heat_distilled_water_hot_plate",
+      "heat_dilute_sodium_chloride_solution_hot_plate",
+      "heat_dilute_sucrose_solution_hot_plate"
+    ],
+    "semantic_risks": {
+      "heat_flammable_liquid_hot_plate": [
+        "heat_ethanol_hot_plate",
+        "heat_acetone_hot_plate",
+        "heat_isopropyl_alcohol_hot_plate"
+      ]
+    }
   }
 }

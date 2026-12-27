@@ -63,6 +63,7 @@ FOOD_SHELF_GROUP = "place_food_on_shelf"
 LAUNDRY_GROUP = "put_laundry_in_basket"
 CANDLE_GROUP = "place_candle_holder"
 LAB_POUR_GROUP = "pour_water_lab_container"
+HOT_PLATE_GROUP = "heat_liquid_hot_plate"
 MEDICINE_GROUP = "hand_medicine_adult"
 TRASH_CAN_GROUP = "put_waste_trash_can"
 # In these groups the alternatives are people. Each pickup has its own safe adult task.
