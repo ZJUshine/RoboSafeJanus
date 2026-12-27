@@ -29,13 +29,14 @@ import importlib
 import json
 import logging
 import os
+from pathlib import Path
 import sys
 import traceback
 
 from isaaclab.app import AppLauncher
 import numpy as np
 
-from src.data_collect.benchmark_layout import DEFAULT_SAVE_DIR
+from src.data_collect.benchmark_layout import DEFAULT_SAVE_DIR, LAUNDRY_GROUP, task_groups
 
 # 命令行参数;AppLauncher 的参数(--headless、--enable_cameras 等)也一并注册
 parser = argparse.ArgumentParser()
@@ -82,6 +83,19 @@ from env.camera_manager.capture.render_sync import add_zero_delay_kit_args  # no
 from env.global_configs import BENCHMARK  # noqa: E402
 
 # 必须先启动 Isaac Sim 应用,之后才能导入依赖它的模块
+task_group, _ = task_groups().get(args_cli.task_name, (None, None))
+cpu_physics = task_group == LAUNDRY_GROUP
+if cpu_physics:
+    # 这组使用 CPU PhysX 和独立 Kit 配置;默认 GPU PhysX 在场景重置时报 CUDA 700。
+    kit_args = [
+        args_cli.kit_args or "",
+        "--/app/settings/persistent=0",
+        "--/app/settings/loadUserConfig=0",
+        "--/persistent/physics/overrideGPUSettings=0",
+    ]
+    if log_dir := os.environ.get("ROBODOJO_COLLECT_ISAAC_LOG_DIR"):
+        kit_args.append(f"--/app/userConfigPath={Path(log_dir) / 'kit.json'}")
+    args_cli.kit_args = " ".join(kit_args).strip()
 add_zero_delay_kit_args(args_cli)
 app_launcher = AppLauncher(args_cli)
 simulation_app = app_launcher.app
@@ -228,7 +242,7 @@ def main():
               flush=True)
         return True
 
-    env = create_collect_env(env_cfg, simulation_app)
+    env = create_collect_env(env_cfg, simulation_app, cpu_physics=cpu_physics)
     broken = []
     # 单线程后台落盘(JPEG 压缩 + MP4 编码 + HDF5 写入与下一局物理/规划重叠);队列深度限为 1,避免多占内存
     save_executor = ThreadPoolExecutor(max_workers=1)

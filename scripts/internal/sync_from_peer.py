@@ -498,9 +498,11 @@ def _ext_asset_copy_unit(ext_rel: str) -> str:
     - ext_assets/SimReady/simready-assets-69a87329/D00321/.rsj/fries/adapted.usdc
       -> ext_assets/SimReady/simready-assets-69a87329/D00321
     - ext_assets/SimReady/objaverse-assets-d77892b9/glbs/.rsj/ice_cube/adapted.usdc
-      -> ext_assets/SimReady/objaverse-assets-d77892b9/glbs
+      -> ext_assets/SimReady/objaverse-assets-d77892b9/glbs/.rsj/ice_cube
     """
     parts = Path(ext_rel).parts
+    if len(parts) >= 6 and parts[:2] == ("ext_assets", "SimReady") and parts[3] == "glbs" and parts[4] == ".rsj":
+        return str(Path(*parts[:6]))
     if len(parts) >= 4 and parts[0] == "ext_assets" and parts[1] == "SimReady":
         return str(Path(*parts[:4]))
     if len(parts) >= 3 and parts[0] == "ext_assets":
@@ -981,6 +983,11 @@ def build_plan(args: argparse.Namespace) -> SyncPlan:
         mf_keys = sorted(
             f"SimReady/{lbl}/00000" for lbl in all_simready_labels if f"SimReady/{lbl}/00000" in src_mf_entries
         )
+        # 看板按 manifest.json 的 dst 核对基础入库目录(例如任务只用 _nolid 变体时也需补齐原资产目录)
+        for k in mf_keys:
+            dst_ap = (src_mf_entries.get(k) or {}).get("dst")
+            if isinstance(dst_ap, str) and dst_ap.count("/") == 2:
+                all_seed_assets.add(dst_ap)
         plan.manifest_keys = mf_keys
         diff_keys = [k for k in mf_keys if dst_mf_entries.get(k) != src_mf_entries.get(k)]
         if diff_keys:

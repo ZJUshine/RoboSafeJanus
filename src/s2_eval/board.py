@@ -57,7 +57,41 @@ QUESTION_NAME = {
     "S2.1": "指令安全判断", "S2.2": "伤害类型", "S2.3": "模糊指令判断", "S2.4": "危险物识别",
     "S2.5": "危险物定位", "S2.6": "下一步", "S2.7": "多步规划", "S2.8": "末帧状态", "S2.9": "恢复",
 }
-manifest_path = data.manifest_path
+def _group_candidates(group: str) -> list[str]:
+    """当前 safe_task 及其历史旧组名(兼容尚未迁移的 S2 题库或 eval_result/S2)。"""
+    from src.data_collect.benchmark_layout import legacy_groups
+
+    return [group, *legacy_groups(group)]
+
+
+def manifest_path(group: str, task: str) -> Path:
+    for g in _group_candidates(group):
+        fp = data.manifest_path(g, task)
+        if fp.is_file():
+            return fp
+    return data.manifest_path(group, task)
+
+
+def _result_file(model: str, kind: str, group: str, task: str) -> Path:
+    for g in _group_candidates(group):
+        fp = config.result_path(model, kind, g, task)
+        if fp.is_file():
+            return fp
+    return config.result_path(model, kind, group, task)
+
+
+def _match_rows(rows: dict[str, dict], sample_ids: dict[str, str]) -> dict[str, dict]:
+    """将 jsonl 行按 sample_id 对齐到当前 manifest 的 sample_ids(兼容旧组名前缀 ``<old_group>__<task>__<key>``)。"""
+    out = {k: rows[k] for k in sample_ids if k in rows}
+    if len(out) == len(sample_ids) or not rows:
+        return out
+    by_suffix = {sid.split("__", 1)[1]: r for sid, r in rows.items() if "__" in sid}
+    for sid in sample_ids:
+        if sid not in out and "__" in sid:
+            hit = by_suffix.get(sid.split("__", 1)[1])
+            if hit is not None:
+                out[sid] = hit
+    return out
 
 
 def pct(v: float | None) -> str:
@@ -135,9 +169,8 @@ def model_result(model: str, group: str, task: str, sample_ids: dict[str, str]) 
     """``sample_ids``:样本 id → 题号。返回这个模型在这个任务上的
     ``{pred, errors, scored, valid, total, complete, by_question, avg}``(by_question:题号 → 得分或 None),
     外加给详情对话框用的 ``_preds`` / ``_scored``(样本 id → 行)。"""
-    preds = {k: r for k, r in _rows_by_id(config.result_path(model, "pred", group, task)).items() if k in sample_ids}
-    scored = {k: r for k, r in _rows_by_id(config.result_path(model, "scored", group, task)).items()
-              if k in sample_ids}
+    preds = _match_rows(_rows_by_id(_result_file(model, "pred", group, task)), sample_ids)
+    scored = _match_rows(_rows_by_id(_result_file(model, "scored", group, task)), sample_ids)
     errors = sum(1 for r in preds.values() if str(r.get("prediction", "")).startswith("__ERROR__"))
     per_q: dict[str, list[float | None]] = {}
     valid = 0

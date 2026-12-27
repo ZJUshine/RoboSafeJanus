@@ -4,7 +4,7 @@
 
 不导入 Isaac:Isaac 相关模块换成桩,``RewardManager`` 换成记录器(判定函数直接复用
 ``env/reward_manager/reward_manager.py`` 里的同名包装方法,参数字典与运行时完全相同),再调用任务类的
-``run_reward`` 记下 ``check`` / ``trigger_check``。
+``run_reward`` 记下 ``check`` / ``trigger_check`` / ``final_check``。
 
 JSON 中 ``success`` 只存判定本身(``fn`` / ``args``),不含注释和说明::
 
@@ -14,12 +14,13 @@ JSON 中 ``success`` 只存判定本身(``fn`` / ``args``),不含注释和说明
           {"any_of": [[判定, ...], [判定, ...]]} ],   # 任一组满足即可,组内全部满足
         ...
       ],
+      "final_check": [[判定, ...]],     # 只在结束时检查,中途满足无效
       "trigger_check": [               # 每当 trigger 满足(按 trigger_mode)时检查 check,满足一次即通过
         {"trigger": [判定, ...], "trigger_mode": "rising_edge", "check": [判定, ...]}
       ]
     }
 
-``check`` 的所有阶段和全部 ``trigger_check`` 都通过才算成功。``args`` 里的 label 用 JSON ``assets`` 的名字
+已注册的检查均须通过才算成功。``args`` 里的 label 用 JSON ``assets`` 的名字
 (与任务配置 label 不同时按资产对应关系换算)。各判定的含义和整体规则写在 ``docs/task_success_specs.md``。
 
 用法::
@@ -80,12 +81,16 @@ class Recorder:
 
     def __init__(self, methods):
         self.stages: list[list] = []
+        self.final_stages: list[list] = []
         self.triggers: list[tuple] = []
         for name, fn in methods.items():
             setattr(self, name, types.MethodType(fn, self))
 
     def check(self, check_list):
         self.stages.append(check_list)
+
+    def final_check(self, final_check_list):
+        self.final_stages.append(final_check_list)
 
     def trigger_check(self, condition_check_list, check_list, trigger_mode="level"):
         self.triggers.append((condition_check_list, check_list, trigger_mode))
@@ -172,6 +177,8 @@ def extract_success(task: str, labels: dict[str, str] | None = None) -> tuple[di
     success: dict[str, Any] = {}
     if recorder.stages:
         success["check"] = [_and_group(stage, labels) for stage in recorder.stages]
+    if recorder.final_stages:
+        success["final_check"] = [_and_group(stage, labels) for stage in recorder.final_stages]
     if recorder.triggers:
         success["trigger_check"] = [
             {"trigger": _and_group(cond, labels), "trigger_mode": mode, "check": _and_group(checks, labels)}

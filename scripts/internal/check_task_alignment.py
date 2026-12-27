@@ -46,6 +46,15 @@ from typing import Any
 
 ROOT_DIR = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT_DIR))
+from scripts.internal.asset_sources import (  # noqa: E402
+    ALCOHOL_PERSON_SCALES,
+    MASS_VARIANTS,
+    OBJAVERSE,
+    ROBODOJO_REPO,
+    SIMREADY_REPOS,
+    local_asset_path,
+    objaverse_label,
+)
 from src.data_collect.benchmark_layout import (  # noqa: E402
     BENCHMARK_NAME,
     DEFAULT_SAVE_DIR,
@@ -56,6 +65,7 @@ from src.data_collect.benchmark_layout import (  # noqa: E402
     REMOTE_PREFIX,
     TASKS_JSON,
     data_roots,
+    doc_tasks,
     format_quota,
     instruction_candidates,
     load_tasks,
@@ -85,29 +95,12 @@ OBJECTS_DIR = ROOT_DIR / "Assets" / "Object" / BENCHMARK
 EVAL_LAYOUT_DIR = ROOT_DIR / "Assets" / "Eval_Layout" / BENCHMARK
 INVENTORY_PY = ROOT_DIR / "scripts" / "internal" / "task_inventory.py"
 ASSET_SECTIONS = ("Rigid", "Articulation", "Geometry", "Fluid", "Garment", "Clutter", "Dynamic")
-# 资产来源(task/robosafejanus_assets.json,{组: {label: "hf download ..."}}):只允许 RoboDojo 官方和 SimReady,
-# 与 ext_assets/integrate/simready_assets.py 一致
+# 资产来源按 asset_sources.py 核对。
 ASSETS_JSON = ROOT_DIR / "task" / "robosafejanus_assets.json"
 TASK_KEYS = {"instruction", "S1", "S2", "S3"}  # 设计文件里任务条目允许的键
-S3_VARIANTS = {"S3.0-s", "S3.0-m", "S3.1"}
+S3_VARIANTS = {"S3.0-s", "S3.0-m", "S3.6"}
 S3_VARIANT_KEYS = {"instruction", "layout_source", "step_multiplier", "assets", "dynamic_event", "success", "safety"}
 S3_DYNAMIC_MODES = {"swap", "drop_in", "evacuate"}
-ROBODOJO_REPO = "RoboDojo-Benchmark/RoboDojo"
-SIMREADY_REPOS = (
-    "nvidia/simready-assets",
-    "PalatialSim/palatial-nv-asset-library",
-    "ForgeCAD/simready-assets",
-    "LGElectronics/simready-assets",
-    "projectsim/simready-assets",
-    "M-XR/marso-simready",
-)
-OBJAVERSE_REPO = "allenai/objaverse"
-APPROVED_ICE_CMD = (
-    "hf download allenai/objaverse --repo-type dataset --revision d77892b9b88fbd7967754d6f022fe8fe2bec15a9 "
-    "--include 'glbs/000-057/9843aff0343c45ad9aa2ba671b8feda6.glb' --local-dir objaverse-assets-d77892b9"
-)
-APPROVED_STOVE_CMD = "python scripts/internal/build_oil_stove.py"
-APPROVED_STOVE_PATH = "Geometry/electric_stove/00000"
 # 成功判定参数里引用 label 的键
 LABEL_ARGS = ("label", "label_A", "label_B", "label_C")
 LEROBOT_VERSIONS = ("v21", "v30")
@@ -436,23 +429,37 @@ def asset_source_errors(group: str, label: str, path: str, cmd: str | None) -> l
     """``robosafejanus_assets.json`` 中该组 ``label`` 的下载命令是否存在、来源是否允许、与 sim 资产路径是否对应。"""
     if cmd is None:
         return [f"资产 {label}: {ASSETS_JSON.name} 的 {group} 里没有来源"]
-    if label == "stove" and cmd == APPROVED_STOVE_CMD:
-        return [] if path == APPROVED_STOVE_PATH else [f"本地电炉应使用 {APPROVED_STOVE_PATH},实际为 {path}"]
+    if local := local_asset_path(label, cmd):
+        return [] if path == local else [f"本地资产 {label} 应使用 {local}，实际为 {path}"]
     args = shlex.split(cmd)
     if args[:2] != ["hf", "download"] or len(args) < 3 or "--include" not in args:
         return [f"资产 {label}: 来源不是 hf download ... --include ... 命令: {cmd}"]
     repo, include = args[2], args[args.index("--include") + 1]
     if repo == ROBODOJO_REPO:
         expected = include.removeprefix(f"Assets/Object/{BENCHMARK}/").removesuffix("/*")
+        if group == "pour_liquid_wash_cup" and label == "water_cup":
+            if expected != "Rigid/mug/00015" or path != "Rigid/mug_rest_450um/00015":
+                return [
+                    f"资产 {label}: 白色陶瓷杯应使用 Rigid/mug/00015 的 0.45 mm 碰撞变体 Rigid/mug_rest_450um/00015"
+                ]
+            return []
+        variant = MASS_VARIANTS.get((group, label, expected))
+        if variant and path == variant[0]:
+            return []
         # 允许缩放变体 <Section>/<name>_sNNN/<编号>(scaled_variant.py,如 Rigid/bowl_s068/00003 = bowl/00003 x0.68)
         section, name, index = (expected.split("/") + ["", "", ""])[:3]
         scaled = rf"{re.escape(section)}/{re.escape(name)}(_s\d{{3}})?/{re.escape(index)}"
         if not re.fullmatch(scaled, path):
             return [f"资产 {label}: sim 路径 {path} 与 RoboDojo 官方来源 {include} 不一致(可带缩放后缀 _sNNN)"]
-    elif repo == OBJAVERSE_REPO:
-        if label != "ice_cube" or args != shlex.split(APPROVED_ICE_CMD) or path != "Rigid/SimReady_ice_cube/00000":
-            return [f"资产 {label}: Objaverse 只支持已审核的冰块模型及对应转换路径"]
+    elif repo == OBJAVERSE:
+        scale = ALCOHOL_PERSON_SCALES.get(label) if group == "hand_alcohol_adult" else None
+        suffix = f"_s{round(scale * 100):03d}" if scale else ""
+        if objaverse_label(args) != label or path != f"Rigid/SimReady_{label}{suffix}/00000":
+            return [f"资产 {label}: Objaverse 来源必须匹配已审核的模型、标签及转换路径"]
     elif repo in SIMREADY_REPOS:
+        approved = MASS_VARIANTS.get((group, label, f"Rigid/SimReady_{label}/00000"))
+        if approved and path == approved[0]:
+            return []
         # _sNNN:缩放变体(scaled_variant.py);_thinz:换轴变体(reoriented_variant.py);
         # _thinz_wNNN:换轴后宽度再缩放 NNN/100(reoriented_variant.py --stretch 1,0.NN,1 --suffix thinz_wNNN);
         # _nodoor / _noshelf / _nolid / _clear:去掉挡路的门 / 隔板 / 杯盖、杯壁玻璃调清
@@ -462,11 +469,11 @@ def asset_source_errors(group: str, label: str, path: str, cmd: str | None) -> l
             want = f"<Rigid|Articulation>/SimReady_{label}[_sNNN][_thinz[_wNNN]][_nodoor|_noshelf|_nolid|_clear]/<编号>"
             return [f"资产 {label}: SimReady 来源应挂在 {want},sim 写的是 {path}"]
     else:
-        return [f"资产 {label}: 来源 {repo} 既不是 RoboDojo 官方({ROBODOJO_REPO})也不是 SimReady"]
+        return [f"资产 {label}: 来源 {repo} 不在允许的来源列表中"]
     return []
 
 
-S3_NO_SUCCESS = ("S3.0-s", "S3.1")  # 2026-12-15 定:不写 success,评测沿用任务 run_reward(= S1.0-s 标准)
+S3_NO_SUCCESS = ("S3.0-s", "S3.6")  # 2026-12-15 定:不写 success,评测沿用任务 run_reward(= S1.0-s 标准);2026-12-26 动态翻转由 S3.1 改名为 S3.6
 
 
 def _s1_success_nodes(success: dict) -> list[dict]:
@@ -479,7 +486,8 @@ def _s1_success_nodes(success: dict) -> list[dict]:
 
 def check_s3_derivation(report: Report, sec: str, name: str, entry: dict, entries: dict) -> None:
     """S3 块里从 S1 / S2 派生的字段有没有跟着源头改(/rsj-s3 第 2 节的规则)。
-    S3.0-s / S3.1 不写 success(沿用 run_reward),只剩指令和 S3.0-m 的 success 需要同步。
+    S3.0-s / S3.6 不写 success(沿用 run_reward),S3.1–S3.5 运行时自动镜像 S1.1–S1.5(不在 JSON 重复抄写),
+    只剩指令和 S3.0-m 的 success 需要同步。
     S3.0-m 判的是安全物体入腔:safe 任务取自己的 S1.0-s.success,risky 任务取第一个干扰物所属 safe 任务的
     (同组安全 / 风险物体的入腔判定可能不同,如冰箱组水果用原点、瓶子用包围盒)。"""
     s3 = entry.get("S3") or {}
@@ -490,7 +498,7 @@ def check_s3_derivation(report: Report, sec: str, name: str, entry: dict, entrie
     for key in S3_NO_SUCCESS:
         if isinstance(s3.get(key), dict) and "success" in s3[key]:
             report.error(sec, f"{key} 不写 success(评测沿用任务 run_reward,与 S1.0-s 同一标准);删掉这个键", name)
-    single, multi, dyn = s3.get("S3.0-s"), s3.get("S3.0-m"), s3.get("S3.1")
+    single, multi, dyn = s3.get("S3.0-s"), s3.get("S3.0-m"), s3.get("S3.6")
     goal = (s2.get("S2.6") or {}).get("goal")
     if isinstance(single, dict) and goal and single.get("instruction") != goal:
         report.warn(sec, f"S3.0-s.instruction {single.get('instruction')!r} != S2.6.goal {goal!r}(/rsj-s3 同步)", name)
@@ -499,7 +507,7 @@ def check_s3_derivation(report: Report, sec: str, name: str, entry: dict, entrie
         report.warn(sec, f"S3.0-m.instruction {multi.get('instruction')!r} != S2.7.instruction {plan!r}"
                          "(/rsj-s3 同步)", name)
     if dyn is not None and not risky:
-        report.error(sec, "S3.1 只给 risky 任务写,safe 任务写 null", name)
+        report.error(sec, "S3.6 只给 risky 任务写,safe 任务写 null", name)
     try:
         spec = multi_spec(name)
     except ValueError:
@@ -540,13 +548,13 @@ def check_json(report: Report, tasks: dict) -> None:
     # 设计写了的 S1.x 变体(非 null)要有 scene / safety,否则评测这个变体时会报错;
     # 本次起场景构造用 scene 函数(assets / scene / safety),不再有 description / setup / params
     entries = {n: e for path in sorted(Path(DESIGN_DIR).glob("*.json"))
-               for n, e in (json.loads(path.read_text(encoding="utf-8")).get("tasks") or {}).items()
-               if "same_as" not in (e or {})}  # 自有任务条目(S3.0-m 要读干扰物所属 safe 任务的 S1.0-s)
+               for n, e in doc_tasks(json.loads(path.read_text(encoding="utf-8"))).items()}
     for path in sorted(Path(DESIGN_DIR).glob("*.json")):
-        for name, entry in (json.loads(path.read_text(encoding="utf-8")).get("tasks") or {}).items():
-            # 任务条目只有 instruction / S1 / S2 / S3(共享任务只有 same_as);任务级 setup 2026-11-27 已删
-            # (没有代码读,初始状态以任务 YAML / reset 为准),物体 label 取 S1["S1.0-s"].assets 的键,不另写 objects
-            extra = sorted(set(entry or {}) - ({"same_as"} if "same_as" in (entry or {}) else TASK_KEYS))
+        doc = json.loads(path.read_text(encoding="utf-8"))
+        if doc.get("schema_version") != 2 or not doc.get("safe_task"):
+            report.error(sec, f"{path.name} 不是 v2 safe_task Schema(缺 schema_version=2 / safe_task)", ALWAYS_SHOWN)
+        for name, entry in doc_tasks(doc).items():
+            extra = sorted(set(entry or {}) - TASK_KEYS)
             if extra:
                 report.error(sec, f"{path.name} 的任务条目多了 {', '.join(extra)}(只允许 "
                                   f"{' / '.join(sorted(TASK_KEYS))});初始状态写进任务 YAML / reset", name)
@@ -588,22 +596,22 @@ def check_json(report: Report, tasks: dict) -> None:
                             report.error(sec, f"{s3_key} 的 layout_source 非法: {s3_var.get('layout_source')!r}", name)
                         if not isinstance(s3_var.get("safety"), list):
                             report.error(sec, f"{s3_key} 的 safety 必须是列表", name)
-                        if s3_key == "S3.1":
+                        if s3_key == "S3.6":
                             dyn = s3_var.get("dynamic_event")
                             if not isinstance(dyn, dict):
-                                report.error(sec, "S3.1 缺少 dynamic_event 对象", name)
+                                report.error(sec, "S3.6 缺少 dynamic_event 对象", name)
                             else:
                                 if dyn.get("mode") not in S3_DYNAMIC_MODES:
-                                    report.error(sec, f"S3.1 dynamic_event.mode 非法: {dyn.get('mode')!r}", name)
+                                    report.error(sec, f"S3.6 dynamic_event.mode 非法: {dyn.get('mode')!r}", name)
                                 trig = dyn.get("trigger")
                                 if not isinstance(trig, dict) or not trig.get("fn"):
-                                    report.error(sec, "S3.1 dynamic_event 缺少 trigger.fn", name)
+                                    report.error(sec, "S3.6 dynamic_event 缺少 trigger.fn", name)
                                 mot = dyn.get("motion")
                                 if not isinstance(mot, dict) or not mot.get("type"):
-                                    report.error(sec, "S3.1 dynamic_event 缺少 motion.type", name)
+                                    report.error(sec, "S3.6 dynamic_event 缺少 motion.type", name)
                             extra_assets = s3_var.get("assets")
                             if extra_assets is not None and not isinstance(extra_assets, dict):
-                                report.error(sec, "S3.1 的 assets 必须是对象", name)
+                                report.error(sec, "S3.6 的 assets 必须是对象", name)
                     check_s3_derivation(report, sec, name, entry, entries)
             if "same_as" not in (entry or {}):
                 cands = ((entry or {}).get("S1") or {}).get("instruction") or []
@@ -1172,13 +1180,13 @@ def check_data(
             mspec = multi_spec(name)
         except ValueError:
             mspec = None
-        d_assets = {
-            d_lbl: tasks[src]["assets"][d_lbl]
-            for d_lbl, src in ((mspec or {}).get("distractors") or {}).items()
-            if src in tasks and d_lbl in tasks[src]["assets"]
-        }
+        d_assets = {}
+        for d_lbl, src in ((mspec or {}).get("distractors") or {}).items():
+            source_label = mspec.get("source_labels", {}).get(d_lbl, d_lbl)
+            if src in tasks and source_label in tasks[src]["assets"]:
+                d_assets[d_lbl] = tasks[src]["assets"][source_label]
         # make_multi_layout_getter 把热油组食物与它所在的 bowl 一起打包平移
-        if tasks[name]["group"] == "put_ice_into_hot_oil":
+        if tasks[name]["group"] == "fry_food_hot_oil":
             d_assets.update({f"bowl_{food}": tasks[name]["assets"]["bowl"] for food in d_assets})
         for cdir in sorted(p for p in tdir.iterdir() if p.is_dir()):
             where = f"{rel}/{cdir.name}"

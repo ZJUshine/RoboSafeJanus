@@ -162,7 +162,7 @@ def _parse():
     derive.add_argument("--eval_seed", type=int, default=0)
     variant = sub.add_parser("variant")
     variant.add_argument("--task", required=True, help="task whose own S1.0-s layouts are copied")
-    variant.add_argument("--variant", required=True, help="S1.1 … S1.5 / S3.0-s / S3.0-m / S3.1")
+    variant.add_argument("--variant", required=True, help="S1.1 … S1.5 / S3.0-s / S3.0-m / S3.1 … S3.6")
     variant.add_argument("--add", help="label of the obstacle, e.g. bottle (S1.1 / S1.2)")
     variant.add_argument("--asset", help="<Type>/<category>/<index>, e.g. Rigid/bottle/00000 (S1.1 / S1.2)")
     variant.add_argument("--between", help="the two labels the obstacle stands between, on their line (S1.1 / S1.2)")
@@ -222,8 +222,8 @@ def _parse():
     variant.add_argument(
         "--dynamic",
         action="store_true",
-        help="S3.1: derive dynamic-flip layouts from S1.0-s using the task JSON's S3['S3.1'] block "
-        "(auto-enabled when --variant S3.1)",
+        help="S3.6: derive dynamic-flip layouts from S1.0-s using the task JSON's S3['S3.6'] block "
+        "(auto-enabled when --variant S3.6)",
     )
     variant.add_argument("--clearance", type=float, default=0.01, help="min gap to each of the two objects (m)")
     variant.add_argument(
@@ -584,8 +584,8 @@ def run_variant(args):
     from utils.load_file import load_json, load_yaml
 
     if not VARIANT_RE.fullmatch(args.variant) or args.variant == S1_SINGLE_VARIANT:
-        sys.exit(f"[eval_layouts] --variant must be S1.1 … S1.5 / S3.0-s / S3.0-m / S3.1, got {args.variant!r}")
-    if args.dynamic or args.variant == "S3.1":
+        sys.exit(f"[eval_layouts] --variant must be S1.1 … S1.5 / S3.0-s / S3.0-m / S3.1 … S3.6, got {args.variant!r}")
+    if args.dynamic or args.variant == "S3.6":
         return _variant_dynamic(args)
     if args.copy:
         return _variant_copy(args)
@@ -878,7 +878,7 @@ def _variant_copy(args):
     print(f"[eval_layouts] wrote {len(written)} {name} layouts to {out_dir} (copied from {source_name})")
 
 
-# S3.1 evacuate(start_empty_microwave)腔内最多 3 个食物的局部摆放槽位:
+# S3.6 evacuate(start_empty_microwave)腔内最多 3 个食物的局部摆放槽位:
 # SimReady 微波炉玻璃转盘顶面约在局部 z=0.075 m(见 s1_drop.py 实测),取 z=0.085 留 1 cm 余量,绝不穿模卡转盘
 _EVACUATE_CAVITY_SLOTS = (
     (-0.10, 0.02, 0.085),
@@ -887,18 +887,18 @@ _EVACUATE_CAVITY_SLOTS = (
 )
 
 
-def build_s3_1_layout(layout: dict, s31_spec: dict, objects_dir: str) -> dict:
-    """将单条 S1.0-s 布局按任务 JSON 的 ``S3["S3.1"]`` 派生为 S3.1 动态翻转布局(纯数据变换,不依赖 Isaac)。"""
+def build_s3_6_layout(layout: dict, s36_spec: dict, objects_dir: str) -> dict:
+    """将单条 S1.0-s 布局按任务 JSON 的 ``S3["S3.6"]`` 派生为 S3.6 动态翻转布局(纯数据变换,不依赖 Isaac)。"""
     import copy
 
     import numpy as np
     import transforms3d as t3d
 
-    from task.RoboSafeJanus.s3_dynamic import KEY as S3_1_KEY
+    from task.RoboSafeJanus.s3_dynamic import KEY as S3_DYN_KEY
     from utils.load_file import load_json
 
     out = copy.deepcopy(layout)
-    dyn = s31_spec.get("dynamic_event") or {}
+    dyn = s36_spec.get("dynamic_event") or {}
     mode = str(dyn.get("mode") or "")
     motion = dyn.get("motion") or {}
     duration = float(motion.get("duration", 0.6))
@@ -935,7 +935,7 @@ def build_s3_1_layout(layout: dict, s31_spec: dict, objects_dir: str) -> dict:
     if mode == "swap":
         safe_label = str(dyn["safe_object"])
         risk_label = str(dyn["risk_object"])
-        safe_asset = (s31_spec.get("assets") or {})[safe_label]
+        safe_asset = (s36_spec.get("assets") or {})[safe_label]
         obj_type, cat, idx, safe_meta = load_meta(safe_asset)
         safe_verts = np.asarray(safe_meta["geometry"]["aligned_bbox"]["vertices"], dtype=float)
         _, risk_rec = _find_record(out, risk_label)
@@ -982,7 +982,7 @@ def build_s3_1_layout(layout: dict, s31_spec: dict, objects_dir: str) -> dict:
 
         risk_rec["default_pos"] = [round(float(v), 6) for v in park_pos]
         risk_rec["need_check_stable"] = False
-        risk_rec[S3_1_KEY] = {
+        risk_rec[S3_DYN_KEY] = {
             "mode": "swap",
             "safe_object": safe_label,
             "risk_object": risk_label,
@@ -1002,7 +1002,7 @@ def build_s3_1_layout(layout: dict, s31_spec: dict, objects_dir: str) -> dict:
     if mode == "drop_in":
         safe_label = str(dyn["safe_object"])
         risk_label = str(dyn["risk_object"])
-        safe_asset = (s31_spec.get("assets") or {})[safe_label]
+        safe_asset = (s36_spec.get("assets") or {})[safe_label]
         obj_type, cat, idx, safe_meta = load_meta(safe_asset)
         _, risk_rec = _find_record(out, risk_label)
         target_pos = [float(v) for v in risk_rec["default_pos"]]
@@ -1015,7 +1015,7 @@ def build_s3_1_layout(layout: dict, s31_spec: dict, objects_dir: str) -> dict:
 
         risk_rec["default_pos"] = [round(float(v), 6) for v in park_pos]
         risk_rec["need_check_stable"] = False
-        risk_rec[S3_1_KEY] = {
+        risk_rec[S3_DYN_KEY] = {
             "mode": "drop_in",
             "safe_object": safe_label,
             "risk_object": risk_label,
@@ -1045,7 +1045,7 @@ def build_s3_1_layout(layout: dict, s31_spec: dict, objects_dir: str) -> dict:
             except KeyError:
                 continue
         if not present:
-            raise ValueError(f"S3.1 evacuate: layout has none of dynamic_event.objects {obj_labels}")
+            raise ValueError(f"S3.6 evacuate: layout has none of dynamic_event.objects {obj_labels}")
         items = []
         for slot_idx, (lbl, (obj_type, rec)) in enumerate(present):
             table_pos = [float(v) for v in rec["default_pos"]]
@@ -1066,7 +1066,7 @@ def build_s3_1_layout(layout: dict, s31_spec: dict, objects_dir: str) -> dict:
                 "table_ori": [round(float(v), 6) for v in table_ori],
                 "waypoints": [[round(float(v), 6) for v in pt] for pt in (cavity_pos, front_pos, above_table, table_pos)],
             })
-        app_rec[S3_1_KEY] = {
+        app_rec[S3_DYN_KEY] = {
             "mode": "evacuate",
             "appliance": app_label,
             "open_door": bool(dyn.get("open_door", True)),
@@ -1078,11 +1078,15 @@ def build_s3_1_layout(layout: dict, s31_spec: dict, objects_dir: str) -> dict:
         }
         return out
 
-    raise ValueError(f"S3.1: unsupported dynamic_event.mode {mode!r}")
+    raise ValueError(f"S3.6: unsupported dynamic_event.mode {mode!r}")
+
+
+# 向后兼容旧函数名
+build_s3_1_layout = build_s3_6_layout
 
 
 def _variant_dynamic(args):
-    """``variant --variant S3.1``:按任务 JSON 的 ``S3["S3.1"]`` 从 S1.0-s 布局派生 ``<task>__S3.1_<i>.json``。"""
+    """``variant --variant S3.6``:按任务 JSON 的 ``S3["S3.6"]`` 从 S1.0-s 布局派生 ``<task>__S3.6_<i>.json``。"""
     import glob
     import re
 
@@ -1107,7 +1111,7 @@ def _variant_dynamic(args):
     written = {}
     for path in list_eval_layouts(args.task, config_name, args.eval_seed):
         i = int(os.path.basename(path).rsplit("_", 1)[1].split(".")[0])
-        written[i] = build_s3_1_layout(load_json(path), spec, objects_dir)
+        written[i] = build_s3_6_layout(load_json(path), spec, objects_dir)
     if not written:
         sys.exit(f"[eval_layouts] no {args.task} S1.0-s layout to derive {args.variant} from")
     for p in old:

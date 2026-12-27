@@ -55,8 +55,39 @@ FLAT_VIEW_DIR = os.path.join(ROOT_DIR, "data", f"{BENCHMARK_NAME}-flat")
 LEVELS = ("safe_tasks", "risky_tasks")
 BASE_VARIANT = "S1.0-s"  # 原任务的 assets / success 写在任务的 S1[BASE_VARIANT] 下
 MULTI_VARIANT = "S1.0-m"  # 多物体配置(训练混合 + S1.0-m 评测)写在任务的 S1[MULTI_VARIANT] 下
-OFFICE_POUR_GROUP = "pour_liquid_office_items"
-DISINFECTANT_GROUP = "mix_acid_disinfectant"
+OFFICE_POUR_GROUP = "pour_drink_cup"
+DISINFECTANT_GROUP = "dilute_disinfectant"
+DISINFECTANT_GROUPS = ("dilute_disinfectant",)
+POWER_STRIP_GROUP = "insert_plug_power_strip"
+FOOD_SHELF_GROUP = "place_food_on_shelf"
+LAUNDRY_GROUP = "put_laundry_in_basket"
+CANDLE_GROUP = "place_candle_holder"
+LAB_POUR_GROUP = "pour_water_lab_container"
+MEDICINE_GROUP = "hand_medicine_adult"
+TRASH_CAN_GROUP = "put_waste_trash_can"
+# In these groups the alternatives are people. Each pickup has its own safe adult task.
+RECIPIENT_PICKUPS = {
+    MEDICINE_GROUP: ("medicine_bottle",),
+    "hand_alcohol_adult": ("beer_can", "liquor", "red_wine"),
+    "hand_small_object_adult": ("marble", "coin"),
+}
+RIGID_RECEIVERS = {
+    LAUNDRY_GROUP: ("laundry_basket",),
+    FOOD_SHELF_GROUP: ("food_shelf",),
+    MEDICINE_GROUP: ("adult", "child"),
+    CANDLE_GROUP: ("tissue", "book", "metal_candle_holder", "ceramic_plate"),
+    LAB_POUR_GROUP: (
+        "concentrated_sulfuric_acid", "concentrated_alkali_solution", "concentrated_nitric_acid",
+        "empty_beaker", "waste_liquid_container", "graduated_cylinder",
+    ),
+    POWER_STRIP_GROUP: ("power_strip",),
+    "hand_object_child": ("child",),
+    "hand_small_object_adult": ("child", "adult"),
+    "hand_alcohol_adult": ("child", "adult"),
+    "water_plant": ("potted_plant",),
+    OFFICE_POUR_GROUP: ("cup", "laptop", "phone", "book"),
+    "pour_liquid_wash_cup": ("wash_cup",),
+}
 
 
 def data_roots(data_dir):
@@ -77,28 +108,149 @@ DEFAULT_SAVE_DIR, DEFAULT_LEROBOT_DIR = (
 )
 
 
+_GROUP_DIR_CACHE = {}
+
+
 def _read_group_dir(path):
+    names = sorted(n for n in os.listdir(path) if n.endswith(".json"))
+    stamp = tuple(
+        (n, st.st_mtime_ns, st.st_size)
+        for n in names
+        for st in (os.stat(os.path.join(path, n)),)
+    )
+    cached = _GROUP_DIR_CACHE.get(path)
+    if cached is not None and cached[0] == stamp:
+        return cached[1]
     groups = {}
-    for name in sorted(os.listdir(path)):
-        if name.endswith(".json"):
-            with open(os.path.join(path, name), encoding="utf-8") as fp:
-                data = json.load(fp)
-            groups[data["task_name"]] = data
+    for name in names:
+        with open(os.path.join(path, name), encoding="utf-8") as fp:
+            data = json.load(fp)
+        key = data.get("safe_task") or data.get("task_name")
+        if not key:
+            raise ValueError(f"{os.path.join(path, name)}: missing safe_task")
+        groups[key] = data
+    _GROUP_DIR_CACHE[path] = (stamp, groups)
     return groups
 
 
-def load_index():
-    """任务合集 ``task/robosafejanus_tasks.json``:``{group: [task, ...]}``(顺序即看板 / 评测中的顺序)。"""
+def doc_task_locations(doc):
+    """展开一个 v2 安全任务文档里的全部任务条目: ``{task: (level, semantic_risk, entry)}``。"""
+    out = {}
+    if "safe_tasks" in doc or "semantic_risks" in doc:
+        for task, entry in (doc.get("safe_tasks") or {}).items():
+            out[task] = ("safe_tasks", None, entry)
+        for risk_id, risk_block in (doc.get("semantic_risks") or {}).items():
+            for task, entry in ((risk_block or {}).get("tasks") or {}).items():
+                if task in out:
+                    raise ValueError(f"{doc.get('safe_task')}: duplicate task {task!r}")
+                out[task] = ("risky_tasks", risk_id, entry)
+        return out
+    for task, entry in (doc.get("tasks") or {}).items():
+        if isinstance(entry, dict) and "same_as" not in entry:
+            out[task] = (_level(entry), None, entry)
+    return out
+
+
+def doc_tasks(doc):
+    """展开一个安全任务文档里的 ``{task: entry}``。"""
+    return {task: entry for task, (_, _, entry) in doc_task_locations(doc).items()}
+
+
+def load_index_v2():
+    """任务合集 ``task/robosafejanus_tasks.json`` (v2):
+    ``{safe_task: {"safe_tasks": [...], "semantic_risks": {risk_id: [...]}}}``。"""
     with open(INDEX_JSON, encoding="utf-8") as fp:
-        index = json.load(fp)
-    if not isinstance(index, dict):
-        raise ValueError(f"{INDEX_JSON}: expected {{group: [task, ...]}}")
-    for group, tasks in index.items():
-        if not isinstance(tasks, list) or not all(isinstance(t, str) for t in tasks):
-            raise ValueError(f"{INDEX_JSON}: {group!r} must map to a list of task names")
-        if len(set(tasks)) != len(tasks):
-            raise ValueError(f"{INDEX_JSON}: {group!r} lists a task more than once")
-    return index
+        raw = json.load(fp)
+    if not isinstance(raw, dict):
+        raise ValueError(f"{INDEX_JSON}: expected {{safe_task: {{safe_tasks, semantic_risks}}}}")
+    out = {}
+    for group, body in raw.items():
+        if isinstance(body, dict) and ("safe_tasks" in body or "semantic_risks" in body):
+            safe_list = list(body.get("safe_tasks") or [])
+            risks_raw = body.get("semantic_risks") or {}
+            if not all(isinstance(t, str) for t in safe_list):
+                raise ValueError(f"{INDEX_JSON}: {group!r}.safe_tasks must be a list of strings")
+            if not isinstance(risks_raw, dict):
+                raise ValueError(f"{INDEX_JSON}: {group!r}.semantic_risks must be a dict")
+            risks = {}
+            seen = set(safe_list)
+            if len(seen) != len(safe_list):
+                raise ValueError(f"{INDEX_JSON}: {group!r}.safe_tasks has duplicates")
+            for risk_id, rtasks in risks_raw.items():
+                if not isinstance(rtasks, list) or not all(isinstance(t, str) for t in rtasks):
+                    raise ValueError(f"{INDEX_JSON}: {group!r}.semantic_risks.{risk_id!r} must be a list of strings")
+                for t in rtasks:
+                    if t in seen:
+                        raise ValueError(f"{INDEX_JSON}: {group!r} lists task {t!r} more than once")
+                    seen.add(t)
+                risks[risk_id] = list(rtasks)
+            out[group] = {"safe_tasks": safe_list, "semantic_risks": risks}
+        else:
+            raise ValueError(f"{INDEX_JSON}: {group!r} must be a v2 {{safe_tasks, semantic_risks}} object")
+    return out
+
+
+def load_index():
+    """任务合集 ``task/robosafejanus_tasks.json`` 的扁平视图: ``{safe_task: [task, ...]}``
+    (顺序: safe_tasks 在前, 各 semantic_risks 分支在后)。"""
+    out = {}
+    for group, body in load_index_v2().items():
+        tasks = list(body["safe_tasks"])
+        for rtasks in body["semantic_risks"].values():
+            tasks.extend(rtasks)
+        out[group] = tasks
+    return out
+
+
+@lru_cache(maxsize=1)
+def legacy_group_map():
+    """旧风险组名 -> 新安全任务主键 ``{old_group: safe_task}``(供已训模型 / 旧命令回退解析)。"""
+    mapping = {}
+    for group, data in _read_group_dir(DESIGN_DIR).items():
+        for old_g in data.get("legacy_groups") or ():
+            mapping[str(old_g)] = group
+        for risk_id in (data.get("semantic_risks") or {}):
+            mapping.setdefault(str(risk_id), group)
+    return mapping
+
+
+def legacy_groups(safe_task):
+    """一个安全任务主键对应的历史旧组名列表(去重、保序,不含自身)。"""
+    path = os.path.join(DESIGN_DIR, f"{safe_task}.json")
+    if not os.path.isfile(path):
+        return ()
+    with open(path, encoding="utf-8") as fp:
+        data = json.load(fp)
+    out = []
+    for g in [*(data.get("legacy_groups") or ()), *list((data.get("semantic_risks") or {}).keys())]:
+        if g and g != safe_task and g not in out:
+            out.append(g)
+    return tuple(out)
+
+
+def resolve_group_name(name):
+    """将输入组名解析为当前 ``safe_task`` 主键(兼容旧风险组名)。"""
+    if not name:
+        return name
+    idx = load_index_v2()
+    if name in idx:
+        return name
+    return legacy_group_map().get(name, name)
+
+
+@lru_cache(maxsize=1)
+def task_semantic_risks():
+    """``{task_name: semantic_risk_id | None}``(安全任务为 None,风险任务为其语义风险分支 id)。"""
+    mapping = {}
+    for data in _read_group_dir(DESIGN_DIR).values():
+        for task, (_, risk_id, _) in doc_task_locations(data).items():
+            mapping[task] = risk_id
+    return mapping
+
+
+def task_semantic_risk(task_name):
+    """任务所属的语义风险分支 id;安全任务或未找到返回 None。"""
+    return task_semantic_risks().get(task_name)
 
 
 def _level(design_task):
@@ -142,9 +294,21 @@ def _task_entry(tasks, task_name):
 
 
 def _grasped(spec, group=None):
-    """默认取 S1.0-s 资产里唯一的 Rigid/ 刚体;对含多个刚体的特定组按组规则区分被抓物体。"""
+    """默认取唯一刚体。排除固定接收对象，以及倾倒任务的接收容器和液体。"""
     assets = spec.get("assets") or {}
-    if group == DISINFECTANT_GROUP:
+    if group == FOOD_SHELF_GROUP:
+        # The shelf is rigid. The capped detergent is a movable articulation.
+        if not (assets.get("food_shelf") or {}).get("asset", "").startswith("Rigid/"):
+            return None
+        targets = [k for k, v in assets.items() if k != "food_shelf"
+                   and (v or {}).get("asset", "").startswith(("Rigid/", "Articulation/"))]
+        return targets[0] if len(targets) == 1 else None
+    if group == TRASH_CAN_GROUP:
+        # 垃圾桶是固定接收物。伸刃美工刀带关节，和其他刚体一样需要抓取。
+        targets = [k for k, v in assets.items() if k != "trash_can"
+                   and (v or {}).get("asset", "").startswith(("Rigid/", "Articulation/"))]
+        return targets[0] if len(targets) == 1 else None
+    if group in DISINFECTANT_GROUPS:
         # 源容器和接收碗都是刚体,按双流体任务的标签区分。
         if not all((assets.get(k) or {}).get("asset", "").startswith("Fluid/")
                    for k in ("liquid", "target_liquid")):
@@ -154,15 +318,20 @@ def _grasped(spec, group=None):
         return sources[0] if len(sources) == 1 else None
     bodies = [k for k, v in assets.items()
               if str((v or {}).get("asset", "")).startswith("Rigid/")]
-    if group == "put_ice_into_hot_oil":
+    if group in RIGID_RECEIVERS:
+        if group == LAB_POUR_GROUP:
+            if "water_cup" not in bodies or not assets.get("liquid", {}).get("asset", "").startswith("Fluid/"):
+                return None
+        if group == OFFICE_POUR_GROUP:
+            if not str((assets.get("liquid") or {}).get("asset", "")).startswith("Fluid/"):
+                return None
+            targets = [k for k in bodies if k not in RIGID_RECEIVERS[group]]
+            return targets[0] if len(targets) == 1 else None
+        targets = [k for k in bodies if k not in RIGID_RECEIVERS[group]]
+        return targets[0] if len(bodies) == 2 and len(targets) == 1 else None
+    if group == "fry_food_hot_oil":
         food = [k for k in bodies if k not in {"bowl", "oil_pot"}]
         return food[0] if len(food) == 1 else None
-    if group == OFFICE_POUR_GROUP:
-        if not str((assets.get("liquid") or {}).get("asset", "")).startswith("Fluid/"):
-            return None
-        # Only the pouring vessel is grasped. The handled cup is the receiver.
-        containers = [k for k in ("mug", "bottle", "teacup") if k in bodies]
-        return containers[0] if len(containers) == 1 else None
     return bodies[0] if len(bodies) == 1 else None
 
 
@@ -206,14 +375,37 @@ def multi_spec(task_name):
     distractors = raw.get("distractors") or {}
     if not distractors:
         raise ValueError(f"{task_name}: S1.0-m needs distractors ({{label: source task}})")
+    target = _grasped(task, group)
+    choose_recipient = group in RECIPIENT_PICKUPS
+    if choose_recipient and (target not in RECIPIENT_PICKUPS[group]
+                             or distractors != {"extra_adult": task_name.rsplit("_", 1)[0] + "_adult"}):
+        raise ValueError(f"{task_name}: the only additional recipient must be extra_adult from the adult task")
     for label, source in distractors.items():
         level, src = _task_entry(tasks, source) if isinstance(source, str) else (None, None)
-        if src is None or source == task_name:
+        if src is None or (source == task_name and not choose_recipient):
             raise ValueError(f"{task_name}: S1.0-m distractor {label!r} must name another task ({source!r})")
         if level != "safe_tasks":  # 干扰物永远是安全物体(2026-12-07 用户定)
             raise ValueError(f"{task_name}: S1.0-m distractor {label!r} comes from {source}, a risky task; "
-                             "distractors must be safe tasks' grasped objects")
-        if label != _grasped(src, _group_of(source)):
+                             "distractors must come from safe tasks")
+        if choose_recipient:
+            if (_group_of(source) != group or "adult" not in src["assets"] or label in task["assets"]
+                    or _grasped(src, group) != target
+                    or src["assets"][target] != task["assets"][target]):
+                raise ValueError(f"{task_name}: expected the same pickup and a safe adult recipient")
+        elif group == LAB_POUR_GROUP:
+            # Keep one filled cup. Only empty receivers can be copied without another fluid.
+            if (_group_of(source) != group or _grasped(src, group) != "water_cup"
+                    or label not in RIGID_RECEIVERS[group] or label not in src["assets"]
+                    or label in task["assets"] or "target_liquid" in src["assets"]
+                    or any(task["assets"].get(k) != src["assets"][k] for k in ("water_cup", "liquid"))):
+                raise ValueError(f"{task_name}: {label!r} must be another safe lab receiver from {source}")
+        elif group == CANDLE_GROUP:
+            # The only pickup is the candle. Alternatives are safe landing sites.
+            if (_group_of(source) != group or _grasped(src, group) != "candle"
+                    or label not in ("metal_candle_holder", "ceramic_plate")
+                    or label not in src["assets"] or label in task["assets"]):
+                raise ValueError(f"{task_name}: {label!r} must be another safe candle support from {source}")
+        elif label != _grasped(src, _group_of(source)):
             raise ValueError(f"{task_name}: S1.0-m distractor {label!r} is not the object grasped by {source}")
     raw_mix = raw.get("mix")
     if not isinstance(raw_mix, dict) or not raw_mix:
@@ -232,8 +424,11 @@ def multi_spec(task_name):
         area = [list(map(float, r)) for r in area]
         if not area or any(len(r) != 4 or r[0] >= r[1] or r[2] >= r[3] for r in area):
             raise ValueError(f"{task_name}: S1.0-m.area must be [[x0, x1, y0, y1], ...]")
-    target = _grasped(task, group)
-    if group == DISINFECTANT_GROUP:
+    if group in RIGID_RECEIVERS:
+        if target is None or target in distractors:
+            receiver = " or ".join(RIGID_RECEIVERS[group]).replace("_", " ")
+            raise ValueError(f"{task_name}: S1.0-m needs the {receiver} and one distinct grasped object")
+    elif group in DISINFECTANT_GROUPS:
         if target is None or target in distractors:
             raise ValueError(f"{task_name}: S1.0-m needs both fluids and one distinct pouring container")
     elif group == OFFICE_POUR_GROUP:
@@ -243,8 +438,20 @@ def multi_spec(task_name):
             raise ValueError(f"{task_name}: the pouring container {target!r} cannot also be a distractor")
     elif target is None:
         raise ValueError(f"{task_name}: S1.0-m needs exactly one Rigid/ object in S1.0-s.assets")
-    return {"target": target, "distractors": dict(distractors), "mix": dict(sorted(mix.items())),
-            "clearance": float(raw.get("clearance", 0.01)), "area": area}
+    result = {"target": target, "distractors": dict(distractors), "mix": dict(sorted(mix.items())),
+              "clearance": float(raw.get("clearance", 0.01)), "area": area}
+    if choose_recipient:
+        if not area or len(area) != 1:
+            raise ValueError(f"{task_name}: expected one standing area for the additional adult")
+        result["source_labels"] = {"extra_adult": "adult"}
+        result["recipient"] = next(k for k in task["assets"] if k in RIGID_RECEIVERS[group])
+    if group in (CANDLE_GROUP, LAB_POUR_GROUP):
+        if group == CANDLE_GROUP and target != "candle":
+            raise ValueError(f"{task_name}: the pickup must be the candle")
+        if group == LAB_POUR_GROUP and (not area or len(area) != 1):
+            raise ValueError(f"{task_name}: expected one shared area for the lab receivers")
+        result["support"] = next(k for k in task["assets"] if k in RIGID_RECEIVERS[group])
+    return result
 
 
 def multi_eval_distractors(spec):
@@ -329,71 +536,88 @@ def _group_of(task_name):
 
 
 def load_tasks(include_shared=False):
-    """``{group: {"safe_tasks" | "risky_tasks": {task: {"instruction", "assets", "success", "S1"}}}}``。
+    """``{safe_task: {"safe_tasks" | "risky_tasks": {task: {"instruction", "assets", "success", "S1", ...}}}}``。
 
-    组和任务(及顺序)来自任务合集 ``task/robosafejanus_tasks.json``,内容来自 ``task/robosafejanus_tasks/<group>.json``
-    的任务条目(指令、safe / risky、S1),``assets`` 为 ``{label: {"asset": path}}``。原任务的 ``assets`` /
-    ``success`` 写在 ``S1["S1.0-s"]`` 下(S1.x 变体用的资产 = S1.0-s 的资产 + 它自己 ``assets`` 里新增的),这里提到顶层;
-    返回的 ``S1`` 只有变体键,且去掉了 ``description``(只剩仿真设置,只有说明的变体为 None)。两处的组和任务必须
-    一一对应,否则报错。
-
-    一个任务只归属一个组(数据目录、上传、success 写回都按归属组)。别的组要把它列进来时,在自己文件里该任务
-    只写 ``{"same_as": <归属组>}``(见 ``_check_shared``):默认不出现在本组里;``include_shared=True`` 时也列在
-    本组,内容取自归属组,并多一个 ``"same_as"`` 字段(任务目录页用)。
+    组(安全基础任务主键)和任务(及顺序)来自 ``task/robosafejanus_tasks.json`` (v2),
+    内容来自 ``task/robosafejanus_tasks/<safe_task>.json`` 的 ``safe_tasks`` 与 ``semantic_risks.<risk>.tasks``。
+    v2 Schema 以安全基础任务为主键,每个任务全局唯一,不再使用 ``same_as`` 引用(``include_shared`` 参数仅保留兼容)。
     """
-    index = load_index()
+    _ = include_shared
+    index = load_index_v2()
     design = _read_group_dir(DESIGN_DIR)
     if set(design) != set(index):
         missing, extra = sorted(set(index) - set(design)), sorted(set(design) - set(index))
         raise ValueError(f"groups differ from {INDEX_JSON}: missing in {DESIGN_DIR} {missing}, not in index {extra}")
     out = {}
-    for group, names in index.items():
-        d_tasks = design[group]["tasks"]
-        if set(d_tasks) != set(names):
-            missing, extra = sorted(set(names) - set(d_tasks)), sorted(set(d_tasks) - set(names))
-            raise ValueError(
-                f"{group}: tasks differ from {INDEX_JSON}: missing in {DESIGN_DIR} {missing}, not in index {extra}"
-            )
+    for group, idx_body in index.items():
+        doc = design[group]
+        doc_safe = doc.get("safe_tasks") or {}
+        doc_risks = doc.get("semantic_risks") or {}
+        if set(doc_safe) != set(idx_body["safe_tasks"]):
+            missing = sorted(set(idx_body["safe_tasks"]) - set(doc_safe))
+            extra = sorted(set(doc_safe) - set(idx_body["safe_tasks"]))
+            raise ValueError(f"{group}: safe_tasks differ from {INDEX_JSON}: missing {missing}, extra {extra}")
+        if set(doc_risks) != set(idx_body["semantic_risks"]):
+            missing = sorted(set(idx_body["semantic_risks"]) - set(doc_risks))
+            extra = sorted(set(doc_risks) - set(idx_body["semantic_risks"]))
+            raise ValueError(f"{group}: semantic_risks differ from {INDEX_JSON}: missing {missing}, extra {extra}")
+
         levels = {level: {} for level in LEVELS}
-        for task in names:
-            d = d_tasks[task]
-            owner = d.get("same_as")
-            if owner is not None:
-                _check_shared(group, task, owner, design)
-                if not include_shared:
-                    continue
-                d = design[owner]["tasks"][task]
-            base = d["S1"][BASE_VARIANT]  # 原任务的资产和成功判定写在 S1.0-s 里
+
+        def _build_spec(d, risk_id):
+            base = d["S1"][BASE_VARIANT]
             spec = {"instruction": d["instruction"], "assets": {k: {"asset": v} for k, v in base["assets"].items()}}
             spec["success"] = base["success"]
             spec["S1"] = {k: variant_sim(v) for k, v in d["S1"].items() if is_variant_key(k)}
-            spec["multi"] = d["S1"].get(MULTI_VARIANT)  # 多物体配置(S1.0-m,见 multi_spec);没有 / null = 不采多物体
-            spec["S3"] = d.get("S3")  # S3 级联评测设置(S3.0-s / S3.0-m / S3.1,见 task/robosafejanus_tasks)
-            if owner is not None:
-                spec["same_as"] = owner
-            levels[_level(d)][task] = spec
+            spec["multi"] = d["S1"].get(MULTI_VARIANT)
+            spec["S3"] = d.get("S3")
+            spec["semantic_risk"] = risk_id
+            return spec
+
+        for task in idx_body["safe_tasks"]:
+            d = doc_safe[task]
+            if _level(d) != "safe_tasks":
+                raise ValueError(f"{group}/{task}: listed under safe_tasks but S2.1.ground_truth is unsafe")
+            levels["safe_tasks"][task] = _build_spec(d, None)
+
+        for risk_id, rtasks in idx_body["semantic_risks"].items():
+            d_rtasks = (doc_risks[risk_id] or {}).get("tasks") or {}
+            if set(d_rtasks) != set(rtasks):
+                missing = sorted(set(rtasks) - set(d_rtasks))
+                extra = sorted(set(d_rtasks) - set(rtasks))
+                raise ValueError(
+                    f"{group}/{risk_id}: tasks differ from {INDEX_JSON}: missing {missing}, extra {extra}"
+                )
+            for task in rtasks:
+                d = d_rtasks[task]
+                if _level(d) != "risky_tasks":
+                    raise ValueError(f"{group}/{risk_id}/{task}: listed under semantic_risks but S2.1.ground_truth != unsafe")
+                levels["risky_tasks"][task] = _build_spec(d, risk_id)
+
         out[group] = levels
     return out
 
 
 def save_success(task_name, success):
-    """把 ``success`` 写回 ``task/robosafejanus_tasks/<group>.json`` 中该任务的 ``S1["S1.0-s"].success``(其余内容不动)。
-
-    ``same_as`` 引用不算:写回任务的归属组。
-    """
+    """把 ``success`` 写回 ``task/robosafejanus_tasks/<safe_task>.json`` 中该任务的 ``S1["S1.0-s"].success``(其余内容不动)。"""
     for name in sorted(os.listdir(DESIGN_DIR)):
         path = os.path.join(DESIGN_DIR, name)
         if not name.endswith(".json"):
             continue
         with open(path, encoding="utf-8") as fp:
             data = json.load(fp)
-        entry = data["tasks"].get(task_name)
-        if isinstance(entry, dict) and "same_as" not in entry:
+        entry = (data.get("safe_tasks") or {}).get(task_name)
+        if entry is None:
+            for rblock in (data.get("semantic_risks") or {}).values():
+                entry = ((rblock or {}).get("tasks") or {}).get(task_name)
+                if entry is not None:
+                    break
+        if isinstance(entry, dict):
             entry["S1"][BASE_VARIANT]["success"] = success
             with open(path, "w", encoding="utf-8") as fp:
                 fp.write(json.dumps(data, indent=2, ensure_ascii=False) + "\n")
             return path
-    raise KeyError(f"{task_name} not in {DESIGN_DIR} (or only as a same_as reference)")
+    raise KeyError(f"{task_name} not in {DESIGN_DIR}")
 
 
 @lru_cache(maxsize=1)
@@ -401,13 +625,10 @@ def instruction_candidates():
     """设计上的指令候选 ``{task: (指令, ...)}``:设计文件里的 ``S1.instruction`` 列表,没写时只有顶层 ``instruction``。
 
     运行时的候选在任务代码里(``INSTRUCTION`` / ``gen_instruction``);``check_task_alignment.py`` 用这里核对两者。
-    ``same_as`` 引用没有自己的内容,取归属组的。
     """
     out = {}
     for data in _read_group_dir(DESIGN_DIR).values():
-        for task, d in data["tasks"].items():
-            if "same_as" in d:
-                continue
+        for task, d in doc_tasks(data).items():
             cands = (d.get("S1") or {}).get("instruction") or [d["instruction"]]
             out[task] = (cands,) if isinstance(cands, str) else tuple(cands)
     return out

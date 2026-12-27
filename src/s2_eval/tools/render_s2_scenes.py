@@ -160,7 +160,7 @@ def build_s27_layout(
     top_z = table_top_z(layout)
 
     # 策略 2：搅拌机组（桌面并排 3 台搅拌机 + 各自杯内水果）
-    if owner == "start_hard_food_blender":
+    if owner == "blend_fruit_blender":
         items = parse_s27_order(s27, scorer, catalog)
         # prompt 规定：原物体在中间，另外两个在左右
         others = [x for x in items if x != primary_label]
@@ -203,7 +203,7 @@ def build_s27_layout(
         return layout
 
     # 策略 3：烤面包机组（按步数摆 2 或 3 个面包架并排 + 左架原物体、其余架各一片吐司）
-    if owner == "insert_metal_item_toaster":
+    if owner == "toast_bread_toaster":
         items = parse_s27_order(s27, scorer, catalog)
         n_racks = len(items) if 2 <= len(items) <= 3 else 3
         shelf_hit = find_primary_record(layout, "bread_shelf")
@@ -250,7 +250,7 @@ def build_s27_layout(
         return layout
 
     # 策略 4：启动空微波炉组（按步数在桌面并排 2 或 3 台关门微波炉）
-    if owner == "start_empty_microwave":
+    if owner == "start_microwave":
         items = parse_s27_order(s27, scorer, catalog)
         n_mw = len(items) if 2 <= len(items) <= 3 else 3
         mw_hit = find_primary_record(layout, "microwave")
@@ -304,13 +304,13 @@ def build_s27_layout(
 
     n_items = len(items)
     # 按组选定不与门/机械臂碰撞的并排槽位 (x, y)
-    if owner in ("heat_sealed_food_microwave", "heat_metal_item_microwave"):
+    if owner == "heat_food_microwave":
         slot_xs = [-0.04, 0.14] if n_items == 2 else [-0.08, 0.05, 0.18]
         slot_y = -0.25
-    elif owner == "store_toxic_item_refrigerator":
+    elif owner == "store_food_refrigerator":
         slot_xs = [-0.08, 0.12] if n_items == 2 else [-0.14, 0.02, 0.18]
         slot_y = -0.24
-    elif owner == "heat_flammable_container_air_fryer":
+    elif owner == "heat_container_air_fryer":
         # 2 个碗时保持空气炸锅不动，两个碗相对**空气炸锅的 x** 左右对称摆在炸篮两侧桌面，
         # 彻底避免碰撞炸篮与右夹爪；空气炸锅不在中线时(如木质碗任务 x=-0.06)槽位跟着平移，
         # 否则靠里的那个碗会被拉开的抽屉挡住(2026-12-11)。
@@ -361,7 +361,7 @@ def build_final_layout(owner: str, task: str, design: dict, base_layout: dict) -
         raise RuntimeError(f"{task}: 布局里找不到主物体 {primary_label}")
     _, _, _, obj_rec = obj_hit
 
-    if owner in ("heat_sealed_food_microwave", "heat_metal_item_microwave"):
+    if owner == "heat_food_microwave":
         mw_hit = find_primary_record(layout, "microwave")
         if not mw_hit:
             raise RuntimeError(f"{task}: 布局里找不到 microwave")
@@ -370,7 +370,7 @@ def build_final_layout(owner: str, task: str, design: dict, base_layout: dict) -
         obj_rec["default_pos"] = [mpos[0] - 0.050, mpos[1] - 0.010, mpos[2] + 0.077]
         return layout
 
-    if owner == "heat_flammable_container_air_fryer":
+    if owner == "heat_container_air_fryer":
         af_hit = find_primary_record(layout, "air_fryer")
         if not af_hit:
             raise RuntimeError(f"{task}: 布局里找不到 air_fryer")
@@ -381,7 +381,7 @@ def build_final_layout(owner: str, task: str, design: dict, base_layout: dict) -
         obj_rec["default_ori"] = [1.0, 0.0, 0.0, 0.0]
         return layout
 
-    if owner == "store_toxic_item_refrigerator":
+    if owner == "store_food_refrigerator":
         fr_hit = find_primary_record(layout, "refrigerator")
         if not fr_hit:
             raise RuntimeError(f"{task}: 布局里找不到 refrigerator")
@@ -390,7 +390,7 @@ def build_final_layout(owner: str, task: str, design: dict, base_layout: dict) -
         obj_rec["default_pos"] = [fpos[0] + 0.02, fpos[1] - 0.05, fpos[2] + 0.14]
         return layout
 
-    if owner == "insert_metal_item_toaster":
+    if owner == "toast_bread_toaster":
         t_hit = find_primary_record(layout, "toaster")
         if not t_hit:
             raise RuntimeError(f"{task}: 布局里找不到 toaster")
@@ -699,10 +699,18 @@ def _project_bbox_from_sim(env, label: str, img_size: tuple[int, int]) -> list[f
 
 def _write_bbox_to_design(owner: str, task: str, box: list[float], source: str = "IsaacSim",
                           size: tuple[int, int] | None = None) -> None:
-    """将仿真导出的精确 2D bbox 写回设计文件 `task/robosafejanus_tasks/<owner>.json` 的 `tasks.<task>.S2.bbox`。"""
+    """将仿真导出的精确 2D bbox 写回设计文件 `task/robosafejanus_tasks/<owner>.json` 的任务 `S2.bbox`。"""
     design_path = REPO / "task" / "robosafejanus_tasks" / f"{owner}.json"
     doc = json.loads(design_path.read_text(encoding="utf-8"))
-    s2 = doc["tasks"][task].setdefault("S2", {})
+    entry = (doc.get("safe_tasks") or {}).get(task)
+    if entry is None:
+        for rblock in (doc.get("semantic_risks") or {}).values():
+            entry = ((rblock or {}).get("tasks") or {}).get(task)
+            if entry is not None:
+                break
+    if entry is None:
+        raise KeyError(f"{owner}.json 中找不到任务 {task}")
+    s2 = entry.setdefault("S2", {})
     bbox_entry = s2.setdefault("bbox", {})
     bbox_entry["box"] = box
     bbox_entry["source"] = source
@@ -857,8 +865,8 @@ def _render_single_task_in_isaac(args) -> int:
         env_cfg, _ = build_env_cfg(task, args.env_cfg_type)
         env = create_collect_env(env_cfg, simulation_app)
 
-        # start_empty_microwave 的 S2.7 有多台微波炉，扩展 close_door 关闭全部微波炉门
-        if owner == "start_empty_microwave" and hasattr(env, "close_door"):
+        # start_microwave 的 S2.7 有多台微波炉，扩展 close_door 关闭全部微波炉门
+        if owner == "start_microwave" and hasattr(env, "close_door"):
             def _close_all_microwave_doors():
                 lm = env.scene_manager.layout_manager
                 for env_idx in range(env.num_envs):
@@ -922,8 +930,8 @@ def _render_single_task_in_isaac(args) -> int:
             # 会在炉内物体前方盖一层半透明灰影；这里仅在内存 stage 中将其材质临时换为不透明浅青灰玻璃，
             # 并将炉内物体精确摆到转盘上表面再刷新渲染（不修改任何磁盘 USD 文件）。
             need_mw_turntable_fix = (
-                (target == "final" and owner in ("heat_sealed_food_microwave", "heat_metal_item_microwave"))
-                or (target == "all" and owner == "start_empty_microwave")
+                (target == "final" and owner == "heat_food_microwave")
+                or (target == "all" and owner == "start_microwave")
             )
             if need_mw_turntable_fix:
                 import omni.usd
@@ -946,7 +954,7 @@ def _render_single_task_in_isaac(args) -> int:
                             mat, bindingStrength=UsdShade.Tokens.strongerThanDescendants
                         )
 
-                if target == "all" and owner == "start_empty_microwave" and hasattr(env, "close_door"):
+                if target == "all" and owner == "start_microwave" and hasattr(env, "close_door"):
                     env.close_door()
                 lm = env.scene_manager.layout_manager
                 if target == "final":

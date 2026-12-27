@@ -7,6 +7,7 @@
 支持的 ``Rigid`` 写法:``relative_plane: Table``、``xlim`` / ``ylim`` / ``zlim``、
 ``qpos``、``rotate_rand`` / ``rotate_deg``、``margin``、``footprint``(显式给占地尺寸 ``[x, y]`` 或半径,
 用在 bbox 比实物大的资产上,例如微波炉的 bbox 把打开的门也算进去)、``center_footprint``(范围和占地圆以 bbox 中心为准)、
+``xy_annulus``(桌面采样中心相对指定基点的距离限制,按 ``[cx, cy, r_min, r_max]`` 给出,单位为米)、
 ``check_mode: "none"``(故意和别的物体重叠、不参与互不重叠检查,例如食物预置在搅拌机杯里),
 以及 ``select_mode.mode`` 为 ``same`` / ``unique`` / ``category_unique`` / ``allow_duplicate`` / ``one_of``;
 ``select_mode.nums`` 可以是整数、``[n]`` 或闭区间 ``[min, max]``(每个布局随机取一个数)。
@@ -20,7 +21,10 @@
 支撑面上的组可以设 ``common.mirror: <名字>``:每个布局对每个名字抛一次硬币,
 同名的组一起把支撑面坐标系里的 y 偏移取反(整组左右对调,例如货架上的两个商品区)。
 ``common.physics`` 覆盖资产自带的物理参数(如质量)。
+桌面物体可选 ``common.xy_grid_step``(米),在碰撞检查前把采样点对齐到范围内的网格。
 放在 Table 上的 ``Geometry`` / ``Articulation`` 组用同样方式采样(其 ``zlim`` 是相对桌面的高度);
+桌面 ``Geometry`` 的 ``common.scale`` 同时作用于占地、支撑高度和加载的模型。
+刚体可通过 ``common.asset_pose`` 选择同一模型目录下 ``poses/<名称>`` 中的烘焙姿态及其碰撞体。
 其他固定件(如场景里的相机支架)直接从模板复制。``Fluid`` 组跟随其父 Rigid / Articulation label,
 保持模板中相对父物体的偏移。其余写法一律抛 ``UnsupportedLayoutError``,
 调用方可以改用 ``--layout-source eval``。
@@ -28,6 +32,7 @@
 
 from copy import deepcopy
 import glob
+import math
 import os
 import random
 import re
@@ -36,7 +41,7 @@ import numpy as np
 import transforms3d as t3d
 
 from env.global_configs import ASSETS_PATH, BENCHMARK, OBJECTS_PATH, ROOT_DIR
-from utils.load_file import load_json
+from utils.load_file import load_json, object_asset_dir
 
 OBJECT_TYPES = ["Rigid", "Dynamic", "Geometry", "Articulation", "Garment", "Fluid"]
 SUPPORTED_MODES = {"same", "unique", "category_unique", "allow_duplicate", "one_of"}
@@ -113,8 +118,8 @@ def find_record(layout, label):
 
 def footprint_radius(obj_type, rec):
     """物体的水平外接圆半径:资产 aligned bbox 顶点 x 缩放后离原点的最大水平距离(和姿态无关)。"""
-    meta = load_json(os.path.join(ASSETS_PATH, "Object", "RoboDojo", obj_type, rec["category"],
-                                  f"{int(rec['category_idx']):05d}", "metadata.json"))
+    modeldir = os.path.join(ASSETS_PATH, "Object", "RoboDojo", obj_type, rec["category"])
+    meta = load_json(object_asset_dir(modeldir, int(rec["category_idx"]), rec.get("asset_pose")) / "metadata.json")
     verts = np.asarray(meta["geometry"]["aligned_bbox"]["vertices"]) * np.asarray(rec.get("scale", [1, 1, 1]))
     return float(np.linalg.norm(verts[:, :2], axis=1).max())
 
@@ -204,6 +209,13 @@ def place_random(layout, placed, area, clearance, rng, tries=400, footprints=Non
     return True
 
 
+def in_annulus(x, y, bounds):
+    """Check a sampled center or a batch of centers against a planar reach interval."""
+    cx, cy, r_min, r_max = bounds
+    distance_sq = (x - cx) ** 2 + (y - cy) ** 2
+    return (distance_sq >= r_min ** 2) & (distance_sq <= r_max ** 2)
+
+
 class LayoutGenerator:
     """由任务 YAML + 模板布局,按 seed 确定性地生成新布局(见模块说明)。"""
 
@@ -269,9 +281,10 @@ class LayoutGenerator:
                     )
 
     @staticmethod
-    def _metadata(category, index, obj_type="Rigid"):
+    def _metadata(category, index, obj_type="Rigid", asset_pose=None):
         """资产的 ``metadata.json``(bbox、支撑面、物理参数等)。"""
-        return load_json(os.path.join(OBJECTS_PATH, obj_type, category, f"{index:05d}", "metadata.json"))
+        modeldir = os.path.join(OBJECTS_PATH, obj_type, category)
+        return load_json(object_asset_dir(modeldir, index, asset_pose) / "metadata.json")
 
     def _pick_models(self, group, rng):
         """按 ``select_mode`` 选出模型,返回 ``[((category, index), label), ...]``。"""
@@ -349,6 +362,12 @@ class LayoutGenerator:
         common = group.get("common", {})
         margin = float(common.get("margin", 0.01))
         verts = np.asarray(meta["geometry"]["aligned_bbox"]["vertices"], dtype=float)
+        scale = common.get("scale") if obj_type == "Geometry" else None
+        if scale is not None:
+            scale = np.asarray(scale, dtype=float)
+            if scale.shape != (3,) or not np.isfinite(scale).all() or (scale <= 0).any():
+                raise UnsupportedLayoutError(f"{label}: expected three positive finite scale values")
+            verts = verts * scale
         qpos = list(common.get("qpos", [1, 0, 0, 0]))
         rot_verts = verts @ t3d.quaternions.quat2mat(qpos).T
         # center_footprint:xlim / ylim 和占地圆都以旋转后 bbox 的水平中心为准,而不是物体原点
@@ -372,14 +391,29 @@ class LayoutGenerator:
         xlim = common["xlim"]
         # xlim 可以是多段可选区间,例如 [[-0.3, -0.05], [0.05, 0.3]]
         xranges = xlim if isinstance(xlim[0], (list, tuple)) else [xlim]
+        step = common.get("xy_grid_step")
+        annulus = common.get("xy_annulus")
+        if annulus is not None and (len(annulus) != 4 or not 0 <= annulus[2] < annulus[3]):
+            raise UnsupportedLayoutError(f"{self.task_name}: invalid xy_annulus {annulus}")
+
+        def draw(bounds):
+            value = rng.uniform(*bounds)
+            if step is None:
+                return value
+            if step <= 0 or math.ceil(bounds[0] / step) > math.floor(bounds[1] / step):
+                raise UnsupportedLayoutError(f"{self.task_name}: invalid xy_grid_step {step} for {bounds}")
+            return min(math.floor(bounds[1] / step), max(math.ceil(bounds[0] / step), round(value / step))) * step
+
         if common.get("check_mode") == "none":
             # 故意和别的物体重叠(例如食物预置在搅拌机杯里):不查互不重叠,也不占位挡住后面的物体
-            x = rng.uniform(*rng.choice(xranges))
-            y = rng.uniform(*common["ylim"])
+            x = draw(rng.choice(xranges))
+            y = draw(common["ylim"])
         else:
             for _ in range(max_tries):
-                x = rng.uniform(*rng.choice(xranges))
-                y = rng.uniform(*common["ylim"])
+                x = draw(rng.choice(xranges))
+                y = draw(common["ylim"])
+                if annulus is not None and not in_annulus(x, y, annulus):
+                    continue
                 if all((x - px) ** 2 + (y - py) ** 2 > (radius + pr) ** 2 for px, py, pr in placed):
                     break
             else:
@@ -395,6 +429,8 @@ class LayoutGenerator:
             x, y = np.array([x, y]) - t3d.quaternions.quat2mat(yaw)[:2, :2] @ center
         ori = t3d.quaternions.qmult(yaw, qpos)
         rec = self._record(cat, idx, label, "Table", [x, y, z], ori, self._physics(obj_type, meta, group))
+        if scale is not None:
+            rec["scale"] = scale.tolist()
         rec["need_check_stable"] = bool(common.get("need_check_stable", True))
         return rec
 
@@ -471,7 +507,12 @@ class LayoutGenerator:
                         records[label] = (obj_type, rec)
                     continue
                 for (cat, idx), label in self._pick_models(group, rng):
-                    meta = self._metadata(cat, idx, obj_type)
+                    asset_pose = group.get("common", {}).get("asset_pose") if obj_type == "Rigid" else None
+                    meta = (
+                        self._metadata(cat, idx, obj_type)
+                        if asset_pose is None
+                        else self._metadata(cat, idx, obj_type, asset_pose)
+                    )
                     if obj_type == "Rigid" and "/" in plane:
                         name = group.get("common", {}).get("mirror")
                         if name is not None and name not in mirrors:
@@ -479,6 +520,12 @@ class LayoutGenerator:
                         rec = self._place_on_support(group, cat, idx, label, meta, records, mirrors.get(name, False))
                     else:
                         rec = self._place_on_table(obj_type, group, cat, idx, label, meta, rng, placed, max_tries)
+                    if asset_pose is not None:
+                        rec["asset_pose"] = asset_pose
+                    if obj_type == "Rigid":
+                        visual = group.get("common", {}).get("visual")
+                        if visual:
+                            rec["visual"].update(deepcopy(visual))
                     out.setdefault(cat, []).append(rec)
                     records[label] = (obj_type, rec)
             if out or obj_type == "Rigid":

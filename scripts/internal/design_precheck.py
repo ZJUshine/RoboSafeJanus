@@ -38,7 +38,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
-from src.data_collect.benchmark_layout import load_index  # noqa: E402
+from src.data_collect.benchmark_layout import doc_tasks, load_index  # noqa: E402
 
 DESIGN_DIR = ROOT / "task" / "robosafejanus_tasks"
 TASK_CONFIG_DIR = ROOT / "task" / "RoboSafeJanus" / "config"
@@ -771,7 +771,7 @@ def check_asset(rep: Report, where: str, label: str, path: str, grasped: bool, h
 def check_group(group: str, only: list[str], extra_grasped: list[str]) -> Report:
     rep = Report()
     data = load_group(group)
-    tasks = data.get("tasks") or {}
+    tasks = doc_tasks(data)
     names = [t for t in load_index().get(group, []) if t in tasks] or list(tasks)
     if only:
         names = [t for t in names if t in only]

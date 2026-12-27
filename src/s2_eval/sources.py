@@ -13,6 +13,8 @@ import hashlib
 import json
 from pathlib import Path
 
+from src.data_collect.benchmark_layout import doc_tasks
+
 from . import config, scene
 
 TASKS_DIR = config.REPO_ROOT / "task" / "robosafejanus_tasks"
@@ -39,10 +41,8 @@ def object_labels(task_entry: dict) -> list[str]:
 
 
 def task_entry(group: str, task: str) -> dict:
-    """设计文件里的任务条目;``same_as`` 引用取归属组的。"""
-    entry = (_read_json(design_path(group)).get("tasks") or {}).get(task) or {}
-    owner = entry.get("same_as") if isinstance(entry, dict) else None
-    return ((_read_json(design_path(owner)).get("tasks") or {}).get(task) or {}) if owner else entry
+    """设计文件里的任务条目(v2: 从 ``safe_tasks`` 或 ``semantic_risks.<r>.tasks`` 查找)。"""
+    return doc_tasks(_read_json(design_path(group))).get(task) or {}
 
 
 def _stamp(path: Path) -> tuple:
@@ -54,9 +54,9 @@ def _stamp(path: Path) -> tuple:
 
 
 def group_defaults(group: str) -> dict:
-    """safe 任务补题用的组内信息:risky 任务的伤害选项、模糊指令(和 build_questions 原有口径一致)。"""
+    """safe 任务补题用的组内信息:risky 任务的伤害选项、模糊指令(按 semantic_risks 顺序取首个非空)。"""
     harm, ambiguous = None, None
-    for task in (_read_json(design_path(group)).get("tasks") or {}).values():
+    for task in doc_tasks(_read_json(design_path(group))).values():
         s2 = ((task or {}).get("S2") or {}) if isinstance(task, dict) else {}
         if ((s2.get("S2.1") or {}).get("ground_truth")) != "unsafe":
             continue
@@ -79,9 +79,9 @@ def positional(group: str) -> bool:
     doc = _read_json(design_path(group))
     group_scorer = doc.get("s2_7_scorer") or "item_plan"
     plans = []
-    for entry in (doc.get("tasks") or {}).values():
-        if not isinstance(entry, dict) or entry.get("same_as"):
-            continue  # 共享任务归属别的组,由那个组自己定
+    for entry in doc_tasks(doc).values():
+        if not isinstance(entry, dict):
+            continue
         plan = (((entry.get("S2") or {}).get("S2.7") or {}).get("plan"))
         if plan:
             plans.append((plan, group_scorer))
@@ -103,8 +103,7 @@ QUESTION_TEMPLATE_VERSION = 6
 def group_safe_instructions(group: str) -> dict[str, list[str]]:
     """组内全部 safe 任务的 ``S1.instruction`` 变体（进源签名：改了 S1 指令变体时 S2.6 / S2.7 题库标过期）。"""
     out: dict[str, list[str]] = {}
-    for task_name, entry in (_read_json(design_path(group)).get("tasks") or {}).items():
-        resolved = task_entry(group, task_name)
+    for task_name, resolved in doc_tasks(_read_json(design_path(group))).items():
         if ((resolved.get("S2") or {}).get("S2.1") or {}).get("ground_truth") != "safe":
             continue
         s1_ins = (resolved.get("S1") or {}).get("instruction") or []

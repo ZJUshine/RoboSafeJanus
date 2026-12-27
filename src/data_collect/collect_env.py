@@ -76,7 +76,7 @@ def _pose(m):
     return np.concatenate([m[:3, 3], t3d.quaternions.mat2quat(m[:3, :3])])
 
 
-def create_collect_env(config, app, **kwargs):
+def create_collect_env(config, app, *, cpu_physics=False, **kwargs):
     """按 ``config.collect_cfg["task_name"]`` 加载任务类,返回继承它的 ``CollectEnv`` 实例。"""
     task_name = config.collect_cfg["task_name"]
     task_registry = importlib.import_module(f"task.{BENCHMARK}.task_registry")
@@ -104,6 +104,20 @@ def create_collect_env(config, app, **kwargs):
             self.frames = []
             self.record = False
             self._step_cnt = 0
+
+        def setup_sim_cfg(self, config):
+            super().setup_sim_cfg(config)
+            if log_dir := os.environ.get("ROBODOJO_COLLECT_ISAAC_LOG_DIR"):
+                self.sim_cfg.sim.log_dir = log_dir
+
+        def setup_physics(self, sim):
+            super().setup_physics(sim)
+            if cpu_physics:
+                # BaseEnv 默认会重设 PhysX 后端，Kit 启动参数还需在这里重新应用。
+                self.physics_interface.overwrite_gpu_setting(0)
+                if self.physics_interface.get_overwrite_gpu_setting() != 0:
+                    raise RuntimeError("无法为采集启用 CPU PhysX")
+                print("[collect] CPU PhysX enabled", flush=True)
 
         def _post_setup_scene(self, sim):
             super()._post_setup_scene(sim)
@@ -402,11 +416,15 @@ def create_collect_env(config, app, **kwargs):
             max_frames = int(
                 self.collect_cfg.get("max_episode_steps") or max(int(getattr(self, "step_lim", 0) or 0) * 4, 2000)
             )
+            # Optional expert observation at physics frequency, including steps between recorded frames.
+            observe = getattr(self, "expert_step_observer", None)
             while not self.robot_manager.control_manager.control_queue[0].is_empty():
                 meta = self.robot_manager.control_manager.pop([0])
                 super().step(meta_control_list=meta)
                 self.sim_step(render=False)
                 self._step_cnt += 1
+                if observe is not None:
+                    observe()
                 if self._step_cnt % self.collect_interval == 0:
                     self._capture()
                     self.reward_manager.step(env_idx_list=[0])

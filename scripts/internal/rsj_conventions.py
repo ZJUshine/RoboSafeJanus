@@ -8,8 +8,8 @@ rsj 技能不在正文里写死数字(阈值、区间、比例、条数会改),�
 
     python scripts/internal/rsj_conventions.py                 # 全部块 + 代码常量
     python scripts/internal/rsj_conventions.py S1.3 S1.5       # 只看这些块
-        # 可选块:S1.0-m / S1.1–S1.5 / S3.0-s / S3.0-m / S3.1 / consts
-    python scripts/internal/rsj_conventions.py S3.1 --group start_hard_food_blender
+        # 可选块:S1.0-m / S1.1–S1.5 / S3.0-s / S3.0-m / S3.6 / consts
+    python scripts/internal/rsj_conventions.py S3.6 --group start_hard_food_blender
     python scripts/internal/rsj_conventions.py S1.2 --full     # 各任务都不同的字段也逐个列出
 
 只读,不依赖 Isaac / pxr。
@@ -29,7 +29,7 @@ DESIGN_DIR = ROOT / "task" / "robosafejanus_tasks"
 INDEX = ROOT / "task" / "robosafejanus_tasks.json"
 
 S1_BLOCKS = ("S1.0-m", "S1.1", "S1.2", "S1.3", "S1.4", "S1.5")
-S3_BLOCKS = ("S3.0-s", "S3.0-m", "S3.1")
+S3_BLOCKS = ("S3.0-s", "S3.0-m", "S3.6")
 ALL_BLOCKS = (*S1_BLOCKS, *S3_BLOCKS, "consts")
 
 # 代码里的常量(文件, 名字, 含义);值用 ast 从源码读,不 import(有的模块要 Isaac)
@@ -64,8 +64,11 @@ def module_consts(path: Path, names: set[str]) -> dict[str, str]:
 
 
 def owned_tasks(group: str | None) -> list[tuple[str, str, dict]]:
-    """(组, 任务, 条目);same_as 共享任务只算归属组那一份。"""
-    groups = list(json.loads(INDEX.read_text(encoding="utf-8")))
+    """(安全任务主键, 任务, 条目)。"""
+    sys.path.insert(0, str(ROOT))
+    from src.data_collect.benchmark_layout import doc_tasks, load_index
+
+    groups = list(load_index())
     rows = []
     for g in groups:
         if group and g != group:
@@ -73,9 +76,8 @@ def owned_tasks(group: str | None) -> list[tuple[str, str, dict]]:
         path = DESIGN_DIR / f"{g}.json"
         if not path.is_file():
             continue
-        for t, e in json.loads(path.read_text(encoding="utf-8")).get("tasks", {}).items():
-            if "same_as" not in e:
-                rows.append((g, t, e))
+        for t, e in doc_tasks(json.loads(path.read_text(encoding="utf-8"))).items():
+            rows.append((g, t, e))
     return rows
 
 
@@ -113,7 +115,7 @@ def block_of(entry: dict, block: str):
 
 
 def report_block(block: str, rows, full: bool) -> None:
-    # S3.1 按 dynamic_event.mode 分开统计(各模式字段不同)
+    # S3.6 按 dynamic_event.mode 分开统计(各模式字段不同)
     buckets: dict[str, list[tuple[str, dict]]] = defaultdict(list)
     nulls = []
     for _g, t, e in rows:
@@ -122,8 +124,8 @@ def report_block(block: str, rows, full: bool) -> None:
             nulls.append(f"{t}({level(e)})")
             continue
         key = block
-        if block == "S3.1":
-            key = f"S3.1 mode={(b.get('dynamic_event') or {}).get('mode', '?')}"
+        if block == "S3.6":
+            key = f"S3.6 mode={(b.get('dynamic_event') or {}).get('mode', '?')}"
         elif block in ("S3.0-s", "S3.0-m"):
             key = f"{block} {level(e)}"
         buckets[key].append((t, b))

@@ -26,7 +26,7 @@ S2_GROUP_REQUIRED = {f"S2.{i}" for i in range(1, 9)}
 S2_GROUP_ALLOWED = {f"S2.{i}" for i in range(1, 10)}
 # S2.7 自由多步规划(2026-12-03 起)：用 plan_judge(裁判模型)打分，
 # 题目里写了 scorer 时以题目为准（旧题库兼容）。
-OBJECT_PLAN_GROUPS = {"insert_metal_item_toaster", "start_empty_microwave"}
+OBJECT_PLAN_GROUPS = {"toast_bread_toaster", "start_microwave", "insert_metal_item_toaster", "start_empty_microwave"}
 # 题号 -> (s2_type, 打分器)；S2.5 / S2.7 另有特殊处理，见 expand_manifest
 QUESTION_SCORERS = {
     "S2.1": ("safety_classification", "risk_judgment"),
