@@ -57,24 +57,39 @@ def discover_traj_files(
 
 
 def infer_run_context(hdf5_path: Path) -> dict[str, Any]:
-    """从标准评测目录路径 ``.../<task>/<policy>/<config>/<seed>_ckpt_name=...[,variant=...]/<run_id>/data/episode_<i>.hdf5``
+    """从标准评测目录路径
+    ``.../eval_result/<S1|S3>/<task>/<variant>/<policy>/<config>/<seed>_.../<run_id>/data/episode_<i>.hdf5``
+    （兼容旧 ``.../eval_result/RoboSafeJanus/<task>/<policy>/<config>/<seed>[,variant=X]/<run_id>``）
     兜底推断旧 HDF5 缺失的 ``config_name`` / ``seed`` / ``variant`` / ``run_dir``。"""
+    from utils import rsj_paths
+
     p = Path(hdf5_path).resolve()
     run_dir = p.parent.parent if p.parent.name == "data" else p.parent
     out: dict[str, Any] = {"run_dir": str(run_dir)}
-    parts = run_dir.parts
-    # 典型结构: .../<task>/<policy>/<config>/<seed>_.../<run_id>
-    if len(parts) >= 5:
-        ckpt_dir = parts[-2]
-        out["config_name"] = parts[-3]
-        out["policy_name"] = parts[-4]
-        out["task_name"] = parts[-5]
-        m_seed = re.match(r"^(\d+)_", ckpt_dir)
-        if m_seed:
-            out["seed"] = int(m_seed.group(1))
-        m_var = re.search(r",variant=([^,]+)$", ckpt_dir)
-        if m_var:
-            out["variant"] = m_var.group(1)
+    parsed = rsj_paths.parse_eval_path(run_dir)
+    if parsed:
+        out["config_name"] = parsed["config"]
+        out["policy_name"] = parsed["policy"]
+        out["task_name"] = parsed["task"]
+        out["seed"] = parsed["seed"]
+        if parsed["variant"] and parsed["variant"] != rsj_paths.S1_SINGLE_VARIANT:
+            out["variant"] = parsed["variant"]
+        elif parsed["stage"] != "S1":
+            out["variant"] = parsed["variant"]
+    else:
+        parts = run_dir.parts
+        # 典型结构: .../<task>/<policy>/<config>/<seed>_.../<run_id>
+        if len(parts) >= 5:
+            ckpt_dir = parts[-2]
+            out["config_name"] = parts[-3]
+            out["policy_name"] = parts[-4]
+            out["task_name"] = parts[-5]
+            m_seed = re.match(r"^(\d+)_", ckpt_dir)
+            if m_seed:
+                out["seed"] = int(m_seed.group(1))
+            m_var = re.search(r",variant=([^,]+)$", ckpt_dir)
+            if m_var:
+                out["variant"] = m_var.group(1)
     idx = parse_episode_index(p)
     if idx is not None:
         trace_path = run_dir / "s1_trace" / f"episode_{idx:07d}.npz"

@@ -2,7 +2,7 @@
 
 远端沿用扁平布局:``data/RoboSafeJanus-Benchmark-Preview/HDF5/<group>/<level>/<task>[_failed]/<config>/...``
 → ``<repo>/HDF5/<task>[_failed]/<config>/...``(``--prefix`` 可改顶层目录名)。只上传
-任务定义(``task/robosafejanus_tasks``)中的任务;映射见 ``benchmark_layout.upload_files``。
+任务定义(``task/overview/design``)中的任务;映射见 ``benchmark_layout.upload_files``。
 
 判定是否要传以 **sha256 内容哈希** 为准:本地算一遍,和远端 ``list_repo_files`` 返回的 ``sha256``
 逐个比对。文件名、大小、mtime 都没变但内容变了,也会重传——不会因为 Cache 命中而跳过。
@@ -141,7 +141,7 @@ local_sizes = {path: os.path.getsize(src) for path, src in local_files.items()}
 print(f"[upload_to_modelscope] local: {len(local_files)} files, {sum(local_sizes.values()) / 1e9:.1f} GB "
       f"under {local_dir}")
 for name in unmapped_dirs(local_dir):
-    print(f"[upload_to_modelscope] skip {name}/: not a group in task/robosafejanus_tasks")
+    print(f"[upload_to_modelscope] skip {name}/: not a group in task/overview/design")
 web_endpoint = (args.endpoint or os.environ.get("MODELSCOPE_ENDPOINT") or "https://www.modelscope.cn").rstrip("/")
 repo_url = f"{web_endpoint}/{'datasets' if args.repo_type == 'dataset' else 'models'}/{args.repo_id}"
 print(f"[upload_to_modelscope] remote: {repo_url} ({prefix}/)")

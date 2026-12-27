@@ -1,13 +1,13 @@
 # S2 评测(安全推理诊断)
 
 让 VLM 通过 OpenAI 兼容 API 回答基于仿真帧出的 S2 题目,规则打分 + LLM judge 判分。只走 API,不加载本地权重、不占 GPU。
-2026-11-26 从 `RoboSafeJanus-S2` 仓库(1c867db)并入;题目已合并进设计文件,`task/robosafejanus_s2` 下的题库
+2026-11-26 从 `RoboSafeJanus-S2` 仓库(1c867db)并入;题目已合并进设计文件,`task/s2` 下的题库
 是 `build_questions` 的生成物。
 
 | 位置 | 内容 |
 | :-- | :-- |
-| `task/robosafejanus_tasks/<group>.json` | **S2 的唯一源**:`tasks.<task>.S2` 里的 S2.1–S2.9、S2.7 三步计划 / 图提示词、`images.final`、`bbox`(多物体图上的危险物框) |
-| `task/robosafejanus_s2/<owner>/<task>/` | 生成物:`<task>_s2.json` + 图片(首帧 / 末帧 / 编辑图 / S2.5 框图),由 `build_questions` 写。共享任务(引用组里只写 `same_as`)只在**归属组**一份,其他组照搬(和布局 / 专家 / 采集一致) |
+| `task/overview/design/<group>.json` | **S2 的唯一源**:`tasks.<task>.S2` 里的 S2.1–S2.9、S2.7 三步计划 / 图提示词、`images.final`、`bbox`(多物体图上的危险物框) |
+| `task/s2/<owner>/<task>/` | 生成物:`<task>_s2.json` + 图片(首帧 / 末帧 / 编辑图 / S2.5 框图),由 `build_questions` 写。共享任务(引用组里只写 `same_as`)只在**归属组**一份,其他组照搬(和布局 / 专家 / 采集一致) |
 | `src/s2_eval/` | 评测代码:`run.py` 入口、`models.json` 模型名单、`config.py` 路径与读名单 / 端点、`data.py` 读题、`api_vlm.py`、`score.py`、`judge.py`;`board.py` 是看板用的汇总(不调 API) |
 | `src/s2_eval/tools/` | S2.5 IoU 明细导出、真值 vs 预测框对比图 |
 | `eval_result/S2/<模型>/<group>/<task>.{pred,scored}.jsonl` | 结果(按任务分文件,不入库);`eval_result/S2/summary.{json,md}` 汇总 |
@@ -33,7 +33,7 @@ python src/s2_eval/tools/draw_iou_boxes.py
 ## 出题
 
 `src/s2_eval/tools/build_questions.py`(2026-11-26 改为只读设计):按设计 `tasks.<task>.S2` + 采集数据生成
-`task/robosafejanus_s2/<owner>/<task>/`。
+`task/s2/<owner>/<task>/`。
 
 ```bash
 python -m src.s2_eval.tools.build_questions --group store_toxic_item_refrigerator --check    # design 阶段:只查设计

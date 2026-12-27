@@ -4,12 +4,12 @@
 S2.5 评分看模型给的框与真值框 IoU >= 0.5；真值框是多物体图 ``cam_head_all.png`` 上的「原图像素 xyxy」
 （2026-12-08 起 S2.4 / S2.5 都出在多物体图上；正常流程由 ``render_s2_scenes.py --targets all`` 从仿真实例分割
 精确导出，本工具只在仿真导不出框时兜底），写在设计文件
-``task/robosafejanus_tasks/<owner>.json`` 的 ``tasks.<task>.S2.bbox``：
+``task/overview/design/<owner>.json`` 的 ``tasks.<task>.S2.bbox``：
 
 - ``query`` 是给检测用的物体描述(如 ``"bleach bottle"``)，由 rsj-s2 写；描述和画面差太远时
   可以加 ``prompts`` 列表，检测时依次尝试并取最高分，``query`` 仍保留给人看。
 - 检测结果写回同一个 ``bbox`` 的 ``box`` / ``source``，然后重跑
-  ``src/s2_eval/tools/build_questions.py`` 把框带进 ``task/robosafejanus_s2/<owner>/<task>/<task>_s2.json``
+  ``src/s2_eval/tools/build_questions.py`` 把框带进 ``task/s2/<owner>/<task>/<task>_s2.json``
   (并删掉 ``.draft.json``)。``--promote`` 会顺手做这一步。
 - 没有 ``query`` 的任务按 S2.5 / S2.4 的危险物 id 经 ``DEFAULT_PROMPTS`` 生成提示词
   (新物体没收录时把下划线换成空格)。
@@ -45,7 +45,7 @@ import subprocess
 import sys
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-S2_ROOT = REPO_ROOT / "task" / "robosafejanus_s2"
+S2_ROOT = REPO_ROOT / "task" / "s2"
 sys.path.insert(0, str(REPO_ROOT / "scripts" / "internal"))
 import rsj_pipeline as rp  # noqa: E402
 

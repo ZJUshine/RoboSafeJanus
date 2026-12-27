@@ -163,7 +163,7 @@ def make_multi_layout_getter(get_layout, env_cfg, task_name, cfg_name):
 
     spec = multi_spec(task_name)
     if spec is None:
-        raise ValueError(f"{task_name}: no multi block in task/robosafejanus_tasks; write one with /rsj-design-s1")
+        raise ValueError(f"{task_name}: no multi block in task/overview/design; write one with /rsj-design-s1")
     scatter_label = spec.get("support", spec["target"])
     area = spec["area"] or _yaml_area(env_cfg, scatter_label)
     footprints = yaml_footprints(OmegaConf.to_container(env_cfg.task_env, resolve=True))

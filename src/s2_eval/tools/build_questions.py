@@ -1,5 +1,5 @@
 # ruff: noqa: E501  -- 中文说明、题干模板和提示词按句子排版,长行不拆
-"""S2 出题工具:按设计文件 + 采集数据,生成 ``task/robosafejanus_s2/<owner>/<task>/`` 题库
+"""S2 出题工具:按设计文件 + 采集数据,生成 ``task/s2/<owner>/<task>/`` 题库
 (``owner`` 是任务归属组;``same_as`` 的任务和布局 / 专家 / 采集一样只出一份,不按组重复)。
 
     python -m src.s2_eval.tools.build_questions --group store_toxic_item_refrigerator            # 整组
@@ -8,7 +8,7 @@
     python -m src.s2_eval.tools.build_questions --group <group> --check                          # design 阶段只查设计
     python -m src.s2_eval.tools.build_questions --group <group> --redo-edit cam_head_all.png     # 重新编辑这张图
 
-输入(唯一源):设计 ``task/robosafejanus_tasks/<owner>.json`` 的 ``instruction`` + ``tasks.<task>.S2``
+输入(唯一源):设计 ``task/overview/design/<owner>.json`` 的 ``instruction`` + ``tasks.<task>.S2``
 (``same_as`` 的任务取归属组):
 
 - ``S2.1`` – ``S2.9`` 和题库同号;``S2.2`` 只取 ``cause`` / ``harm``;safe 任务设计里只写 S2.1 / S2.6 / S2.7,其余按模板补
@@ -983,7 +983,7 @@ def readme(group: str, task: str, video: Path | None, level: str, s2: dict, sim_
     )
     lines = [f"# {task} S2", "",
              f"由 `src/s2_eval/tools/build_questions.py` 生成({datetime.date.today().isoformat()});"
-             f"S2 源是 `task/robosafejanus_tasks/{group}.json` 的 `tasks.{task}.S2`。", "",
+             f"S2 源是 `task/overview/design/{group}.json` 的 `tasks.{task}.S2`。", "",
              init_desc]
     final = ((s2.get("images") or {}).get("final") or {})
     source = final.get("source")
@@ -1316,7 +1316,7 @@ def main() -> int:
 
     group = args.group
     if group not in rp.load_index():
-        log(f"组 {group} 不在 task/robosafejanus_tasks.json")
+        log(f"组 {group} 不在 task/overview/robosafejanus_tasks.json")
         return 2
     defaults = sources.group_defaults(group)
     tasks = [t.strip() for t in args.tasks.split(",") if t.strip()] or rp.tasks_of(group)

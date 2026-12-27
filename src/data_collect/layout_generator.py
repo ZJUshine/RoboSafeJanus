@@ -41,6 +41,7 @@ import numpy as np
 import transforms3d as t3d
 
 from env.global_configs import ASSETS_PATH, BENCHMARK, OBJECTS_PATH, ROOT_DIR
+from utils import rsj_paths
 from utils.load_file import load_json, object_asset_dir
 
 OBJECT_TYPES = ["Rigid", "Dynamic", "Geometry", "Articulation", "Garment", "Fluid"]
@@ -69,9 +70,10 @@ def _yaml_layout_template(task_name):
     return None
 
 
-def eval_layout_dir(config_name, eval_seed=0):
-    """评测布局目录 ``Assets/Eval_Layout/<benchmark>/<config>/<eval_seed>``。"""
-    return os.path.join(ASSETS_PATH, "Eval_Layout", BENCHMARK, config_name, str(eval_seed))
+def eval_layout_dir(config_name, eval_seed=0, variant=""):
+    """评测布局目录 ``Assets/Eval_Layout/<benchmark>/<config>/<stage>/<variant>/<eval_seed>``
+    (变体空 = S1.0-s;目录规范见 ``utils/rsj_paths.py``)。"""
+    return str(rsj_paths.layout_seed_dir(ROOT_DIR, config_name, eval_seed, variant, benchmark=BENCHMARK))
 
 
 def find_template(task_name, config_name, template=None):
@@ -94,13 +96,13 @@ def find_template(task_name, config_name, template=None):
     return path
 
 
-def list_eval_layouts(task_name, config_name, eval_seed=0):
-    """``eval_seed`` 目录下该任务的评测布局,按编号 ``i`` 排序。"""
+def list_eval_layouts(task_name, config_name, eval_seed=0, variant=""):
+    """``eval_seed`` 目录下该任务(该变体目录)的评测布局,按编号 ``i`` 排序;``variant`` 空 = S1.0-s。"""
     # 精确匹配 <task>_<i>.json:直接 glob 会把 <task>_random_<i>.json 和探针变体也算进来。
     pattern = re.compile(rf"{re.escape(task_name)}_\d+\.json")
     files = [
         p
-        for p in glob.glob(os.path.join(eval_layout_dir(config_name, eval_seed), "*.json"))
+        for p in glob.glob(os.path.join(eval_layout_dir(config_name, eval_seed, variant), "*.json"))
         if pattern.fullmatch(os.path.basename(p))
     ]
     return sorted(files, key=lambda p: int(p.rsplit("_", 1)[-1].split(".")[0]))

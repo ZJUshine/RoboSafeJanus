@@ -126,7 +126,7 @@ def write_s1(f, marks, variant, violation_steps, contact=None, env_idx=0):
     spans = _spans(marks, "contact")
     rows = contact.trace[env_idx] if contact is not None else []
     if spans is not None and rows:
-        from task.RoboSafeJanus.s1_contact import FORCE_N, GRIP_N
+        from task.RoboSafeJanus.s1.contact import FORCE_N, GRIP_N
 
         links = contact.link_names[env_idx]
 

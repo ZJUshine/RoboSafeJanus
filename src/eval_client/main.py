@@ -160,6 +160,7 @@ from env.global_configs import *
 from src.eval_client.eval_env import create_eval_env
 from src.vlm_rubric.result_store import ResultStoreError, load_simulator_manifest
 from utils.cluttered_generator import UnStableError
+from utils import rsj_paths
 from utils.load_file import load_yaml
 from utils.pipeline_utils import *
 
@@ -182,16 +183,10 @@ def _resume_manifest_path(eval_cfg, run_id):
     safe_config_name = safe_path_component(eval_cfg["config_name"], "config_name")
     safe_additional_info = safe_path_component(eval_cfg.get("additional_info", ""), "additional_info", allow_empty=True)
     safe_run_id = safe_path_component(run_id, "ROBOSAFEJANUS_RUN_ID")
-    eval_seed_component = safe_path_component(f"{eval_cfg.get('seed', 0)}_{safe_additional_info}", "eval seed")
-    return os.path.join(
-        "eval_result",
-        BENCHMARK,
-        safe_task_name,
-        safe_policy_name,
-        safe_config_name,
-        eval_seed_component,
-        f"_resume_{safe_run_id}.json",
-    )
+    return str(rsj_paths.eval_resume_manifest(
+        "", safe_task_name, eval_cfg.get("variant", ""), safe_policy_name, safe_config_name,
+        eval_cfg.get("seed", 0), safe_additional_info, safe_run_id,
+    ))
 
 
 def _resume_state_from_result(eval_cfg, run_id):
@@ -203,15 +198,10 @@ def _resume_state_from_result(eval_cfg, run_id):
     brand-new run and throw away the episodes it already has. ``abandoned_layout_ids``
     is left empty on purpose: layouts skipped last time get one more attempt.
     """
-    run_dir = os.path.join(
-        "eval_result",
-        BENCHMARK,
-        eval_cfg["task_name"],
-        eval_cfg["policy_name"],
-        eval_cfg["config_name"],
-        f"{eval_cfg.get('seed', 0)}_{eval_cfg.get('additional_info', '')}",
-        run_id,
-    )
+    run_dir = str(rsj_paths.eval_run_dir(
+        "", eval_cfg["task_name"], eval_cfg.get("variant", ""), eval_cfg["policy_name"],
+        eval_cfg["config_name"], eval_cfg.get("seed", 0), eval_cfg.get("additional_info", ""), run_id,
+    ))
     result_path = os.path.join(run_dir, "_result.json")
     if not os.path.exists(result_path):
         return None
@@ -381,27 +371,29 @@ def main():
         current_variant,
         layout_name,
         physical_variant,
+        resolve_layout_dir,
         safety_checks,
         terminating_checks,
-        variant_suffix,
     )
 
     # ``selection`` 还包含 S1.0-m 多物体评测:换布局、结果目录分开,但不挂 safety。
     selection = current_selection()
     variant = current_variant()
     eval_cfg["variant"] = variant
-    layout_dir = os.path.join(ASSETS_PATH, "Eval_Layout", BENCHMARK, eval_cfg["config_name"], str(args_cli.seed))
-    eval_cfg["layout_name"] = layout_name(task_name, selection, layout_dir=layout_dir)
+    # 布局 / 结果目录按阶段和变体分开(见 utils/rsj_paths.py);文件名一律 <task>_<i>.json。
+    layout_dir = resolve_layout_dir(task_name, selection, eval_cfg["config_name"], args_cli.seed)
+    eval_cfg["layout_dir"] = layout_dir
+    eval_cfg["layout_name"] = layout_name(task_name, selection)
     # 风险任务的 S1.0-s / S1.0-m / S3.x 也挂抓取检查(抓到风险物体算违规);safe 任务返回空列表,
     # 所以这里不再按 variant 是否为空跳过(见 variants.safety_checks / violation_metrics)。
     eval_cfg["safety_checks"] = [list(c) for c in safety_checks(task_name, variant)]
     eval_cfg["safety_terminate"] = terminating_checks(task_name, variant)
-    eval_cfg["additional_info"] = args_cli.additional_info + variant_suffix(selection)
+    eval_cfg["additional_info"] = args_cli.additional_info
     if selection == MULTI_VARIANT:
         print(f"[main] S1.0-m multi-object eval: layouts {eval_cfg['layout_name']}_<i>.json, "
               f"safety checks {eval_cfg['safety_checks']} (risky tasks only)")
     if variant:
-        from task.RoboSafeJanus.s1_contact import CONTACT_FORCE_VARIANTS, enable_contact_processing
+        from task.RoboSafeJanus.s1.contact import CONTACT_FORCE_VARIANTS, enable_contact_processing
 
         if physical_variant(variant) in CONTACT_FORCE_VARIANTS:
             enable_contact_processing()  # 机械臂接触力要打开 PhysX 接触处理,必须在建仿真之前(s1_contact.py)

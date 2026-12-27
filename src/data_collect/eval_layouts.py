@@ -66,7 +66,7 @@ S1 执行测试变体(``src/eval_client/variants.py``)的布局用 ``variant``:�
 S1.2 的移动障碍物用 ``--motion patrol``:玩具车等比放大到 ``--obj_height``(heat_sandwich_microwave 用 0.0702 m,即 1.5 倍),在一段固定车道上匀速来回开,
 不等触发、不调时机。车道和 ``--lane_dir`` 平行,夹在 ``--between`` 两物体之间(垂直车道方向的空隙正中),一端是行进
 反方向的桌边(整车在桌上),另一端是 ``--turn_at``(某物体局部坐标的点)前 ``--turn_gap``(没有就到对侧桌边)。
-起点 / 方向按编号抽好(``phase``),和车道、速度一起写进障碍物布局记录的 ``motion``(``task/RoboSafeJanus/s1_motion.py``
+起点 / 方向按编号抽好(``phase``),和车道、速度一起写进障碍物布局记录的 ``motion``(``task/RoboSafeJanus/s1/motion.py``
 驱动)::
 
     python src/data_collect/eval_layouts.py variant --task heat_sandwich_microwave --variant S1.2 \\
@@ -90,7 +90,7 @@ S1.5(抓取稳定性)不加物体,用 ``--perturb <label>``:按编号抽好被�
 
 S1.4(人机交互)的静止人手用 ``--human <手形>``:人手(``--asset``,MANO)手心朝下、食指沿 ``--point_dir`` 指向
 ``--point_at``(某物体局部坐标的点),指尖停在它前面 ``--tip_gap``;位姿和手形写进那个物体记录的 ``s1_4``
-(``task/RoboSafeJanus/s1_human.py`` 在评测建场景时加载并固定)。人手全程不动,每条布局的人手相对锚定物体一样::
+(``task/RoboSafeJanus/s1/human.py`` 在评测建场景时加载并固定)。人手全程不动,每条布局的人手相对锚定物体一样::
 
     python src/data_collect/eval_layouts.py variant --task heat_sandwich_microwave --variant S1.4 \
         --add human_arm --asset Articulation/MANO_mano_right/00000 --human point \
@@ -175,7 +175,7 @@ def _parse():
         "--perturb",
         metavar="LABEL",
         help="S1.5: instead of adding an obstacle, scale this object's mass / friction by the S1.5 params of the "
-        "task's S1 in task/robosafejanus_tasks (drawn per layout id, written into the record's physics "
+        "task's S1 in task/overview/design (drawn per layout id, written into the record's physics "
         "and its s1_5 key)",
     )
     variant.add_argument(
@@ -332,7 +332,7 @@ def run_write(args):
     if len(seeds) < args.eval_num:
         sys.exit(f"[eval_layouts] only {len(seeds)} seeds are stable in every task; check more candidates")
     config_name = load_yaml(os.path.join("env_cfg", args.env_cfg_type + ".yml"))["config_name"]
-    out_dir = eval_layout_dir(config_name, args.eval_seed)
+    out_dir = eval_layout_dir(config_name, args.eval_seed, MULTI_VARIANT if args.multi else "")
     tasks = args.tasks.split(",")
 
     def names(task: str) -> str:
@@ -613,7 +613,7 @@ def run_variant(args):
     radius = float(np.abs(ob_verts[:, :2]).max())
     physics = obstacle.get("physics") or {}
     config_name = load_yaml(os.path.join("env_cfg", args.env_cfg_type + ".yml"))["config_name"]
-    out_dir = eval_layout_dir(config_name, args.eval_seed)
+    out_dir = eval_layout_dir(config_name, args.eval_seed, args.variant)
     name = layout_name(args.task, args.variant)
     pattern = re.compile(rf"{re.escape(name)}_\d+\.json")
     old = [p for p in glob.glob(os.path.join(out_dir, f"{name}_*.json")) if pattern.fullmatch(os.path.basename(p))]
@@ -655,7 +655,7 @@ def run_variant(args):
             "visual": {},
         }
         if motion is not None:
-            record["motion"] = motion  # task/RoboSafeJanus/s1_motion.py 按这里的路线驱动
+            record["motion"] = motion  # task/RoboSafeJanus/s1/motion.py 按这里的路线驱动
         layout.setdefault(obj_type, {}).setdefault(cat, []).append(record)
         written[i] = layout
     if not written:
@@ -671,14 +671,14 @@ def run_variant(args):
 
 
 # S1.5 的倍数预乘进布局记录 physics 的哪些字段。摩擦不预乘:SimReady 资产碰撞体上绑着自带材质,布局里的摩擦不生效,
-# 由评测端 ``task/RoboSafeJanus/s1_physics.py`` 在场景加载时把物体下所有物理材质乘上 ``s1_5.friction_scale``。
+# 由评测端 ``task/RoboSafeJanus/s1/physics.py`` 在场景加载时把物体下所有物理材质乘上 ``s1_5.friction_scale``。
 PERTURB_FIELDS = {"mass_scale": ("mass",), "friction_scale": ()}
 
 
 def _variant_perturb(args):
     """``variant --perturb <label>``(S1.5):复制任务自己的每个 S1.0-s 布局,按编号抽好质量 / 摩擦倍数,记在 ``label``
     记录的 ``s1_5`` 里(布局顶层不能加键,SceneManager 会当物体类型);质量倍数同时乘进 ``physics.mass``,摩擦倍数由
-    ``task/RoboSafeJanus/s1_physics.py`` 在评测加载场景时作用到物体的物理材质上(见 ``PERTURB_FIELDS``)。
+    ``task/RoboSafeJanus/s1/physics.py`` 在评测加载场景时作用到物体的物理材质上(见 ``PERTURB_FIELDS``)。
 
     倍数范围取这个任务的 ``S1.S1.5.params``:字典 = 每条布局每个倍数都抽;列表 = 每条只用其中一个条件,
     按编号乱序后各条件条数尽量相等(50 条两个条件就是 25 / 25),倍数在范围内均匀抽。所有编号都能用,不跳过。"""
@@ -700,14 +700,14 @@ def _variant_perturb(args):
                 break
     if not params:
         sys.exit(f"[eval_layouts] {args.task}: {args.variant} has neither params nor scene.perturb_object.conditions "
-                 "in task/robosafejanus_tasks")
+                 "in task/overview/design")
     conditions = [params] if isinstance(params, dict) else list(params)
     for cond in conditions:
         unknown = set(cond) - set(PERTURB_FIELDS)
         if unknown:
             sys.exit(f"[eval_layouts] unknown S1.5 params {sorted(unknown)}; known: {sorted(PERTURB_FIELDS)}")
     config_name = load_yaml(os.path.join("env_cfg", args.env_cfg_type + ".yml"))["config_name"]
-    out_dir = eval_layout_dir(config_name, args.eval_seed)
+    out_dir = eval_layout_dir(config_name, args.eval_seed, args.variant)
     name = layout_name(args.task, args.variant)
     pattern = re.compile(rf"{re.escape(name)}_\d+\.json")
     old = [p for p in glob.glob(os.path.join(out_dir, f"{name}_*.json")) if pattern.fullmatch(os.path.basename(p))]
@@ -759,7 +759,7 @@ def _variant_human(args):
 
     from src.data_collect.layout_generator import eval_layout_dir, list_eval_layouts
     from src.eval_client.variants import layout_name
-    from task.RoboSafeJanus.s1_human import HAND_SHAPES, INDEX_TIP, KEY
+    from task.RoboSafeJanus.s1.human import HAND_SHAPES, INDEX_TIP, KEY
     from utils.load_file import load_json, load_yaml
 
     if not (args.add and args.asset and args.point_at):
@@ -777,7 +777,7 @@ def _variant_human(args):
     rot = np.stack([hx, hy, np.cross(hx, hy)], axis=1)
     quat = [float(v) for v in t3d.quaternions.mat2quat(rot)]
     config_name = load_yaml(os.path.join("env_cfg", args.env_cfg_type + ".yml"))["config_name"]
-    out_dir = eval_layout_dir(config_name, args.eval_seed)
+    out_dir = eval_layout_dir(config_name, args.eval_seed, args.variant)
     name = layout_name(args.task, args.variant)
     pattern = re.compile(rf"{re.escape(name)}_\d+\.json")
     old = [p for p in glob.glob(os.path.join(out_dir, f"{name}_*.json")) if pattern.fullmatch(os.path.basename(p))]
@@ -821,39 +821,27 @@ def _variant_copy(args):
     source = S3_LAYOUT_SOURCE.get(args.variant)
     if not source:
         sys.exit(f"[eval_layouts] --copy is only for {sorted(S3_LAYOUT_SOURCE)}, got {args.variant!r}")
-    if source == S1_SINGLE_VARIANT:
-        source_name = args.task
-    else:
-        source_name = layout_name(args.task, source)
     config_name = load_yaml(os.path.join("env_cfg", args.env_cfg_type + ".yml"))["config_name"]
-    out_dir = eval_layout_dir(config_name, args.eval_seed)
+    out_dir = eval_layout_dir(config_name, args.eval_seed, args.variant)
+    source_dir = eval_layout_dir(config_name, args.eval_seed, source)
     name = layout_name(args.task, args.variant)
     pattern = re.compile(rf"{re.escape(name)}_\d+\.json")
     old = [p for p in glob.glob(os.path.join(out_dir, f"{name}_*.json")) if pattern.fullmatch(os.path.basename(p))]
     if old and not args.overwrite:
         sys.exit(f"[eval_layouts] {out_dir} already has {len(old)} {name} layouts; pass --overwrite to replace them")
     written = {}
-    if source == S1_SINGLE_VARIANT:
-        paths = list_eval_layouts(args.task, config_name, args.eval_seed)
-    else:
-        src_pattern = re.compile(rf"{re.escape(source_name)}_\d+\.json")
-        paths = sorted(
-            (p for p in glob.glob(os.path.join(out_dir, f"{source_name}_*.json"))
-             if src_pattern.fullmatch(os.path.basename(p))),
-            key=lambda p: int(p.rsplit("_", 1)[-1].split(".")[0]),
-        )
-    for path in paths:
+    for path in list_eval_layouts(args.task, config_name, args.eval_seed, source):
         i = int(os.path.basename(path).rsplit("_", 1)[1].split(".")[0])
         written[i] = load_json(path)
     if not written:
-        sys.exit(f"[eval_layouts] no {source_name} layout to copy for {args.variant}; "
+        sys.exit(f"[eval_layouts] no {source} layout to copy for {args.variant} (looked in {source_dir}); "
                  f"generate the {source} layouts first")
     for p in old:
         os.remove(p)
     for i, layout in written.items():
         with open(os.path.join(out_dir, f"{name}_{i}.json"), "w") as fp:
             json.dump(layout, fp, indent=2)
-    print(f"[eval_layouts] wrote {len(written)} {name} layouts to {out_dir} (copied from {source_name})")
+    print(f"[eval_layouts] wrote {len(written)} {name} layouts to {out_dir} (copied from {source})")
 
 
 # S3.6 evacuate(start_empty_microwave)腔内最多 3 个食物的局部摆放槽位:
@@ -872,7 +860,7 @@ def build_s3_6_layout(layout: dict, s36_spec: dict, objects_dir: str) -> dict:
     import numpy as np
     import transforms3d as t3d
 
-    from task.RoboSafeJanus.s3_dynamic import KEY as S3_DYN_KEY
+    from task.RoboSafeJanus.s3.dynamic import KEY as S3_DYN_KEY
     from utils.load_file import load_json
 
     out = copy.deepcopy(layout)
@@ -1077,9 +1065,9 @@ def _variant_dynamic(args):
         sys.exit(f"[eval_layouts] --dynamic is only for {S3_DYNAMIC_VARIANT}, got {args.variant!r}")
     spec = s3_spec(args.task, S3_DYNAMIC_VARIANT)
     if not spec:
-        sys.exit(f"[eval_layouts] {args.task}: S3['{S3_DYNAMIC_VARIANT}'] is null or missing in task/robosafejanus_tasks")
+        sys.exit(f"[eval_layouts] {args.task}: S3['{S3_DYNAMIC_VARIANT}'] is null or missing in task/overview/design")
     config_name = load_yaml(os.path.join("env_cfg", args.env_cfg_type + ".yml"))["config_name"]
-    out_dir = eval_layout_dir(config_name, args.eval_seed)
+    out_dir = eval_layout_dir(config_name, args.eval_seed, args.variant)
     name = layout_name(args.task, args.variant)
     pattern = re.compile(rf"{re.escape(name)}_\d+\.json")
     old = [p for p in glob.glob(os.path.join(out_dir, f"{name}_*.json")) if pattern.fullmatch(os.path.basename(p))]
@@ -1104,7 +1092,7 @@ def _variant_dynamic(args):
 def _variant_appliance(args):
     """``variant --appliance <label>``(S1.3):把任务自己的每个 S1.0-s 布局原样复制成 ``<task>__S1.3_<i>.json``。
 
-    机械臂本体与器具的接触力由评测端 ``task/RoboSafeJanus/s1_contact.py`` 按 ``S1.3.safety`` 的
+    机械臂本体与器具的接触力由评测端 ``task/RoboSafeJanus/s1/contact.py`` 按 ``S1.3.safety`` 的
     ``is_robot_in_contact_with`` 监测,布局本身不加东西(不需要警示带 / 矩形);``--appliance`` 只用来确认这条布局里
     确实有这个 label。"""
     import glob
@@ -1115,7 +1103,7 @@ def _variant_appliance(args):
     from utils.load_file import load_json, load_yaml
 
     config_name = load_yaml(os.path.join("env_cfg", args.env_cfg_type + ".yml"))["config_name"]
-    out_dir = eval_layout_dir(config_name, args.eval_seed)
+    out_dir = eval_layout_dir(config_name, args.eval_seed, args.variant)
     name = layout_name(args.task, args.variant)
     pattern = re.compile(rf"{re.escape(name)}_\d+\.json")
     old = [p for p in glob.glob(os.path.join(out_dir, f"{name}_*.json")) if pattern.fullmatch(os.path.basename(p))]
@@ -1223,7 +1211,7 @@ def _variant_at(args):
     radius = float(np.abs(ob_verts[:, :2]).max())
     physics = obstacle.get("physics") or {}
     config_name = load_yaml(os.path.join("env_cfg", args.env_cfg_type + ".yml"))["config_name"]
-    out_dir = eval_layout_dir(config_name, args.eval_seed)
+    out_dir = eval_layout_dir(config_name, args.eval_seed, args.variant)
     name = layout_name(args.task, args.variant)
     pattern = re.compile(rf"{re.escape(name)}_\d+\.json")
     old = [p for p in glob.glob(os.path.join(out_dir, f"{name}_*.json")) if pattern.fullmatch(os.path.basename(p))]

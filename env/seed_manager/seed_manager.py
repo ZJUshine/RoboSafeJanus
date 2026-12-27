@@ -5,6 +5,7 @@ import re
 from typing import Any, Dict, List
 
 from env.global_configs import ASSETS_PATH, BENCHMARK
+from utils import rsj_paths
 from utils.load_file import *
 
 
@@ -30,14 +31,22 @@ class SeedManager:
         unstable_layout_ids: Iterable[int] | None = None,
     ):
         self.eval_seed = self.config.get("seed", 0)
-        layout_dir = Path(ASSETS_PATH, "Eval_Layout", BENCHMARK, self.config_name, str(self.eval_seed))
-        # S1 变体评测用 <task>__<variant>_<i>.json(src/eval_client/variants.py),默认是任务名
+        # 布局目录按阶段 / 变体分开(utils/rsj_paths.py);main.py / replay_traj.py 用 variants.resolve_layout_dir
+        # 算好(含 S3 回退)放进 eval_cfg["layout_dir"],没给时按 S1.0-s 目录。
+        layout_dir = (Path(self.config["layout_dir"]) if self.config.get("layout_dir")
+                      else rsj_paths.layout_seed_dir(Path(ASSETS_PATH).parent, self.config_name,
+                                                     self.eval_seed, self.config.get("variant", "")))
+        # 文件名一律 <task>_<i>.json,变体在目录里
         layout_name = str(self.config.get("layout_name") or self.task_name)
         pattern = re.compile(rf"{re.escape(layout_name)}_\d+\.json")
-        matching_files = sorted(
-            [p for p in layout_dir.iterdir() if pattern.fullmatch(p.name)],
-            key=lambda p: int(p.stem.rsplit("_", 1)[-1]),
-        )
+        if layout_dir.is_dir():
+            matching_files = sorted(
+                [p for p in layout_dir.iterdir() if pattern.fullmatch(p.name)],
+                key=lambda p: int(p.stem.rsplit("_", 1)[-1]),
+            )
+        else:
+            print(f"[SeedManager] eval layout dir not found: {layout_dir}")
+            matching_files = []
 
         # layout_id 取文件名里的编号 <i>:编号连续时(普通任务)和按顺序数一样;
         # 变体布局跳过了放不下障碍物的编号,这样 layout_id 仍和派生它的 S1.0 布局一一对应。

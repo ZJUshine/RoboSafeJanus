@@ -137,7 +137,7 @@ class RigidObject(SingleRigidPrim, SingleGeometryPrim):
         # Write the USD binding before either base class can flush a newly created PhysX handle.
         # If an actor already exists before this wrapper is constructed, it must be created pre-reset.
         # RoboSafeJanus:碰撞体已经绑了资产自带物理材质的(SimReady 三明治 0.6/0.5、面包 0.55/0.5 ……)不在根上加强绑定,
-        # 保留资产摩擦;task/RoboSafeJanus/s1_physics.py(S1.5)也是按这份资产材质缩放摩擦的。
+        # 保留资产摩擦;task/RoboSafeJanus/s1/physics.py(S1.5)也是按这份资产材质缩放摩擦的。
         if not self._has_asset_physics_material(prim):
             material_binding = get_or_apply_api(prim, UsdShade.MaterialBindingAPI)
             material_binding.Bind(

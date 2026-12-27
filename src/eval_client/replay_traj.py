@@ -104,10 +104,11 @@ from env.global_configs import ASSETS_PATH, BENCHMARK, ENV_CONFIG_PATH  # noqa: 
 from src.eval_client.eval_env import create_eval_env  # noqa: E402
 from src.eval_client.variants import (  # noqa: E402
     layout_name as resolve_layout_name,
+    resolve_layout_dir,
     safety_checks,
     terminating_checks,
 )
-from task.RoboSafeJanus.s1_contact import CONTACT_FORCE_VARIANTS, enable_contact_processing  # noqa: E402
+from task.RoboSafeJanus.s1.contact import CONTACT_FORCE_VARIANTS, enable_contact_processing  # noqa: E402
 from utils.load_file import load_yaml  # noqa: E402
 from utils.pipeline_utils import process_config, process_randomization  # noqa: E402
 
@@ -145,8 +146,13 @@ def _build_replay_env(
     eval_cfg["save_traj_vision"] = bool(save_hdf5 and save_vision)
     eval_cfg["physx_monitor_enabled"] = False
 
-    layout_dir = os.path.join(ASSETS_PATH, "Eval_Layout", BENCHMARK, config_name, str(seed))
-    eval_cfg["layout_name"] = layout_stem or resolve_layout_name(task_name, variant or None, layout_dir=layout_dir)
+    layout_name = resolve_layout_name(task_name, variant)
+    # 旧 HDF5 meta 的 layout_name 可能带 ``__<variant>`` 后缀,统一成任务名(布局按目录分变体)
+    if layout_stem and (layout_stem != task_name):
+        layout_name = task_name
+    layout_dir = resolve_layout_dir(task_name, variant, config_name, seed)
+    eval_cfg["layout_dir"] = layout_dir
+    eval_cfg["layout_name"] = layout_name
     # 风险任务的 S1.0-s / S1.0-m / S3.x 也挂抓取检查;safe 任务返回空列表(variants.safety_checks)
     eval_cfg["safety_checks"] = [list(c) for c in safety_checks(task_name, variant)]
     eval_cfg["safety_terminate"] = terminating_checks(task_name, variant)

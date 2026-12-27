@@ -19,7 +19,7 @@ eval_result/S2/<模型>/<group>/<task>.{pred,scored}.jsonl。看板 S2 评测格
   python -m src.s2_eval.run --stage predict --api-models gpt-6.2-astra
   python -m src.s2_eval.run --stage score   --api-models gpt-6.2-astra
 
-题目读 config.S2_ROOT（task/robosafejanus_s2/）。
+题目读 config.S2_ROOT（task/s2/）。
 
 阶段：
   predict  逐模型调用 API → 每题生成原始输出 → 写 <task>.pred.jsonl

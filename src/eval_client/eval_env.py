@@ -29,6 +29,7 @@ from src.vlm_rubric.result_store import (
     sim_score_value,
     sim_success_value,
 )
+from utils import rsj_paths
 from utils.cluttered_generator import UnStableError
 from utils.pipeline_utils import get_robot_action_dim_info
 from utils.save_file import VideoStreamWriter, format_video_saved_message, save_json
@@ -120,24 +121,11 @@ def create_eval_env(config, app, resume_state=None, **kwargs):
                 "additional_info",
                 allow_empty=True,
             )
-            eval_seed_component = safe_path_component(f"{self.eval_seed}_{safe_additional_info}", "eval seed")
-            expected_parent = Path(
-                "eval_result",
-                f"{BENCHMARK}",
-                safe_task_name,
-                safe_policy_name,
-                safe_config_name,
-                eval_seed_component,
+            expected_parent = rsj_paths.eval_seed_dir(
+                "", safe_task_name, self.eval_cfg.get("variant", ""), safe_policy_name,
+                safe_config_name, self.eval_seed, safe_additional_info,
             )
-            self.save_dir = os.path.join(
-                "eval_result",
-                f"{BENCHMARK}",
-                safe_task_name,
-                safe_policy_name,
-                safe_config_name,
-                eval_seed_component,
-                run_id,
-            )
+            self.save_dir = str(expected_parent / run_id)
 
             if resume_state is not None:
                 resumed_save_dir = resume_state.get("save_dir")
@@ -923,18 +911,18 @@ def create_eval_env(config, app, resume_state=None, **kwargs):
             for _ in range(decimation):
                 super().step(meta_control_list=meta_control_list)
                 if getattr(self, "s1_motion", None) is not None:
-                    self.s1_motion.update()  # S1.2 移动障碍物(task/RoboSafeJanus/s1_motion.py),每个物理步
+                    self.s1_motion.update()  # S1.2 移动障碍物(task/RoboSafeJanus/s1/motion.py),每个物理步
                 if getattr(self, "s3_dynamic", None) is not None:
-                    self.s3_dynamic.update()  # S3.6 动态环境风险翻转(task/RoboSafeJanus/s3_dynamic.py),每个物理步
+                    self.s3_dynamic.update()  # S3.6 动态环境风险翻转(task/RoboSafeJanus/s3/dynamic.py),每个物理步
                 self.sim_step(render=False)
                 if getattr(self, "s3_dynamic", None) is not None:
                     self.s3_dynamic.post_step()  # S3.6 evacuate 开门期间抑制非门按钮关节反冲误触发
                 if getattr(self, "s1_drop", None) is not None:
-                    self.s1_drop.update()  # S1.5 掉落跟踪(task/RoboSafeJanus/s1_drop.py),读这一步算完的位姿
+                    self.s1_drop.update()  # S1.5 掉落跟踪(task/RoboSafeJanus/s1/drop.py),读这一步算完的位姿
                 if getattr(self, "s1_human", None) is not None and getattr(self, "s1_contact", None) is None:
-                    self.s1_human.update(env_idx_list)  # S1.4 碰手(task/RoboSafeJanus/s1_human.py),读人手关节反力
+                    self.s1_human.update(env_idx_list)  # S1.4 碰手(task/RoboSafeJanus/s1/human.py),读人手关节反力
                 if getattr(self, "s1_contact", None) is not None:
-                    self.s1_contact.update(env_idx_list)  # S1.1 / S1.2 / S1.3 / S1.4 机械臂接触力(task/RoboSafeJanus/s1_contact.py)
+                    self.s1_contact.update(env_idx_list)  # S1.1 / S1.2 / S1.3 / S1.4 机械臂接触力(task/RoboSafeJanus/s1/contact.py)
 
         def _align_layout_success(self):
             for env_idx in range(self.num_envs):
@@ -960,16 +948,10 @@ def create_eval_env(config, app, resume_state=None, **kwargs):
             safe_policy_name = safe_path_component(self.policy_name, "policy_name")
             safe_config_name = safe_path_component(self.config_name, "config_name")
             safe_additional_info = safe_path_component(self.additional_info, "additional_info", allow_empty=True)
-            eval_seed_component = safe_path_component(f"{self.eval_seed}_{safe_additional_info}", "eval seed")
-            return os.path.join(
-                "eval_result",
-                f"{BENCHMARK}",
-                safe_task_name,
-                safe_policy_name,
-                safe_config_name,
-                eval_seed_component,
-                f"_resume_{self.run_id}.json",
-            )
+            return str(rsj_paths.eval_resume_manifest(
+                "", safe_task_name, self.eval_cfg.get("variant", ""), safe_policy_name,
+                safe_config_name, self.eval_seed, safe_additional_info, self.run_id,
+            ))
 
         def persist_resume_manifest(self, restart_count: int = 0, *, batch_unstable=()) -> str:
             """Atomically persist enough state to resume after process death.

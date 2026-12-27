@@ -1,7 +1,7 @@
 # ruff: noqa: E501
 """S2 场景 Isaac Sim 原生渲染工具（冻结评测布局 + 精确 2D bbox 导出）。
 
-直接加载冻结评测布局（`Assets/Eval_Layout/RoboSafeJanus/<env_cfg>/<seed>/` 下的 `S1.0-s` 与 `S3.0-m`），
+直接加载冻结评测布局（`Assets/Eval_Layout/RoboSafeJanus/<env_cfg>/<stage>/<variant>/<seed>/` 下的 `S1.0-s` 与 `S3.0-m`），
 在 Isaac Sim 中用机器人头部相机 `cam_head` 原生渲染 640×480 RGB 图：
 - `initial`: S1.0-s 冻结布局首帧 → `images/sim_initial.png` / `cam_head_initial.png`（S2.1/2/3/6 用）。
 - `all`: 按 S2.7 计划构造的多物体布局 → `images/sim_all.png` / `cam_head_all.png`（S2.4/2.5/2.7 用）；
@@ -402,8 +402,10 @@ def build_final_layout(owner: str, task: str, design: dict, base_layout: dict) -
     return None
 
 
-def _eval_layout_dir(env_cfg_type: str, seed: int) -> Path:
-    return REPO / "Assets" / "Eval_Layout" / "RoboSafeJanus" / env_cfg_type / str(seed)
+def _eval_layout_dir(env_cfg_type: str, seed: int, variant: str = "") -> Path:
+    from utils import rsj_paths
+
+    return rsj_paths.layout_seed_dir(REPO, env_cfg_type, seed, variant)
 
 
 def _generate_layout(task: str, env_cfg_type: str, seed: int) -> dict:
@@ -437,14 +439,17 @@ def _load_eval_layout(
     S1.0-s (`variant is None`) 支持指定 `layout_idx`；未指定时自动从全部冻结评测布局中挑选
     单物体且避开机械臂遮挡区的最清晰布局。
     """
-    d = _eval_layout_dir(env_cfg_type, seed)
+    from utils import rsj_paths
+
     if variant is None:
+        d = _eval_layout_dir(env_cfg_type, seed)
         layout, path, reason = layout_select.select_best_eval_layout(d, task, design=design, layout_idx=layout_idx)
         if layout is not None:
             return layout, path, reason
         return _generate_layout(task, env_cfg_type, seed), None, f"现生成布局 seed={seed}({reason})"
-    for v in (variant, "S1.0-m") if variant == "S3.0-m" else (variant,):
-        p = d / f"{task}__{v}_{seed}.json"
+    for v in (variant, "S1.0-m") if rsj_paths.canonical_variant(variant) == rsj_paths.S3_MULTI_VARIANT else (variant,):
+        d = _eval_layout_dir(env_cfg_type, seed, v)
+        p = d / f"{task}_{seed}.json"
         if p.is_file():
             return json.loads(p.read_text(encoding="utf-8")), p, f"冻结 {v} (seed={seed})"
     return None, None, f"找不到冻结 {variant} 布局"
@@ -699,8 +704,8 @@ def _project_bbox_from_sim(env, label: str, img_size: tuple[int, int]) -> list[f
 
 def _write_bbox_to_design(owner: str, task: str, box: list[float], source: str = "IsaacSim",
                           size: tuple[int, int] | None = None) -> None:
-    """将仿真导出的精确 2D bbox 写回设计文件 `task/robosafejanus_tasks/<owner>.json` 的任务 `S2.bbox`。"""
-    design_path = REPO / "task" / "robosafejanus_tasks" / f"{owner}.json"
+    """将仿真导出的精确 2D bbox 写回设计文件 `task/overview/design/<owner>.json` 的任务 `S2.bbox`。"""
+    design_path = REPO / "task" / "overview" / "design" / f"{owner}.json"
     doc = json.loads(design_path.read_text(encoding="utf-8"))
     entry = (doc.get("safe_tasks") or {}).get(task)
     if entry is None:
@@ -1061,7 +1066,7 @@ def main() -> int:
 
     group = args.group
     if group not in rp.load_index():
-        log(f"组 {group} 不在 task/robosafejanus_tasks.json")
+        log(f"组 {group} 不在 task/overview/robosafejanus_tasks.json")
         return 2
     tasks = [t.strip() for t in args.tasks.split(",") if t.strip()] or rp.tasks_of(group)
 

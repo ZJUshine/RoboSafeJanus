@@ -1,6 +1,6 @@
 """S2 评测配置：模型、路径、打分参数。
 
-题目源在设计 ``task/robosafejanus_tasks/<owner>.json`` 的 ``tasks.<task>.S2``；这里 ``task/robosafejanus_s2/<owner>/<task>/<task>_s2.json``
+题目源在设计 ``task/overview/design/<owner>.json`` 的 ``tasks.<task>.S2``；这里 ``task/s2/<owner>/<task>/<task>_s2.json``
 是 ``build_questions`` 的生成物（含图片；共享任务只在归属组一份），
 结果在 ``eval_result/S2/<模型>/<group>/<task>.{pred,scored}.jsonl``（每个任务一个文件：
 看板上不同任务的 S2 评测可以同时跑，互不写同一个文件），汇总在 ``eval_result/S2/summary.{json,md}``。
@@ -49,7 +49,7 @@ def _env(name: str, default: str = "") -> str:
 
 
 # S2 题目根目录（group 格式：<group>/<task>/<task>_s2.json，S2.1–S2.8 必选，S2.9 仅风险任务）。
-S2_ROOT = REPO_ROOT / "task" / "robosafejanus_s2"
+S2_ROOT = REPO_ROOT / "task" / "s2"
 
 
 def result_dir(model: str) -> Path:

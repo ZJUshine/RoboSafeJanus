@@ -1,4 +1,4 @@
-"""看板用的 S2 读数：题目（task/robosafejanus_s2）与结果（eval_result/S2）的汇总，不调 API。
+"""看板用的 S2 读数：题目（task/s2）与结果（eval_result/S2）的汇总，不调 API。
 
 ``scripts/internal/s2_page.py``（S2 一列(题目 + 评测)与详情对话框）和 ``s2_jobs.py``（「▶ 评测」的计划与进度）
 都从这里读。只依赖标准库 + config / data（不 import requests）。

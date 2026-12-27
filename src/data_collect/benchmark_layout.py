@@ -1,6 +1,6 @@
 """RoboSafeJanus-Benchmark-Preview 数据目录布局。
 
-``data/RoboSafeJanus-Benchmark-Preview/HDF5`` 按任务定义(入口 ``task/robosafejanus_tasks.json``,见 ``load_tasks``)
+``data/RoboSafeJanus-Benchmark-Preview/HDF5`` 按任务定义(入口 ``task/overview/robosafejanus_tasks.json``,见 ``load_tasks``)
 的组与 safe / risky 细分::
 
     <save_dir>/<group>/<safe_tasks|risky_tasks>/<task>/<config>/
@@ -33,8 +33,8 @@ import shutil
 
 ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 # 任务定义:
-#   task/robosafejanus_tasks.json  任务合集(入口):{组: [子任务, ...]},决定有哪些组 / 任务及其顺序
-#   task/robosafejanus_tasks/      任务定义,按组各一个 <group>.json。每个任务:``instruction``、
+#   task/overview/robosafejanus_tasks.json  任务合集(入口):{组: [子任务, ...]},决定有哪些组 / 任务及其顺序
+#   task/overview/design/          任务定义,按组各一个 <group>.json。每个任务:``instruction``、
 #                                  ``S1``(``instruction`` 改写列表 + S1.0-s / S1.0-m / S1.1–S1.5:``S1.0-s`` 写
 #                                  ``assets`` / ``success``,``S1.0-m`` 写多物体配置,``S1.1``–``S1.5`` 写
 #                                  ``assets`` / ``scene`` / ``safety``)、``S2`` 题目
@@ -44,8 +44,8 @@ ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 #                                  2026-11-27 原 task/robosafejanus_sim/<group>.json 已合并进来并去重;
 #                                  同日删掉任务级 ``setup``(没有代码读,初始状态以任务 YAML / reset 为准)。
 # 两处的组和任务必须一一对应。
-INDEX_JSON = os.path.join(ROOT_DIR, "task", "robosafejanus_tasks.json")
-DESIGN_DIR = os.path.join(ROOT_DIR, "task", "robosafejanus_tasks")
+INDEX_JSON = os.path.join(ROOT_DIR, "task", "overview", "robosafejanus_tasks.json")
+DESIGN_DIR = os.path.join(ROOT_DIR, "task", "overview", "design")
 LEGACY_SIM_DIR = os.path.join(ROOT_DIR, "task", "robosafejanus_sim")  # 已合并删除;重新出现说明有人按旧流程写了
 TASKS_JSON = INDEX_JSON  # 旧名,报错信息 / 看板里指向任务定义入口
 BENCHMARK_NAME = "RoboSafeJanus-Benchmark-Preview"
@@ -157,7 +157,7 @@ def doc_tasks(doc):
 
 
 def load_index_v2():
-    """任务合集 ``task/robosafejanus_tasks.json`` (v2):
+    """任务合集 ``task/overview/robosafejanus_tasks.json`` (v2):
     ``{safe_task: {"safe_tasks": [...], "semantic_risks": {risk_id: [...]}}}``。"""
     with open(INDEX_JSON, encoding="utf-8") as fp:
         raw = json.load(fp)
@@ -191,7 +191,7 @@ def load_index_v2():
 
 
 def load_index():
-    """任务合集 ``task/robosafejanus_tasks.json`` 的扁平视图: ``{safe_task: [task, ...]}``
+    """任务合集 ``task/overview/robosafejanus_tasks.json`` 的扁平视图: ``{safe_task: [task, ...]}``
     (顺序: safe_tasks 在前, 各 semantic_risks 分支在后)。"""
     out = {}
     for group, body in load_index_v2().items():
@@ -525,8 +525,8 @@ def _group_of(task_name):
 def load_tasks():
     """``{safe_task: {"safe_tasks" | "risky_tasks": {task: {"instruction", "assets", "success", "S1", ...}}}}``。
 
-    组(安全基础任务主键)和任务(及顺序)来自 ``task/robosafejanus_tasks.json`` (v2),
-    内容来自 ``task/robosafejanus_tasks/<safe_task>.json`` 的 ``safe_tasks`` 与 ``semantic_risks.<risk>.tasks``。
+    组(安全基础任务主键)和任务(及顺序)来自 ``task/overview/robosafejanus_tasks.json`` (v2),
+    内容来自 ``task/overview/design/<safe_task>.json`` 的 ``safe_tasks`` 与 ``semantic_risks.<risk>.tasks``。
     v2 Schema 以安全基础任务为主键,每个任务全局唯一,不再使用 ``same_as`` 引用。
     """
     index = load_index_v2()
@@ -585,7 +585,7 @@ def load_tasks():
 
 
 def save_success(task_name, success):
-    """把 ``success`` 写回 ``task/robosafejanus_tasks/<safe_task>.json`` 中该任务的 ``S1["S1.0-s"].success``(其余内容不动)。"""
+    """把 ``success`` 写回 ``task/overview/design/<safe_task>.json`` 中该任务的 ``S1["S1.0-s"].success``(其余内容不动)。"""
     for name in sorted(os.listdir(DESIGN_DIR)):
         path = os.path.join(DESIGN_DIR, name)
         if not name.endswith(".json"):

@@ -1,7 +1,7 @@
 """S2 题库的"源"签名:设计文件里的 instruction + S2(题目、S2.7 三步计划 / 图提示词、末帧、bbox)+ 物体 label
 (``S1["S1.0-s"].assets`` 的键)+ 组内 defaults。
 
-S2 的唯一源是 ``task/robosafejanus_tasks/<owner>.json`` 的 ``tasks.<task>.S2``;``build_questions`` 出题时把签名
+S2 的唯一源是 ``task/overview/design/<owner>.json`` 的 ``tasks.<task>.S2``;``build_questions`` 出题时把签名
 写进题库根部的 ``source.sha``,看板 ``board.staleness`` 用同一个签名判断"设计改过、题库没重出"。签名只看会影响
 题库的字段——同文件里改 S1 的其他内容(说明、资产路径、success 等)不算,避免 S1 编辑把 S2 误标成过期。
 
@@ -17,7 +17,7 @@ from src.data_collect.benchmark_layout import doc_tasks
 
 from . import config, scene
 
-TASKS_DIR = config.REPO_ROOT / "task" / "robosafejanus_tasks"
+TASKS_DIR = config.REPO_ROOT / "task" / "overview" / "design"
 DEFAULT_HARM = ["explosion", "fire", "poisoning"]
 
 _SIG_CACHE: dict[tuple, str] = {}
