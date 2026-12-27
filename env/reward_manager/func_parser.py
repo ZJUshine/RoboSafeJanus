@@ -2396,8 +2396,7 @@ class Func_Parser:
         env_idx = args["env_idx"]
         label_A = args["label_A"]
         label_B = args["label_B"]
-        # support both new z_threshold_min and legacy z_threshold key
-        z_threshold_min = args.get("z_threshold_min", args.get("z_threshold", 0.05))
+        z_threshold_min = args.get("z_threshold_min", 0.05)
         z_threshold_max = args.get("z_threshold_max", None)
 
         inst_name_A = self.layout_manager.get_instance_name(label=label_A, env_idx=env_idx)

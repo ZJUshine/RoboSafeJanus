@@ -79,10 +79,6 @@ class GeometryObject(SingleGeometryPrim):
         prepare_sensor_val = self.physics_config.get("prepare_contact_sensor")
         prepare_contact_sensor = prepare_sensor_val if prepare_sensor_val is not None else False
         disable_stab_val = self.physics_config.get("disable_stabilization")
-        if disable_stab_val is None:
-            # Isaac Sim's public argument contains this historical spelling.
-            # Accept it as a compatibility alias for existing layouts.
-            disable_stab_val = self.physics_config.get("disable_stablization")
         disable_stablization = disable_stab_val if disable_stab_val is not None else True
         contact_filter_val = self.physics_config.get("contact_filter_prim_paths_expr")
         contact_filter_prim_paths_expr = contact_filter_val if contact_filter_val is not None else []

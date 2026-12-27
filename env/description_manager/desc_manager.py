@@ -93,10 +93,6 @@ class DescManager:
                 if try_num > 100:
                     break
 
-    def get_one_description(self):
-        """Compatibility accessor for callers that only need the short instruction."""
-        return self.get_one_description_pair()[0]
-
     def get_one_description_pair(self):
         """Select both instructions using the same candidate index for each env."""
         desc = []
