@@ -111,24 +111,26 @@ def _physx_monitor_needed(task_name) -> bool:
 
 # Fix the run id for this entire eval invocation (across all in-process
 # os.execv self-restarts and bash-level retries). When eval_policy.sh
-# launches us it exports ROBODOJO_RUN_ID up-front; if a developer runs
+# launches us it exports ROBOSAFEJANUS_RUN_ID up-front; if a developer runs
 # main.py directly we generate one here and propagate it via the
 # environment so subsequent execv calls see the same value.
-if not os.environ.get("ROBODOJO_RUN_ID"):
-    os.environ["ROBODOJO_RUN_ID"] = make_run_id()
-os.environ["ROBODOJO_RUN_ID"] = safe_path_component(os.environ["ROBODOJO_RUN_ID"], "ROBODOJO_RUN_ID")
+if not os.environ.get("ROBOSAFEJANUS_RUN_ID"):
+    os.environ["ROBOSAFEJANUS_RUN_ID"] = make_run_id()
+os.environ["ROBOSAFEJANUS_RUN_ID"] = safe_path_component(os.environ["ROBOSAFEJANUS_RUN_ID"], "ROBOSAFEJANUS_RUN_ID")
+# XPolicyLab 策略(deploy.py / codex_harness)仍读上游 ROBODOJO_RUN_ID(子模块不改)
+os.environ.setdefault("ROBODOJO_RUN_ID", os.environ["ROBOSAFEJANUS_RUN_ID"])
 
 # Last line of defence: eval_policy.sh already checks this before starting, but main.py can also be
 # launched directly. NGX (DLSS) unavailable → Isaac prints "Failed to create NGX context", DLAA and the
 # DL denoiser die, and every rendered frame is blurry/off-colour: the eval data is worthless.
-# Set ROBODOJO_ALLOW_NGX_FAIL=1 to run anyway.
-if os.environ.get("ROBODOJO_ALLOW_NGX_FAIL", "0") != "1":
+# Set ROBOSAFEJANUS_ALLOW_NGX_FAIL=1 to run anyway.
+if os.environ.get("ROBOSAFEJANUS_ALLOW_NGX_FAIL", "0") != "1":
     _check_ngx = Path(__file__).resolve().parents[2] / "scripts" / "internal" / "check_ngx.py"
     _ngx_rc = subprocess.run([sys.executable, str(_check_ngx), "--quiet"]).returncode
     if _ngx_rc == 1:
         print("[main] NGX(DLSS) unavailable — refusing to evaluate; rendered data would be blurry.", file=sys.stderr)
         print("[main] fix the libnvidia-ngx install (see scripts/internal/check_ngx.py) or set "
-              "ROBODOJO_ALLOW_NGX_FAIL=1 to override.", file=sys.stderr)
+              "ROBOSAFEJANUS_ALLOW_NGX_FAIL=1 to override.", file=sys.stderr)
         sys.exit(125)
 
 enable_monitor = _physx_monitor_needed(args_cli.task_name)
@@ -179,7 +181,7 @@ def _resume_manifest_path(eval_cfg, run_id):
     safe_policy_name = safe_path_component(eval_cfg["policy_name"], "policy_name")
     safe_config_name = safe_path_component(eval_cfg["config_name"], "config_name")
     safe_additional_info = safe_path_component(eval_cfg.get("additional_info", ""), "additional_info", allow_empty=True)
-    safe_run_id = safe_path_component(run_id, "ROBODOJO_RUN_ID")
+    safe_run_id = safe_path_component(run_id, "ROBOSAFEJANUS_RUN_ID")
     eval_seed_component = safe_path_component(f"{eval_cfg.get('seed', 0)}_{safe_additional_info}", "eval seed")
     return os.path.join(
         "eval_result",
@@ -371,7 +373,7 @@ def main():
     eval_batch = _eval_batch_from_deploy(args_cli.policy_name)
     eval_cfg["eval_batch"] = eval_batch
     eval_cfg["policy_name"] = args_cli.policy_name
-    # S1 执行测试变体(ROBODOJO_EVAL_VARIANT,见 src/eval_client/variants.py):换一套评测布局、结果目录分开,
+    # S1 执行测试变体(ROBOSAFEJANUS_EVAL_VARIANT,见 src/eval_client/variants.py):换一套评测布局、结果目录分开,
     # 每步检查安全设置;不设时和原任务完全一样。
     from src.eval_client.variants import (
         MULTI_VARIANT,
@@ -407,9 +409,9 @@ def main():
               f"safety checks {eval_cfg['safety_checks']}, terminate on {eval_cfg['safety_terminate']}")
     eval_cfg["seed"] = args_cli.seed
     # 轨迹 HDF5(默认不存图像 vision/,只留 state + policy_action + s1 + meta,< 1 MB/条);
-    # robodojo.sh --save-traj 设 ROBODOJO_SAVE_TRAJ=1,--save-traj-vision 另设 ROBODOJO_SAVE_TRAJ_VISION=1
-    eval_cfg["save_traj"] = os.environ.get("ROBODOJO_SAVE_TRAJ", "0") == "1"
-    eval_cfg["save_traj_vision"] = os.environ.get("ROBODOJO_SAVE_TRAJ_VISION", "0") == "1"
+    # robosafejanus.sh --save-traj 设 ROBOSAFEJANUS_SAVE_TRAJ=1,--save-traj-vision 另设 ROBOSAFEJANUS_SAVE_TRAJ_VISION=1
+    eval_cfg["save_traj"] = os.environ.get("ROBOSAFEJANUS_SAVE_TRAJ", "0") == "1"
+    eval_cfg["save_traj_vision"] = os.environ.get("ROBOSAFEJANUS_SAVE_TRAJ_VISION", "0") == "1"
     eval_cfg["physx_monitor_enabled"] = enable_monitor
 
     deploy_cfg = {}
@@ -418,13 +420,13 @@ def main():
     deploy_cfg["host"] = args_cli.host
     deploy_cfg["protocol"] = args_cli.protocol
     deploy_cfg["policy_server_url"] = args_cli.policy_server_url or f"ws://{args_cli.host}:{args_cli.port}"
-    deploy_cfg["evaluation_id"] = os.environ["ROBODOJO_RUN_ID"]
-    deploy_cfg["trial_id"] = f"{task_name}-{os.environ['ROBODOJO_RUN_ID']}"
+    deploy_cfg["evaluation_id"] = os.environ["ROBOSAFEJANUS_RUN_ID"]
+    deploy_cfg["trial_id"] = f"{task_name}-{os.environ['ROBOSAFEJANUS_RUN_ID']}"
     deploy_cfg["action_case_id"] = f"{task_name}_case"
     deploy_cfg["repeat_index"] = None
     # 动作块校验(utils/action_chunks.py)按 deploy_cfg["action_type"] 选 schema;不设会默认
     # joint,ee 策略(返回 *_ee_pose)会被判成缺 left/right_arm_joint_state。additional_info
-    # 里本来就带 action_type=(run_policy_eval.sh / robodojo.sh client 都会拼),这里取出来。
+    # 里本来就带 action_type=(run_policy_eval.sh / robosafejanus.sh client 都会拼),这里取出来。
     for _part in (args_cli.additional_info or "").split(","):
         _key, _sep, _value = _part.partition("=")
         if _sep and _key.strip() == "action_type":
@@ -486,7 +488,7 @@ def main():
     )
 
     env_cfg.sim.seed = [0 for _ in range(num_envs)]
-    run_id = os.environ["ROBODOJO_RUN_ID"]
+    run_id = os.environ["ROBOSAFEJANUS_RUN_ID"]
     resume_state = _load_resume_manifest(eval_cfg, run_id)
     env = create_eval_env(env_cfg, simulation_app, resume_state=resume_state)
     eval_time = env.success_nums + env.fail_nums

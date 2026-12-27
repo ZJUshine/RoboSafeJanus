@@ -14,15 +14,17 @@ import sys
 from typing import Any, NoReturn
 
 MAX_INPROC_RESTARTS = 3
-RESTART_COUNT_ENV = "ROBODOJO_FATAL_RESTART_COUNT"
-RUN_ID_ENV = "ROBODOJO_RUN_ID"
+RESTART_COUNT_ENV = "ROBOSAFEJANUS_FATAL_RESTART_COUNT"
+LEGACY_RESTART_COUNT_ENV = "ROBODOJO_FATAL_RESTART_COUNT"  # XPolicyLab 策略仍读这个
+RUN_ID_ENV = "ROBOSAFEJANUS_RUN_ID"
 
 
 def _restart_count() -> int:
     """Read the bounded restart counter, treating malformed values as zero."""
 
+    raw = os.environ.get(RESTART_COUNT_ENV) or os.environ.get(LEGACY_RESTART_COUNT_ENV, "0")
     try:
-        return int(os.environ.get(RESTART_COUNT_ENV, "0"))
+        return int(raw)
     except (TypeError, ValueError):
         return 0
 
@@ -109,6 +111,7 @@ def restart_or_exit(
         return
 
     os.environ[RESTART_COUNT_ENV] = str(restart_count)
+    os.environ[LEGACY_RESTART_COUNT_ENV] = str(restart_count)
     executable = executable or sys.executable
     argv = list(argv if argv is not None else sys.argv)
     command = [executable, *argv]

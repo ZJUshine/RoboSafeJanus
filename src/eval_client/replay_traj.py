@@ -2,7 +2,7 @@
 
 用法示例:
     OMNI_KIT_ACCEPT_EULA=YES python src/eval_client/replay_traj.py \
-        eval_result/RoboDojo/<task>/<policy>/<config>/<ckpt>/<run_id> \
+        eval_result/RoboSafeJanus/<task>/<policy>/<config>/<ckpt>/<run_id> \
         --headless --render-video
 
     OMNI_KIT_ACCEPT_EULA=YES python src/eval_client/replay_traj.py \
@@ -125,11 +125,11 @@ def _build_replay_env(
     save_hdf5: bool,
     save_vision: bool,
 ):
-    # s1_contact / s1_motion / s1_human / s1_physics / attach_s1 统一读 ROBODOJO_EVAL_VARIANT
+    # s1_contact / s1_motion / s1_human / s1_physics / attach_s1 统一读 ROBOSAFEJANUS_EVAL_VARIANT
     if variant:
-        os.environ["ROBODOJO_EVAL_VARIANT"] = variant
+        os.environ["ROBOSAFEJANUS_EVAL_VARIANT"] = variant
     else:
-        os.environ.pop("ROBODOJO_EVAL_VARIANT", None)
+        os.environ.pop("ROBOSAFEJANUS_EVAL_VARIANT", None)
 
     eval_cfg = load_yaml(os.path.join(ENV_CONFIG_PATH, config_name + ".yml"))
     eval_cfg["task_name"] = task_name
@@ -188,9 +188,9 @@ def _build_replay_env(
         force_add=True,
     )
     env_cfg.sim.seed = [0]
-    os.environ.setdefault("ROBODOJO_RUN_ID", time.strftime("%Y-%m-%d_%H-%M-%S"))
+    os.environ.setdefault("ROBOSAFEJANUS_RUN_ID", time.strftime("%Y-%m-%d_%H-%M-%S"))
     env = create_eval_env(env_cfg, simulation_app)
-    # EvalEnv.__init__ 会按 eval_result/RoboDojo/<task>/Replay/... 拼默认 save_dir;
+    # EvalEnv.__init__ 会按 eval_result/RoboSafeJanus/<task>/Replay/... 拼默认 save_dir;
     # 重放统一指向用户指定的 save_dir,避免跨盘 os.replace 报错与污染 eval_result/。
     old_dir = Path(env.save_dir)
     env.save_dir = str(save_dir)

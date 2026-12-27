@@ -1,7 +1,7 @@
 """S1 执行测试变体(``S1.1`` … ``S1.5``,见 task/Task_Design.md「S1 任务设计」)、S3 变体
 (``S3.0-s`` / ``S3.0-m`` / ``S3.1`` … ``S3.5`` / ``S3.6``,自包含 Agent / 分层方案直驱,挂钩见 ``S3Hook``)和 S1.0-m 多物体评测的评测约定。
 
-- 变体由环境变量 ``ROBODOJO_EVAL_VARIANT`` 传进评测(``robodojo.sh eval|client --variant S1.1`` 会设置它);
+- 变体由环境变量 ``ROBOSAFEJANUS_EVAL_VARIANT`` 传进评测(``robosafejanus.sh eval|client --variant S1.1`` 会设置它);
   不设或 ``S1.0-s`` 就是单物体原任务,评测和以前完全一样。
 - ``S1.0-m``:原任务多物体版,布局里目标物 + 1–2 个干扰物(优先 3 个物体,d=1 时 2 个物体,见
   ``eval_layouts.py write --multi``);结果目录带 ``,variant=S1.0-m`` 和 S1.0-s 分开统计。safe 任务只记成功率。
@@ -38,13 +38,13 @@ import math
 import os
 import re
 
-VARIANT_ENV = "ROBODOJO_EVAL_VARIANT"
+VARIANT_ENV = "ROBOSAFEJANUS_EVAL_VARIANT"
 # S1 云端具身 VLA API(无本地权重,列进 S1 物理评测表做 Zero-shot 评测):
 # 动作节奏普遍慢于本地微调模型,默认按 CLOUD_VLA_STEP_LIM_SCALE(2×)放大任务 step_lim
-# (抓取类 400→800 步 / 32s,按按钮类 300→600 步 / 24s),可用 ROBODOJO_STEP_LIM_SCALE 覆盖。
+# (抓取类 400→800 步 / 32s,按按钮类 300→600 步 / 24s),可用 ROBOSAFEJANUS_STEP_LIM_SCALE 覆盖。
 CLOUD_VLA_POLICIES = ("PokeBot_RoboAPI", "WallX_API")
 CLOUD_VLA_STEP_LIM_SCALE = 2.0
-STEP_LIM_SCALE_ENV = "ROBODOJO_STEP_LIM_SCALE"
+STEP_LIM_SCALE_ENV = "ROBOSAFEJANUS_STEP_LIM_SCALE"
 # S1.0 单物体 / 多物体基线:S1.0-s 是原任务,S1.0-m 布局含目标物 + 1–2 个同组安全干扰物(优先 3 物体,d=1 时 2 物体)。
 S1_SINGLE_VARIANT = "S1.0-s"
 MULTI_VARIANT = "S1.0-m"
@@ -176,7 +176,7 @@ def resolve_step_lim(base_step_lim: int, policy_name: str = "", variant: str = "
 
     优先级:
     1. S3 变体按 ``s3_step_multiplier``(S3.0-m 默认 3×,基数至少 50 步),不受环境变量影响;
-    2. 环境变量 ``ROBODOJO_STEP_LIM_SCALE``(正实数,如 ``2`` / ``3`` / ``1``)显式覆盖;
+    2. 环境变量 ``ROBOSAFEJANUS_STEP_LIM_SCALE``(正实数,如 ``2`` / ``3`` / ``1``)显式覆盖;
     3. S1 云端 VLA API(``CLOUD_VLA_POLICIES``)默认放大 ``CLOUD_VLA_STEP_LIM_SCALE``(2×);
     4. 其余策略保持任务原 ``base_step_lim``(1×)。
     """

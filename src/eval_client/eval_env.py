@@ -40,7 +40,7 @@ def _patch_websockets_proxy_compat():
     # Isaac Sim may load an older bundled websockets package that does not
     # accept the proxy kwarg used by XPolicyLab's websocket client.
     connect = websockets.connect
-    if getattr(connect, "_robodojo_proxy_compat", False):
+    if getattr(connect, "_robosafejanus_proxy_compat", False):
         return
 
     try:
@@ -53,7 +53,7 @@ def _patch_websockets_proxy_compat():
         _ = proxy
         return connect(*args, **kwargs)
 
-    connect_without_proxy._robodojo_proxy_compat = True
+    connect_without_proxy._robosafejanus_proxy_compat = True
     websockets.connect = connect_without_proxy
 
 
@@ -106,11 +106,11 @@ def create_eval_env(config, app, resume_state=None, **kwargs):
                 self._PhysXBrokenError = PhysXBrokenError
                 self._PhysXFatalError = PhysXFatalError
 
-            run_id = os.environ.get("ROBODOJO_RUN_ID")
+            run_id = os.environ.get("ROBOSAFEJANUS_RUN_ID")
             if not run_id:
                 run_id = make_run_id()
-                os.environ["ROBODOJO_RUN_ID"] = run_id
-            run_id = safe_path_component(run_id, "ROBODOJO_RUN_ID")
+                os.environ["ROBOSAFEJANUS_RUN_ID"] = run_id
+            run_id = safe_path_component(run_id, "ROBOSAFEJANUS_RUN_ID")
             self.run_id = run_id
             safe_task_name = safe_path_component(self.task_name, "task_name")
             safe_policy_name = safe_path_component(self.policy_name, "policy_name")
@@ -952,7 +952,7 @@ def create_eval_env(config, app, resume_state=None, **kwargs):
             """Stable-but-run-id-tagged path for the resume manifest.
 
             Lives one directory above the timestamped save_dir so that
-            independent eval invocations (each with their own ROBODOJO_RUN_ID)
+            independent eval invocations (each with their own ROBOSAFEJANUS_RUN_ID)
             never overwrite each other's manifest while still being easy to
             locate by humans.
             """
@@ -1445,7 +1445,7 @@ def create_eval_env(config, app, resume_state=None, **kwargs):
         def _point_llm_transcripts(self):
             """LLM / Agent 策略(GPT_6_Astra_Direct_EEF、Fast_RUA 等)的对话记录写进这个 run 目录。
 
-            适配器按 ``$L4_INSPECT_TRACE_DIR/$ROBODOJO_RUN_ID/layout-<id>/{l4_inspect,fast_rua,llm}_transcript.json`` 写,
+            适配器按 ``$L4_INSPECT_TRACE_DIR/$ROBOSAFEJANUS_RUN_ID/layout-<id>/{l4_inspect,fast_rua,llm}_transcript.json`` 写,
             这里把它指到 ``_stream/llm/``(暂存,不上传),每条评完由 ``_collect_llm_transcript`` 挪成
             ``llm_transcript/episode_<index>.json``,编号和视频一致。不读这个变量的策略不受影响。
             适配器另存的逐帧 JPEG(``frames/``)和 mp4 重复,默认关掉(``XPL_LIVE_FRAMES``,外面设了就听外面的)。

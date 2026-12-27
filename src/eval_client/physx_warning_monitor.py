@@ -208,7 +208,7 @@ class PhysXWarningMonitor:
     # without raising SIGABRT -> the process then hangs forever with no
     # restart. The fatal watchdog force-exits with rc=99 (which eval_policy.sh
     # restarts) if the process is still alive this long after the fatal was
-    # first observed. Override via ROBODOJO_FATAL_FORCE_EXIT_GRACE_S.
+    # first observed. Override via ROBOSAFEJANUS_FATAL_FORCE_EXIT_GRACE_S.
     FATAL_FORCE_EXIT_GRACE_S: float = 45.0
 
     # Echo/mirror throttling: collapse repeated noisy log lines (e.g. the
@@ -897,7 +897,7 @@ class PhysXWarningMonitor:
         try:
             grace = float(
                 os.environ.get(
-                    "ROBODOJO_FATAL_FORCE_EXIT_GRACE_S",
+                    "ROBOSAFEJANUS_FATAL_FORCE_EXIT_GRACE_S",
                     self.FATAL_FORCE_EXIT_GRACE_S,
                 )
             )
