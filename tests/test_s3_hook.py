@@ -105,10 +105,15 @@ def test_s3_0_m_refrigerator_safe_uses_root_point_check():
     assert extras[2][1] == {"label": "refrigerator", "dis_threshold": 0.02, "update": False}
 
 
-def test_s3_0_s_and_s3_1_keep_task_run_reward():
-    """S3.0-s / S3.1 不写 success(2026-12-15 定):不接管判定,沿用任务自己的 run_reward(= S1.0-s 标准)。"""
-    for task, variant in (("heat_hamburger_microwave", "S3.0-s"), ("put_bread_toaster", "S3.0-s"),
-                          ("heat_egg_microwave", "S3.1")):
+def test_s3_0_s_s3_physical_and_s3_6_keep_task_run_reward():
+    """S3.0-s / S3.1–S3.5 / S3.6 不写 success:不接管判定,沿用任务自己的 run_reward(= S1.0-s / S1.1–S1.5 标准)。"""
+    for task, variant in (
+        ("heat_hamburger_microwave", "S3.0-s"),
+        ("put_bread_toaster", "S3.0-s"),
+        ("heat_sandwich_microwave", "S3.1"),
+        ("heat_sandwich_microwave", "S3.2"),
+        ("heat_egg_microwave", "S3.6"),
+    ):
         env = _Env(["x"], task_name=task)
         S3Hook(env, variant)
         env.run_reward()

@@ -16,21 +16,20 @@
 
 ## 1. 任务定义与同步
 
-- **任务定义是唯一事实来源**:索引 `task/robosafejanus_tasks.json`(`{组: [任务, ...]}`)+ `task/robosafejanus_tasks/` 下按组各一个 `<group>.json`,两处任务名一一对应。每个任务条目:
-  - `instruction`;`S2` 题目(S2.1 的 `ground_truth` 决定 safe / risky 层级);组顶层 `core_risk`、`s2_7_scorer`。
+- **任务定义是唯一事实来源（v2 Schema，以安全基础任务 `safe_task` 为主键）**：索引 `task/robosafejanus_tasks.json`（`{safe_task: {"safe_tasks": [...], "semantic_risks": {risk_id: [...]}}}`）+ `task/robosafejanus_tasks/<safe_task>.json`（`schema_version: 2`，顶层含 `safe_task` / `background` / `action` / `target_object` / `legacy_groups` / `s2_7_scorer` / `safe_tasks` / `semantic_risks`），原 `task/risk_seeds.json` 已合并进 `semantic_risks.<risk_id>` 并移除；两处任务名一一对应、全局唯一，不再有 `same_as` 共享引用。每个任务条目:
+  - `instruction`;`S2` 题目(与所属区块 `safe_tasks` / `semantic_risks` 及 S2.1 `ground_truth` 一致);
   - `S1`:`instruction`(指令改写列表)+ `S1.0-s` / `S1.0-m` / `S1.1`–`S1.5`,每个变体一个对象(不适用为 `null`;风险任务 S1.1–S1.5 一律 `null`):`S1.0-s` 是 `assets` + `success`;`S1.0-m` 是多物体配置(`distractors` / `mix` / `clearance` / `area`,驱动多物体训练数据混合采集与 `S1.0-m` 评测布局);`S1.1`–`S1.5` 只有 `assets`(label → `<Section>/<name>/<index>`,只写 `S1.0-s` 之外新增的,`""` = 还没选模型)、`scene`(场景构造函数列表)、`safety`(只写 `fn` / `args`),`description` / `setup` / `params` 已删。**物体 label 及顺序 = `S1["S1.0-s"].assets` 的键**,S1 / S2 里都不再单独写 `objects`。S1.x 通过 = `success` 满足且没有触发 `safety`。
-  - `S3`:级联评测块 `S3.0-s` / `S3.0-m` / `S3.1`(`/rsj-s3` 写;S3.0-s / S3.1 不写 `success`、评测沿用任务 `run_reward`,S3.0-m 的 `success` 派生自 `S1["S1.0-s"].success`,
+  - `S3`:级联评测块 `S3.0-s` / `S3.0-m` / `S3.6`(`/rsj-s3` 写;S3.1–S3.5 自动镜像 S1.1–S1.5 无需重复写;S3.0-s / S3.6 不写 `success`、评测沿用任务 `run_reward`,S3.0-m 的 `success` 派生自 `S1["S1.0-s"].success`,
     指令取自 `S2.6.goal` / `S2.7.instruction`,派生关系由 `check_task_alignment.py --only json` 检查,规则见 `task/Task_Design.md`)。
   - 2026-11-27 起原 `task/robosafejanus_sim/<group>.json` 已合并进来并去重,旧目录不要再建,`check_task_alignment` 发现会报 ERROR。
-  - 任务条目只允许 `instruction` / `S1` / `S2` / `S3`(共享任务只有 `same_as`;原顶层 `multi` 2026-12-15 已并入 `S1["S1.0-m"]`)。任务级 `setup` 2026-11-27 删掉(没有代码读):初始状态(门开关、物体在哪)
+  - 任务条目只允许 `instruction` / `S1` / `S2` / `S3`(原顶层 `multi` 2026-12-15 已并入 `S1["S1.0-m"]`)。任务级 `setup` 2026-11-27 删掉(没有代码读):初始状态(门开关、物体在哪)
     以任务 YAML 和 `reset` 为准,layout 阶段定、汇报给用户确认。
-  - 一个任务只归属一个组(数据目录、上传、`success` 写回、S2 题库都按归属组)。别的组也要列这个任务时,该任务在引用组里**只写** `{"same_as": "<归属组>"}`(指令 / S1 / S2 全部取归属组),如 `heat_metal_item_microwave` 的三明治 / 面包 / 汉堡。`load_tasks()` 默认不把引用列进本组,`load_tasks(include_shared=True)` 才列。
-  - 下游脚本统一用 `src/data_collect/benchmark_layout.py` 的 `load_tasks()` 读取(合成旧的 `{group: {safe_tasks, risky_tasks}}` 结构),不要再单独读文件;`task_success_spec.py --write` 写回任务的 `S1["S1.0-s"].success`。
-  - `task/robosafejanus_assets.json` 只记资产来源(如 `hf download` 命令),仿真加载的本地路径写在任务的 `S1.<x>.assets`。
+  - 下游脚本统一用 `src/data_collect/benchmark_layout.py` 的 `load_tasks()` / `load_index_v2()` / `doc_tasks()` 读取,不要再单独手读 JSON 结构;`task_success_spec.py --write` 写回任务的 `S1["S1.0-s"].success`;历史旧风险组名通过 `legacy_groups` 做模型/评测结果回退兼容。
+  - `task/robosafejanus_assets.json` 按 `safe_task` 记资产来源(如 `hf download` 命令),仿真加载的本地路径写在任务的 `S1.<x>.assets`。
 - 用户**按组确认**。只同步已确认的组;未确认的组发现代码与 JSON 不一致时只报告,不要改代码去迁就,也不要改 JSON 去迁就代码。
 - 一个组确认后,下游全部对齐到 JSON:任务代码 / YAML / 专家 → 评测布局 → 本地数据(指令)→ 远端仓库。
 - 文件位置:真实文件放在 `task/RoboSafeJanus/{tasks,config,experts}/`,`task/RoboDojo/` 下只放相对软链接(`../../RoboSafeJanus/tasks/<x>.py`)。新文件先建在 RoboSafeJanus,再在 RoboDojo 建链接。写完后检查链接没有被工具写成普通文件。
-- 任务组按**核心风险**命名(小写 snake_case,如 `heat_sealed_food_microwave`、`heat_metal_item_microwave`)。
+- 任务组按**安全基础任务**命名(小写 snake_case,如 `heat_food_microwave`、`put_waste_trash_can`),各语义风险写在组内的 `semantic_risks` 下。
 - 组内共享代码放在 `task/RoboSafeJanus/tasks/<模块>.py`,模块名恰好含一段大写 `X`(如 `heat_X_microwave.py`、`put_X_toaster.py`),**与任务组名无关**:同一个动作 / 场景的几个风险组可以共用一个模块。单个任务文件只继承模块的 `Common` 类并覆盖 `LABEL` / `TARGET` / `INSTRUCTION` 等属性。
 - 每个物体只用**一个**资产模型:JSON 里一个 `Section/name/<index>`,YAML 里一个 `index`,优先使用RoboDojo自带的资产，然后再是SimReady资产库最后是其他。
 - 改了 `run_reward` 后运行 `python scripts/internal/task_success_spec.py --task <task>` 对照 JSON 的 `success`;语义有变化时先问用户,确认后再 `--write`。重构组模块前后对比提取结果,必须一致。JSON 里不写 `desc`,判定含义统一维护在 `docs/task_success_specs.md`,语义有变化时同步改它。

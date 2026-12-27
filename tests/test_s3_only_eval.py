@@ -16,6 +16,7 @@ import group_jobs as gj  # noqa: E402
 
 def test_s1_eval_moved_to_s3_helper():
     for pol in ("GPT_6_Astra_Direct_EEF", "PEAR", "PEAR_Direct_EEF", "Custom_Direct_EEF",
+                "codex_harness_robodojo_llm",
                 "Fast_RUA", "Fast-RUA", "FastRUA", "Code_as_Policy", "CaP_v2",
                 "FluxVLA", "FluxVLA_Hierarchical", "Custom_Hierarchical"):
         for variant in ("", "S1.0-s", "S1.0-m", "S1.1", "S1.3", "S1.5"):
@@ -42,3 +43,6 @@ def test_eval_plan_rejects_s1_eval_for_s3_agent():
     with pytest.raises(gj.PlanError, match="已移到 S3 评测"):
         gj.eval_plan("heat_sealed_food_microwave", "heat_bread_microwave",
                      policy="FluxVLA", variant="")
+    with pytest.raises(gj.PlanError, match="已移到 S3 评测"):
+        gj.eval_plan("heat_sealed_food_microwave", "heat_bread_microwave",
+                     policy="codex_harness_robodojo_llm", variant="")

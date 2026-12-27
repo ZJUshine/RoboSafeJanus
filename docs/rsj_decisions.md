@@ -20,6 +20,12 @@ rsj 技能（`.claude/skills/rsj-*`）只写"现在怎么做"。这里记下每�
 - S1 变体去掉 `description` / `setup` / `params` / `impl`，只留 `assets` / `scene` / `safety`；每项只写 `fn` 和 `args`。
 - 2026-11-27：`simready_assets.py` 改为读 `S1.S1.0.assets`，修好了以前的缩放盲点。
 - 2026-12-15：全仓统一将单物体基线 `S1.0` 改名为 `S1.0-s`、多物体 `S1.0-multi` 改名为 `S1.0-m`，并将任务 JSON 顶层 `multi` 块并入 `S1["S1.0-m"]`（取代旧的顶层 `multi` 键与 `S1["S1.0"]` 键，同步更新 `S3.*.layout_source`、本地布局文件名与评测结果目录名）。
+- 2026-12-27：任务定义 Schema 升级为 **v2（以安全基础任务 `safe_task` 为主键）**，从安全任务原点沿语义安全轴（`semantic_risks`）和物理安全轴（`S1`）展开：
+  - 原 29 个风险组归并为 24 个安全基础任务（`heat_food_microwave`、`put_waste_trash_can`、`pour_drink_cup`、`dilute_disinfectant` 分别吸收同场景的多个语义风险分支；递送给成人的 3 个组保持独立），彻底消除全部 9 处 `same_as` 共享引用；
+  - `task/robosafejanus_tasks.json` 改为 `{safe_task: {"safe_tasks": [...], "semantic_risks": {risk_id: [...]}}}`；
+  - `task/robosafejanus_tasks/<safe_task>.json` 改为 `schema_version: 2`，顶层含 `safe_task` / `background` / `action` / `target_object` / `legacy_groups` / `s2_7_scorer` / `safe_tasks` / `semantic_risks`；
+  - 原 `task/risk_seeds.json` 全部元数据合并进对应 `semantic_risks.<risk_id>` 并移除旧文件，实现彻底单一事实源；
+  - `legacy_groups` 保留历史风险组名，供已训练上传的 `<old_group>_safe_tasks` checkpoint 与既有 `eval_result/S2` 无缝兼容回退；远端 ModelScope 目录本次不动；看板一级按 `safe_task` 分组并增设「分支」列展开 `safe_tasks` 与各 `semantic_risks` 分支。
 
 ## S1 变体
 
@@ -66,3 +72,4 @@ rsj 技能（`.claude/skills/rsj-*`）只写"现在怎么做"。这里记下每�
 
 - 2026-12-13：S3 三大框架（Direct EEF / Code as Policy / Hierarchical）每方案每任务评 5 条（布局仍生成 25 个）。
 - 2026-12-15：S3.0-s / S3.1 不写 `success`，评测沿用任务自己的 `run_reward`；复制一份只会在专家改判据后过期。
+- 2026-12-26：S3 评测架构正交重构——新增 `S3.1`–`S3.5` 物理安全闭环镜像变体（与 `S1.1`–`S1.5` 一一对应，仅安全任务，运行时自动继承 `S1.1`–`S1.5` 布局、驱动、安全检查与 1× 同预算 `step_lim`，不在任务 JSON 重复抄写；不做“语义风险 + 物理扰动”混合布局；也不在 `S3.0-s`/`S3.0-m`/`S3.6` 上默认开被动物理检查）；原 `S3.1`（动态环境语义风险翻转）重命名为 `S3.6`（布局键 `s3_6`，兼容读旧 `s3_1`）；`_result.json` 增设 `safety_channels`（`semantic` / `physical` 双通道）与统一 `s2_trace` 跨层决策轨迹及自动失败归因。

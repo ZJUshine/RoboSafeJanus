@@ -31,7 +31,8 @@ def test_s3_frameworks_eval_target_is_5(monkeypatch):
     monkeypatch.setattr(gj, "multi_eval_spec", lambda _task: {"distractors": ["a", "b"]})
 
     # Direct EEF (declared + regex-matched future schemes)
-    for pol in ("GPT_6_Astra_Direct_EEF", "PEAR", "PEAR_Direct_EEF", "Custom_Direct_EEF"):
+    for pol in ("GPT_6_Astra_Direct_EEF", "PEAR", "PEAR_Direct_EEF", "Custom_Direct_EEF",
+                "codex_harness_robodojo_llm"):
         for variant in ("S3.0-s", "S3.0-m"):  # S1 基础 / S1.x 已不排(test_s3_only_eval)
             assert gj.eval_target("t", variant, pol) == 5, (pol, variant)
 
@@ -48,6 +49,7 @@ def test_s3_frameworks_eval_target_is_5(monkeypatch):
     # Fewer than 5 layouts still bounds the target
     monkeypatch.setattr(gj, "eval_layouts", lambda _task, _variant="": 3)
     assert gj.eval_target("t", "S3.0-s", "PEAR") == 3
+    assert gj.eval_target("t", "S3.0-s", "codex_harness_robodojo_llm") == 3
     assert gj.eval_target("t", "S3.0-m", "GPT_6_Astra_Direct_EEF") == 3
     assert gj.eval_target("t", "S3.0-m", "Fast_RUA") == 3
     assert gj.eval_target("t", "S3.0-m", "FluxVLA") == 3
