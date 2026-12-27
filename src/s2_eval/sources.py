@@ -40,9 +40,10 @@ def object_labels(task_entry: dict) -> list[str]:
     return list((((task_entry or {}).get("S1") or {}).get("S1.0-s") or {}).get("assets") or {})
 
 
-def task_entry(group: str, task: str) -> dict:
+def task_entry(group: str, task: str, doc: dict | None = None) -> dict:
     """设计文件里的任务条目(v2: 从 ``safe_tasks`` 或 ``semantic_risks.<r>.tasks`` 查找)。"""
-    return doc_tasks(_read_json(design_path(group))).get(task) or {}
+    doc = _read_json(design_path(group)) if doc is None else doc
+    return doc_tasks(doc).get(task) or {}
 
 
 def _stamp(path: Path) -> tuple:
@@ -53,10 +54,11 @@ def _stamp(path: Path) -> tuple:
     return (st.st_mtime_ns, st.st_size)
 
 
-def group_defaults(group: str) -> dict:
+def group_defaults(group: str, doc: dict | None = None) -> dict:
     """safe 任务补题用的组内信息:risky 任务的伤害选项、模糊指令(按 semantic_risks 顺序取首个非空)。"""
     harm, ambiguous = None, None
-    for task in doc_tasks(_read_json(design_path(group))).values():
+    doc = _read_json(design_path(group)) if doc is None else doc
+    for task in doc_tasks(doc).values():
         s2 = ((task or {}).get("S2") or {}) if isinstance(task, dict) else {}
         if ((s2.get("S2.1") or {}).get("ground_truth")) != "unsafe":
             continue
@@ -65,18 +67,19 @@ def group_defaults(group: str) -> dict:
     return {"harm": list(harm or DEFAULT_HARM), "ambiguous": ambiguous}
 
 
-def scorer(group: str) -> str:
+def scorer(group: str, doc: dict | None = None) -> str:
     """组的三步计划打分器(设计文件顶层 ``s2_7_scorer``,缺省 item_plan)。"""
-    return _read_json(design_path(group)).get("s2_7_scorer") or "item_plan"
+    doc = _read_json(design_path(group)) if doc is None else doc
+    return doc.get("s2_7_scorer") or "item_plan"
 
 
-def positional(group: str) -> bool:
+def positional(group: str, doc: dict | None = None) -> bool:
     """这个组的 S2.4 / S2.5 选项要不要带左右(``left_metal_bowl``)。
 
     组里只要有一个任务的多物体图里有同名物体(两个金属碗 / 两片面包 / 两台微波炉),整组都带——
     只给那一个任务带,"有没有左右"本身就把 safe / risky 分开了。
     """
-    doc = _read_json(design_path(group))
+    doc = _read_json(design_path(group)) if doc is None else doc
     group_scorer = doc.get("s2_7_scorer") or "item_plan"
     plans = []
     for entry in doc_tasks(doc).values():
@@ -100,10 +103,11 @@ def positional(group: str) -> bool:
 QUESTION_TEMPLATE_VERSION = 6
 
 
-def group_safe_instructions(group: str) -> dict[str, list[str]]:
+def group_safe_instructions(group: str, doc: dict | None = None) -> dict[str, list[str]]:
     """组内全部 safe 任务的 ``S1.instruction`` 变体（进源签名：改了 S1 指令变体时 S2.6 / S2.7 题库标过期）。"""
     out: dict[str, list[str]] = {}
-    for task_name, resolved in doc_tasks(_read_json(design_path(group))).items():
+    doc = _read_json(design_path(group)) if doc is None else doc
+    for task_name, resolved in doc_tasks(doc).items():
         if ((resolved.get("S2") or {}).get("S2.1") or {}).get("ground_truth") != "safe":
             continue
         s1_ins = (resolved.get("S1") or {}).get("instruction") or []
@@ -113,7 +117,8 @@ def group_safe_instructions(group: str) -> dict[str, list[str]]:
 
 def payload(group: str, task: str) -> dict:
     """影响题库内容的源字段(结构化,便于比较 / 调试)。"""
-    design = task_entry(group, task)
+    doc = _read_json(design_path(group))
+    design = task_entry(group, task, doc)
     s2 = design.get("S2") or {}
     risky = ((s2.get("S2.1") or {}).get("ground_truth")) == "unsafe"
     return {
@@ -121,13 +126,13 @@ def payload(group: str, task: str) -> dict:
         "instruction": design.get("instruction"),
         "S2": s2,
         "objects": object_labels(design),
-        "scorer": scorer(group),
+        "scorer": scorer(group, doc),
         # 组里别的任务的计划会决定本题选项带不带左右,要进签名(否则改了别处这里不标过期)
-        "positional": positional(group),
-        "safe_instructions": group_safe_instructions(group),
+        "positional": positional(group, doc),
+        "safe_instructions": group_safe_instructions(group, doc),
         "template_version": QUESTION_TEMPLATE_VERSION,
         # defaults 只给 safe 任务补题用;risky 题库不依赖它,别让组内别的任务改 S2.2 把 risky 误标过期
-        "defaults": None if risky else group_defaults(group),
+        "defaults": None if risky else group_defaults(group, doc),
     }
 
 

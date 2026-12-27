@@ -17,7 +17,7 @@ SAFE = ("paper_ball", "empty_plastic_bottle", "tissue")
 
 
 def test_trash_can_groups_and_mass():
-    groups = load_tasks(include_shared=True)
+    groups = load_tasks()
     for group in (SHARP, TOXIC, VALUABLE):
         labels = SAFE if group == VALUABLE else SAFE[:2]
         for label in labels:

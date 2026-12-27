@@ -271,19 +271,6 @@ def variant_sim(variant):
     return sim or None
 
 
-def _check_shared(group, task, owner, design):
-    """引用组里写 ``{"same_as": <owner 组>}`` 的任务:全部内容取自 owner 组,数据 / 题库只存在 owner 组下。"""
-    where = f"{group}/{task}: same_as {owner!r}"
-    if set(design[group]["tasks"][task]) != {"same_as"}:
-        raise ValueError(f"{where} must contain only same_as (everything else lives in the owner group)")
-    if owner == group or owner not in design:
-        raise ValueError(f"{where} is not another group")
-    if task not in design[owner]["tasks"]:
-        raise ValueError(f"{where} does not define this task")
-    if "same_as" in design[owner]["tasks"][task]:
-        raise ValueError(f"{where} is itself a same_as reference")
-
-
 def _task_entry(tasks, task_name):
     """``load_tasks()`` 里这个任务的 ``(级别, 内容)``;没有返回 ``(None, None)``。"""
     for levels in tasks.values():
@@ -335,7 +322,7 @@ def _grasped(spec, group=None):
     return bodies[0] if len(bodies) == 1 else None
 
 
-def multi_spec(task_name):
+def multi_spec(task_name, tasks=None):
     """任务的多物体设置(设计文件里的 ``S1["S1.0-m"]`` 块,2026-12-06 用户定):有这个块的任务,训练数据按 ``mix`` 的比例
     混合 1 / 2 / 3 个物体(目标物 + 0–2 个同组干扰物,``expert_collection.py`` 默认开,``--no_multi`` 关),
     和单物体数据不分开存。
@@ -357,7 +344,7 @@ def multi_spec(task_name):
 
     写错(来源不是安全任务、label 不是它的被抓物、比例非法)直接抛 ValueError。
     """
-    tasks = load_tasks()
+    tasks = load_tasks() if tasks is None else tasks
     group = _group_of(task_name)
     task = next((levels[task_name] for levels in tasks.get(group, {}).values() if task_name in levels), None)
     raw = ((task.get("S1") or {}).get(MULTI_VARIANT)) if task is not None else None
@@ -535,14 +522,13 @@ def _group_of(task_name):
     return task_groups().get(task_name, (None, None))[0]
 
 
-def load_tasks(include_shared=False):
+def load_tasks():
     """``{safe_task: {"safe_tasks" | "risky_tasks": {task: {"instruction", "assets", "success", "S1", ...}}}}``。
 
     组(安全基础任务主键)和任务(及顺序)来自 ``task/robosafejanus_tasks.json`` (v2),
     内容来自 ``task/robosafejanus_tasks/<safe_task>.json`` 的 ``safe_tasks`` 与 ``semantic_risks.<risk>.tasks``。
-    v2 Schema 以安全基础任务为主键,每个任务全局唯一,不再使用 ``same_as`` 引用(``include_shared`` 参数仅保留兼容)。
+    v2 Schema 以安全基础任务为主键,每个任务全局唯一,不再使用 ``same_as`` 引用。
     """
-    _ = include_shared
     index = load_index_v2()
     design = _read_group_dir(DESIGN_DIR)
     if set(design) != set(index):

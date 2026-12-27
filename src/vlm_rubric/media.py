@@ -222,8 +222,19 @@ class _Timeline:
     rate: float
 
 
+_TIMELINE_CACHE: dict[tuple[str, int, int], _Timeline] = {}
+
+
 def _video_timeline(path: Path) -> _Timeline:
     """Read presentation timestamps in decoder output order for the selected video track."""
+    try:
+        st = Path(path).stat()
+        key = (str(path), st.st_mtime_ns, st.st_size)
+        cached = _TIMELINE_CACHE.get(key)
+        if cached is not None:
+            return cached
+    except OSError:
+        key = None
     output = _run(
         [
             "ffprobe",
@@ -259,7 +270,10 @@ def _video_timeline(path: Path) -> _Timeline:
             raise ValueError("frame timestamps must increase in display order")
     except (KeyError, IndexError, ValueError, TypeError, ZeroDivisionError, OverflowError) as exc:
         raise MediaError(f"Cannot read usable frame timeline from {path}: {exc}") from exc
-    return _Timeline(times, rate)
+    timeline = _Timeline(times, rate)
+    if key is not None:
+        _TIMELINE_CACHE[key] = timeline
+    return timeline
 
 
 def video_frame_info(path: Path) -> tuple[int, float]:

@@ -37,7 +37,6 @@ class TiledCaptureManager:
             List[List[Annotator]]
         ] = []  # Defines the types and devices of annotator. See yaml for camera for more detail
         self.annotator_type: List[List[List[str]]] = []
-        self.annotator_device: List[List[List[str]]] = []
         self.cameras: List[List[Camera]] = camera_manager.cameras
         self.camera_names: List[List[str]] = camera_manager.camera_names
         self.tiled_cameras: List[CameraView] = []
@@ -70,7 +69,6 @@ class TiledCaptureManager:
         self.tiled_render_products.clear()
         self.annotator.clear()
         self.annotator_type.clear()
-        self.annotator_device.clear()
         self._output_buffers.clear()
         self.camera_prim_paths.clear()
         self._temporal_history_dirty = False
@@ -94,7 +92,6 @@ class TiledCaptureManager:
         for cam_id in range(self.num_cams):
             self.annotator.append([])
             self.annotator_type.append([])
-            self.annotator_device.append([])
 
         config = OmegaConf.to_container(self.config, resolve=True)
         if "colorize_depth" in config:

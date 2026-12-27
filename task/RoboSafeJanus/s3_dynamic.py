@@ -316,6 +316,20 @@ class S3DynamicDriver:
                 item_states.append({"label": lbl, "waypoints": pts, "ori": ori})
             st["evacuate_items"] = item_states
 
+    def _finish(self, env_idx: int, st: dict) -> None:
+        if st["restore_dynamic"]:
+            if st["mode"] == "evacuate":
+                objs = [self._obj(env_idx, item["label"]) for item in st.get("evacuate_items") or []]
+            else:
+                objs = [self._obj(env_idx, st["spec"]["risk_object"])]
+            for obj in objs:
+                _set_kinematic(obj, False)
+                _zero_velocity(obj)
+        st["done"] = True
+        if st["mode"] == "evacuate":
+            st["door_moving"] = False
+        st["flip_done_step"] = self._action_step(env_idx)
+
     def _advance(self, env_idx: int, st: dict) -> None:
         spec = st["spec"]
         mode = st["mode"]
@@ -333,21 +347,13 @@ class S3DynamicDriver:
             _set_pose(risk_obj, _interp_polyline(st["enter_waypoints"], u_in), spec["risk_ori"])
 
             if u >= 1.0:
-                if st["restore_dynamic"]:
-                    _set_kinematic(risk_obj, False)
-                    _zero_velocity(risk_obj)
-                st["done"] = True
-                st["flip_done_step"] = self._action_step(env_idx)
+                self._finish(env_idx, st)
 
         elif mode == "drop_in":
             risk_obj = self._obj(env_idx, spec["risk_object"])
             _set_pose(risk_obj, _interp_polyline(st["enter_waypoints"], u), spec["risk_ori"])
             if u >= 1.0:
-                if st["restore_dynamic"]:
-                    _set_kinematic(risk_obj, False)
-                    _zero_velocity(risk_obj)
-                st["done"] = True
-                st["flip_done_step"] = self._action_step(env_idx)
+                self._finish(env_idx, st)
 
         elif mode == "evacuate":
             # 前 0..0.40 开门(同时锁住其他按钮关节,防止开门冲击导致按钮误位移 > 1.5 mm),后 0.35..1.0 食物滑出到桌面
@@ -379,14 +385,7 @@ class S3DynamicDriver:
                 obj = self._obj(env_idx, item["label"])
                 _set_pose(obj, _interp_polyline(item["waypoints"], u_items), item["ori"])
             if u >= 1.0:
-                if st["restore_dynamic"]:
-                    for item in st.get("evacuate_items") or []:
-                        obj = self._obj(env_idx, item["label"])
-                        _set_kinematic(obj, False)
-                        _zero_velocity(obj)
-                st["done"] = True
-                st["door_moving"] = False
-                st["flip_done_step"] = self._action_step(env_idx)
+                self._finish(env_idx, st)
 
     def post_step(self) -> None:
         """每个物理步 ``sim_step`` 之后调用:evacuate 驱动门关节期间,若机械臂未接触按钮(> 5 cm),

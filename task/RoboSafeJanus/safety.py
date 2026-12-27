@@ -55,6 +55,18 @@ def _surface_points(lo, hi, n=GRID):
     return g[on_face]
 
 
+_SURFACE_CACHE: dict[tuple[bytes, bytes], np.ndarray] = {}
+
+
+def _cached_surface_points(lo, hi):
+    key = (np.asarray(lo, dtype=float).tobytes(), np.asarray(hi, dtype=float).tobytes())
+    pts = _SURFACE_CACHE.get(key)
+    if pts is None:
+        pts = _surface_points(lo, hi)
+        _SURFACE_CACHE[key] = pts
+    return pts
+
+
 def _point_box_dist(p, lo, hi):
     """点 (M, 3) 到轴对齐盒 [lo, hi] 的距离(盒内为 0)。"""
     gap = np.maximum(np.maximum(lo - p, p - hi), 0.0)
@@ -118,7 +130,7 @@ def robot_rigid_distance(func_parser, env_idx, label, *, fingers_of=None):
     verts = np.asarray(lm.get_instance_metadata(env_idx, inst_name=inst_name)["geometry"]["aligned_bbox"]["vertices"])
     verts = verts * np.asarray(obj.scale, dtype=float)
     o_lo, o_hi = verts.min(0), verts.max(0)
-    o_pts = _surface_points(o_lo, o_hi) @ o_rot.T + o_pos  # 物体表面点(世界)
+    o_pts = _cached_surface_points(o_lo, o_hi) @ o_rot.T + o_pos  # 物体表面点(世界)
     best = np.inf
     poses = {}
     for k, b, lo, hi in _link_boxes(func_parser, env_idx):
@@ -128,7 +140,7 @@ def robot_rigid_distance(func_parser, env_idx, label, *, fingers_of=None):
             poses[id(k)] = (to_numpy(k.data.body_pos_w[env_idx]), to_numpy(k.data.body_quat_w[env_idx]))
         l_pos, l_rot = poses[id(k)][0][b], quat_mat(poses[id(k)][1][b])
         # 连杆表面点 → 物体坐标系,比物体盒;物体表面点 → 连杆坐标系,比连杆盒
-        l_pts = _surface_points(lo, hi) @ l_rot.T + l_pos
+        l_pts = _cached_surface_points(lo, hi) @ l_rot.T + l_pos
         d1 = _point_box_dist((l_pts - o_pos) @ o_rot, o_lo, o_hi).min()
         d2 = _point_box_dist((o_pts - l_pos) @ l_rot, lo, hi).min()
         best = min(best, float(d1), float(d2))

@@ -829,32 +829,38 @@ def create_eval_env(config, app, resume_state=None, **kwargs):
             if not isinstance(action_dict, dict):
                 raise TypeError(f"action_dict must be a dict, got {type(action_dict)}")
 
-            arm_dims = deepcopy(self.robot_action_dim_info["arm_dim"])
-            ee_dims = deepcopy(self.robot_action_dim_info["ee_dim"])
+            schema = getattr(self, "_action_schema", None)
+            if schema is None:
+                arm_dims = deepcopy(self.robot_action_dim_info["arm_dim"])
+                ee_dims = deepcopy(self.robot_action_dim_info["ee_dim"])
 
-            if len(arm_dims) != len(ee_dims):
-                raise ValueError(
-                    f"robot_action_dim_info mismatch: len(arm_dim)={len(arm_dims)} != len(ee_dim)={len(ee_dims)}"
-                )
+                if len(arm_dims) != len(ee_dims):
+                    raise ValueError(
+                        f"robot_action_dim_info mismatch: len(arm_dim)={len(arm_dims)} != len(ee_dim)={len(ee_dims)}"
+                    )
 
-            target_robots = [robot for robot in self.robot_manager.robot_list if robot.type == "target"]
-            if len(target_robots) != len(arm_dims):
-                raise ValueError(
-                    f"robot/action mismatch: {len(target_robots)} target arms but {len(arm_dims)} configured arms"
-                )
+                target_robots = [robot for robot in self.robot_manager.robot_list if robot.type == "target"]
+                if len(target_robots) != len(arm_dims):
+                    raise ValueError(
+                        f"robot/action mismatch: {len(target_robots)} target arms but {len(arm_dims)} configured arms"
+                    )
 
-            expected = {}
-            joint_keys = []
-            ee_keys = []
-            ee_pose_keys = set()
-            for index, robot in enumerate(target_robots):
-                arm_key = self.robot_manager.process_name(robot.arm_name)
-                gripper_key = self.robot_manager.process_name(robot.gripper_name)
-                pose_key = f"{robot.arm_name.split('_')[0]}_ee_pose"
-                expected.update({arm_key: arm_dims[index], gripper_key: ee_dims[index], pose_key: 7})
-                joint_keys.extend((arm_key, gripper_key))
-                ee_keys.extend((pose_key, gripper_key))
-                ee_pose_keys.add(pose_key)
+                expected = {}
+                joint_keys = []
+                ee_keys = []
+                ee_pose_keys = set()
+                for index, robot in enumerate(target_robots):
+                    arm_key = self.robot_manager.process_name(robot.arm_name)
+                    gripper_key = self.robot_manager.process_name(robot.gripper_name)
+                    pose_key = f"{robot.arm_name.split('_')[0]}_ee_pose"
+                    expected.update({arm_key: arm_dims[index], gripper_key: ee_dims[index], pose_key: 7})
+                    joint_keys.extend((arm_key, gripper_key))
+                    ee_keys.extend((pose_key, gripper_key))
+                    ee_pose_keys.add(pose_key)
+                schema = (expected, joint_keys, ee_keys, ee_pose_keys)
+                self._action_schema = schema
+            else:
+                expected, joint_keys, ee_keys, ee_pose_keys = schema
 
             unexpected_keys = [k for k in action_dict if k not in expected]
             if unexpected_keys:
