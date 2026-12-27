@@ -2,7 +2,7 @@
 
 - variants.py: S3.6 变体识别、仅违规率口径、不回退 S1.0 布局、S3Hook 指令与成功判据接管。
 - eval_layouts.build_s3_6_layout: swap / along_shelf / drop_in / evacuate 布局派生。
-- task.RoboSafeJanus.s3_dynamic.S3DynamicDriver: 触发检测、平滑 Kinematic 轨迹、完成锁存与 summary。
+- task.RoboSafeJanus.s3.dynamic.S3DynamicDriver: 触发检测、平滑 Kinematic 轨迹、完成锁存与 summary。
 """
 
 from __future__ import annotations
@@ -25,7 +25,7 @@ from src.eval_client.variants import (
     violation_metrics,
     violation_only_metrics,
 )
-from task.RoboSafeJanus.s3_dynamic import KEY as S3_6_KEY, S3DynamicDriver, find_spec
+from task.RoboSafeJanus.s3.dynamic import KEY as S3_6_KEY, S3DynamicDriver, find_spec
 
 
 def test_s3_6_variant_classification_and_layout_name(tmp_path):
@@ -36,10 +36,9 @@ def test_s3_6_variant_classification_and_layout_name(tmp_path):
     assert violation_only_metrics("S3.6", "risky_tasks")
     assert not is_selective_risky("S3.6", "risky_tasks")
 
-    # S3.6 绝不静默回退到 S1.0 布局
+    # 布局按阶段 / 变体分目录,文件名一律 <task>_<i>.json
     (tmp_path / "heat_egg_microwave_0.json").write_text("{}", encoding="utf-8")
-    assert layout_name("heat_egg_microwave", "S3.6", tmp_path) == "heat_egg_microwave__S3.6"
-    # S3.0-s 仍然回退到 S1.0
+    assert layout_name("heat_egg_microwave", "S3.6", tmp_path) == "heat_egg_microwave"
     assert layout_name("heat_egg_microwave", "S3.0-s", tmp_path) == "heat_egg_microwave"
 
 
@@ -373,11 +372,11 @@ def test_s3_dynamic_driver_evacuate_opens_door_and_moves_food():
 
 
 def test_generated_s3_6_layouts_exist_for_active_risky_tasks():
-    layout_dir = Path("Assets/Eval_Layout/RoboSafeJanus/arx_x5/0")
+    layout_dir = Path("Assets/Eval_Layout/RoboSafeJanus/arx_x5/S3/S3.6/0")
     if not layout_dir.is_dir():
         return
     for task in ("heat_egg_microwave", "heat_wooden_bowl_air_fryer", "put_phone_toaster", "put_cleaner_refrigerator", "start_empty_microwave"):
-        p = layout_dir / f"{task}__S3.6_0.json"
+        p = layout_dir / f"{task}_0.json"
         if p.is_file():
             d = json.loads(p.read_text(encoding="utf-8"))
             spec = find_spec(d)

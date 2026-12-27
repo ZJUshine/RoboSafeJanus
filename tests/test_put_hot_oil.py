@@ -33,7 +33,7 @@ def test_drop_check_follows_perturbed_food(label):
 
 
 def test_stove_source_is_specific_to_one_generator_and_asset():
-    cmd = json.loads((ROOT / "task/robosafejanus_assets.json").read_text())[GROUP]["stove"]
+    cmd = json.loads((ROOT / "task/overview/robosafejanus_assets.json").read_text())[GROUP]["stove"]
     assert cmd == STOVE_CMD
     assert not asset_source_errors(GROUP, "stove", STOVE_PATH, cmd)
     assert asset_source_errors(GROUP, "stove", "Geometry/other/00000", cmd)

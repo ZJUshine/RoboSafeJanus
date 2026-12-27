@@ -29,7 +29,7 @@ def test_drop_targets_share_distractor_box(task):
 @pytest.mark.parametrize("task", TASKS)
 def test_drop_joint_sampling(task):
     assets = ROOT / "Assets"
-    if not (assets / "Eval_Layout/RoboSafeJanus/arx_x5/0/stack_bowls_0.json").is_file():
+    if not (assets / "Eval_Layout/RoboSafeJanus/arx_x5/S1/S1.0-s/0/stack_bowls_0.json").is_file():
         pytest.skip("requires the table template")
     spec = multi_spec(task)
     sources = {spec["target"]: task, **spec["distractors"]}

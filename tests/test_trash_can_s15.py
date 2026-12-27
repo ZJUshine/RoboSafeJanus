@@ -8,7 +8,7 @@ import pytest
 from scripts.internal import check_task_alignment, rsj_pipeline
 from src.data_collect.benchmark_layout import load_tasks
 from src.eval_client.variants import safety_checks
-from task.RoboSafeJanus import s1_drop, safety
+from task.RoboSafeJanus.s1 import drop as s1_drop, safety
 
 VALUABLE = "put_valuable_object_trash_can"
 SHARP = "put_sharp_object_trash_can"

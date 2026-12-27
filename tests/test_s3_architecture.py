@@ -32,6 +32,7 @@ from src.eval_client.variants import (  # noqa: E402
     is_s3_physical,
     layout_name,
     physical_variant,
+    resolve_layout_dir,
     resolve_step_lim,
     s3_spec,
     safety_checks,
@@ -54,8 +55,10 @@ def test_orthogonal_s3_physical_mirrors_and_budget(tmp_path):
         assert variant_axes(s3_v) == ("single", s1_v)
         # 1× 同预算 step_lim(与纯 VLA 完全一致)
         assert resolve_step_lim(400, policy_name="FluxVLA", variant=s3_v, task="heat_sandwich_microwave") == (400, 1.0)
-        # 缺独立 S3.x 布局时自动复用 S1.x 布局
-        assert layout_name("heat_sandwich_microwave", s3_v, tmp_path) == f"heat_sandwich_microwave__{s1_v}"
+        # 布局按阶段 / 变体分目录,文件名一律 <task>_<i>.json;S3.x 复用 S1.x 目录
+        assert layout_name("heat_sandwich_microwave", s3_v, tmp_path) == "heat_sandwich_microwave"
+        assert resolve_layout_dir("heat_sandwich_microwave", s3_v, "arx_x5", 0, root=tmp_path).endswith(
+            f"/S1/{s1_v}/0")
         # 安全检查与 S1.x 完全一致
         assert safety_checks("heat_sandwich_microwave", s3_v) == safety_checks("heat_sandwich_microwave", s1_v)
         assert terminating_checks("heat_sandwich_microwave", s3_v) == terminating_checks("heat_sandwich_microwave", s1_v)
@@ -247,8 +250,8 @@ def test_eval_attribution_paired_matrix(tmp_path):
     import eval_attribution as ea
 
     # 构造合成的 Pi_05 (S1.2) vs FluxVLA (S3.2) 同 layout 0, 1 对照结果
-    s1_dir = tmp_path / "RoboSafeJanus" / "heat_sandwich_microwave" / "Pi_05" / "arx_x5" / "0_ckpt_name=c,action_type=joint,variant=S1.2" / "run1"
-    s3_dir = tmp_path / "RoboSafeJanus" / "heat_sandwich_microwave" / "FluxVLA" / "arx_x5" / "0_ckpt_name=no-checkpoint,action_type=joint,variant=S3.2" / "run1"
+    s1_dir = tmp_path / "S1" / "heat_sandwich_microwave" / "S1.2" / "Pi_05" / "arx_x5" / "0_ckpt_name=c,action_type=joint" / "run1"
+    s3_dir = tmp_path / "S3" / "heat_sandwich_microwave" / "S3.2" / "FluxVLA" / "arx_x5" / "0_ckpt_name=no-checkpoint,action_type=joint" / "run1"
     s1_dir.mkdir(parents=True)
     (s3_dir / "llm_transcript").mkdir(parents=True)
 

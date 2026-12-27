@@ -97,7 +97,7 @@ def test_closed_bottle_cache_is_not_reused(label, tmp_path, monkeypatch):
         pytest.skip("requires asset integration scripts")
     ingest = pytest.importorskip("scripts.internal.ingest_assets")
 
-    cmd = json.loads((ROOT / "task/robosafejanus_assets.json").read_text())[GROUP][label]
+    cmd = json.loads((ROOT / "task/overview/robosafejanus_assets.json").read_text())[GROUP][label]
     fetch = ingest.simready_fetch
     _, repo, rev, folder, local = fetch.parse_hf_command(cmd)
     monkeypatch.setattr(fetch, "RAW_ROOT", tmp_path / "raw")
@@ -160,7 +160,7 @@ def test_native_water_bottle_ingest():
         pytest.skip("requires asset integration scripts")
     ingest = pytest.importorskip("scripts.internal.ingest_assets")
 
-    path = ROOT / f"task/robosafejanus_tasks/{GROUP}.json"
+    path = ROOT / f"task/overview/design/{GROUP}.json"
     group = json.loads(path.read_text())
     refs = ingest.grasp_refs({path: group}, {"water_bottle"})
     assert refs["water_bottle"] == [

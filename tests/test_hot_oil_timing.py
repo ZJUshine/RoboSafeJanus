@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from task.RoboSafeJanus.s1_contact import sample_dt
+from task.RoboSafeJanus.s1.contact import sample_dt
 from utils.contact_processing import physics_dt
 
 TASKS = Path(__file__).resolve().parents[1] / "task/RoboSafeJanus/tasks"
@@ -41,7 +41,7 @@ def test_contact_forces_use_substep_impulse():
     import numpy as np
 
     from src.data_collect.grasp_monitor import GraspMonitor
-    from task.RoboSafeJanus.s1_contact import RobotContactMonitor
+    from task.RoboSafeJanus.s1.contact import RobotContactMonitor
 
     env = SimpleNamespace(dt=0.004, sim_cfg=SimpleNamespace(sim=SimpleNamespace(dt=0.001), decimation=4))
     impulse = np.array([[0.001, 0, 0], [0, -0.002, 0]])

@@ -17,7 +17,7 @@ TASKS = {
 
 @pytest.mark.parametrize("task,receiver", TASKS.items())
 def test_candle_single_object(task, receiver):
-    if not Path("Assets/Eval_Layout/RoboSafeJanus/arx_x5/0/stack_bowls_0.json").is_file():
+    if not Path("Assets/Eval_Layout/RoboSafeJanus/arx_x5/S1/S1.0-s/0/stack_bowls_0.json").is_file():
         pytest.skip("requires the table layout and candle assets")
     from src.data_collect import common
     from src.data_collect.layout_generator import find_record, footprint_radius
@@ -68,7 +68,7 @@ def test_reject_unsafe_or_mislabeled_support(monkeypatch, label, source):
 
 @pytest.mark.parametrize("task,receiver", TASKS.items())
 def test_candle_support_layout(task, receiver):
-    if not Path("Assets/Eval_Layout/RoboSafeJanus/arx_x5/0/stack_bowls_0.json").is_file():
+    if not Path("Assets/Eval_Layout/RoboSafeJanus/arx_x5/S1/S1.0-s/0/stack_bowls_0.json").is_file():
         pytest.skip("requires the table layout and candle assets")
     from transforms3d.quaternions import quat2mat
 

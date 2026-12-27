@@ -4,8 +4,8 @@ from types import SimpleNamespace
 
 import numpy as np
 
-from task.RoboSafeJanus import s1_contact
-from task.RoboSafeJanus.s1_contact import RobotContactMonitor
+from task.RoboSafeJanus.s1 import contact as s1_contact
+from task.RoboSafeJanus.s1.contact import RobotContactMonitor
 
 
 class FakeLayoutManager:

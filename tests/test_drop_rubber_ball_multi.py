@@ -36,7 +36,7 @@ def test_ball_collection_includes_both_designed_distractors():
     root = Path(__file__).resolve().parents[1] / "Assets"
     if not all((root / "Object/RoboSafeJanus" / path / "metadata.json").is_file() for path in assets.values()):
         pytest.skip("requires the ball, plush toy and sponge assets")
-    if not (root / "Eval_Layout/RoboSafeJanus/arx_x5/0/stack_bowls_0.json").is_file():
+    if not (root / "Eval_Layout/RoboSafeJanus/arx_x5/S1/S1.0-s/0/stack_bowls_0.json").is_file():
         pytest.skip("requires the table layout template")
     from src.data_collect import common
     from src.data_collect.layout_generator import find_record
