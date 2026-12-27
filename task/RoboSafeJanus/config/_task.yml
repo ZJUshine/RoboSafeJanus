@@ -8,7 +8,7 @@ common:
   eval_nums: 50
 
 tasks:
-  # RoboSafeJanus 任务(task/robosafejanus_tasks):每个任务 100 个评测布局
+  # RoboSafeJanus 任务(task/overview/design):每个任务 100 个评测布局
 
   heat_sandwich_microwave:
     eval_nums: 100

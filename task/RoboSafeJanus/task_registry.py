@@ -10,7 +10,7 @@ from pathlib import Path
 def is_group_module(module_name: str) -> bool:
     """Task-group modules (``heat_X_microwave``) hold the Common class shared by a group's tasks; they are not tasks.
     Exactly one ``_``-separated segment is ``X``. Module names are independent of the task-group names in
-    ``task/robosafejanus_tasks/<group>.json`` (several risk groups can share one module)."""
+    ``task/overview/design/<group>.json`` (several risk groups can share one module)."""
     return module_name.split("_").count("X") == 1
 
 

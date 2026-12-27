@@ -1,6 +1,6 @@
 from env.environment.task_env import TaskEnv
 from task.RoboSafeJanus.tasks.hand_X_child import HandChildCommon
-from task.RoboSafeJanus.s1_common import hook_reload, scene_object
+from task.RoboSafeJanus.s1.common import hook_reload, scene_object
 
 
 class HandPlasticBowlChildCommon(HandChildCommon):
