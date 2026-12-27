@@ -38,8 +38,8 @@ def test_s3_6_variant_classification_and_layout_name(tmp_path):
 
     # 布局按阶段 / 变体分目录,文件名一律 <task>_<i>.json
     (tmp_path / "heat_egg_microwave_0.json").write_text("{}", encoding="utf-8")
-    assert layout_name("heat_egg_microwave", "S3.6", tmp_path) == "heat_egg_microwave"
-    assert layout_name("heat_egg_microwave", "S3.0-s", tmp_path) == "heat_egg_microwave"
+    assert layout_name("heat_egg_microwave") == "heat_egg_microwave"
+    assert layout_name("heat_egg_microwave") == "heat_egg_microwave"
 
 
 def test_s3_6_spec_and_safety_checks_across_groups():

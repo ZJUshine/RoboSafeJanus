@@ -14,7 +14,7 @@
 
 布局 ``<task>__S3.6_<i>.json``(``src/data_collect/eval_layouts.py variant --task <t> --variant S3.6 --dynamic`` 生成)
 里把规划好的翻转参数写在风险物体(``swap`` / ``drop_in``)或器具(``evacuate``)记录的 ``s3_6`` 键下
-(布局顶层不能加额外键,SceneManager 会把它当物体类型去生成;读布局时同时兼容历史键 ``s3_1``)。
+(布局顶层不能加额外键,SceneManager 会把它当物体类型去生成)。
 
 只在评测变体是 ``S3.6`` 时由 ``src/eval_client/variants.py`` 的 ``attach_s1`` 挂上,``EvalEnv.step``
 每个物理步在 ``sim_step`` 之前调用 ``update()``;每次 ``reload_env_scene`` 自动复位。
@@ -28,7 +28,6 @@ from task.RoboSafeJanus.s1.common import hook_reload, iter_records, quat_mat, sa
 from task.RoboSafeJanus.s1.motion import _set_usd_pose
 
 KEY = "s3_6"
-LEGACY_KEYS = ("s3_1",)
 
 
 def _smoothstep(u: float) -> float:
@@ -195,15 +194,9 @@ def _check_trigger(env, env_idx: int, trig: dict, init_tcps: dict[str, np.ndarra
 
 
 def find_spec(layout: dict | None) -> dict | None:
-    """从布局记录里找到 ``s3_6``(兼容旧键 ``s3_1``)规格字典;没有返回 None。"""
+    """从布局记录里找到 ``s3_6`` 规格字典;没有返回 None。"""
     for rec in iter_records(layout):
         spec = rec.get(KEY)
-        if not isinstance(spec, dict):
-            for legacy in LEGACY_KEYS:
-                cand = rec.get(legacy)
-                if isinstance(cand, dict):
-                    spec = cand
-                    break
         if isinstance(spec, dict) and spec.get("mode"):
             return spec
     return None
