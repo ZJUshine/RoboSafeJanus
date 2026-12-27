@@ -25,7 +25,7 @@ def test_cloud_vla_classification_and_discovery():
         assert not gj.is_direct_s3_policy(pol)
         assert not gj.supports_shared_policy_server(pol)
         assert gj.policy_action_type(pol) == "ee"
-        assert gj.policy_env(pol) == "RoboDojo"
+        assert gj.policy_env(pol) == "RoboSafeJanus"
         assert pef.env_file(pol) is not None
         assert pol in gj.eval_policies()
         assert pol in gj.s1_policies()

@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from task.RoboDojo.experts import put_X_on_bottom_shelf as shelf
+from task.RoboSafeJanus.experts import put_X_on_bottom_shelf as shelf
 
 SHELF = shelf.common._rz(0)
 SHELF[:3, 3] = [0.15, 0.19, 0.765]
@@ -14,7 +14,7 @@ SHELF[:3, 3] = [0.15, 0.19, 0.765]
 
 @pytest.mark.parametrize("yaw", [-10, 0, 10])
 def test_insecticide_grasps_stay_on_the_flat_body(yaw):
-    from task.RoboDojo.experts.put_insecticide_on_food_shelf import SPEC
+    from task.RoboSafeJanus.experts.put_insecticide_on_food_shelf import SPEC
 
     obj = shelf.common._rz(yaw)
     obj[:3, 3] = [0.04, -0.25, 0.765]
@@ -32,7 +32,7 @@ def test_insecticide_grasps_stay_on_the_flat_body(yaw):
 
 
 def test_small_detergent_near_table_edge(monkeypatch):
-    from task.RoboDojo.experts.put_laundry_detergent_on_food_shelf import SPEC
+    from task.RoboSafeJanus.experts.put_laundry_detergent_on_food_shelf import SPEC
 
     base = shelf.common._rz(90)
     base[:3, 3] = [0.30, -0.45, 0.765]
@@ -85,7 +85,7 @@ def test_small_detergent_near_table_edge(monkeypatch):
     ],
 )
 def test_bottom_shelf_transfer(name, yaw, size):
-    spec = import_module(f"task.RoboDojo.experts.put_{name}_on_food_shelf").SPEC
+    spec = import_module(f"task.RoboSafeJanus.experts.put_{name}_on_food_shelf").SPEC
     lo, hi = -np.array(size) / 2, np.array(size) / 2
     lo[2], hi[2] = 0, size[2]
     base = shelf.common._rz(90)

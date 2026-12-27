@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from task.RoboDojo.experts import put_X_on_food_shelf as expert
+from task.RoboSafeJanus.experts import put_X_on_food_shelf as expert
 
 HALF = np.array([0.0234, 0.0234, 0.05975])
 SHELF = expert.common._rz(32)

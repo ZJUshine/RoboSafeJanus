@@ -41,7 +41,7 @@ def test_ceramic_mug_source_and_offset(tmp_path):
 
     source = wash_cup_assets.SOURCE
     path = layout.load_tasks()[GROUP]["safe_tasks"][SAFE["water_cup"]]["assets"]["water_cup"]["asset"]
-    cmd = f"hf download RoboDojo-Benchmark/RoboDojo --include Assets/Object/RoboDojo/{source}/*"
+    cmd = f"hf download RoboDojo-Benchmark/RoboDojo --include Assets/Object/RoboSafeJanus/{source}/*"
     assert path == wash_cup_assets.VARIANT
     assert not asset_source_errors(GROUP, "water_cup", path, cmd)
     assert asset_source_errors(GROUP, "water_cup", source, cmd)
@@ -63,7 +63,7 @@ def test_ceramic_mug_source_and_offset(tmp_path):
 def test_grip_margin_applies_only_to_source_on_each_reload(monkeypatch, label):
     from types import SimpleNamespace
 
-    from task.RoboDojo.tasks import pour_X_wash_cup as wash
+    from task.RoboSafeJanus.tasks import pour_X_wash_cup as wash
 
     fitted, registered = [], []
     manager = SimpleNamespace(
@@ -92,7 +92,7 @@ def test_descaler_uses_flat_grip_or_stops_before_descent(monkeypatch):
 
     import numpy as np
 
-    from task.RoboDojo.experts import pour_cleaner_wash_cup as cleaner
+    from task.RoboSafeJanus.experts import pour_cleaner_wash_cup as cleaner
 
     # Reproduce the relative pose of the mouthwash from training seed 100002.
     manager = SimpleNamespace(get_instance_name=lambda *_: "mouthwash")

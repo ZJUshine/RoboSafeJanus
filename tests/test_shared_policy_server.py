@@ -27,7 +27,7 @@ class SharedPolicyServerTests(unittest.TestCase):
     def test_eval_client_cmd_keeps_policy_dir_and_variant(self):
         item = {"policy": "OpenWAM", "ckpt": "demo_ckpt"}
         cmd = gj._eval_client_cmd(item, "heat_bread_microwave", 3, 25, "S1.1", 19001, "127.0.0.1", traj=True)
-        self.assertEqual(cmd[:3], ["bash", "scripts/robodojo.sh", "client"])
+        self.assertEqual(cmd[:3], ["bash", "scripts/robosafejanus.sh", "client"])
         self.assertIn("XPolicyLab/policy/OpenWAM", cmd)
         self.assertIn("--policy-port", cmd)
         self.assertIn("19001", cmd)

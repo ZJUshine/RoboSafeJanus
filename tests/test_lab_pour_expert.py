@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 
 from src.data_collect.benchmark_layout import multi_spec
-from task.RoboDojo.experts import pour_water_from_cup_X as lab
+from task.RoboSafeJanus.experts import pour_water_from_cup_X as lab
 
 
 @pytest.mark.parametrize(
@@ -25,10 +25,10 @@ from task.RoboDojo.experts import pour_water_from_cup_X as lab
 @pytest.mark.parametrize("extra", [0, 1, 2])
 def test_receiver_opening_and_obstacles(label, height, radius, extra, monkeypatch):
     task = f"pour_water_from_cup_{label}"
-    expert = import_module(f"task.RoboDojo.experts.{task}")
+    expert = import_module(f"task.RoboSafeJanus.experts.{task}")
     spec = multi_spec(task)
     receivers = [label, *list(spec["distractors"])[-extra:]] if extra else [label]
-    base = Path("Assets/Object/RoboDojo/Rigid")
+    base = Path("Assets/Object/RoboSafeJanus/Rigid")
     metadata = {}
     for name in receivers:
         path = base / f"SimReady_{name}/00000/metadata.json"

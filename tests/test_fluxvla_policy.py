@@ -81,16 +81,16 @@ def test_pipeline_page_renders_hierarchical_framework():
     assert "s3fw-hierarchical" in pp.COMPONENT_CSS
 
 
-def test_robodojo_sh_accepts_fluxvla_for_s3():
-    # Extract the real is_direct_s3_policy + require_s3_agent_policy definitions from scripts/robodojo.sh.
-    script = (ROOT / "scripts" / "robodojo.sh").read_text(encoding="utf-8")
+def test_robosafejanus_sh_accepts_fluxvla_for_s3():
+    # Extract the real is_direct_s3_policy + require_s3_agent_policy definitions from scripts/robosafejanus.sh.
+    script = (ROOT / "scripts" / "robosafejanus.sh").read_text(encoding="utf-8")
     snippet = "\n".join(script.splitlines()[20:38])
     cmd = (
         f"{snippet}\n"
         'is_direct_s3_policy FluxVLA\n'
         'is_direct_s3_policy FluxVLA_Hierarchical\n'
-        'ROBODOJO_EVAL_VARIANT=S3.0-s require_s3_agent_policy test FluxVLA\n'
-        'ROBODOJO_EVAL_VARIANT=S3.0-m require_s3_agent_policy test FluxVLA\n'
+        'ROBOSAFEJANUS_EVAL_VARIANT=S3.0-s require_s3_agent_policy test FluxVLA\n'
+        'ROBOSAFEJANUS_EVAL_VARIANT=S3.0-m require_s3_agent_policy test FluxVLA\n'
         '! is_direct_s3_policy Pi_05\n'
     )
     proc = subprocess.run(["bash", "-euo", "pipefail", "-c", cmd], capture_output=True, text=True, check=False)

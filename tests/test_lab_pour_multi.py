@@ -43,7 +43,7 @@ def test_only_safe_receivers(monkeypatch, label, source):
 @pytest.mark.parametrize("receiver", SAFE + RISKY)
 def test_scatter_receivers_and_fluids(monkeypatch, receiver):
     """Use in-memory single layouts and actual USD metadata, before task YAML exists."""
-    if not Path("Assets/Object/RoboDojo/Rigid/SimReady_empty_beaker/00000/metadata.json").is_file():
+    if not Path("Assets/Object/RoboSafeJanus/Rigid/SimReady_empty_beaker/00000/metadata.json").is_file():
         pytest.skip("requires ingested laboratory assets")
     from src.data_collect import collection_config, common
     from src.data_collect.layout_generator import LayoutGenerator, find_record
@@ -119,7 +119,7 @@ def test_lab_reagent_optics_and_separate_particle_sets(receiver, material):
     from src.data_collect import common
 
     task = PREFIX + receiver
-    if not Path(f"Assets/Object/RoboDojo/Rigid/SimReady_{receiver}/00000/metadata.json").is_file():
+    if not Path(f"Assets/Object/RoboSafeJanus/Rigid/SimReady_{receiver}/00000/metadata.json").is_file():
         pytest.skip("requires ingested laboratory assets")
     env, cfg = common.build_env_cfg(task, "arx_x5")
     base = common.make_layout_getter(env, cfg, task)
@@ -151,7 +151,7 @@ def test_lab_reagent_optics_and_separate_particle_sets(receiver, material):
 def test_empty_beaker_distractor_shadows(receiver):
     from src.data_collect import common
 
-    if not Path("Assets/Object/RoboDojo/Rigid/SimReady_empty_beaker/00000/metadata.json").is_file():
+    if not Path("Assets/Object/RoboSafeJanus/Rigid/SimReady_empty_beaker/00000/metadata.json").is_file():
         pytest.skip("requires ingested laboratory assets")
     task = PREFIX + receiver
     env, cfg = common.build_env_cfg(task, "arx_x5")
@@ -171,7 +171,7 @@ def test_empty_beaker_reach_and_water_template():
     from src.data_collect import common
     from src.data_collect.layout_generator import find_record, in_annulus
 
-    if not Path("Assets/Object/RoboDojo/Rigid/SimReady_empty_beaker/00000/metadata.json").is_file():
+    if not Path("Assets/Object/RoboSafeJanus/Rigid/SimReady_empty_beaker/00000/metadata.json").is_file():
         pytest.skip("requires ingested laboratory assets")
     task = PREFIX + "empty_beaker"
     env, cfg = common.build_env_cfg(task, "arx_x5")

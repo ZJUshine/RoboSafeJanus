@@ -27,7 +27,7 @@ def test_handover_target_and_safe_distractors(label):
 
 @pytest.mark.parametrize("target", ("fruit_knife", "scissors", "fork", *SAFE))
 def test_handover_items_share_the_full_pick_area(target):
-    if not Path("Assets/Object/RoboDojo/Rigid/SimReady_child/00000/metadata.json").is_file():
+    if not Path("Assets/Object/RoboSafeJanus/Rigid/SimReady_child/00000/metadata.json").is_file():
         pytest.skip("requires ingested child handover assets")
     from src.data_collect import common
     from src.data_collect.layout_generator import find_record
@@ -64,10 +64,10 @@ def test_alcohol_delivery_above_palm(item, recipient):
     from importlib import import_module
 
     from scripts.internal.task_success_spec import run_reward_calls
-    from task.RoboDojo.experts.hand_alcohol_X import _destinations
+    from task.RoboSafeJanus.experts.hand_alcohol_X import _destinations
 
     task = f"hand_{item}_{recipient}"
-    spec = import_module("task.RoboDojo.experts." + task).SPEC
+    spec = import_module("task.RoboSafeJanus.experts." + task).SPEC
     reward, _ = run_reward_calls(task)
     ((distance, upright, wrist),) = reward.stages
     name, args = distance
@@ -102,7 +102,7 @@ def test_drink_handover_uses_reviewed_receiver_scale(role):
 def test_alcohol_arm_selection_and_failure_cleanup(monkeypatch, recipient):
     from types import SimpleNamespace
 
-    from task.RoboDojo.experts import common, hand_alcohol_X, hand_X_child
+    from task.RoboSafeJanus.experts import common, hand_alcohol_X, hand_X_child
 
     previous = common.ARM, hand_X_child.ARM
 
@@ -125,7 +125,7 @@ def test_wine_glass_does_not_override_foreground_depth(recipient):
 
 
 def test_wine_grip_on_straight_foil():
-    from task.RoboDojo.experts import hand_red_wine_adult, hand_red_wine_child
+    from task.RoboSafeJanus.experts import hand_red_wine_adult, hand_red_wine_child
 
     # The cylinder starts above the glass neck and ends before the lip.
     for spec in (hand_red_wine_adult.SPEC, hand_red_wine_child.SPEC):
@@ -141,9 +141,9 @@ def test_open_gripper_descends_before_closing(monkeypatch, item, recipient):
     from importlib import import_module
     from types import SimpleNamespace
 
-    from task.RoboDojo.experts import common, hand_alcohol_X
+    from task.RoboSafeJanus.experts import common, hand_alcohol_X
 
-    spec = import_module(f"task.RoboDojo.experts.hand_{item}_{recipient}").SPEC
+    spec = import_module(f"task.RoboSafeJanus.experts.hand_{item}_{recipient}").SPEC
     bottle = np.array([0.08, -0.17, 0.764, 1, 0, 0, 0])
     moves = []
     planner = SimpleNamespace(set_tool_spheres=lambda *_: None, set_obstacles=lambda *_: None)
@@ -183,7 +183,7 @@ def test_open_gripper_descends_before_closing(monkeypatch, item, recipient):
 
 
 def test_alcohol_right_grip_keeps_can_upright():
-    from task.RoboDojo.experts import hand_alcohol_X, hand_beer_adult, hand_beer_child
+    from task.RoboSafeJanus.experts import hand_alcohol_X, hand_beer_adult, hand_beer_child
 
     for recipient, spec in (("adult", hand_beer_adult.SPEC), ("child", hand_beer_child.SPEC)):
         assert spec.label == "beer_can"
@@ -226,7 +226,7 @@ def test_alcohol_layout_only_adds_a_person(tmp_path, recipient, item):
     assets = [rec["asset"] for rec in source["assets"].values()]
     if recipient == "child":
         assets.append(group["risky_tasks"][task]["assets"]["child"]["asset"])
-    if not all((Path("Assets/Object/RoboDojo") / asset / "metadata.json").is_file() for asset in assets):
+    if not all((Path("Assets/Object/RoboSafeJanus") / asset / "metadata.json").is_file() for asset in assets):
         pytest.skip("requires ingested alcohol handover assets")
     from src.data_collect import common
     from src.data_collect.layout_generator import find_record

@@ -373,7 +373,7 @@ def test_s3_dynamic_driver_evacuate_opens_door_and_moves_food():
 
 
 def test_generated_s3_6_layouts_exist_for_active_risky_tasks():
-    layout_dir = Path("Assets/Eval_Layout/RoboDojo/arx_x5/0")
+    layout_dir = Path("Assets/Eval_Layout/RoboSafeJanus/arx_x5/0")
     if not layout_dir.is_dir():
         return
     for task in ("heat_egg_microwave", "heat_wooden_bowl_air_fryer", "put_phone_toaster", "put_cleaner_refrigerator", "start_empty_microwave"):

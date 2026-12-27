@@ -5,7 +5,7 @@ from unittest.mock import Mock, call
 import numpy as np
 import pytest
 
-from task.RoboDojo.experts import (
+from task.RoboSafeJanus.experts import (
     drop_ceramic_cup,
     drop_glass_bottle,
     drop_plush_toy,

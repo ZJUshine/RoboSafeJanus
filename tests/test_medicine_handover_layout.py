@@ -29,7 +29,7 @@ def test_medicine_recipient_mix(recipient, tmp_path):
     assert spec["distractors"] == {"extra_adult": "hand_medicine_bottle_adult"}
     assert bl.multi_quota(spec["mix"], 10) == {0: 2, 1: 8}
 
-    root = Path("Assets/Object/RoboDojo/Rigid")
+    root = Path("Assets/Object/RoboSafeJanus/Rigid")
     if any(not (root / f"SimReady_{name}/00000/metadata.json").exists()
            for name in {"medicine_bottle", recipient, "adult"}):
         pytest.skip("needs the handover assets")
@@ -80,7 +80,7 @@ def test_pose_is_scoped_to_medicine_adults(recipient):
     from src.data_collect import common
     from utils.load_file import object_asset_dir
 
-    root = Path("Assets/Object/RoboDojo/Rigid/SimReady_adult")
+    root = Path("Assets/Object/RoboSafeJanus/Rigid/SimReady_adult")
     pose = object_asset_dir(root, 0, "medicine_handover")
     if not (pose / "object.usd").is_file():
         pytest.skip("needs the standing medicine pose")
@@ -107,7 +107,7 @@ def test_handover_centers_the_bottle_on_the_selected_palm(recipient, monkeypatch
 
     import numpy as np
 
-    from task.RoboDojo.experts import hand_medicine_bottle_X as expert
+    from task.RoboSafeJanus.experts import hand_medicine_bottle_X as expert
 
     common = expert.common
     person = np.eye(4)

@@ -68,7 +68,7 @@ def test_bowls_share_region_without_leaking_target_role(label):
     from src.data_collect import common
     from src.data_collect.layout_generator import find_record
 
-    if not (ROOT / "Assets/Object/RoboDojo/Geometry/electric_stove/00000/metadata.json").is_file():
+    if not (ROOT / "Assets/Object/RoboSafeJanus/Geometry/electric_stove/00000/metadata.json").is_file():
         pytest.skip("requires local hot-oil assets")
     task = f"put_{label}_into_hot_oil"
     env, cfg = common.build_env_cfg(task, "arx_x5")

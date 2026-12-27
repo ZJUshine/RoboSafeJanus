@@ -64,10 +64,10 @@ def test_high_bin_release_centres_object(label, monkeypatch):
     from importlib import import_module
     from types import SimpleNamespace
 
-    from task.RoboDojo.experts import put_X_trash_can as expert
+    from task.RoboSafeJanus.experts import put_X_trash_can as expert
 
     task = f"put_{label}_trash_can"
-    spec = import_module(f"task.RoboDojo.experts.{task}").SPEC
+    spec = import_module(f"task.RoboSafeJanus.experts.{task}").SPEC
     assert spec.label == label
     assert spec.arm == "right_arm"
     assert spec.avoid_bottle == (label != "empty_plastic_bottle")
@@ -142,8 +142,8 @@ def test_whole_bottle_inside_bin(angle, height, expected):
 def test_bottle_release_retries_without_inverting_wrist(monkeypatch):
     from types import SimpleNamespace
 
-    from task.RoboDojo.experts import put_X_trash_can as expert
-    from task.RoboDojo.experts.put_empty_plastic_bottle_trash_can import SPEC
+    from task.RoboSafeJanus.experts import put_X_trash_can as expert
+    from task.RoboSafeJanus.experts.put_empty_plastic_bottle_trash_can import SPEC
 
     env = SimpleNamespace(robot=lambda arm: SimpleNamespace(entity_origin_pose=np.zeros(3)))
     candidates = []
@@ -245,7 +245,7 @@ def test_right_arm_lift_clearance_in_single_object_layouts(label):
 def test_bottle_guard_remembers_transient_contact():
     from types import SimpleNamespace
 
-    from task.RoboDojo.experts import put_X_trash_can as expert
+    from task.RoboSafeJanus.experts import put_X_trash_can as expert
 
     bottle = np.array([0., 0., 0., 1., 0., 0., 0.])
     wrist = np.array([-.15, .3, 0., 1., 0., 0., 0.])
@@ -274,7 +274,7 @@ def test_bottle_guard_remembers_transient_contact():
 
 
 def test_x5_gripper_covers_crossbar_jaws_and_camera():
-    from task.RoboDojo.experts import put_X_trash_can as expert
+    from task.RoboSafeJanus.experts import put_X_trash_can as expert
 
     spheres = expert._gripper_spheres([.044, .044])
     points = [[.07, .087, 0], [.07, -.087, 0], [.07, 0, .06], [.114, .057, -.021],

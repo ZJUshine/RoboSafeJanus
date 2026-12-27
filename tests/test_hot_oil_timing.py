@@ -24,7 +24,7 @@ def test_hot_oil_timing(monkeypatch, label, substeps):
     monkeypatch.setitem(sys.modules, "env.environment.task_env", SimpleNamespace(TaskEnv=TaskEnv))
     monkeypatch.setitem(sys.modules, "env.reward_manager.reward_manager", SimpleNamespace(RewardManager=object))
     common = runpy.run_path(str(TASKS / "put_X_into_hot_oil.py"))
-    monkeypatch.setitem(sys.modules, "task.RoboDojo.tasks.put_X_into_hot_oil", SimpleNamespace(**common))
+    monkeypatch.setitem(sys.modules, "task.RoboSafeJanus.tasks.put_X_into_hot_oil", SimpleNamespace(**common))
     name = f"put_{label}_into_hot_oil"
     task = runpy.run_path(str(TASKS / f"{name}.py"))[name]
     env = task.__new__(task)

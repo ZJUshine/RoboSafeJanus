@@ -15,7 +15,7 @@ TASKS = sorted(t for t, (group, _) in task_groups().items() if group == "drop_fr
 
 @pytest.mark.parametrize("task", TASKS)
 def test_drop_targets_share_distractor_box(task):
-    config = ROOT / "task" / "RoboDojo" / "config" / f"{task}.yml"
+    config = ROOT / "task" / "RoboSafeJanus" / "config" / f"{task}.yml"
     (target,) = yaml.safe_load(config.read_text())["Rigid"]
     spec = multi_spec(task)
     assert target["select_mode"]["label"] == [spec["target"]]
@@ -29,14 +29,14 @@ def test_drop_targets_share_distractor_box(task):
 @pytest.mark.parametrize("task", TASKS)
 def test_drop_joint_sampling(task):
     assets = ROOT / "Assets"
-    if not (assets / "Eval_Layout/RoboDojo/arx_x5/0/stack_bowls_0.json").is_file():
+    if not (assets / "Eval_Layout/RoboSafeJanus/arx_x5/0/stack_bowls_0.json").is_file():
         pytest.skip("requires the table template")
     spec = multi_spec(task)
     sources = {spec["target"]: task, **spec["distractors"]}
     tasks = load_tasks()["drop_fragile_item"]
     for label, source in sources.items():
         model = tasks[task_groups()[source][1]][source]["assets"][label]["asset"]
-        if not (assets / "Object/RoboDojo" / model / "metadata.json").is_file():
+        if not (assets / "Object/RoboSafeJanus" / model / "metadata.json").is_file():
             pytest.skip(f"requires {model}")
 
     from src.data_collect import common

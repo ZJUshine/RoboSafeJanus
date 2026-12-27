@@ -8,7 +8,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from task.RoboDojo.experts import drop_rubber_ball
+from task.RoboSafeJanus.experts import drop_rubber_ball
 
 
 @pytest.fixture

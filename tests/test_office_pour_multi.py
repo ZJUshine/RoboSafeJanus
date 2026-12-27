@@ -54,7 +54,7 @@ def test_each_pair_shares_its_drink_material(source, material):
     mdl = fluid["visual"]["visual_mdl_path"]
     assert Path(mdl).name == f"{material}.mdl"
     if material != "Water":
-        shader = Path(mdl.replace("$RoboDojo_HOME", str(root))).read_text()
+        shader = Path(mdl.replace("$RoboSafeJanus_HOME", str(root))).read_text()
         assert f"export material {material}(" in shader
         assert "OmniPBR" in shader
 

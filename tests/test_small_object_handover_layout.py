@@ -27,7 +27,7 @@ def test_handover_uses_standard_cameras(target, recipient):
 @pytest.mark.parametrize("recipient", ["adult", "child"])
 @pytest.mark.parametrize("target", ["marble", "coin"])
 def test_paired_handover_layout(recipient, target, tmp_path):
-    assets = Path("Assets/Object/RoboDojo")
+    assets = Path("Assets/Object/RoboSafeJanus")
     for model in ("Rigid/SimReady_marble_s070", "Rigid/coin_7p5g",
                   "Geometry/vertical_coin_stand", f"Rigid/SimReady_{recipient}", "Rigid/SimReady_adult"):
         if not (assets / model / "00000/metadata.json").is_file():

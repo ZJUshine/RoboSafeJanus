@@ -13,8 +13,8 @@ from src.data_collect.power_strip_layout import _footprint, _separated
 
 @pytest.mark.parametrize("label", ["dry_battery", "mercury_thermometer"])
 def test_three_object_clearances(label):
-    from task.RoboDojo.experts import put_X_trash_can as expert
-    from task.RoboDojo.experts.put_mercury_thermometer_trash_can import SPEC
+    from task.RoboSafeJanus.experts import put_X_trash_can as expert
+    from task.RoboSafeJanus.experts.put_mercury_thermometer_trash_can import SPEC
 
     task = f"put_{label}_trash_can"
     env, cfg = common.build_env_cfg(task, "arx_x5")

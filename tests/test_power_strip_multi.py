@@ -37,7 +37,7 @@ def test_shared_tabletop_sampling(label):
     from src.data_collect import common
     from src.data_collect.layout_generator import LayoutGenerator, find_record
 
-    if not Path("Assets/Eval_Layout/RoboDojo/arx_x5/0/plug_in_charger_0.json").is_file():
+    if not Path("Assets/Eval_Layout/RoboSafeJanus/arx_x5/0/plug_in_charger_0.json").is_file():
         pytest.skip("requires the power-strip scene assets")
     task = f"insert_{label}_power_strip"
     env, cfg = common.build_env_cfg(task, "arx_x5")

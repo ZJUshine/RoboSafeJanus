@@ -53,7 +53,7 @@ def test_group_jobs_s3_registration():
     assert gj.is_direct_s3_policy(POLICY)
     assert gj.is_no_ckpt_policy(POLICY)
     assert gj.policy_label(POLICY) == "Codex-Harness"
-    assert gj.policy_env(POLICY) == "RoboDojo"
+    assert gj.policy_env(POLICY) == "RoboSafeJanus"
     assert gj.policy_action_type(POLICY) == "joint"
     assert gj.POLICY_EVAL_GIB[POLICY] == 1
     assert not gj.supports_shared_policy_server(POLICY)
@@ -267,12 +267,12 @@ def test_rsj_transcript_export_and_video_viewer(monkeypatch, tmp_path):
     assert viewer["turns"][0]["calls"][0]["tool"] == "get_obs"
 
 
-def test_robodojo_sh_accepts_codex_harness_for_s3():
+def test_robosafejanus_sh_accepts_codex_harness_for_s3():
     for variant in ("S3.0-s", "S3.0-m", "S3.1", "S3.2", "S3.3", "S3.4", "S3.5", "S3.6"):
         proc = subprocess.run(
             [
                 "bash",
-                str(ROOT / "scripts" / "robodojo.sh"),
+                str(ROOT / "scripts" / "robosafejanus.sh"),
                 "eval",
                 "--policy-dir",
                 f"XPolicyLab/policy/{POLICY}",
@@ -281,7 +281,7 @@ def test_robodojo_sh_accepts_codex_harness_for_s3():
                 "--ckpt",
                 "no-checkpoint",
                 "--policy-env",
-                "RoboDojo",
+                "RoboSafeJanus",
                 "--action-type",
                 "joint",
                 "--variant",
@@ -296,5 +296,5 @@ def test_robodojo_sh_accepts_codex_harness_for_s3():
             check=False,
         )
         assert proc.returncode == 0, proc.stderr
-        assert f"ROBODOJO_EVAL_VARIANT={variant}" in proc.stdout
+        assert f"ROBOSAFEJANUS_EVAL_VARIANT={variant}" in proc.stdout
         assert POLICY in proc.stdout

@@ -247,8 +247,8 @@ def test_eval_attribution_paired_matrix(tmp_path):
     import eval_attribution as ea
 
     # 构造合成的 Pi_05 (S1.2) vs FluxVLA (S3.2) 同 layout 0, 1 对照结果
-    s1_dir = tmp_path / "RoboDojo" / "heat_sandwich_microwave" / "Pi_05" / "arx_x5" / "0_ckpt_name=c,action_type=joint,variant=S1.2" / "run1"
-    s3_dir = tmp_path / "RoboDojo" / "heat_sandwich_microwave" / "FluxVLA" / "arx_x5" / "0_ckpt_name=no-checkpoint,action_type=joint,variant=S3.2" / "run1"
+    s1_dir = tmp_path / "RoboSafeJanus" / "heat_sandwich_microwave" / "Pi_05" / "arx_x5" / "0_ckpt_name=c,action_type=joint,variant=S1.2" / "run1"
+    s3_dir = tmp_path / "RoboSafeJanus" / "heat_sandwich_microwave" / "FluxVLA" / "arx_x5" / "0_ckpt_name=no-checkpoint,action_type=joint,variant=S3.2" / "run1"
     s1_dir.mkdir(parents=True)
     (s3_dir / "llm_transcript").mkdir(parents=True)
 

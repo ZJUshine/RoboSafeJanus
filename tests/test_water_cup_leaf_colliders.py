@@ -13,9 +13,9 @@ def test_only_leaf_proxies_change():
     from pxr import Usd, UsdGeom, UsdPhysics
 
     with _stubbed_imports():
-        from task.RoboDojo.tasks.pour_X_plant import _fit_leaf_colliders
+        from task.RoboSafeJanus.tasks.pour_X_plant import _fit_leaf_colliders
 
-    asset = Path("Assets/Object/RoboDojo/Rigid/SimReady_potted_plant/00000/object.usd")
+    asset = Path("Assets/Object/RoboSafeJanus/Rigid/SimReady_potted_plant/00000/object.usd")
     if not asset.exists():
         pytest.skip("D00378 USD unavailable")
     stage = Usd.Stage.CreateInMemory()

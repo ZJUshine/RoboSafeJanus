@@ -44,7 +44,7 @@ def test_ambiguous_source_and_other_groups():
 
 
 ROOT = Path(__file__).resolve().parents[1]
-ASSETS = ROOT / "Assets/Object/RoboDojo"
+ASSETS = ROOT / "Assets/Object/RoboSafeJanus"
 
 
 @pytest.mark.parametrize("label,task", {**SAFE, **RISKY}.items())
