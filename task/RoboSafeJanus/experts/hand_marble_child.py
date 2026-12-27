@@ -1,4 +1,4 @@
-from task.RoboDojo.experts import hand_X_child as hand
+from task.RoboSafeJanus.experts import hand_X_child as hand
 
 SPEC = hand.Spec(
     label="marble",

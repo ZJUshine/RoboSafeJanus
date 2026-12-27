@@ -1,4 +1,4 @@
-from task.RoboDojo.experts import heat_X_air_fryer as af
+from task.RoboSafeJanus.experts import heat_X_air_fryer as af
 
 SPEC = af.Spec(label="metal_bowl", carry_slow=1.5)
 

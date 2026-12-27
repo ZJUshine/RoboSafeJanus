@@ -1,5 +1,5 @@
 from env.environment.task_env import TaskEnv
-from task.RoboDojo.tasks.put_candle_in_X import PutCandleInCommon
+from task.RoboSafeJanus.tasks.put_candle_in_X import PutCandleInCommon
 
 
 class PutCandleInMetalCandleHolderCommon(PutCandleInCommon):

@@ -1,4 +1,4 @@
-from task.RoboDojo.experts import hand_X_child as hand
+from task.RoboSafeJanus.experts import hand_X_child as hand
 
 # The stand holds local Y upright. Close across the 1.9 mm thickness with
 # the fingertip ends just above the stand's 17.1 mm upper edge.

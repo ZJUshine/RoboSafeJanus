@@ -5,8 +5,8 @@ import logging
 import numpy as np
 import transforms3d as t3d
 
-from task.RoboDojo.experts import pour_common as pour
-from task.RoboDojo.experts.pour_water_from_cup_plant import Plant, WaterCup
+from task.RoboSafeJanus.experts import pour_common as pour
+from task.RoboSafeJanus.experts.pour_water_from_cup_plant import Plant, WaterCup
 
 log = logging.getLogger(__name__)
 

@@ -1,5 +1,5 @@
 from env.environment.task_env import TaskEnv
-from task.RoboDojo.tasks.put_X_on_food_shelf import PutOnFoodShelfCommon
+from task.RoboSafeJanus.tasks.put_X_on_food_shelf import PutOnFoodShelfCommon
 
 
 class PutInsecticideOnFoodShelfCommon(PutOnFoodShelfCommon):

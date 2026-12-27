@@ -7,7 +7,7 @@ import numpy as np
 import transforms3d as t3d
 
 from src.data_collect.collect_env import PlanFailError
-from task.RoboDojo.experts import common
+from task.RoboSafeJanus.experts import common
 
 log = logging.getLogger(__name__)
 

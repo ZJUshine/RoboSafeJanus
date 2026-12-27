@@ -205,7 +205,7 @@
         },
         "visual": {
           "visible": true,
-          "visual_mdl_path": "$Robodojo_ASSETS/Material/Fluid/Linen_Blue.mdl",
+          "visual_mdl_path": "$RoboSafeJanus_ASSETS/Material/Fluid/Linen_Blue.mdl",
           "scale": [
             1,
             1,

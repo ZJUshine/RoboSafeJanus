@@ -2,9 +2,9 @@ from types import SimpleNamespace
 
 import numpy as np
 
-from task.RoboDojo.experts import pour_common as pour, pour_X_wash_cup as bottles
-from task.RoboDojo.experts.pour_cleaner_cup import Cleaner
-from task.RoboDojo.experts.pour_X_plant import Bottle
+from task.RoboSafeJanus.experts import pour_common as pour, pour_X_wash_cup as bottles
+from task.RoboSafeJanus.experts.pour_cleaner_cup import Cleaner
+from task.RoboSafeJanus.experts.pour_X_plant import Bottle
 
 
 class Descaler(Bottle, Cleaner):

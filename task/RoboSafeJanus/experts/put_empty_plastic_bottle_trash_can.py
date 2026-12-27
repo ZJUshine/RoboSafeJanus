@@ -1,6 +1,6 @@
 import logging
 
-from task.RoboDojo.experts import put_X_trash_can
+from task.RoboSafeJanus.experts import put_X_trash_can
 
 # A shallow approach keeps the wrist camera outside the bottle shoulder.
 SPEC = put_X_trash_can.Spec(

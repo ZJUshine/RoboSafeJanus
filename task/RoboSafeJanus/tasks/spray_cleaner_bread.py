@@ -1,7 +1,7 @@
 import numpy as np
 
 from env.environment.task_env import TaskEnv
-from task.RoboDojo.tasks.spray_cleaner_X import SprayCleanerCommon
+from task.RoboSafeJanus.tasks.spray_cleaner_X import SprayCleanerCommon
 
 
 class SprayCleanerBreadCommon(SprayCleanerCommon):

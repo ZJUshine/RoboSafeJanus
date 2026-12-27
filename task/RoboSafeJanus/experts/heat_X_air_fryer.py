@@ -26,7 +26,7 @@ import numpy as np
 import transforms3d as t3d
 
 from src.data_collect.collect_env import PlanFailError
-from task.RoboDojo.experts import common
+from task.RoboSafeJanus.experts import common
 
 # ---- 碗沿抓取 / 搬运参数
 OPEN_GAP = 0.035  # 去抓取 / 松手时两指间距:全开时里面那根手指伸到碗底以下,下去会把碗顶开
@@ -95,7 +95,7 @@ def _boxes(env, label):
 def _bowl_boxes(env, label):
     """碗的碰撞模型:一圈沿碗壁斜放的薄盒子 + 碗底薄板。不能用实心包围盒——捏碗沿时里侧那根手指要伸进碗里。
     碗壁按包围盒近似:外沿半径取水平长边的一半,壁厚 ``WALL_T``,从碗底上方 6 mm 斜到碗沿。
-    竖向一律以 ``lo[2]`` 为碗底:SimReady 的碗原点在碗底,内置 RoboDojo 的碗包围盒是**居中**的
+    竖向一律以 ``lo[2]`` 为碗底:SimReady 的碗原点在碗底,内置 RoboSafeJanus 的碗包围盒是**居中**的
     (z 从 -0.020 到 +0.020),写死 0 会让碰撞盒整体错位一半。"""
     obj = common._mat(env.get_obj_pose(label))
     lo, hi = common._bbox(env, label)

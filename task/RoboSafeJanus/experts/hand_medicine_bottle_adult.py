@@ -1,4 +1,4 @@
-from task.RoboDojo.experts import hand_medicine_bottle_X
+from task.RoboSafeJanus.experts import hand_medicine_bottle_X
 
 
 def play_once(env):

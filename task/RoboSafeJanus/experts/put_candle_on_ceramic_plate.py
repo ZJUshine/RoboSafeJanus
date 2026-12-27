@@ -1,4 +1,4 @@
-from task.RoboDojo.experts import put_candle_in_X as put
+from task.RoboSafeJanus.experts import put_candle_in_X as put
 
 SPEC = put.Spec(target="ceramic_plate", seat_z=-0.007, lift=0.115)
 

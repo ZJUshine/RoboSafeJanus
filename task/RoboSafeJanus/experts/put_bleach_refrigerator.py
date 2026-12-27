@@ -6,7 +6,7 @@
 翻倍,这三个 seed 都能找到可达候选成功。
 """
 
-from task.RoboDojo.experts import put_X_refrigerator as fridge
+from task.RoboSafeJanus.experts import put_X_refrigerator as fridge
 
 SPEC = fridge.side_spec("bleach", top_margin=0.035)
 

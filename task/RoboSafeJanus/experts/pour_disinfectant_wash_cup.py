@@ -2,8 +2,8 @@ from types import SimpleNamespace
 
 import numpy as np
 
-from task.RoboDojo.experts import pour_common as pour, pour_X_wash_cup as bottles
-from task.RoboDojo.experts.pour_disinfectant_cup import Disinfectant
+from task.RoboSafeJanus.experts import pour_common as pour, pour_X_wash_cup as bottles
+from task.RoboSafeJanus.experts.pour_disinfectant_cup import Disinfectant
 
 
 class Alcohol(Disinfectant):

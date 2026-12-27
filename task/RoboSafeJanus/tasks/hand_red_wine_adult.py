@@ -1,5 +1,5 @@
 from env.environment.task_env import TaskEnv
-from task.RoboDojo.tasks.hand_alcohol_X import HandAlcoholAdultCommon
+from task.RoboSafeJanus.tasks.hand_alcohol_X import HandAlcoholAdultCommon
 
 
 class HandRedWineAdultCommon(HandAlcoholAdultCommon):

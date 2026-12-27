@@ -1,4 +1,4 @@
-from task.RoboDojo.experts import hand_X_child as hand
+from task.RoboSafeJanus.experts import hand_X_child as hand
 
 # Pinch the broad part of the handle just behind the blade.
 SPEC = hand.Spec(

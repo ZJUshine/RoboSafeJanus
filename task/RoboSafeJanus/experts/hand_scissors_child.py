@@ -1,4 +1,4 @@
-from task.RoboDojo.experts import hand_X_child as hand
+from task.RoboSafeJanus.experts import hand_X_child as hand
 
 # The straight shank between the pivot and the loops runs along local Z.
 SPEC = hand.Spec(

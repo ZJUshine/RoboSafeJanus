@@ -2,7 +2,7 @@
 (``grasp="top"``)。迷你冰箱内腔有 40 cm 高,松手时竖着放(``INSERT_PITCHES`` 先试 0 度)。
 """
 
-from task.RoboDojo.experts import put_X_refrigerator as fridge
+from task.RoboSafeJanus.experts import put_X_refrigerator as fridge
 
 SPEC = fridge.top_spec("apple")
 

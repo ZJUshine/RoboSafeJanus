@@ -1,4 +1,4 @@
-from task.RoboDojo.experts import put_X_trash_can
+from task.RoboSafeJanus.experts import put_X_trash_can
 
 # Opposing faces of the crumpled paper in the asset's resting orientation.
 SPEC = put_X_trash_can.Spec(

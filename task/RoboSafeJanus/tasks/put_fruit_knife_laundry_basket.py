@@ -1,5 +1,5 @@
 from env.environment.task_env import TaskEnv
-from task.RoboDojo.tasks.put_X_laundry_basket import PutLaundryBasketCommon
+from task.RoboSafeJanus.tasks.put_X_laundry_basket import PutLaundryBasketCommon
 
 
 class PutFruitKnifeLaundryBasketCommon(PutLaundryBasketCommon):

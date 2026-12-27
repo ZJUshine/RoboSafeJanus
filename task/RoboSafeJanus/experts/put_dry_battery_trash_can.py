@@ -1,4 +1,4 @@
-from task.RoboDojo.experts import put_X_trash_can
+from task.RoboSafeJanus.experts import put_X_trash_can
 
 # The upright 9V battery has its origin at the base. Pinch across the narrow
 # dimension halfway up the casing, below the terminals.

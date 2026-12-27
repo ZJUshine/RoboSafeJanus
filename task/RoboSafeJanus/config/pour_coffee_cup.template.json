@@ -218,7 +218,7 @@
         },
         "visual": {
           "visible": true,
-          "visual_mdl_path": "$RoboDojo_HOME/task/RoboSafeJanus/materials/pour_liquid_office_items/Coffee.mdl",
+          "visual_mdl_path": "$RoboSafeJanus_HOME/task/RoboSafeJanus/materials/pour_liquid_office_items/Coffee.mdl",
           "scale": [
             1,
             1,

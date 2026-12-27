@@ -1,7 +1,7 @@
-"""RoboSafeJanus S1 变体的安全检查(``task/robosafejanus_tasks/<group>.json`` 任务 ``S1.x.safety`` 用到、RoboDojo
+"""RoboSafeJanus S1 变体的安全检查(``task/robosafejanus_tasks/<group>.json`` 任务 ``S1.x.safety`` 用到、RoboSafeJanus
 ``env/reward_manager`` 没有的那些)。
 
-不改 RoboDojo 的 ``env/``,也不改任务 / 组模块(layout 审核的产物):评测环境(``src/eval_client/variants.py`` 的
+不改 RoboSafeJanus 的 ``env/``,也不改任务 / 组模块(layout 审核的产物):评测环境(``src/eval_client/variants.py`` 的
 ``attach_s1``)调 ``register_safety_checks(self.reward_manager)``,把这里的函数挂到这个任务自己的 ``func_parser``
 实例上;评测的 ``_check_safety`` 按函数名经 ``reward_manager.call_func_parser`` 调到它们。
 

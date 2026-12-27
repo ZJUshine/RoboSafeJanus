@@ -1,6 +1,6 @@
 """The descaler neck and its opening are offset from the centre of the base."""
 
-from task.RoboDojo.experts import pour_X_disinfectant as bottles
+from task.RoboSafeJanus.experts import pour_X_disinfectant as bottles
 
 
 class Descaler(bottles.TallBottle):

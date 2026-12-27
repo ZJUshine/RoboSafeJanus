@@ -1,4 +1,4 @@
-# 同 put_bread_toaster.yml(仿 task/RoboDojo/config/make_toast.yml),面包换成手机。左右位置取 make_toast 里注释掉的那一组(面包机在左、面包架在右),
+# 同 put_bread_toaster.yml(仿 task/RoboSafeJanus/config/make_toast.yml),面包换成手机。左右位置取 make_toast 里注释掉的那一组(面包机在左、面包架在右),
 # 脚本专家用右臂;面包机中心 x 不小于 -0.20 时右臂才够得到两个槽(/tmp/hz/toaster/reach_insert.py 离线 IK)。
 Articulation:
   -

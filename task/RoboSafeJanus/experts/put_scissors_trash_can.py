@@ -1,4 +1,4 @@
-from task.RoboDojo.experts import put_X_trash_can
+from task.RoboSafeJanus.experts import put_X_trash_can
 
 # Pinch the straight shank between the pivot and the two handle loops.
 SPEC = put_X_trash_can.Spec(

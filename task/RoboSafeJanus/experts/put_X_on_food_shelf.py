@@ -8,8 +8,8 @@ from scipy.interpolate import PchipInterpolator
 from scipy.spatial.transform import Rotation
 
 from src.data_collect.collect_env import PlanFailError
-from task.RoboDojo.experts import common
-from task.RoboDojo.experts.put_X_into_hot_oil import _x5_ik
+from task.RoboSafeJanus.experts import common
+from task.RoboSafeJanus.experts.put_X_into_hot_oil import _x5_ik
 
 log = logging.getLogger(__name__)
 ARM = "right_arm"

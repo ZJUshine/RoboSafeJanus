@@ -4,7 +4,7 @@
 (跨在肩部时合拢被斜面挤到细颈上,夹爪只合到 1 cm、夹空)。
 """
 
-from task.RoboDojo.experts import put_X_refrigerator as fridge
+from task.RoboSafeJanus.experts import put_X_refrigerator as fridge
 
 SPEC = fridge.side_spec(
     "disinfectant",

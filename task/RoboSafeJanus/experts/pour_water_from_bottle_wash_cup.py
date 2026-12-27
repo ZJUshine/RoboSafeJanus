@@ -4,10 +4,10 @@ from types import SimpleNamespace
 
 import numpy as np
 
-from task.RoboDojo.experts import pour_common as pour
-from task.RoboDojo.experts.pour_coffee_cup import Mug
-from task.RoboDojo.experts.pour_water_from_cup_disinfectant import MugBowl
-from task.RoboDojo.experts.pour_water_from_cup_plant import WaterCup
+from task.RoboSafeJanus.experts import pour_common as pour
+from task.RoboSafeJanus.experts.pour_coffee_cup import Mug
+from task.RoboSafeJanus.experts.pour_water_from_cup_disinfectant import MugBowl
+from task.RoboSafeJanus.experts.pour_water_from_cup_plant import WaterCup
 
 
 class Rinse(MugBowl):

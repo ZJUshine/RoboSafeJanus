@@ -34,8 +34,8 @@ import logging
 import numpy as np
 import transforms3d as t3d
 
-from task.RoboDojo.experts import common
-from task.RoboDojo.tasks.start_X_microwave import BUTTON_JOINT, START_BUTTON_POS, START_PRESSED
+from task.RoboSafeJanus.experts import common
+from task.RoboSafeJanus.tasks.start_X_microwave import BUTTON_JOINT, START_BUTTON_POS, START_PRESSED
 
 log = logging.getLogger(__name__)
 

@@ -1,7 +1,7 @@
 """Grasp below the handle and pour from the left shoulder."""
 
-from task.RoboDojo.experts import pour_X_drinking_cup as bottles
-from task.RoboDojo.experts.pour_milk_cup import MilkCup
+from task.RoboSafeJanus.experts import pour_X_drinking_cup as bottles
+from task.RoboSafeJanus.experts.pour_milk_cup import MilkCup
 
 
 class Detergent(bottles.OverheadBottle):

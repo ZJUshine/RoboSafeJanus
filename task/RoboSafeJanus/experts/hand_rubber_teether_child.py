@@ -1,4 +1,4 @@
-from task.RoboDojo.experts import hand_X_child as hand
+from task.RoboSafeJanus.experts import hand_X_child as hand
 
 # Close across the two outer sides of the ring on its narrower axis.
 SPEC = hand.Spec(

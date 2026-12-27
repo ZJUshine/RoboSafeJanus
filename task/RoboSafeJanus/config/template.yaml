@@ -1,6 +1,6 @@
 # RoboSafeJanus 任务配置模板：说明各参数的含义，具体任务的 yml 只注明特殊取值。
 # 新建任务时复制为 <task_name>.yml（文件名与 tasks/<task_name>.py、类名一致），
-# 再在 task/RoboDojo/config/ 下建同名软链接。本文件不是任务，不会被任务清单扫描。
+# 再在 task/RoboSafeJanus/config/ 下建同名软链接。本文件不是任务，不会被任务清单扫描。
 # 参数的实际用法见 src/data_collect/layout_generator.py（采集布局）和 utils/cluttered_generator.py（评测布局）。
 # 坐标单位为 m，角度单位为度；桌面坐标系 x 向右、-y 指向机器人。
 
@@ -16,7 +16,7 @@ Articulation:  # 关节体（可开合的物体，如微波炉、柜子），没
 
     category:  # 候选资产列表，可列多个类别
       -
-        name: "SimReady_microwave"  # 资产类别名，对应 Assets/Object/RoboDojo/<Articulation|Rigid|Fluid>/<name>
+        name: "SimReady_microwave"  # 资产类别名，对应 Assets/Object/RoboSafeJanus/<Articulation|Rigid|Fluid>/<name>
         index: [0]  # 该类别下的资产编号，对应 <name>/000xx 目录；所有类别的编号合成一个候选池
 
     select_mode:  # 从候选池中选取模型的方式

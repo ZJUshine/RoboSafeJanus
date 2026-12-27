@@ -3,7 +3,7 @@
 ``tcp_z`` 收到 6~10 cm(10 cm 以上收窄成肩部 / 喷头,原 10~16 cm 易夹空滑落)。
 """
 
-from task.RoboDojo.experts import put_X_refrigerator as fridge
+from task.RoboSafeJanus.experts import put_X_refrigerator as fridge
 
 SPEC = fridge.side_spec(
     "cleaner",

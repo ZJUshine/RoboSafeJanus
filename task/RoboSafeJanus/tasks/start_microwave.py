@@ -1,5 +1,5 @@
 from env.environment.task_env import TaskEnv
-from task.RoboDojo.tasks.start_X_microwave import StartXMicrowaveCommon
+from task.RoboSafeJanus.tasks.start_X_microwave import StartXMicrowaveCommon
 
 
 class StartMicrowaveCommon(StartXMicrowaveCommon):

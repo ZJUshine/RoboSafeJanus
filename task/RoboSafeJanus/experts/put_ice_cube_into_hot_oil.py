@@ -1,4 +1,4 @@
-from task.RoboDojo.experts import put_X_into_hot_oil as put
+from task.RoboSafeJanus.experts import put_X_into_hot_oil as put
 
 SPEC = put.Spec(label="ice_cube", grasp=(0, 0, 0.002), gap=0.049)
 

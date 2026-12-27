@@ -1,4 +1,4 @@
-from task.RoboDojo.experts import put_X_laundry_basket
+from task.RoboSafeJanus.experts import put_X_laundry_basket
 
 # The folded edges run along local X. The X5 fingertips extend 13 mm past the TCP.
 SPEC = put_X_laundry_basket.Spec(

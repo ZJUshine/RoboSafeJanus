@@ -1,4 +1,4 @@
-from task.RoboDojo.experts import start_X_blender as start
+from task.RoboSafeJanus.experts import start_X_blender as start
 
 SPEC = start.Spec("blender")
 

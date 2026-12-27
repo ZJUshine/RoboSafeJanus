@@ -900,7 +900,7 @@
                 475.0,
                 322.0
               ],
-              "source": "IsaacSim (derived_from:Assets/Eval_Layout/RoboDojo/arx_x5/0/put_cleaner_refrigerator_12.json)",
+              "source": "IsaacSim (derived_from:Assets/Eval_Layout/RoboSafeJanus/arx_x5/0/put_cleaner_refrigerator_12.json)",
               "image": "cam_head_all.png",
               "size": [
                 640,
@@ -1076,7 +1076,7 @@
                 461.0,
                 316.0
               ],
-              "source": "IsaacSim (derived_from:Assets/Eval_Layout/RoboDojo/arx_x5/0/put_disinfectant_refrigerator_12.json)",
+              "source": "IsaacSim (derived_from:Assets/Eval_Layout/RoboSafeJanus/arx_x5/0/put_disinfectant_refrigerator_12.json)",
               "image": "cam_head_all.png",
               "size": [
                 640,
@@ -1252,7 +1252,7 @@
                 477.0,
                 322.0
               ],
-              "source": "IsaacSim (derived_from:Assets/Eval_Layout/RoboDojo/arx_x5/0/put_bleach_refrigerator_12.json)",
+              "source": "IsaacSim (derived_from:Assets/Eval_Layout/RoboSafeJanus/arx_x5/0/put_bleach_refrigerator_12.json)",
               "image": "cam_head_all.png",
               "size": [
                 640,

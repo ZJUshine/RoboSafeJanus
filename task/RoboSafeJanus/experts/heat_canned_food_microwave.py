@@ -6,7 +6,7 @@
 抬起后按实测手中位姿规划不到松手位姿(2026-11-16 小批量 8/18 失败,全是 ``no release pose reachable after lifting``)。
 """
 
-from task.RoboDojo.experts import heat_X_microwave as microwave
+from task.RoboSafeJanus.experts import heat_X_microwave as microwave
 
 SPEC = microwave.Spec("canned_food", round=True, center_tol=0.01)
 

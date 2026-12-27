@@ -1,5 +1,5 @@
 from env.environment.task_env import TaskEnv
-from task.RoboDojo.tasks.pour_X_plant import PourPlantCommon
+from task.RoboSafeJanus.tasks.pour_X_plant import PourPlantCommon
 
 
 class PourCleanerPlantCommon(PourPlantCommon):

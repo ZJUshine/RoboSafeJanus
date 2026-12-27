@@ -1,4 +1,4 @@
-from task.RoboDojo.experts import spray_cleaner_X as spray
+from task.RoboSafeJanus.experts import spray_cleaner_X as spray
 
 SPEC = spray.Spec(target="pot")
 

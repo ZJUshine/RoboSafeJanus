@@ -1,5 +1,5 @@
 from env.environment.task_env import TaskEnv
-from task.RoboDojo.tasks.heat_X_microwave import HeatMicrowaveCommon
+from task.RoboSafeJanus.tasks.heat_X_microwave import HeatMicrowaveCommon
 
 
 class HeatHazelnutMicrowaveCommon(HeatMicrowaveCommon):

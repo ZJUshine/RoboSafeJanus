@@ -5,10 +5,10 @@ import logging
 import numpy as np
 import transforms3d as t3d
 
-from task.RoboDojo.experts import pour_common as pour
-from task.RoboDojo.experts.pour_coffee_cup import Mug
-from task.RoboDojo.experts.pour_wine_cup import Cup
-from task.RoboDojo.experts.pour_X_office_item import Surface, grasp_body
+from task.RoboSafeJanus.experts import pour_common as pour
+from task.RoboSafeJanus.experts.pour_coffee_cup import Mug
+from task.RoboSafeJanus.experts.pour_wine_cup import Cup
+from task.RoboSafeJanus.experts.pour_X_office_item import Surface, grasp_body
 
 log = logging.getLogger(__name__)
 

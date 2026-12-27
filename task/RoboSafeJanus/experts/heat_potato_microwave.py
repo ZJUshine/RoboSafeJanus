@@ -5,7 +5,7 @@
 和鸡蛋一样,夹偏了合拢时会被挤出指间。流程见 ``heat_X_microwave``。
 """
 
-from task.RoboDojo.experts import heat_X_microwave as microwave
+from task.RoboSafeJanus.experts import heat_X_microwave as microwave
 
 SPEC = microwave.Spec("potato", round=True)
 

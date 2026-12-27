@@ -1,8 +1,8 @@
 """Pour from the offset neck of the full-size descaler."""
 
-from task.RoboDojo.experts import pour_X_drinking_cup as bottles
-from task.RoboDojo.experts.pour_milk_cup import MilkCup
-from task.RoboDojo.experts.pour_stainless_steel_descaler_disinfectant import Descaler
+from task.RoboSafeJanus.experts import pour_X_drinking_cup as bottles
+from task.RoboSafeJanus.experts.pour_milk_cup import MilkCup
+from task.RoboSafeJanus.experts.pour_stainless_steel_descaler_disinfectant import Descaler
 
 
 class Cleaner(bottles.OverheadBottle):

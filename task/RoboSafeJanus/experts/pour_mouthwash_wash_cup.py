@@ -1,5 +1,5 @@
-from task.RoboDojo.experts import pour_X_wash_cup as bottles
-from task.RoboDojo.experts.pour_X_drinking_cup import Bottle
+from task.RoboSafeJanus.experts import pour_X_wash_cup as bottles
+from task.RoboSafeJanus.experts.pour_X_drinking_cup import Bottle
 
 
 class Mouthwash(Bottle):

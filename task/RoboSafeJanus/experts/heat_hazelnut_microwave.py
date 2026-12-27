@@ -7,7 +7,7 @@
 - ``center_tol``:两指连线离球心 <= 1 cm,夹偏了球更容易滑。
 """
 
-from task.RoboDojo.experts import heat_X_microwave as microwave
+from task.RoboSafeJanus.experts import heat_X_microwave as microwave
 
 SPEC = microwave.Spec("hazelnut", round=True, center_tol=0.01)
 

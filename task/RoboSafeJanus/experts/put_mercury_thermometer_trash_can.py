@@ -1,6 +1,6 @@
 import logging
 
-from task.RoboDojo.experts import put_X_trash_can
+from task.RoboSafeJanus.experts import put_X_trash_can
 
 log = logging.getLogger(__name__)
 

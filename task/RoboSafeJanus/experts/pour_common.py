@@ -1,5 +1,5 @@
 """倒液体的公用流程(单臂:瓶子所在一侧的手臂)。默认类是瓶子(``Vessel``)倒进杯子(``Target``),
-RoboDojo 的 ``pour_liquid_into_cup`` 直接用默认类;换倒向的目标写 ``Target`` 子类、换手里的容器写 ``Vessel`` 子类
+RoboSafeJanus 的 ``pour_liquid_into_cup`` 直接用默认类;换倒向的目标写 ``Target`` 子类、换手里的容器写 ``Vessel`` 子类
 (旧的 pour_oil_X / pour_water_X 组就是这样用的,2026-11-27 已删,要参考看 git 历史)。
 
 1. GraspGenX 侧抓瓶颈(``env.grasp_actor``),cuRobo 竖直抬起。

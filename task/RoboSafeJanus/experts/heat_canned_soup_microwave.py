@@ -5,7 +5,7 @@
 ``round``:罐头是圆柱,包围盒角点远在网格外面,障碍物按 ``OBJ_SHRINK`` 缩小、手中碰撞球沿长轴排。
 """
 
-from task.RoboDojo.experts import heat_X_microwave as microwave
+from task.RoboSafeJanus.experts import heat_X_microwave as microwave
 
 SPEC = microwave.Spec("canned_soup", round=True)
 

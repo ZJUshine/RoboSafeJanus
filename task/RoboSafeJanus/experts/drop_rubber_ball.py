@@ -1,4 +1,4 @@
-from task.RoboDojo.experts import drop_X as drop
+from task.RoboSafeJanus.experts import drop_X as drop
 
 # Center the pads just below the equator of the 50 mm sphere.
 SPEC = drop.Spec(label="rubber_ball", tcp_offset_z=-0.003)

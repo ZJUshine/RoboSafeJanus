@@ -3,9 +3,9 @@
 import numpy as np
 import transforms3d as t3d
 
-from task.RoboDojo.experts import pour_common as pour, pour_X_plant as bottles
-from task.RoboDojo.experts.pour_stainless_steel_descaler_disinfectant import Descaler
-from task.RoboDojo.experts.pour_water_from_cup_plant import _clear_approaches
+from task.RoboSafeJanus.experts import pour_common as pour, pour_X_plant as bottles
+from task.RoboSafeJanus.experts.pour_stainless_steel_descaler_disinfectant import Descaler
+from task.RoboSafeJanus.experts.pour_water_from_cup_plant import _clear_approaches
 
 SCALE = 0.75
 

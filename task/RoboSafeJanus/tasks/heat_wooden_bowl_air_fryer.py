@@ -1,5 +1,5 @@
 from env.environment.task_env import TaskEnv
-from task.RoboDojo.tasks.heat_X_air_fryer import HeatAirFryerCommon
+from task.RoboSafeJanus.tasks.heat_X_air_fryer import HeatAirFryerCommon
 
 
 class HeatWoodenBowlAirFryerCommon(HeatAirFryerCommon):

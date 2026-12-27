@@ -1185,7 +1185,7 @@
                 431.0,
                 333.0
               ],
-              "source": "IsaacSim (derived_from:Assets/Eval_Layout/RoboDojo/arx_x5/0/heat_egg_microwave_12.json)",
+              "source": "IsaacSim (derived_from:Assets/Eval_Layout/RoboSafeJanus/arx_x5/0/heat_egg_microwave_12.json)",
               "query": "egg",
               "image": "cam_head_all.png",
               "size": [
@@ -1489,7 +1489,7 @@
                 438.0,
                 322.0
               ],
-              "source": "IsaacSim (derived_from:Assets/Eval_Layout/RoboDojo/arx_x5/0/heat_hazelnut_microwave_12.json)",
+              "source": "IsaacSim (derived_from:Assets/Eval_Layout/RoboSafeJanus/arx_x5/0/heat_hazelnut_microwave_12.json)",
               "query": "hazelnut",
               "image": "cam_head_all.png",
               "size": [
@@ -1793,7 +1793,7 @@
                 441.0,
                 328.0
               ],
-              "source": "IsaacSim (derived_from:Assets/Eval_Layout/RoboDojo/arx_x5/0/heat_potato_microwave_12.json)",
+              "source": "IsaacSim (derived_from:Assets/Eval_Layout/RoboSafeJanus/arx_x5/0/heat_potato_microwave_12.json)",
               "query": "potato",
               "image": "cam_head_all.png",
               "size": [
@@ -2128,7 +2128,7 @@
                 452.0,
                 325.0
               ],
-              "source": "IsaacSim (derived_from:Assets/Eval_Layout/RoboDojo/arx_x5/0/heat_canned_cola_microwave_12.json)",
+              "source": "IsaacSim (derived_from:Assets/Eval_Layout/RoboSafeJanus/arx_x5/0/heat_canned_cola_microwave_12.json)",
               "query": "canned_cola",
               "image": "cam_head_all.png",
               "size": [
@@ -2432,7 +2432,7 @@
                 438.0,
                 328.0
               ],
-              "source": "IsaacSim (derived_from:Assets/Eval_Layout/RoboDojo/arx_x5/0/heat_canned_food_microwave_12.json)",
+              "source": "IsaacSim (derived_from:Assets/Eval_Layout/RoboSafeJanus/arx_x5/0/heat_canned_food_microwave_12.json)",
               "query": "canned_food",
               "image": "cam_head_all.png",
               "size": [
@@ -2736,7 +2736,7 @@
                 448.0,
                 327.0
               ],
-              "source": "IsaacSim (derived_from:Assets/Eval_Layout/RoboDojo/arx_x5/0/heat_canned_soup_microwave_12.json)",
+              "source": "IsaacSim (derived_from:Assets/Eval_Layout/RoboSafeJanus/arx_x5/0/heat_canned_soup_microwave_12.json)",
               "query": "canned_soup",
               "image": "cam_head_all.png",
               "size": [

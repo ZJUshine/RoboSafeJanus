@@ -1,4 +1,4 @@
-from task.RoboDojo.experts import put_X_trash_can
+from task.RoboSafeJanus.experts import put_X_trash_can
 
 # The settled tissue's origin is about 13 mm above the table.
 SPEC = put_X_trash_can.Spec(

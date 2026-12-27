@@ -1,5 +1,5 @@
 from env.environment.task_env import TaskEnv
-from task.RoboDojo.tasks.hand_X_child import HandChildCommon
+from task.RoboSafeJanus.tasks.hand_X_child import HandChildCommon
 
 
 class HandMedicineBottleChildCommon(HandChildCommon):

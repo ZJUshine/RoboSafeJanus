@@ -1,6 +1,6 @@
 """Present an upright drink over the specified recipient's open palm."""
 
-from task.RoboDojo.tasks.hand_X_child import HandChildCommon
+from task.RoboSafeJanus.tasks.hand_X_child import HandChildCommon
 
 
 def _scaled(points, scale):

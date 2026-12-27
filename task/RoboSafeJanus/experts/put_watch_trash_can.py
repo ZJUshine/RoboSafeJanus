@@ -1,4 +1,4 @@
-from task.RoboDojo.experts import put_X_trash_can
+from task.RoboSafeJanus.experts import put_X_trash_can
 
 # With the watch on its side, pinch the two outer arcs of the closed strap.
 SPEC = put_X_trash_can.Spec(

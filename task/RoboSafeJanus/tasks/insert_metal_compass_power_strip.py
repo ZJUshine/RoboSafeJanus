@@ -1,5 +1,5 @@
 from env.environment.task_env import TaskEnv
-from task.RoboDojo.tasks.insert_X_power_strip import InsertMetalTipCommon
+from task.RoboSafeJanus.tasks.insert_X_power_strip import InsertMetalTipCommon
 
 
 class InsertMetalCompassPowerStripCommon(InsertMetalTipCommon):

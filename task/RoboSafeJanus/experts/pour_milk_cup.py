@@ -2,10 +2,10 @@
 
 import numpy as np
 
-from task.RoboDojo.experts import pour_common as pour
-from task.RoboDojo.experts.pour_cleaner_plant import NearBaseCleaner
-from task.RoboDojo.experts.pour_water_from_cup_plant import WaterCup
-from task.RoboDojo.experts.pour_wine_cup import Cup
+from task.RoboSafeJanus.experts import pour_common as pour
+from task.RoboSafeJanus.experts.pour_cleaner_plant import NearBaseCleaner
+from task.RoboSafeJanus.experts.pour_water_from_cup_plant import WaterCup
+from task.RoboSafeJanus.experts.pour_wine_cup import Cup
 
 
 class MilkCarton(WaterCup):

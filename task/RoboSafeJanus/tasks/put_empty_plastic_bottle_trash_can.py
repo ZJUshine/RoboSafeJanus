@@ -1,5 +1,5 @@
 from env.environment.task_env import TaskEnv
-from task.RoboDojo.tasks.put_X_trash_can import PutTrashCanCommon
+from task.RoboSafeJanus.tasks.put_X_trash_can import PutTrashCanCommon
 
 _REFRACTION_EPS = "/rtx/translucency/worldEps"
 

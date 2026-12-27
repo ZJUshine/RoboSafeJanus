@@ -1,6 +1,6 @@
 from math import pi
 
-from task.RoboDojo.experts import drop_X as drop
+from task.RoboSafeJanus.experts import drop_X as drop
 
 # The handle projects along +X. Close across Y, including on a tilted approach.
 SPEC = drop.Spec(

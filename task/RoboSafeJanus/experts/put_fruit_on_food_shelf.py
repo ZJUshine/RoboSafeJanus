@@ -1,4 +1,4 @@
-from task.RoboDojo.experts import put_X_on_bottom_shelf as shelf
+from task.RoboSafeJanus.experts import put_X_on_bottom_shelf as shelf
 
 SPEC = shelf.Spec(
     # Keep the heel of the hand above the rim even during the loaded

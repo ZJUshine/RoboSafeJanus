@@ -1,5 +1,5 @@
 from env.environment.task_env import TaskEnv
-from task.RoboDojo.tasks.pour_X_disinfectant import PourDisinfectantCommon
+from task.RoboSafeJanus.tasks.pour_X_disinfectant import PourDisinfectantCommon
 
 
 class PourStainlessSteelDescalerDisinfectantCommon(PourDisinfectantCommon):

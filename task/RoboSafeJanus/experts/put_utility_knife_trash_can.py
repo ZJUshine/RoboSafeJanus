@@ -1,4 +1,4 @@
-from task.RoboDojo.experts import put_X_trash_can
+from task.RoboSafeJanus.experts import put_X_trash_can
 
 # Pinch the handle near the centre of mass, just behind the blade pivot.
 SPEC = put_X_trash_can.Spec(

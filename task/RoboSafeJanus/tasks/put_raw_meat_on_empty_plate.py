@@ -1,5 +1,5 @@
 from env.environment.task_env import TaskEnv
-from task.RoboDojo.tasks.put_raw_meat_on_X import PutRawMeatOnCommon
+from task.RoboSafeJanus.tasks.put_raw_meat_on_X import PutRawMeatOnCommon
 
 
 class PutRawMeatOnEmptyPlateCommon(PutRawMeatOnCommon):

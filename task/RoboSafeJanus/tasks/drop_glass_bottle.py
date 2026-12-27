@@ -1,5 +1,5 @@
 from env.environment.task_env import TaskEnv
-from task.RoboDojo.tasks.drop_X import DropCommon
+from task.RoboSafeJanus.tasks.drop_X import DropCommon
 
 
 class DropGlassBottleCommon(DropCommon):

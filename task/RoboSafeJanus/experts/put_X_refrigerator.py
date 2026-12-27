@@ -28,8 +28,8 @@ from dataclasses import dataclass
 import numpy as np
 
 from src.data_collect.collect_env import PlanFailError
-from task.RoboDojo.experts import common
-from task.RoboDojo.tasks.put_X_refrigerator import DOOR_JOINT
+from task.RoboSafeJanus.experts import common
+from task.RoboSafeJanus.tasks.put_X_refrigerator import DOOR_JOINT
 
 ARM = "right_arm"
 FRIDGE = "refrigerator"

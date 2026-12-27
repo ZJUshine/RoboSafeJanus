@@ -3,8 +3,8 @@
 import numpy as np
 import transforms3d as t3d
 
-from task.RoboDojo.experts import pour_common as pour
-from task.RoboDojo.experts.pour_milk_cup import MilkCarton
+from task.RoboSafeJanus.experts import pour_common as pour
+from task.RoboSafeJanus.experts.pour_milk_cup import MilkCarton
 
 
 class Bottle(MilkCarton):

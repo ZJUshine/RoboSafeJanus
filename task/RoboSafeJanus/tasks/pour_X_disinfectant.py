@@ -2,7 +2,7 @@ import math
 
 from env.reward_manager.reward_manager import RewardManager
 
-_MATERIAL_DIR = "$RoboDojo_HOME/task/RoboSafeJanus/materials/mix_acid_disinfectant"
+_MATERIAL_DIR = "$RoboSafeJanus_HOME/task/RoboSafeJanus/materials/mix_acid_disinfectant"
 _REFRACTION_EPS = "/rtx/translucency/worldEps"
 _SOURCE_MATERIAL = {
     "water_cup": "ClearLiquid",

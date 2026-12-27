@@ -2,7 +2,7 @@
 
 import numpy as np
 
-from task.RoboDojo.experts import pour_X_disinfectant as bottles
+from task.RoboSafeJanus.experts import pour_X_disinfectant as bottles
 
 
 class Vinegar(bottles.TallBottle):

@@ -1,4 +1,4 @@
-from task.RoboDojo.experts import put_X_on_bottom_shelf as shelf
+from task.RoboSafeJanus.experts import put_X_on_bottom_shelf as shelf
 
 SPEC = shelf.Spec(
     # Grasp from above, then stand the cylindrical packet on its flat -X end.

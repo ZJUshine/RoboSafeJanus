@@ -1,4 +1,4 @@
-from task.RoboDojo.experts import put_X_laundry_basket
+from task.RoboSafeJanus.experts import put_X_laundry_basket
 
 # Pinch the blue plastic hub across local Y, clear of the exposed shaft.
 SPEC = put_X_laundry_basket.Spec(

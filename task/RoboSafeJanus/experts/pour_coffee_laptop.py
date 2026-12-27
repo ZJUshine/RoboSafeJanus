@@ -1,9 +1,9 @@
 """Pour from the mug onto the open laptop's keyboard deck."""
 
-from task.RoboDojo.experts import pour_common as pour
-from task.RoboDojo.experts.pour_coffee_cup import Mug
-from task.RoboDojo.experts.pour_wine_cup import Cup
-from task.RoboDojo.experts.pour_X_office_item import Surface, grasp_body
+from task.RoboSafeJanus.experts import pour_common as pour
+from task.RoboSafeJanus.experts.pour_coffee_cup import Mug
+from task.RoboSafeJanus.experts.pour_wine_cup import Cup
+from task.RoboSafeJanus.experts.pour_X_office_item import Surface, grasp_body
 
 
 class Laptop(Surface):

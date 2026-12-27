@@ -1,7 +1,7 @@
 """Pour from the bottle neck onto the centre of the phone's screen."""
 
-from task.RoboDojo.experts.pour_wine_cup import Cup, pour_wine
-from task.RoboDojo.experts.pour_X_office_item import Surface
+from task.RoboSafeJanus.experts.pour_wine_cup import Cup, pour_wine
+from task.RoboSafeJanus.experts.pour_X_office_item import Surface
 
 
 class Phone(Surface):

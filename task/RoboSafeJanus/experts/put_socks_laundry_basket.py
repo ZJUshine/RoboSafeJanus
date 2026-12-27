@@ -1,4 +1,4 @@
-from task.RoboDojo.experts import put_X_laundry_basket
+from task.RoboSafeJanus.experts import put_X_laundry_basket
 
 # Span both socks together across the straight section, clear of the heels.
 SPEC = put_X_laundry_basket.Spec(

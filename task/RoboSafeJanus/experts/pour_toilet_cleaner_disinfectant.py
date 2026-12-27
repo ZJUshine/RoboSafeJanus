@@ -1,7 +1,7 @@
 """Pour from the open, offset neck of the toilet cleaner bottle."""
 
-from task.RoboDojo.experts import pour_X_drinking_cup as bottles
-from task.RoboDojo.experts.pour_X_disinfectant import BottleBowl
+from task.RoboSafeJanus.experts import pour_X_drinking_cup as bottles
+from task.RoboSafeJanus.experts.pour_X_disinfectant import BottleBowl
 
 
 class ToiletCleaner(bottles.OverheadBottle):

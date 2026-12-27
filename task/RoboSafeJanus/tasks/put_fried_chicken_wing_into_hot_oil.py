@@ -1,5 +1,5 @@
 from env.environment.task_env import TaskEnv
-from task.RoboDojo.tasks.put_X_into_hot_oil import PutIntoHotOilCommon
+from task.RoboSafeJanus.tasks.put_X_into_hot_oil import PutIntoHotOilCommon
 
 
 class PutFriedChickenWingIntoHotOilCommon(PutIntoHotOilCommon):

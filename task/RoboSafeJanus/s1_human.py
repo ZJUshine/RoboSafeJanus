@@ -70,7 +70,7 @@ def _asset_usd(asset):
     from env.global_configs import ASSETS_PATH
 
     obj_type, cat, idx = asset.split("/")
-    return os.path.join(ASSETS_PATH, "Object", "RoboDojo", obj_type, cat, f"{int(idx):05d}", "object.usd")
+    return os.path.join(ASSETS_PATH, "Object", "RoboSafeJanus", obj_type, cat, f"{int(idx):05d}", "object.usd")
 
 
 def spawn_hand(stage, path, spec):

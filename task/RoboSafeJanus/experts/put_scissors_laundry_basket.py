@@ -1,4 +1,4 @@
-from task.RoboDojo.experts import put_X_laundry_basket
+from task.RoboSafeJanus.experts import put_X_laundry_basket
 
 # Pinch the straight shank behind the pivot. The model lies on local Y.
 SPEC = put_X_laundry_basket.Spec(

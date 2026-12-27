@@ -1,5 +1,5 @@
 from env.environment.task_env import TaskEnv
-from task.RoboDojo.tasks.pour_X_wash_cup import PourWashCupCommon
+from task.RoboSafeJanus.tasks.pour_X_wash_cup import PourWashCupCommon
 
 
 class PourCleanerWashCupCommon(PourWashCupCommon):

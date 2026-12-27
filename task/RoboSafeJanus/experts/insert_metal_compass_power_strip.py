@@ -1,4 +1,4 @@
-from task.RoboDojo.experts import insert_tip_X_power_strip as insert
+from task.RoboSafeJanus.experts import insert_tip_X_power_strip as insert
 
 SPEC = insert.Spec(
     label="metal_compass", grip=(-0.0021, 0, 0.0415), grip_height=0.020,

@@ -1,6 +1,6 @@
 from math import radians
 
-from task.RoboDojo.experts import drop_X as drop
+from task.RoboSafeJanus.experts import drop_X as drop
 
 # One pitch group makes the planner exhaust every radial pitch before
 # trying the same pitches from an oblique direction.

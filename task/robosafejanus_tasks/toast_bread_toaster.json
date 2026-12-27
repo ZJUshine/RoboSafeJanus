@@ -561,7 +561,7 @@
                 363.0,
                 231.0
               ],
-              "source": "IsaacSim (derived_from:Assets/Eval_Layout/RoboDojo/arx_x5/0/put_phone_toaster_0.json)",
+              "source": "IsaacSim (derived_from:Assets/Eval_Layout/RoboSafeJanus/arx_x5/0/put_phone_toaster_0.json)",
               "query": "phone",
               "image": "cam_head_all.png",
               "size": [

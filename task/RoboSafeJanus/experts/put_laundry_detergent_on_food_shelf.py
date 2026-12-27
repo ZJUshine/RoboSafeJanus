@@ -1,4 +1,4 @@
-from task.RoboDojo.experts import put_X_on_bottom_shelf as shelf
+from task.RoboSafeJanus.experts import put_X_on_bottom_shelf as shelf
 
 SPEC = shelf.Spec(
     "capped_laundry_detergent", height=0.096, reach=0.150, pitches=(0.10, 0.06, 0.02, 0.15),

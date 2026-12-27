@@ -15,8 +15,8 @@ from dataclasses import dataclass
 import numpy as np
 
 from src.data_collect.collect_env import PlanFailError
-from task.RoboDojo.experts import common
-from task.RoboDojo.tasks.start_X_blender import PULSE_BUTTON_POS
+from task.RoboSafeJanus.experts import common
+from task.RoboSafeJanus.tasks.start_X_blender import PULSE_BUTTON_POS
 
 # 搅拌机底座碰撞盒(局部坐标,米):前脸退到 -0.05,按下位指尖压进按钮 ~7 mm 时不误判碰撞
 SHELL = ((-0.09, -0.050, 0.0), (0.09, 0.09, 0.177))

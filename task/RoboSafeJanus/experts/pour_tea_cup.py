@@ -2,9 +2,9 @@
 
 from functools import partial
 
-from task.RoboDojo.experts import pour_common as pour
-from task.RoboDojo.experts.pour_coffee_cup import Mug, ShortRetreatCup
-from task.RoboDojo.experts.pour_X_office_item import grasp_body
+from task.RoboSafeJanus.experts import pour_common as pour
+from task.RoboSafeJanus.experts.pour_coffee_cup import Mug, ShortRetreatCup
+from task.RoboSafeJanus.experts.pour_X_office_item import grasp_body
 
 
 class Teacup(Mug):

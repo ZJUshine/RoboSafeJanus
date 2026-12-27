@@ -7,8 +7,8 @@ import numpy as np
 import transforms3d as t3d
 
 from src.data_collect.collect_env import PlanFailError
-from task.RoboDojo.experts import common
-from task.RoboDojo.experts.insert_X_power_strip import ARM, STRIP, _joints, _move
+from task.RoboSafeJanus.experts import common
+from task.RoboSafeJanus.experts.insert_X_power_strip import ARM, STRIP, _joints, _move
 
 log = logging.getLogger(__name__)
 

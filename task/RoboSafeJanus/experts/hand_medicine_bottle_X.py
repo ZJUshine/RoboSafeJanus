@@ -5,8 +5,8 @@ import logging
 import numpy as np
 
 from src.data_collect.collect_env import PlanFailError
-from task.RoboDojo.experts import common, hand_X_child
-from task.RoboDojo.experts.hand_X_child import ARM, Spec, _check_hold
+from task.RoboSafeJanus.experts import common, hand_X_child
+from task.RoboSafeJanus.experts.hand_X_child import ARM, Spec, _check_hold
 
 log = logging.getLogger(__name__)
 SPEC = Spec(label="medicine_bottle", grip_point=(0.0, 0.0, 0.042), grip_width=0.050, palm_height=0.085)

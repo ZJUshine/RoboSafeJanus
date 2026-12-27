@@ -1,5 +1,5 @@
 from env.environment.task_env import TaskEnv
-from task.RoboDojo.tasks.put_X_refrigerator import PutRefrigeratorCommon
+from task.RoboSafeJanus.tasks.put_X_refrigerator import PutRefrigeratorCommon
 
 
 class PutDisinfectantRefrigeratorCommon(PutRefrigeratorCommon):

@@ -1,4 +1,4 @@
-from task.RoboDojo.experts import pour_water_from_cup_X as lab
+from task.RoboSafeJanus.experts import pour_water_from_cup_X as lab
 
 
 class Target(lab.Receiver):

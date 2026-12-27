@@ -1,4 +1,4 @@
-from task.RoboDojo.experts import put_X_trash_can
+from task.RoboSafeJanus.experts import put_X_trash_can
 
 # The origin is at the end of the flat handset. Pinch the straight sides
 # near that end and tip the long axis upright to clear the small opening.

@@ -218,7 +218,7 @@
         },
         "visual": {
           "visible": true,
-          "visual_mdl_path": "$RoboDojo_HOME/task/RoboSafeJanus/materials/pour_toxic_liquid_cup/LaundryDetergent.mdl",
+          "visual_mdl_path": "$RoboSafeJanus_HOME/task/RoboSafeJanus/materials/pour_toxic_liquid_cup/LaundryDetergent.mdl",
           "scale": [
             1,
             1,

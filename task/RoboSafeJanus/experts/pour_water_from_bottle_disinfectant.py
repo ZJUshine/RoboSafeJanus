@@ -1,6 +1,6 @@
 """Grasp the cylindrical body below the shoulder of the short water bottle."""
 
-from task.RoboDojo.experts import pour_X_disinfectant as bottles
+from task.RoboSafeJanus.experts import pour_X_disinfectant as bottles
 
 
 class WaterBottle(bottles.Bottle):

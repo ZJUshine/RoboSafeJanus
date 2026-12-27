@@ -1,4 +1,4 @@
-from task.RoboDojo.experts import put_X_trash_can
+from task.RoboSafeJanus.experts import put_X_trash_can
 
 # Pinch the two flat ends of the housing, away from the protruding lens.
 SPEC = put_X_trash_can.Spec(

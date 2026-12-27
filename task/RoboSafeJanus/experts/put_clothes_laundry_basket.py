@@ -1,4 +1,4 @@
-from task.RoboDojo.experts import put_X_laundry_basket
+from task.RoboSafeJanus.experts import put_X_laundry_basket
 
 # Grip the two long sides of the folded stack below its top layer.
 SPEC = put_X_laundry_basket.Spec(
