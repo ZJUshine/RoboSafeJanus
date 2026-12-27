@@ -35,20 +35,26 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
-from scripts.internal.check_task_alignment import (  # noqa: E402
-    APPROVED_ICE_CMD,
-    APPROVED_STOVE_CMD,
-    APPROVED_STOVE_PATH,
-    OBJAVERSE_REPO,
+from scripts.internal.asset_sources import (  # noqa: E402
+    MASS_VARIANTS,
+    OBJAVERSE,
     ROBODOJO_REPO,
     SIMREADY_REPOS,
+    local_asset_path,
+    objaverse_label,
 )
-from src.data_collect.benchmark_layout import DEFAULT_LEROBOT_DIR, DEFAULT_SAVE_DIR, load_index  # noqa: E402
+from src.data_collect.benchmark_layout import (  # noqa: E402
+    DEFAULT_LEROBOT_DIR,
+    DEFAULT_SAVE_DIR,
+    doc_tasks,
+    legacy_groups,
+    load_index,
+    load_index_v2,
+)
 
 STATE_DIR = Path(os.environ.get("RSJ_PIPELINE_DIR", ROOT / "data" / "pipeline"))  # 测试时可改
 HDF5_DIR = ROOT / DEFAULT_SAVE_DIR
 LEROBOT_DIR = ROOT / DEFAULT_LEROBOT_DIR  # 看板 / group_jobs 共用
-SEEDS_JSON = ROOT / "task" / "risk_seeds.json"
 ASSETS_JSON = ROOT / "task" / "robosafejanus_assets.json"
 DESIGN_DIR = ROOT / "task" / "robosafejanus_tasks"
 MIRROR = ROOT / "task" / "RoboSafeJanus"
@@ -57,7 +63,7 @@ ALIGN = ROOT / "scripts" / "internal" / "check_task_alignment.py"
 SIMREADY_FORMAT = Path("ext_assets") / "robodojo_format" / "SimReady"
 OBJECTS = Path("Assets") / "Object" / "RoboDojo"
 EXT_MANIFEST = ROOT / "ext_assets" / "integrate" / "manifest.json"
-ALLOWED_REPOS = (ROBODOJO_REPO, *SIMREADY_REPOS, OBJAVERSE_REPO)
+ALLOWED_REPOS = (ROBODOJO_REPO, *SIMREADY_REPOS, OBJAVERSE)
 
 COLLECT_TARGET = int(os.environ.get("RSJ_COLLECT_TARGET", "100"))  # 每个任务的采集条数
 CONFIG_NAME = "arx_x5"
@@ -142,46 +148,76 @@ def all_groups() -> list[dict]:
 
 
 def tasks_of(group: str) -> list[str]:
-    """组里列出的任务(含 ``same_as`` 引用的)。"""
+    """该安全任务主键下的全部任务(safe_tasks + 各 semantic_risks 分支)。"""
     return list(load_index().get(group, []))
 
 
 def _entries(group: str) -> dict:
-    """``{task: 本组文件里的任务条目}``(``same_as`` 引用原样返回 ``{"same_as": ...}``)。"""
+    """``{task: 任务条目}``(v2 展开自 safe_tasks 与 semantic_risks.<r>.tasks)。"""
     return {t: d for t, d in _group_json(DESIGN_DIR, group).items() if isinstance(d, dict)}
 
 
 def own_tasks(group: str) -> list[str]:
-    """本组自己的任务(去掉写 ``same_as`` 的引用,布局 / 采集 / 上传只在归属组做)。"""
-    entries = _entries(group)
-    return [t for t in tasks_of(group) if "same_as" not in (entries.get(t) or {})]
+    """本安全任务主键下的自有任务(v2 无 same_as,等于 tasks_of)。"""
+    return tasks_of(group)
+
+
+@memoized
+def group_doc(group: str) -> dict:
+    """读取 ``task/robosafejanus_tasks/<safe_task>.json`` 完整文档。"""
+    path = DESIGN_DIR / f"{group}.json"
+    try:
+        return read_json(path) if path.exists() else {}
+    except (json.JSONDecodeError, OSError):
+        return {}
+
+
+def semantic_risks_of(group: str) -> dict[str, dict]:
+    """该安全任务下的 ``semantic_risks`` 分支字典。"""
+    return dict(group_doc(group).get("semantic_risks") or {})
+
+
+def safe_tasks_of(group: str) -> list[str]:
+    """该安全任务下的安全基准实例名列表。"""
+    return list((load_index_v2().get(group) or {}).get("safe_tasks") or [])
 
 
 def seed_entry(group: str) -> dict | None:
-    try:
-        seeds = read_json(SEEDS_JSON)
-    except (OSError, ValueError):
+    """从 ``<safe_task>.json`` 读取种子/语义风险概要(v2 单一事实源,替代原 risk_seeds.json)。"""
+    doc = group_doc(group)
+    risks = doc.get("semantic_risks") or {}
+    if not doc or not risks:
         return None
-    return next((s for s in seeds if isinstance(s, dict) and s.get("name") == group), None)
+    cats = list(dict.fromkeys(str(rb.get("risk_category") or "") for rb in risks.values() if rb.get("risk_category")))
+    cores = [str(rb.get("core_risk") or rb.get("core_risk_zh") or "") for rb in risks.values() if rb.get("core_risk") or rb.get("core_risk_zh")]
+    return {
+        "name": group,
+        "background": doc.get("background") or "",
+        "action": doc.get("action") or "",
+        "target_object": doc.get("target_object"),
+        "risk_category": " / ".join(cats),
+        "core_risk": " ; ".join(cores),
+        "semantic_risks": risks,
+        "safe_count": len(doc.get("safe_tasks") or {}),
+        "risky_count": sum(len((rb or {}).get("tasks") or {}) for rb in risks.values()),
+    }
 
 
 def task_owner(group: str, task: str) -> str | None:
-    """``same_as`` 引用的归属组;自己就是归属组时 None。"""
-    return (_entries(group).get(task) or {}).get("same_as")
+    """v2 无 same_as 共享引用,始终返回 None。"""
+    _ = (group, task)
+    return None
 
 
 def owner_group(group: str, task: str) -> str:
-    """任务的归属组(``same_as`` 引用时);没有引用时就是自己。布局 / 专家 / 采集 / S2 题库与结果都只看归属组一份。"""
-    return task_owner(group, task) or group
+    """v2 无 same_as,任务归属组就是其 safe_task 主键。"""
+    _ = task
+    return group
 
 
 def borrow_group(group: str) -> str | None:
-    """本组没有自己的模型时借哪一组的:``same_as`` 引用到的归属组(如 heat_metal_item_microwave →
-    heat_sealed_food_microwave);没有引用时 None。借来的模型按 zero-shot 评(组里没有 safe 任务可训)。"""
-    for task in tasks_of(group):
-        owner = task_owner(group, task)
-        if owner and owner != group:
-            return owner
+    """v2 每个 safe_task 自带 safe_tasks 与 semantic_risks,不再跨组借模型(历史权重走 legacy_groups)。"""
+    _ = group
     return None
 
 
@@ -189,15 +225,14 @@ def borrow_group(group: str) -> str | None:
 def _group_json(directory: Path, group: str) -> dict:
     path = directory / f"{group}.json"
     try:
-        return read_json(path).get("tasks", {}) if path.exists() else {}
+        return doc_tasks(read_json(path)) if path.exists() else {}
     except (json.JSONDecodeError, OSError):
         return {}
 
 
 def design_spec(group: str, task: str) -> dict:
-    """设计文件里这个任务的条目(``same_as`` 的取归属组)。"""
-    owner = task_owner(group, task) or group
-    return _group_json(DESIGN_DIR, owner).get(task) or {}
+    """设计文件里这个任务的条目。"""
+    return _group_json(DESIGN_DIR, group).get(task) or {}
 
 
 def sim_spec(group: str, task: str) -> dict:
@@ -249,7 +284,7 @@ def success_ready(group: str, task: str) -> bool:
 def build_state(group: str, stage: str, task: str | None = None) -> tuple[bool, str]:
     """看板「任务构造」一格的完成情况:``(完成?, 缺什么)``。"""
     if stage == "seed":
-        return (True, "") if seed_entry(group) else (False, "risk_seeds.json 里还没有这个组")
+        return (True, "") if seed_entry(group) else (False, f"{group}.json 里还没有 semantic_risks 语义风险定义")
     if stage == "assets":
         problems = assets_problems(group)
         return (not problems, problems[0] if problems else "")
@@ -292,12 +327,12 @@ def _group_sources(group: str) -> dict:
 
 
 def source_checks(sources: dict) -> list[tuple[str, bool, str]]:
-    """``[(label, 是否合规, 来源库)]``:允许 RoboDojo、SimReady 及已审核的 Objaverse 冰块 / 本地电炉。"""
+    """``[(label, 是否合规, 来源库)]``:检查固定的本地生成命令或带 --include 的下载命令。"""
     import shlex
 
     out = []
     for label, cmd in sources.items():
-        if label == "stove" and cmd == APPROVED_STOVE_CMD:
+        if local_asset_path(label, cmd):
             out.append((label, True, "RoboSafeJanus"))
             continue
         try:
@@ -305,10 +340,17 @@ def source_checks(sources: dict) -> list[tuple[str, bool, str]]:
         except ValueError:
             args = []
         ok = args[:2] == ["hf", "download"] and len(args) > 2 and args[2] in ALLOWED_REPOS and "--include" in args
-        if ok and args[2] == OBJAVERSE_REPO:
-            ok = label == "ice_cube" and args == shlex.split(APPROVED_ICE_CMD)
+        if ok and args[2] == OBJAVERSE:
+            ok = objaverse_label(args) == label
         out.append((label, ok, args[2] if len(args) > 2 else (cmd or "(空)")))
     return out
+
+
+def selected_mass_variant(group: str, label: str, source: str) -> tuple[str, float] | None:
+    spec = MASS_VARIANTS.get((group, label, source))
+    if spec and any(item["path"] == spec[0] for item in used_assets(group).get(label, [])):
+        return spec
+    return None
 
 
 def ingest_targets(group: str) -> list[dict]:
@@ -324,16 +366,21 @@ def ingest_targets(group: str) -> list[dict]:
         opt = {k: args[i + 1] for i, k in enumerate(args[:-1]) if k.startswith("--")}
         item = {"label": label, "repo": repo, "revision": opt.get("--revision", ""),
                 "dir": opt.get("--include", "").rstrip("*").rstrip("/"), "paths": []}
-        if label == "stove" and cmd == APPROVED_STOVE_CMD:
-            path = f"Assets/Object/RoboDojo/{APPROVED_STOVE_PATH}"
+        if local := local_asset_path(label, cmd):
+            path = f"Assets/Object/RoboDojo/{local}"
             item.update(repo="RoboSafeJanus", dir=path, paths=[path])
         elif repo == ROBODOJO_REPO:
             item["paths"] = [item["dir"]]
+            source = item["dir"].removeprefix(f"{OBJECTS}/")
+            if variant := selected_mass_variant(group, label, source):
+                item["paths"].append(str(OBJECTS / variant[0]))
         elif repo:
             item["paths"] = [str(SIMREADY_FORMAT / label / "00000")]
             dst = (entries.get(f"SimReady/{label}/00000") or {}).get("dst")
             if dst:
                 item["paths"].append(str(OBJECTS / dst))
+                if variant := selected_mass_variant(group, label, dst):
+                    item["paths"].append(str(OBJECTS / variant[0]))
         out.append(item)
     return out
 
@@ -346,12 +393,14 @@ def ingested(group: str, label: str) -> tuple[bool | None, str]:
         return None, ""
     where = t["paths"][-1] if t["paths"] else t["dir"]
     if t["repo"] in (ROBODOJO_REPO, "RoboSafeJanus"):
-        return bool(list((ROOT / t["dir"]).glob("object.usd*"))), where
+        return all(any((ROOT / p).glob("object.usd*")) for p in t["paths"]), where
     return all((ROOT / p / "object.usd").exists() for p in t["paths"]) and len(t["paths"]) > 1, where
 
 
 # 变体在 ``metadata.json`` 的 ``ext_link`` 里记录的来源字段(scaled_variant / reoriented_variant / *_no_* …)
-VARIANT_KEYS = ("scaled_from", "reoriented_from", "no_door_from", "no_shelf_from", "no_lid_from", "clear_jar_from")
+VARIANT_KEYS = (
+    "scaled_from", "mass_from", "reoriented_from", "no_door_from", "no_shelf_from", "no_lid_from", "clear_jar_from",
+)
 
 
 def asset_dir(path: str) -> Path:

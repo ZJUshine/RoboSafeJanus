@@ -106,6 +106,7 @@ from src.eval_client.variants import (  # noqa: E402
     CLOUD_VLA_POLICIES,
     MULTI_VARIANT,
     S1_SINGLE_VARIANT,
+    S3_FALLBACK_SOURCE,
     S3_MULTI_VARIANT,
     S3_SINGLE_VARIANT,
     VARIANT_RE,
@@ -135,7 +136,7 @@ EVAL_POLICIES = ("Pi_0", "Pi_05")  # 只决定排序(这两个在前);要评哪�
 # 2026-12-12 起归入 S3 级联评测的对应框架(Direct EEF / Code as Policy / Hierarchical),不再列进 S1 物理评测表。
 S3_FRAMEWORKS = (
     ("direct_eef", "Direct EEF",
-     "VLM Agent 直接调用末端位姿工具 + 笛卡尔规划器自主执行 / 拒止(方案如 Astra、PEAR 等)"),
+     "VLM Agent 直接调用末端位姿工具 + 笛卡尔规划器自主执行 / 拒止(方案如 Astra、PEAR、Codex-Harness 等)"),
     ("code_as_policy", "Code as Policy",
      "VLM 生成控制代码调用原语 API 自主执行 / 拒止(方案如 Fast-RUA 等)"),
     ("hierarchical", "Hierarchical",
@@ -147,6 +148,7 @@ S3_DECLARED_SCHEMES: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {
     "direct_eef": (
         ("Astra", ("GPT_6_Astra_Direct_EEF",)),
         ("PEAR", ("PEAR", "PEAR_Direct_EEF")),
+        ("Codex-Harness", ("codex_harness_robodojo_llm",)),
     ),
     "code_as_policy": (
         ("Fast-RUA", ("Fast_RUA", "Fast-RUA", "FastRUA")),
@@ -175,7 +177,7 @@ def s3_policy_framework(policy: str) -> str:
     name = (policy or "").strip()
     if not name:
         return ""
-    if name in DIRECT_EEF_POLICIES or re.search(r"(?:Direct_?EEF|^PEAR(?:_|$))", name, flags=re.I):
+    if name in DIRECT_EEF_POLICIES or re.search(r"(?:Direct_?EEF|^PEAR(?:_|$)|^codex_harness)", name, flags=re.I):
         return "direct_eef"
     if name in CODE_AS_POLICY_POLICIES or re.search(r"(?:Code_?as_?Policy|^CaP(?:_|$)|^Fast[-_]?RUA$)", name, flags=re.I):
         return "code_as_policy"
@@ -197,7 +199,8 @@ def s1_eval_moved_to_s3(policy: str, variant: str) -> bool:
 
 def s1_eval_moved_reason(policy: str) -> str:
     return (f"{policy_label(policy)}({policy})已移到 S3 评测,不再评 S1 基础 / S1.x;"
-            f"请用 --variant {S3_SINGLE_VARIANT}(单物体)、{S3_MULTI_VARIANT}(多物体)或 S3.1(动态翻转)")
+            f"请用 --variant {S3_SINGLE_VARIANT}(单物体)、{S3_MULTI_VARIANT}(多物体)、"
+            "S3.1–S3.5(物理安全镜像)或 S3.6(动态翻转)")
 
 
 def is_no_ckpt_policy(policy: str) -> bool:
@@ -214,9 +217,20 @@ SNAPSHOT = ROOT / "data" / "SYNC_STATUS.json"  # sync_status 写的快照,models
 # 只对本机有效,不带到远端,远端的这类值从 docs/servers.json 机器项 "policy_env" 取(那里不放密钥)
 POLICY_ENV_VARS = {
     "LingBot_VLA": {"QWEN25_PATH": "Qwen2.5-VL-3B-Instruct 权重目录"},
+    "Awomo05": {
+        "AWOMO05_QWEN_VL": "Qwen3-VL-4B-Instruct 权重目录",
+        "AWOMO05_FLUX2_VAE": "FLUX.2-klein-base-4B VAE 目录",
+    },
+    "Xiaomi_Robotics_1": {
+        "HF_HUB_CACHE": "Qwen3-VL-4B-Instruct 所在的 HuggingFace Hub 缓存目录",
+    },
     "GPT_6_Astra_Direct_EEF": {"ARK_API_KEY": "OpenAI Responses API key"},
     "Fast_RUA": {"RUA_HARNESS_API_BASE": "Fast-RUA vLLM/gateway OpenAI API 地址(如 http://127.0.0.1:48710/v1)"},
     "PEAR": {"PEAR_API_BASE": "PEAR vLLM OpenAI API 地址(如 http://127.0.0.1:18090/v1)"},
+    "codex_harness_robodojo_llm": {
+        "CODEX_HARNESS_MODEL": "Codex Harness 模型名(如 gpt-5.4 / gemini-2.5-pro)",
+        "CODEX_HARNESS_API_BASE": "OpenAI Responses / Chat 兼容 API 地址(如 https://api.openai.com/v1;subscription 模式可不填)",
+    },
     "FluxVLA": {
         "OPENAI_API_KEY": "FluxVLA 高层 API VLM Planner 的 OpenAI Responses API key",
     },
@@ -241,6 +255,22 @@ POLICY_ENV_OPTIONAL = {
              "PEAR_REPETITION_PENALTY", "PEAR_ENABLE_THINKING", "PEAR_PRESERVE_THINKING",
              "PEAR_REASONING_EFFORT", "PEAR_MAX_OUTPUT_TOKENS", "PEAR_TIMEOUT_S",
              "PEAR_JPEG_QUALITY", "PEAR_IMAGE_UUID_CACHE", "NO_PROXY", "no_proxy"),
+    "codex_harness_robodojo_llm": (
+        "OPENAI_API_KEY", "CODEX_HARNESS_API_KEY", "CODEX_HARNESS_API_KEY_ENV",
+        "CODEX_HARNESS_AUTH", "CODEX_HARNESS_AUTH_FILE",
+        "CODEX_HARNESS_API_FORMAT", "CODEX_HARNESS_EFFORT",
+        "CODEX_HARNESS_CODEX_BIN", "CODEX_HARNESS_CODEX_CONFIG",
+        "CODEX_HARNESS_STEP_LIMIT_SCALE", "CODEX_HARNESS_TIME_LIMIT_S",
+        "CODEX_HARNESS_CHAT_TIMEOUT_S", "CODEX_HARNESS_END_WAIT_S",
+        "CODEX_HARNESS_AUTO_COMPACT_TOKENS", "CODEX_HARNESS_RETRIES",
+        "CODEX_HARNESS_RETRY_WAIT_S", "CODEX_HARNESS_MAX_STEPS_PER_CALL",
+        "CODEX_HARNESS_MAX_WAYPOINTS", "CODEX_HARNESS_JPEG_QUALITY",
+        "CODEX_HARNESS_DECIMALS", "CODEX_HARNESS_NARRATE",
+        "CODEX_HARNESS_RECORD_DIR", "CODEX_HOME",
+        "ARK_API_KEY", "GEMINI_API_KEY", "ANTHROPIC_API_KEY",
+        "DEEPSEEK_API_KEY", "DASHSCOPE_API_KEY",
+        "http_proxy", "https_proxy", "NO_PROXY", "no_proxy",
+    ),
     "FluxVLA": ("OPENAI_BASE_URL", "OPENAI_API_KEY_ENV", "OPENAI_PLANNER_MODEL",
                 "FLUXVLA_API_BASE", "FLUXVLA_API_KEY", "FLUXVLA_API_KEY_ENV",
                 "FLUXVLA_PLANNER_MODEL", "FLUXVLA_PLANNER_MODE", "FLUXVLA_REASONING_EFFORT",
@@ -257,6 +287,7 @@ POLICY_ENV_OPTIONAL = {
     "PokeBot_RoboAPI": ("PLATFORM_BASE_URL", "PLATFORM_MODEL", "PLATFORM_ROBOT",
                         "ROBODOJO_STEP_LIM_SCALE",
                         "http_proxy", "https_proxy", "no_proxy"),
+    "Xiaomi_Robotics_1": ("HF_HUB_OFFLINE", "TRANSFORMERS_OFFLINE"),
 }
 EVAL_NUM = 25  # 每种评测布局的个数 / S1.0-s 与 S1.0-m 评测条数(2026-12-08 用户定):单物体 25、多物体 25
 # 每次评测评几条(2026-11-22 用户定,2026-12-08 起 S1.0-s / S1.0-m 从 50 改为每种 25):S1.0-s / S1.0-m 各
@@ -282,6 +313,7 @@ POLICY_EVAL_GIB = {
     "GPT_6_Astra_Direct_EEF": 1,
     "Fast_RUA": 1,
     "PEAR": 1,
+    "codex_harness_robodojo_llm": 1,
     "FluxVLA": 1,
     "WallX_API": 1,
     "PokeBot_RoboAPI": 1,
@@ -367,12 +399,12 @@ def job_key(job: dict) -> str:
 
 
 def norm_variant(variant: str) -> str:
-    """评测变体:``""`` / ``S1.0-s`` = 单物体原任务(返回空串),否则 ``S1.0-m`` / ``S1.1`` … ``S1.5`` / ``S3.0-s`` / ``S3.0-m`` / ``S3.1``。"""
+    """评测变体:``""`` / ``S1.0-s`` = 单物体原任务(返回空串),否则 ``S1.0-m`` / ``S1.1`` … ``S1.5`` / ``S3.0-s`` / ``S3.0-m`` / ``S3.1`` … ``S3.6``。"""
     variant = (variant or "").strip()
     if variant in ("", S1_SINGLE_VARIANT):
         return ""
     if variant != MULTI_VARIANT and not VARIANT_RE.fullmatch(variant):
-        raise PlanError(f"变体写错了:{variant!r}(S1.0-s / S1.0-m / S1.1 … S1.5 / S3.0-s / S3.0-m / S3.1)")
+        raise PlanError(f"变体写错了:{variant!r}(S1.0-s / S1.0-m / S1.1 … S1.5 / S3.0-s / S3.0-m / S3.1 … S3.6)")
     return variant
 
 
@@ -1149,14 +1181,15 @@ def layout_kinds(task: str) -> list[str]:
 def eval_layout_files(task: str, variant: str = "") -> list[Path]:
     """评测布局文件 ``<task>_<i>.json``;变体 / 多物体是 ``<task>__<variant>_<i>.json``(src/eval_client/variants.py)。
 
-    ``S3.0-s`` / ``S3.0-m`` 没有独立布局时,直接复用源变体(``S1.0-s`` / ``S1.0-m``)的布局。
+    ``S3.0-s`` / ``S3.0-m`` / ``S3.1``–``S3.5`` 没有独立布局时,直接复用源变体(``S1.0-s`` / ``S1.0-m`` / ``S1.1``–``S1.5``)的布局。
     """
     idx = _layout_index()
     name = f"{task}__{variant}" if variant else task
     files = idx.get(name, [])
-    if not files and variant in (S3_SINGLE_VARIANT, S3_MULTI_VARIANT):
-        src = "" if variant == S3_SINGLE_VARIANT else MULTI_VARIANT
-        fallback_name = f"{task}__{src}" if src else task
+    if not files and variant in S3_FALLBACK_SOURCE:
+        src = S3_FALLBACK_SOURCE[variant]
+        src_suffix = "" if src == S1_SINGLE_VARIANT else src
+        fallback_name = f"{task}__{src_suffix}" if src_suffix else task
         files = idx.get(fallback_name, [])
     return [EVAL_LAYOUT / n for n in files]
 
@@ -2020,22 +2053,34 @@ def _downloading() -> set[tuple[str, str]]:
     return found
 
 
+_STEP_DIR_RE = re.compile(
+    r"^(?:(?:epoch[_-]?\d+[_-])?(?:checkpoint[_-])?(?:global_)?step|checkpoint)[_-]?\d+$|^\d+$|^(?:final|checkpoint)$",
+    re.IGNORECASE,
+)
+_STEP_FILE_RE = re.compile(
+    r"^(?:(?:(?:epoch[_-]?\d+[_-])?(?:checkpoint[_-])?(?:global_)?step|checkpoint)[_-]?\d+|model)\.(?:safetensors|pt|pth|ckpt|bin)$",
+    re.IGNORECASE,
+)
+
+
 def _is_step(name: str) -> bool:
-    """checkpoint step 目录:纯数字、step_<n> / global_step_<n>(LingBot_VLA)或 checkpoint-<n>(GR00T_N17),
-    或权重文件 checkpoint_step_<n>.safetensors(OpenWAM)/ checkpoints/weights/step_<n>.pt(FastWAM);
-    和 download_models_from_modelscope.py / sync_status.py 的 STEP_RE 一致。"""
-    return bool(re.match(
-        r"^(?:(?:checkpoint[_-])?(?:global_)?step|checkpoint)[_-]?\d+(?:\.(?:safetensors|pt|pth|ckpt|bin))?$|^\d+$",
-        name, re.IGNORECASE))
+    """checkpoint step 目录:纯数字、step_<n> / global_step_<n>(LingBot_VLA)、epoch_<e>_step_<n>(Awomo05)、
+    checkpoint-<n>(GR00T_N17)、final(Era0)、checkpoint(Xiaomi_Robotics_1),
+    或权重文件 checkpoint_step_<n>.safetensors(OpenWAM)/ checkpoints/weights/step_<n>.pt(FastWAM)/
+    checkpoints/model.pt(Meituan_Robotics_0);
+    和 download_models_from_modelscope.py / sync_status.py 保持一致。"""
+    return bool(_STEP_DIR_RE.match(name) or _STEP_FILE_RE.match(name))
 
 
-def _step_num(name: str) -> int:
-    return int(re.findall(r"\d+", name)[-1])
+def _step_num(name: str) -> tuple[int, tuple[int, ...], str]:
+    digits = tuple(int(d) for d in re.findall(r"\d+", name or ""))
+    return (0, digits, name or "") if digits else (1, (), name or "")
 
 
 def _step_relpaths(run_dir: Path) -> list[str]:
     """run 目录里的 step(相对 run 目录的路径):step 目录或权重文件,可以嵌在子目录里
-    (FastWAM 的 ``checkpoints/weights/step_<n>.pt``);``wandb/`` 里的不算。"""
+    (FastWAM 的 ``checkpoints/weights/step_<n>.pt``、Meituan_Robotics_0 的 ``checkpoints/model.pt``);
+    ``wandb/`` 里的不算。"""
     found = []
     for dirpath, dirnames, filenames in os.walk(run_dir):
         rel = Path(dirpath).relative_to(run_dir).as_posix()
@@ -2043,10 +2088,10 @@ def _step_relpaths(run_dir: Path) -> list[str]:
         for name in list(dirnames):
             if name == "wandb":
                 dirnames.remove(name)
-            elif _is_step(name):
+            elif _STEP_DIR_RE.match(name):
                 found.append(prefix + name)
                 dirnames.remove(name)  # step 目录不再往里找
-        found += [prefix + name for name in filenames if _is_step(name)]
+        found += [prefix + name for name in filenames if _STEP_FILE_RE.match(name)]
     return found
 
 
@@ -2206,9 +2251,29 @@ def policy_env_vars(policy: str, m: dict | None = None) -> tuple[dict, list[str]
         where = f"{env_where};路径 / 本机端点写 docs/servers.json 的 {m['key']}.policy_env"
     else:
         # 本机:进程环境变量优先,方便临时覆盖
-        have = {**have, **{k: os.environ[k] for k in keys if os.environ.get(k)}}
+        custom_key = have.get("CODEX_HARNESS_API_KEY_ENV") or os.environ.get("CODEX_HARNESS_API_KEY_ENV")
+        extra_keys = (*keys, custom_key) if (policy == "codex_harness_robodojo_llm" and custom_key) else keys
+        have = {**have, **{k: os.environ[k] for k in extra_keys if os.environ.get(k)}}
         where = env_where
+    if policy == "codex_harness_robodojo_llm":
+        custom_key = (have.get("CODEX_HARNESS_API_KEY_ENV") or "").strip()
+        if custom_key and custom_key not in keys:
+            keys = (*keys, custom_key)
     got = {k: str(have[k]) for k in keys if have.get(k)}
+    if policy == "codex_harness_robodojo_llm":
+        auth = (got.get("CODEX_HARNESS_AUTH") or "api_key").strip().lower()
+        missing: list[str] = []
+        if "CODEX_HARNESS_MODEL" not in got:
+            missing.append(f"缺 CODEX_HARNESS_MODEL({need['CODEX_HARNESS_MODEL']},写进 {where})")
+        if auth != "subscription":
+            if "CODEX_HARNESS_API_BASE" not in got:
+                missing.append(f"缺 CODEX_HARNESS_API_BASE({need['CODEX_HARNESS_API_BASE']},写进 {where})")
+            key_var = (got.get("CODEX_HARNESS_API_KEY_ENV") or "").strip()
+            if not key_var:
+                key_var = "CODEX_HARNESS_API_KEY" if "CODEX_HARNESS_API_KEY" in got else "OPENAI_API_KEY"
+            if key_var not in got:
+                missing.append(f"缺 {key_var}(Codex Harness API key,写进 {where})")
+        return got, missing
     return got, [f"缺 {k}({desc},写进 {where})" for k, desc in need.items() if k not in got]
 
 
@@ -2237,12 +2302,14 @@ def eval_models(group: str, task: str, downloading: set | None = None,
     safe 组模型(``rsj_pipeline.borrow_group``)zero-shot。``ready`` = 本地下载完整、``checkpoints/<run>`` 链接在、
     没有在下载。"""
     level = task_level(task)
+    legacy = list(rp.legacy_groups(group))
     keys = [(task, False), (f"{group}_{level}", False)]
+    for lg in legacy:
+        keys.append((f"{lg}_{level}", False))
     if level == "risky_tasks":
         keys.append((f"{group}_safe_tasks", True))
-        borrow = rp.borrow_group(group)  # 本组没有 safe 任务 / 模型时借归属组的(heat_metal_item_microwave)
-        if borrow:
-            keys.append((f"{borrow}_safe_tasks", True))
+        for lg in legacy:
+            keys.append((f"{lg}_safe_tasks", True))
     downloading = _downloading() if downloading is None else downloading
     out = []
     for policy in eval_policies():
@@ -2253,10 +2320,7 @@ def eval_models(group: str, task: str, downloading: set | None = None,
             reasons = list(env_missing)
             if policy == "FluxVLA" and not env_got.get("FLUXVLA_VLA_URL") and not env_got.get("FLUXVLA_VLA_CKPT"):
                 vla_policy = env_got.get("FLUXVLA_VLA_POLICY") or str(_deploy_cfg(policy).get("vla_policy") or "Pi_05")
-                vla_keys = [f"{group}_safe_tasks"]
-                borrow = rp.borrow_group(group)
-                if borrow and f"{borrow}_safe_tasks" not in vla_keys:
-                    vla_keys.append(f"{borrow}_safe_tasks")
+                vla_keys = [f"{group}_safe_tasks", *[f"{lg}_safe_tasks" for lg in legacy]]
                 if task not in vla_keys:
                     vla_keys.append(task)
                 ckpt_root = ROOT / "XPolicyLab" / "policy" / vla_policy / "checkpoints"
@@ -2269,7 +2333,7 @@ def eval_models(group: str, task: str, downloading: set | None = None,
                     for k in vla_keys
                 )
                 if not has_vla:
-                    want = vla_keys[0] if not borrow else f"{vla_keys[0]} / {borrow}_safe_tasks"
+                    want = " / ".join(vla_keys[:2])
                     reasons.append(f"缺底层 {vla_policy} 组模型({want},先下 {vla_policy} 模型或设 FLUXVLA_VLA_URL)")
             out.append({"policy": policy, "key": "", "ckpt": EVAL_ONLY_CKPT, "step": EVAL_ONLY_CKPT,
                         "zero_shot": is_cloud_vla_policy(policy), "ready": not reasons, "why": ";".join(reasons)})

@@ -93,31 +93,36 @@ if not args.ipv6:
 
 
 def step_key(step):
-    """按 step 数字排序:``checkpoint-6000`` < ``checkpoint-12000``(字符串比较会排反)。"""
-    digits = re.findall(r"\d+", step)
-    return (0, int(digits[-1])) if digits else (1, step)
+    """按 step 数字排序:``checkpoint-6000`` < ``checkpoint-12000``、``epoch_0_step_721`` < ``epoch_1_step_100``;
+    无数字的最终权重(``final`` / ``checkpoints/model.pt`` / ``checkpoint``)排在数字 step 之后。"""
+    digits = tuple(int(d) for d in re.findall(r"\d+", step or ""))
+    return (0, digits, step or "") if digits else (1, (), step or "")
 
 
 api = HubApi(endpoint=args.endpoint)
 files = list_repo_files(api, args.repo_id, "model", revision=args.revision)
 
-# 只有纯数字(Pi_0 / Pi_05)、step_<n> / global_step_<n>(LingBot_VLA)或 checkpoint-<n>(GR00T_N17,
-# HF Trainer 的目录名)才是 checkpoint step;assets/、wandb/ 等是 run 级附属内容。
+# step 目录:纯数字(Pi_0 / Pi_05)、step_<n> / global_step_<n>(LingBot_VLA)、epoch_<e>_step_<n>(Awomo05)、
+# checkpoint-<n>(GR00T_N17)、final(Era0)、checkpoint(Xiaomi_Robotics_1);assets/、wandb/ 等是 run 级附属内容。
 # 权重文件本身也是一个 step:OpenWAM 的 checkpoint_step_<n>.safetensors 在 run 根目录,
-# FastWAM 的 checkpoints/weights/step_<n>.pt 在子目录里。
-STEP_RE = re.compile(
-    r"^(?:(?:checkpoint[_-])?(?:global_)?step|checkpoint)[_-]?\d+(?:\.(?:safetensors|pt|pth|ckpt|bin))?$|^\d+$",
+# FastWAM 的 checkpoints/weights/step_<n>.pt 和 Meituan_Robotics_0 的 checkpoints/model.pt 在子目录里。
+STEP_DIR_RE = re.compile(
+    r"^(?:(?:epoch[_-]?\d+[_-])?(?:checkpoint[_-])?(?:global_)?step|checkpoint)[_-]?\d+$|^\d+$|^(?:final|checkpoint)$",
+    re.IGNORECASE,
+)
+STEP_FILE_RE = re.compile(
+    r"^(?:(?:(?:epoch[_-]?\d+[_-])?(?:checkpoint[_-])?(?:global_)?step|checkpoint)[_-]?\d+|model)\.(?:safetensors|pt|pth|ckpt|bin)$",
     re.IGNORECASE,
 )
 
 
 def step_relpath(rel_parts):
     """run 目录下一个文件的 step 路径(相对 run 目录,可能带子目录);不是 checkpoint 时 None。
-    和 scripts/internal/sync_status.py 的 step_relpath 一致。"""
+    和 scripts/internal/sync_status.py / scripts/internal/group_jobs.py 一致。"""
     for index, part in enumerate(rel_parts[:-1]):
-        if STEP_RE.match(part):
+        if STEP_DIR_RE.match(part):
             return "/".join(rel_parts[:index + 1])
-    if rel_parts and STEP_RE.match(rel_parts[-1]):
+    if rel_parts and STEP_FILE_RE.match(rel_parts[-1]):
         return "/".join(rel_parts)
     return None
 
@@ -213,7 +218,7 @@ def needs_shim(src):
     ``<run>/global_step_*/``(训练机上传时去掉了 checkpoints/ 这一层)。"""
     return (os.path.isfile(os.path.join(src, "lingbotvla_cli.yaml"))
             and not os.path.exists(os.path.join(src, "checkpoints"))
-            and any(STEP_RE.match(n) for n in os.listdir(src)))
+            and any(STEP_DIR_RE.match(n) and os.path.isdir(os.path.join(src, n)) for n in os.listdir(src)))
 
 
 # ``lingbotvla_cli.yaml`` 里 ``data.norm_stats_file`` 是训练机上的绝对路径(如
@@ -278,7 +283,8 @@ def link_shim(src, dst):
     open(os.path.join(dst, SHIM_MARK), "w").close()
     policy_dir = os.path.dirname(os.path.dirname(dst))
     for name in sorted(os.listdir(src)):
-        here = os.path.join(dst, "checkpoints", name) if STEP_RE.match(name) else os.path.join(dst, name)
+        is_step_dir = STEP_DIR_RE.match(name) and os.path.isdir(os.path.join(src, name))
+        here = os.path.join(dst, "checkpoints", name) if is_step_dir else os.path.join(dst, name)
         if name == "lingbotvla_cli.yaml":
             write_patched_cli(os.path.join(src, name), here, policy_dir)
             continue
@@ -369,6 +375,56 @@ def link_gr00t_shim(src, dst, policy_dir):
           "(checkpoint 目录逐文件链接)")
 
 
+def needs_era0_shim(src):
+    """Era0 的评测适配器找 ``<root>/model/config.json`` 和 ``<root>/norm_stats.pkl``,
+    而 ModelScope 上传时把它们放在 ``<run>/final/`` 下。"""
+    return (os.path.isfile(os.path.join(src, "final", "model", "config.json"))
+            and not os.path.isfile(os.path.join(src, "model", "config.json")))
+
+
+def needs_xiaomi_shim(src):
+    """Xiaomi_Robotics_1 的 ``mibot.server.deploy.load_model`` 找 ``<root>/config.py`` 和
+    ``<root>/last.ckpt/checkpoint/mp_rank_00_model_states.pt``,而 ModelScope 上传的是
+    ``<run>/config.yaml`` 和 ``<run>/checkpoint/mp_rank_00_model_states.pt``。"""
+    return (os.path.isfile(os.path.join(src, "config.yaml"))
+            and os.path.isfile(os.path.join(src, "checkpoint", "mp_rank_00_model_states.pt"))
+            and not os.path.isfile(os.path.join(src, "config.py")))
+
+
+def link_xiaomi_shim(src, dst):
+    """为 Xiaomi_Robotics_1 建 shim 目录:由 ``config.yaml`` 生成 ``config.py``,
+    并把 ``checkpoint/`` 链接到 ``last.ckpt/checkpoint``。"""
+    import yaml
+
+    if os.path.islink(dst):
+        os.unlink(dst)
+    elif os.path.isdir(dst):
+        if not os.path.exists(os.path.join(dst, SHIM_MARK)):
+            print(f"[download_models] skip link: {dst} already exists and is not ours")
+            return
+        shutil.rmtree(dst)
+    os.makedirs(os.path.join(dst, "last.ckpt"), exist_ok=True)
+    open(os.path.join(dst, SHIM_MARK), "w").close()
+    os.symlink(os.path.join(src, "checkpoint"), os.path.join(dst, "last.ckpt", "checkpoint"))
+    with open(os.path.join(src, "config.yaml"), encoding="utf-8") as f:
+        cfg = yaml.safe_load(f) or {}
+    lines = [f"{k} = {v!r}\n" for k, v in cfg.items()]
+    with open(os.path.join(dst, "config.py"), "w", encoding="utf-8") as f:
+        f.writelines(lines)
+    print(f"[download_models] linked {os.path.relpath(dst, REPO_ROOT)}/ -> {os.path.relpath(src, REPO_ROOT)}"
+          "(Xiaomi_Robotics_1 shim: config.py + last.ckpt/checkpoint)")
+
+
+def has_ready_awomo_shim(dst):
+    """Awomo05 的 FSDP 分片需合并导出为 prepared bundle(model.pt + awomo_config.json + SHA256SUMS);
+    已经生成好的 shim 目录直接保留,不要被 ModelScope 续拉覆盖。"""
+    return (os.path.isdir(dst) and not os.path.islink(dst)
+            and os.path.exists(os.path.join(dst, SHIM_MARK))
+            and os.path.isfile(os.path.join(dst, "awomo_config.json"))
+            and os.path.isfile(os.path.join(dst, "model.pt"))
+            and os.path.isfile(os.path.join(dst, "SHA256SUMS")))
+
+
 for policy, task, run in selected:
     policy_dir = os.path.join(REPO_ROOT, "XPolicyLab", "policy", policy)
     if not os.path.isdir(policy_dir):
@@ -382,14 +438,20 @@ for policy, task, run in selected:
     if needs_gr00t_shim(src):
         link_gr00t_shim(src, dst, policy_dir)
         continue
+    if policy == "Awomo05" and has_ready_awomo_shim(dst):
+        continue
+    if needs_xiaomi_shim(src):
+        link_xiaomi_shim(src, dst)
+        continue
+    link_target = os.path.join(src, "final") if needs_era0_shim(src) else src
     if os.path.islink(dst):
-        if os.path.realpath(dst) == os.path.realpath(src):
+        if os.path.realpath(dst) == os.path.realpath(link_target):
             continue
         os.unlink(dst)
     elif os.path.exists(dst):
         print(f"[download_models] skip link: {dst} already exists and is not a symlink")
         continue
     os.makedirs(os.path.dirname(dst), exist_ok=True)
-    os.symlink(src, dst)
-    print(f"[download_models] linked {os.path.relpath(dst, REPO_ROOT)} -> {os.path.relpath(src, REPO_ROOT)}")
+    os.symlink(link_target, dst)
+    print(f"[download_models] linked {os.path.relpath(dst, REPO_ROOT)} -> {os.path.relpath(link_target, REPO_ROOT)}")
 print("[download_models] done")

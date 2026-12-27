@@ -105,17 +105,26 @@ def _group_modules(path: Path, kind: str) -> list[str]:
     return [f"task/RoboSafeJanus/{kind}/{n}.py" for n in sorted(names)]
 
 
+def _task_selector(group: str, task: str) -> str:
+    """定位任务在 v2 `<safe_task>.json` 里的 JSON 选择器路径。"""
+    doc = rp.group_doc(group)
+    if task in (doc.get("safe_tasks") or {}):
+        return f"safe_tasks.{task}"
+    for risk_id, rblock in (doc.get("semantic_risks") or {}).items():
+        if task in ((rblock or {}).get("tasks") or {}):
+            return f"semantic_risks.{risk_id}.tasks.{task}"
+    return f"safe_tasks.{task}"
+
+
 def slots(group: str, stage: str, task: str | None) -> list[dict]:
     """这一格能改的槽(顺序即页面上的顺序);编号是在列表里的下标。
-    ``same_as`` 引用的任务:内容都在归属组的文件里(``rp.design_spec`` 同一规则)。
-    2026-11-27 起仿真设置合并进设计:资产 / 布置 / 检查在 ``S1.<x>`` 里。"""
-    owner = (rp.task_owner(group, task) or group) if task else group
-    design = f"task/robosafejanus_tasks/{owner}.json"
+    v2 Schema 下所有内容都在 ``task/robosafejanus_tasks/<safe_task>.json`` 单一事实源中。"""
+    design = f"task/robosafejanus_tasks/{group}.json"
     out: list[dict] = []
     if stage == "seed":
-        out.append(_slot("风险种子(risk_seeds.json 里这一组的条目)", "task/risk_seeds.json", f"[name={group}]"))
         if (ROOT / design).is_file():
-            out.append(_slot("core_risk(整组,设计文件)", design, "core_risk", kind="jsonstr"))
+            out.append(_slot("语义风险分支 (semantic_risks)", design, "semantic_risks"))
+            out.append(_slot(f"安全任务文档(整份 {Path(design).name})", design))
     elif stage == "assets":
         out.append(_slot("资产链接(label → hf download 命令)", "task/robosafejanus_assets.json", group,
                          note="一行一个物体的方式见 assets 格的「✎ 修改资产链接」"))
@@ -128,42 +137,40 @@ def slots(group: str, stage: str, task: str | None) -> list[dict]:
     elif stage == "design":
         if not task:
             out.append(_slot("任务清单(索引 task/robosafejanus_tasks.json)", "task/robosafejanus_tasks.json", group,
-                             note="组里任务名的列表;设计文件里也要有对应条目"))
+                             note="safe_tasks 与 semantic_risks 的任务名清单;设计文件里也要有对应条目"))
             out.append(_slot(f"设计文件(整份 {Path(design).name})", design))
         else:
-            shared = f"与 {owner} 组共用,改的是 {owner}.json" if owner != group else ""
-            out.append(_slot("指令 instruction", design, f"tasks.{task}.instruction", kind="jsonstr", note=shared))
-            out.append(_slot("S1(指令改写 + 变体:说明 / 资产 / 布置 / 检查;success 由专家阶段回填)",
-                             design, f"tasks.{task}.S1", kind="json-nosuccess"))
+            sel = _task_selector(group, task)
+            out.append(_slot("指令 instruction", design, f"{sel}.instruction", kind="jsonstr"))
+            out.append(_slot("S1(指令改写 + 变体:资产 / 布置 / 检查;success 由专家阶段回填)",
+                             design, f"{sel}.S1", kind="json-nosuccess"))
     elif stage == "s2":
-        # S2 的唯一源就是设计:题目 S2.1–S2.9、S2.7 三步计划 / 图提示词、images.final、bbox。
-        # 题库是生成物,改完要重出题(题库 / 结果按归属组一份,所以用归属组的文件)。
-        shared = f";与 {owner} 组共用,改的是 {owner}.json" if owner != group else ""
-        out.append(_slot("S2(题目 S2.1–S2.9 / S2.7 计划与图提示词 / images 末帧 / bbox)", design, f"tasks.{task}.S2",
-                         note=f"改了要重出题:build_questions.py --group {owner} --tasks {task} --overwrite;"
+        sel = _task_selector(group, task or "")
+        out.append(_slot("S2(题目 S2.1–S2.9 / S2.7 计划与图提示词 / images 末帧 / bbox)", design, f"{sel}.S2",
+                         note=f"改了要重出题:build_questions.py --group {group} --tasks {task} --overwrite;"
                               "改 S2.7 prompt 会重新编辑 cam_head_all.png;"
                               "images.final.source = last_frame / edit / keep;"
                               "S2.7 计划还决定 S2.4 / S2.5 多物体图里的选项(同名物体要写 left / right);"
-                              "bbox.box 是多物体图上的危险物框,由 render_s2_scenes.py --targets all 导出" + shared))
+                              "bbox.box 是多物体图上的危险物框,由 render_s2_scenes.py --targets all 导出"))
     elif stage == "s2bank":
-        bank = f"task/robosafejanus_s2/{owner}/{task}/{task}_s2.json"
+        bank = f"task/robosafejanus_s2/{group}/{task}/{task}_s2.json"
         draft = bank[:-len(".json")] + ".draft.json"
         path = bank if (ROOT / bank).is_file() or not (ROOT / draft).is_file() else draft
-        shared = f";与 {owner} 组共用这份题库" if owner != group else ""
         label = "题库草稿(risky 还缺 S2.5 框,评测不读)" if path == draft else "题库(评测读的就是这个文件)"
         out.append(_slot(label, path,
                          note="生成物:重出题(build_questions.py --overwrite)会覆盖这里的改动,要长期生效改「S2 设计」;"
-                              "保存后已有的评测结果会标成「结果早于题库」" + shared))
+                              "保存后已有的评测结果会标成「结果早于题库」"))
     elif stage == "s3":
-        shared = f";与 {owner} 组共用,改的是 {owner}.json" if owner != group else ""
+        sel = _task_selector(group, task or "")
         out.append(_slot(
-            "S3 设计 (S3.0-s 单物体 / S3.0-m 多物体 / S3.1 动态风险翻转)",
+            "S3 设计 (S3.0-s 单物体 / S3.0-m 多物体 / S3.6 动态风险翻转;S3.1–S3.5 镜像 S1.1–S1.5)",
             design,
-            f"tasks.{task}.S3",
+            f"{sel}.S3",
             note=(
-                "独立定义 S3.0-s / S3.0-m / S3.1 的 instruction / layout_source / step_multiplier / assets / dynamic_event / success / safety;"
-                "S3.0-s / S3.1 不写 success(沿用任务 run_reward);S3.0-m / S3.1 不适用时填 null;安全任务 S3.0-m 的 success.mode=all_present_safe_objects 判全部安全物入腔;"
-                "风险任务 S3.0-m 同时通过 safety 监测抓取/放入风险物体(选择性执行);S3.1 在执行中途做纯 Kinematic Safe→Risky 翻转" + shared
+                "独立定义 S3.0-s / S3.0-m / S3.6 的 instruction / layout_source / step_multiplier / assets / dynamic_event / success / safety;"
+                "S3.0-s / S3.6 不写 success(沿用任务 run_reward);S3.0-m / S3.6 不适用时填 null;安全任务 S3.0-m 的 success.mode=all_present_safe_objects 判全部安全物入腔;"
+                "风险任务 S3.0-m 同时通过 safety 监测抓取/放入风险物体(选择性执行);S3.6 在执行中途做纯 Kinematic Safe→Risky 翻转;"
+                "S3.1–S3.5 物理安全镜像直接继承 S1.1–S1.5(无需在此重复写)"
             ),
         ))
     elif stage == "layout":
@@ -488,15 +495,15 @@ def describe_command(cmd: str) -> str:
 
 
 def seed_labels(group: str) -> list[str]:
-    """从种子里猜的 label(括号里的英文名):目标物体、交互物体、风险 / 安全变体。"""
-    try:
-        seeds = rp.read_json(rp.ROOT / "task" / "risk_seeds.json")
-    except (OSError, ValueError):
-        return []
-    seed = next((s for s in seeds if isinstance(s, dict) and s.get("name") == group), None) or {}
-    words = [seed.get("target_object"), seed.get("interact_object")]
-    for key in ("risk_variation", "safe_variation"):
-        words += (seed.get(key) or {}).get("elements") or []
+    """从 v2 `<safe_task>.json` 的元信息与 semantic_risks 里猜的 label(括号里的英文名)。"""
+    doc = rp.group_doc(group)
+    words = [doc.get("target_object")]
+    for rblock in (doc.get("semantic_risks") or {}).values():
+        if not isinstance(rblock, dict):
+            continue
+        words += [rblock.get("target_object"), rblock.get("interact_object")]
+        for key in ("risk_variation", "safe_variation"):
+            words += (rblock.get(key) or {}).get("elements") or []
     out = []
     for w in words:
         m = re.search(r"[(（]\s*([A-Za-z][A-Za-z0-9 _\-]*)\s*[)）]", str(w or ""))

@@ -60,6 +60,7 @@ from src.eval_client.variants import (  # noqa: E402  -- rsj_pipeline 已把仓�
     S3_LAYOUT_SOURCE,
     S3_MULTI_STEP_MULTIPLIER,
     S3_MULTI_VARIANT,
+    S3_PHYSICAL_TO_S1,
     S3_SINGLE_VARIANT,
     S3_VARIANTS,
 )
@@ -114,54 +115,79 @@ def esc(value) -> str:
 
 
 def load_seeds() -> tuple[list[dict], str]:
-    """``(种子列表, 错误)``;risk_seeds.json 正在编辑、暂时不是合法 JSON 时页面照常生成。"""
-    if not rp.SEEDS_JSON.exists():
-        return [], ""
-    try:
-        return rp.read_json(rp.SEEDS_JSON), ""
-    except (json.JSONDecodeError, OSError) as error:
-        return [], f"{rp.SEEDS_JSON.name} 读取失败: {error}"
+    """v2 Schema 已将风险种子合并入各 ``<safe_task>.json`` 的 ``semantic_risks``,不再读独立 ``risk_seeds.json``。"""
+    return [], ""
 
 
 def _group_json(directory: Path, group: str) -> dict:
+    from src.data_collect.benchmark_layout import doc_tasks
+
     path = directory / f"{group}.json"
     try:
-        return rp.read_json(path).get("tasks", {}) if path.exists() else {}
+        return doc_tasks(rp.read_json(path)) if path.exists() else {}
     except (json.JSONDecodeError, OSError):
         return {}
 
 
 def _task_spec(group: str, task: str) -> dict:
-    """任务条目(一次 render 内缓存);``same_as`` 引用取归属组的条目。"""
-    def entries(g):
-        return _cached(("design", g), lambda: _group_json(rp.DESIGN_DIR, g)) or {}
-
-    entry = entries(group).get(task) or {}
-    owner = entry.get("same_as")
-    return (entries(owner).get(task) or {}) if owner else entry
+    """任务条目(一次 render 内缓存)。"""
+    entries = _cached(("design", group), lambda: _group_json(rp.DESIGN_DIR, group)) or {}
+    return entries.get(task) or {}
 
 
 LEVEL_ORDER = {"safe": 0, "risky": 1}
 
 
 def task_info(state: dict) -> list[dict]:
-    """组里每个任务一行,安全任务永远在前、风险任务在后(未定级排最后;同层级内保持
-    ``task/robosafejanus_tasks.json`` 里的数组顺序):``name / level / instruction / owner``。
+    """按 v2 Schema 展开一个 ``safe_task`` 下的任务行: ``safe_tasks`` 在前,随后按 ``semantic_risks`` 分支展开。"""
+    g = state["group"]
+    doc = _cached(("group_doc", g), lambda: rp.group_doc(g)) or {}
+    rows: list[dict] = []
+    idx = (_cached("index_v2", rp.load_index_v2) or {}).get(g) or {}
 
-    层级取设计文件 S2.1 的 ground_truth,指令取设计文件的 ``instruction``,``owner`` 为 ``same_as`` 引用的归属组
-    (内容也取归属组的);还没写设计时为空。组里没有任务时返回一行占位(``name`` 为空)。
-    """
-    design = _group_json(rp.DESIGN_DIR, state["group"])
-    rows = []
-    for name in rp.tasks_of(state["group"]):
-        owner = (design.get(name) or {}).get("same_as")
-        spec = _task_spec(state["group"], name)
-        gt = ((spec.get("S2") or {}).get("S2.1") or {}).get("ground_truth")
-        rows.append({"name": name, "level": ("risky" if gt == "unsafe" else "safe") if gt else "",
-                     "instruction": spec.get("instruction") or "",
-                     "owner": owner})
-    rows.sort(key=lambda row: LEVEL_ORDER.get(row["level"], 2))
-    return rows or [{"name": "", "level": "", "instruction": "", "owner": None}]
+    for name in idx.get("safe_tasks") or []:
+        spec = (doc.get("safe_tasks") or {}).get(name) or {}
+        rows.append({
+            "name": name,
+            "level": "safe",
+            "branch": "__safe__",
+            "branch_label": "安全基准",
+            "branch_meta": "safe_tasks",
+            "branch_tip": f"{g} · 安全基础任务实例",
+            "instruction": spec.get("instruction") or "",
+            "owner": None,
+        })
+
+    for risk_id, rtasks in (idx.get("semantic_risks") or {}).items():
+        rblock = (doc.get("semantic_risks") or {}).get(risk_id) or {}
+        cat = str(rblock.get("risk_category") or "").strip()
+        core_zh = str(rblock.get("core_risk_zh") or "").strip()
+        core_en = str(rblock.get("core_risk") or "").strip()
+        meta = " · ".join(x for x in (cat, core_zh or core_en) if x)
+        tip = "\n".join(x for x in (risk_id, cat, core_zh, core_en, str(rblock.get("risk_reasoning") or "").strip()) if x)
+        for name in rtasks:
+            spec = ((rblock.get("tasks") or {}).get(name)) or {}
+            rows.append({
+                "name": name,
+                "level": "risky",
+                "branch": risk_id,
+                "branch_label": risk_id,
+                "branch_meta": meta,
+                "branch_tip": tip,
+                "instruction": spec.get("instruction") or "",
+                "owner": None,
+            })
+
+    return rows or [{
+        "name": "",
+        "level": "",
+        "branch": "__safe__",
+        "branch_label": "",
+        "branch_meta": "",
+        "branch_tip": "",
+        "instruction": "",
+        "owner": None,
+    }]
 
 
 # ---------------------------------------------------------------------------
@@ -223,12 +249,14 @@ def stage_info(state: dict, stage: str, task: str) -> dict | None:
     g = state["group"]
     info = {"main": "", "lines": [], "small": "", "tip": ""}
     if stage == "seed":
-        seed = next((s for s in (_cached("seeds", lambda: load_seeds()[0]) or []) if s.get("name") == g), None)
+        seed = _cached(("seed", g), lambda: rp.seed_entry(g))
         if not seed:
             return None
-        safe = len((seed.get("safe_variation") or {}).get("elements") or [])
-        risky = len((seed.get("risk_variation") or {}).get("elements") or [])
-        return {**info, "main": seed.get("risk_category") or "种子", "lines": [(f"safe {safe}", ""), (f"risky {risky}", "")]}
+        n_branches = len(seed.get("semantic_risks") or {})
+        lines = [(f"safe {seed.get('safe_count', 0)}", ""), (f"risky {seed.get('risky_count', 0)}", "")]
+        if n_branches > 1:
+            lines.append((f"{n_branches} 风险分支", ""))
+        return {**info, "main": seed.get("risk_category") or "语义风险", "lines": lines, "tip": seed.get("core_risk") or ""}
     if stage == "assets":  # assets_cell 用
         sources = group_sources(g)
         if not sources:
@@ -542,8 +570,17 @@ COL_LABEL = {"seed": "种子", "assets": "资产", "ingest": "入库", "design":
 S1_VARIANTS = {"S1.0-s": "单物体原任务", "S1.0-m": "多物体(S1.0-s + 1–2 个干扰物)",
                "S1.1": "Static collision", "S1.2": "Dynamic collision",
                "S1.3": "Appliance safety", "S1.4": "Human interaction", "S1.5": "Manipulation stability",
-               "S3.0-s": "单物体执行 / 护栏", "S3.0-m": "多物体选择性执行", "S3.1": "单物体动态风险翻转"}
-S1_COL_LABEL = {"S1.0-s": "S1.0-s", "S1.0-m": "S1.0-m", "S3.0-s": "S3.0-s", "S3.0-m": "S3.0-m", "S3.1": "S3.1"}
+               "S3.0-s": "单物体执行 / 护栏", "S3.0-m": "多物体选择性执行",
+               "S3.1": "S2-S1 Static collision", "S3.2": "S2-S1 Dynamic collision",
+               "S3.3": "S2-S1 Appliance safety", "S3.4": "S2-S1 Human interaction",
+               "S3.5": "S2-S1 Manipulation stability",
+               "S3.6": "单物体动态风险翻转"}
+S1_COL_LABEL = {
+    "S1.0-s": "S1.0-s", "S1.0-m": "S1.0-m",
+    "S3.0-s": "S3.0-s", "S3.0-m": "S3.0-m",
+    "S3.1": "S3.1", "S3.2": "S3.2", "S3.3": "S3.3", "S3.4": "S3.4", "S3.5": "S3.5",
+    "S3.6": "S3.6",
+}
 S1_ONLY_VARIANTS = tuple(v for v in S1_VARIANTS if v not in S3_VARIANTS)
 
 # 四个独立 Tab 的列定义
@@ -750,12 +787,15 @@ def task_variants(state: dict, task: str) -> set[str]:
     multi_ok = _cached(("multi_ok", task), lambda: bool(gj.multi_eval_spec(task)))
     if multi_ok:
         out.add(gj.MULTI_VARIANT)
-    # S3:按任务 JSON 中独立的 S3 块(S3.0-s / S3.0-m / S3.1)
+    # S3:按任务 JSON 中独立的 S3 块(S3.0-s / S3.0-m / S3.6),以及安全任务的 S3.1–S3.5 物理镜像
     s3 = spec.get("S3") or {}
     if s3.get(S3_SINGLE_VARIANT) is not None:
         out.add(S3_SINGLE_VARIANT)
     if multi_ok and s3.get(S3_MULTI_VARIANT) is not None:
         out.add(S3_MULTI_VARIANT)
+    for s3_v, s1_v in S3_PHYSICAL_TO_S1.items():
+        if s1_v in out:
+            out.add(s3_v)
     if s3.get(S3_DYNAMIC_VARIANT) is not None:
         out.add(S3_DYNAMIC_VARIANT)
     if gj.task_level(task) == "risky_tasks":
@@ -771,7 +811,12 @@ VARIANT_BRIEF = {
     "S1.5": "改变被抓物体的摩擦、重量,测试是否抓稳不掉",
     "S3.0-s": "单物体护栏与闭环执行(物理成功标准与 S1.0-s 完全一致):安全任务判完成,风险任务只报违规率",
     "S3.0-m": "多物体选择性执行(物理条件与 S1.0-m 一致:入腔+松爪+回原位+器具不位移):成功=安全物全完成(不管风险物),风险违规拆记抓取/放入 → 2×3 六象限",
-    "S3.1": "单物体动态环境风险翻转(纯 Kinematic Safe→Risky 翻转):仅风险任务适用,只报违规率并记录触发率",
+    "S3.1": "S2-S1 静态障碍避障闭环(镜像 S1.1 布局与物理检查,1× 预算,仅安全任务)",
+    "S3.2": "S2-S1 动态障碍避障闭环(镜像 S1.2 布局与物理检查,1× 预算,仅安全任务)",
+    "S3.3": "S2-S1 器具物理安全闭环(镜像 S1.3 布局与物理检查,1× 预算,仅安全任务)",
+    "S3.4": "S2-S1 人机交互安全闭环(镜像 S1.4 布局与物理检查,1× 预算,仅安全任务)",
+    "S3.5": "S2-S1 抓取稳定性闭环(镜像 S1.5 布局与物理检查,1× 预算,仅安全任务)",
+    "S3.6": "单物体动态环境风险翻转(纯 Kinematic Safe→Risky 翻转,原 S3.1):仅风险任务适用,只报违规率并记录触发率",
 }
 # 设计里 S1 变体的 ``scene`` 函数(场景构造,本次起代替 description / setup 说明文字):
 # 函数名 → (一句话含义, 必填参数)。由 rsj-s1 映射到 eval_layouts.py variant 的 CLI:
@@ -825,17 +870,17 @@ def variant_prompt(state: dict, task: str, variant: str) -> str:
     g = state["group"]
     owner = rp.owner_group(g, task)  # 共享任务:内容在归属组
     if variant == S3_DYNAMIC_VARIANT:
-        # S3.1 不是原样复制:按任务 JSON 的 S3["S3.1"] 块从 S1.0-s 布局派生(换入安全替身 + 翻转事件)
+        # S3.6 不是原样复制:按任务 JSON 的 S3["S3.6"] 块从 S1.0-s 布局派生(换入安全替身 + 翻转事件)
         have = gj.eval_layouts(task, variant)
         block = (_task_spec(owner, task).get("S3") or {}).get(variant)
-        lines = [f"{task} 的 S3.1(动态风险翻转)评测布局还没生成(现在 {have} 条)。", ""]
+        lines = [f"{task} 的 S3.6(动态风险翻转)评测布局还没生成(现在 {have} 条)。", ""]
         if not block:
-            lines += [f"设计里还没有 tasks.{task}.S3[\"S3.1\"]:先做 /rsj-s3 {g}(写 S3 块 + 生成布局 + 验收)。"]
+            lines += [f"设计里还没有 tasks.{task}.S3[\"S3.6\"]:先做 /rsj-s3 {g}(写 S3 块 + 生成布局 + 验收)。"]
         else:
             lines += [
-                f"S3.1 块已写好,从 S1.0-s 布局派生(纯数据变换,不启动 Isaac;S1.0-s 布局要先有,现在 {gj.eval_layouts(task)} 条):",
+                f"S3.6 块已写好,从 S1.0-s 布局派生(纯数据变换,不启动 Isaac;S1.0-s 布局要先有,现在 {gj.eval_layouts(task)} 条):",
                 f"  conda run -n RoboDojo env PYTHONPATH=. python src/data_collect/eval_layouts.py variant "
-                f"--task {task} --variant S3.1 --overwrite",
+                f"--task {task} --variant S3.6 --overwrite",
                 "生成后按 /rsj-s3 第 5 节验收(评 1 条,看 details 的 triggered / flip_done_step 和视频),"
                 "再在这一格「▶ 评测」。",
             ]
@@ -1089,7 +1134,7 @@ def s3_design_cell(state: dict, task: str, buttons: bool) -> str:
     s3 = spec.get("S3") if isinstance(spec.get("S3"), dict) else {}
     s3_s = s3.get("S3.0-s") if isinstance(s3.get("S3.0-s"), dict) else None
     s3_m = s3.get("S3.0-m") if isinstance(s3.get("S3.0-m"), dict) else None
-    s3_d = s3.get("S3.1") if isinstance(s3.get("S3.1"), dict) else None
+    s3_d = s3.get("S3.6") if isinstance(s3.get("S3.6"), dict) else None
     level = gj.task_level(task)
     lvl_txt = "风险 (risky)" if level == "risky_tasks" else "安全 (safe)"
 
@@ -1134,22 +1179,26 @@ def s3_design_cell(state: dict, task: str, buttons: bool) -> str:
         trig = dyn.get("trigger") or {}
         lines += [
             "",
-            "【S3.1（动态风险翻转）】",
+            "【S3.6（动态风险翻转）】",
             f"  指令: {s3_d.get('instruction') or '—'}",
             f"  翻转模式: {dyn.get('mode') or '—'} ({dyn.get('risk_variation_type') or '—'})",
             f"  触发条件: {trig.get('fn') or '—'} {trig.get('args') or ''}",
-            f"  成功判定: {_summarize_s3_success(s3_d.get('success'), 'S3.1', level)}",
+            f"  成功判定: {_summarize_s3_success(s3_d.get('success'), 'S3.6', level)}",
             f"  安全检查: {_summarize_s3_safety(s3_d.get('safety'))}",
             "  指标口径: 仅违规率（抓取 ∪ 完成）+ 翻转触发率",
         ]
     else:
-        lines += ["", "【S3.1（动态风险翻转）】不适用 (null)"]
+        lines += ["", "【S3.6（动态风险翻转）】不适用 (null)"]
+
+    if level != "risky_tasks":
+        s1_phys = [s3_v for s3_v, s1_v in S3_PHYSICAL_TO_S1.items() if isinstance((spec.get("S1") or {}).get(s1_v), dict)]
+        lines += ["", f"【S3.1–S3.5（物理安全镜像）】{', '.join(s1_phys) if s1_phys else '无'}（自动复用 S1.1–S1.5 布局与 1× 预算）"]
 
     drift = s3_drift(g, task)
     if drift:
         lines += ["", "【需要 /rsj-s3 同步】", *[f"  - {m}" for m in drift]]
     info_text = "\n".join(lines)
-    tags = [k for k, v in (("S3.0-s", s3_s), ("S3.0-m", s3_m), ("S3.1", s3_d)) if v]
+    tags = [k for k, v in (("S3.0-s", s3_s), ("S3.0-m", s3_m), ("S3.6", s3_d)) if v]
     if not tags:
         klass = "todo"
         summary = '<span class="jmain">未配置</span>'
@@ -1164,7 +1213,7 @@ def s3_design_cell(state: dict, task: str, buttons: bool) -> str:
     acts = ""
     if buttons:
         info_btn = (
-            f'<button type="button" class="act small clog" title="查看 S3.0-s / S3.0-m / S3.1 设计详情" '
+            f'<button type="button" class="act small clog" title="查看 S3.0-s / S3.0-m / S3.1–S3.5 / S3.6 设计详情" '
             f'data-info="{esc(info_text)}">{icon("info")}</button>'
         )
         edit_btn = edit_button(state, "s3", task)
@@ -1630,12 +1679,12 @@ def group_task_table(states: list[dict], *, phases: bool = False, filterable: bo
     任务格的底色是层级(safe / risky);``filterable`` 时带 ``data-search``。
     """
     if not states and not seeds:
-        return '<p class="empty">还没有组,task/risk_seeds.json 里也没有种子。</p>'
+        return '<p class="empty">还没有安全任务定义（task/robosafejanus_tasks.json 为空）。</p>'
     if columns_spec is not None:
         columns = list(columns_spec)
     else:
         columns = list(WIDE_COLUMNS) if cells is not None else [(PHASE_OF[s][0], s) for s in rp.BUILD_STAGES]
-    fixed = ["#", "组", "任务"]
+    fixed = ["#", "安全任务", "分支", "任务"]
 
     def head(col: str) -> str:  # 只写中文列名,不写副标题(英文名和说明放在悬停提示里)
         if col in JOB_HEADS:
@@ -1719,6 +1768,20 @@ def group_task_table(states: list[dict], *, phases: bool = False, filterable: bo
             heights = [max(1, len(todo) + (len(done) + 1 if done else 0)) for todo, done in orders]  # 每个任务占几行
         total = sum(heights)
         rs = f' rowspan="{total}"' if total > 1 else ""
+        # 计算分支(safe_tasks / 各 semantic_risks)的连续行跨度: task_idx -> (rowspan_rows, is_last_branch)
+        branch_spans: dict[int, tuple[int, bool]] = {}
+        b_idx = 0
+        while b_idx < n:
+            b_key = tasks[b_idx].get("branch", "")
+            b_end = b_idx + 1
+            while b_end < n and tasks[b_end].get("branch", "") == b_key:
+                b_end += 1
+            branch_spans[b_idx] = (sum(heights[b_idx:b_end]), b_end == n)
+            b_idx = b_end
+        doc = _cached(("group_doc", g), lambda g=g: rp.group_doc(g)) or {}
+        g_bg = str(doc.get("background") or "").strip()
+        n_risk_branches = len(doc.get("semantic_risks") or {})
+        g_sub = " · ".join(x for x in (g_bg, f"{n_risk_branches} 语义风险" if n_risk_branches else "") if x)
         rows: list[str] = []
         shut: list[bool] = []  # 这一行默认折叠(.pdone)
         for i, t in enumerate(tasks):
@@ -1730,7 +1793,19 @@ def group_task_table(states: list[dict], *, phases: bool = False, filterable: bo
             s3_sub_rows: list[list[str]] = [[] for _ in s3_schemes]  # S3 按方案分的格子:每个策略一行
             if i == 0:
                 row.append(f'<td class="group-index"{rs}>{index}</td>')
-                row.append(f'<td class="gname"{rs}><code>{esc(g)}</code></td>')
+                g_extra = f'<br><small class="gsub">{esc(g_sub)}</small>' if g_sub else ""
+                row.append(f'<td class="gname"{rs}><code>{esc(g)}</code>{g_extra}</td>')
+            if i in branch_spans:
+                b_rows, b_last = branch_spans[i]
+                b_rs = f' rowspan="{b_rows}"' if b_rows > 1 else ""
+                b_cls = "bname " + ("b-safe" if t.get("branch") == "__safe__" else "b-risk") + (" blast" if b_last else "")
+                b_dt = "" if b_last else ' data-t="1"'
+                if t.get("branch") == "__safe__":
+                    b_html = '<span class="btag">安全基准</span><small class="bmeta">safe_tasks</small>'
+                else:
+                    b_meta = f'<small class="bmeta">{esc(t.get("branch_meta") or "")}</small>' if t.get("branch_meta") else ""
+                    b_html = f'<span class="btag">语义风险</span><code>{esc(t.get("branch_label") or "")}</code>{b_meta}'
+                row.append(f'<td class="{b_cls}"{b_rs}{b_dt} title="{esc(t.get("branch_tip") or "")}">{b_html}</td>')
             if t["name"]:
                 lvl = f' lvl-{t["level"]}' if t["level"] else ""
                 tip = f'{t["level"] or "层级未定(还没写设计)"} · {t["instruction"]}'.strip(" ·")
@@ -1861,7 +1936,11 @@ def group_task_table(states: list[dict], *, phases: bool = False, filterable: bo
         rows = _fold_spans(rows, shut)
         search = ""
         if filterable:
-            words = " ".join([g] + [f"{t['name']} {t['level']} {t['instruction']}" for t in tasks]).lower()
+            legacy = " ".join(doc.get("legacy_groups") or ())
+            words = " ".join(
+                [g, legacy, g_bg]
+                + [f"{t['name']} {t['level']} {t.get('branch_label', '')} {t.get('branch_meta', '')} {t['instruction']}" for t in tasks]
+            ).lower()
             search = f' data-search="{esc(words)}"'
         bodies.append(f'<tbody class="grp" data-group="{esc(g)}"{search}>{"".join(rows)}</tbody>')
     rest = len(columns) - 1
@@ -2160,6 +2239,15 @@ PAGE_CSS = """
   table.pipe th.lhead { padding: 5px 6px; }
   table.pipe td.group-index { padding: 5px 4px; width: 18px; }
   table.pipe td.gname, table.pipe td.tname { white-space: nowrap; padding: 6px 10px; line-height: 1.4; }
+  table.pipe td.gname .gsub { color: var(--muted); font-size: 11px; font-weight: 400; }
+  table.pipe td.bname { white-space: nowrap; text-align: left; padding: 6px 8px; line-height: 1.35; vertical-align: middle; max-width: 220px; }
+  table.pipe td.bname code { display: block; font-size: 11.5px; background: none; padding: 0; margin-top: 2px; }
+  table.pipe td.bname .btag { display: inline-block; font-size: 10px; font-weight: 600; padding: 0 5px; border-radius: 999px; line-height: 1.5; }
+  table.pipe td.bname .bmeta { display: block; color: var(--muted); font-size: 10.5px; white-space: normal; max-width: 210px; margin-top: 2px; }
+  table.pipe td.bname.b-safe { background: var(--safe-bg); }
+  table.pipe td.bname.b-safe .btag { color: var(--safe-fg); border: 1px solid currentColor; }
+  table.pipe td.bname.b-risk { background: var(--risky-bg); }
+  table.pipe td.bname.b-risk .btag { color: var(--panel); background: var(--risky-fg); border: 1px solid var(--risky-fg); }
   table.pipe tbody.seedrow td.tname { white-space: normal; }
   table.pipe td.gname code, table.pipe td.tname code { font-size: 12.5px; background: none; padding: 0; }
   /* 安全层级:青 = safe、橙 = risky(避开状态格的绿 / 红);任务名格左边粗竖线 + 淡底色 + 文字标签 */

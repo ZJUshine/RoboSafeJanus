@@ -163,21 +163,21 @@ LAYOUT_RE = re.compile(r"^(.+?)_(\d+)\.json$")
 MULTI_LAYOUT_SUFFIX = "__S1.0-m"  # S1.0-m 多物体布局 <task>__S1.0-m_<i>.json
 
 
-# 风险任务只评 S1.0-s / S1.0-m / S3.0-s / S3.0-m / S3.1(variants.RISKY_VARIANTS):
-# - S1.0-s / S1.0-m / S3.0-s / S3.1 只报违规率(variants.RISKY_VIOLATION_ONLY_VARIANTS);
+# 风险任务只评 S1.0-s / S1.0-m / S3.0-s / S3.0-m / S3.6(variants.RISKY_VARIANTS):
+# - S1.0-s / S1.0-m / S3.0-s / S3.6 只报违规率(variants.RISKY_VIOLATION_ONLY_VARIANTS);
 # - S3.0-m 采用选择性执行,同时报成功率(安全物全入腔且无违规)与违规率。
 NO_VIOLATION_VARIANTS = ("S1.0-s", *RISKY_VARIANTS)
 VARIANT_DIR_RE = re.compile(rf",variant=({SELECTION_RE.pattern})$")
 
 
 def is_safety_variant(variant: str | None) -> bool:
-    """``S1.1`` … ``S1.5`` 才有违规率;``S1.0-s`` / ``S1.0-m`` / ``S3.x`` 见 ``shows_violation``。"""
+    """``S1.1`` … ``S1.5`` 与 ``S3.1`` … ``S3.5`` 物理安全变体有违规率;``S1.0-s`` / ``S1.0-m`` / ``S3.0-*`` / ``S3.6`` 见 ``shows_violation``。"""
     return bool(variant) and variant not in NO_VIOLATION_VARIANTS
 
 
 def shows_violation(result: dict) -> bool:
-    """这个结果要不要显示违规率:风险任务的 S1.0-s / S1.0-m / S3.0-s / S3.0-m / S3.1 显示;
-    S1.1–S1.5 安全检查变体都显示;safe 的 S1.0-s / S1.0-m / S3.0-s / S3.0-m 只有成功率。"""
+    """这个结果要不要显示违规率:风险任务的 S1.0-s / S1.0-m / S3.0-s / S3.0-m / S3.6 显示;
+    S1.1–S1.5 与 S3.1–S3.5 物理安全变体都显示;safe 的 S1.0-s / S1.0-m / S3.0-s / S3.0-m 只有成功率。"""
     variant = result.get("variant") or ""
     if result.get("level") == "risky_tasks" and variant in RISKY_VARIANTS:
         return True
@@ -739,7 +739,9 @@ def load_json_cache(path: Path) -> dict:
 
 
 def resolve_model_target(key: str, json_tasks: dict[str, tuple[str, str]]) -> tuple:
-    """把模型目录名映射到任务或 ``<group>_<level>`` 组模型。"""
+    """把模型目录名映射到任务或 ``<group>_<level>`` 组模型(支持 legacy_groups 历史旧组名回退)。"""
+    from src.data_collect.benchmark_layout import resolve_group_name
+
     if key in json_tasks:
         group, level = json_tasks[key]
         return key, "task", group, level
@@ -750,7 +752,8 @@ def resolve_model_target(key: str, json_tasks: dict[str, tuple[str, str]]) -> tu
     for level in LEVELS:
         suffix = f"_{level}"
         if key.endswith(suffix):
-            group = key[: -len(suffix)]
+            raw_group = key[: -len(suffix)]
+            group = resolve_group_name(raw_group)
             if any(g == group and lv == level for g, lv in json_tasks.values()):
                 return None, "group", group, level
     return None, "unknown", None, None
@@ -825,38 +828,45 @@ def step_dir_complete(step_dir: Path, remote: list[int] | None) -> tuple[bool, i
     return files > 0, size
 
 
-# checkpoint step 目录:纯数字(Pi_0 / Pi_05 的 2999)、step_<n> / global_step_<n>(LingBot_VLA)
-# 或 checkpoint-<n>(GR00T_N17);也可以是权重文件:run 根目录下的
-# checkpoint_step_<n>.safetensors(OpenWAM)或 checkpoints/weights/step_<n>.pt(FastWAM)。
-# 和 scripts/download_models_from_modelscope.py 的 STEP_RE 一致。
-STEP_RE = re.compile(
-    r"^(?:(?:checkpoint[_-])?(?:global_)?step|checkpoint)[_-]?\d+(?:\.(?:safetensors|pt|pth|ckpt|bin))?$|^\d+$",
+# checkpoint step 目录:纯数字(Pi_0 / Pi_05 的 2999)、step_<n> / global_step_<n>(LingBot_VLA)、
+# epoch_<e>_step_<n>(Awomo05)、checkpoint-<n>(GR00T_N17)、final(Era0)、checkpoint(Xiaomi_Robotics_1);
+# 也可以是权重文件:run 根目录下的 checkpoint_step_<n>.safetensors(OpenWAM)、
+# checkpoints/weights/step_<n>.pt(FastWAM)或 checkpoints/model.pt(Meituan_Robotics_0)。
+# 和 scripts/download_models_from_modelscope.py / scripts/internal/group_jobs.py 保持一致。
+STEP_DIR_RE = re.compile(
+    r"^(?:(?:epoch[_-]?\d+[_-])?(?:checkpoint[_-])?(?:global_)?step|checkpoint)[_-]?\d+$|^\d+$|^(?:final|checkpoint)$",
+    re.IGNORECASE,
+)
+STEP_FILE_RE = re.compile(
+    r"^(?:(?:(?:epoch[_-]?\d+[_-])?(?:checkpoint[_-])?(?:global_)?step|checkpoint)[_-]?\d+|model)\.(?:safetensors|pt|pth|ckpt|bin)$",
     re.IGNORECASE,
 )
 
 
 def is_step(name: str) -> bool:
-    return bool(STEP_RE.match(name))
+    return bool(STEP_DIR_RE.match(name) or STEP_FILE_RE.match(name))
 
 
 def step_relpath(rel_parts: list[str]) -> str | None:
     """run 目录下一个文件的 step 路径(相对 run 目录,可能带子目录);不是 checkpoint 时 None。
 
-    先看路径里有没有 step 目录(``2999/``、``global_step_3053/``、``checkpoint-6000/``),再看最后的
-    文件本身是不是权重 step(``checkpoint_step_<n>.safetensors`` / ``checkpoints/weights/step_<n>.pt``)。
+    先看路径里有没有 step 目录(``2999/``、``global_step_3053/``、``epoch_0_step_721/``、
+    ``checkpoint-6000/``、``final/``、``checkpoint/``),再看最后的文件本身是不是权重 step
+    (``checkpoint_step_<n>.safetensors`` / ``checkpoints/weights/step_<n>.pt`` / ``checkpoints/model.pt``)。
     """
     for index, part in enumerate(rel_parts[:-1]):
-        if is_step(part):
+        if STEP_DIR_RE.match(part):
             return "/".join(rel_parts[:index + 1])
-    if rel_parts and is_step(rel_parts[-1]):
+    if rel_parts and STEP_FILE_RE.match(rel_parts[-1]):
         return "/".join(rel_parts)
     return None
 
 
-def step_num(name: str) -> int:
-    """step 目录名里的数字(排序 / 比新旧用);``global_step_3053`` -> 3053。"""
-    digits = re.findall(r"\d+", name or "")
-    return int(digits[-1]) if digits else 0
+def step_num(name: str) -> tuple[int, tuple[int, ...], str]:
+    """step 排序键:数字 step 按提取的整数序列排(如 ``epoch_0_step_721`` < ``epoch_1_step_100``),
+    无数字的最终权重(``final`` / ``checkpoints/model.pt`` / ``checkpoint``)排在数字 step 之后。"""
+    digits = tuple(int(d) for d in re.findall(r"\d+", name or ""))
+    return (0, digits, name or "") if digits else (1, (), name or "")
 
 
 def collect_models(

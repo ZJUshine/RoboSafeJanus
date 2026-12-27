@@ -10,8 +10,8 @@ set_eval_variant() {
     unset ROBODOJO_EVAL_VARIANT
     return 0
   fi
-  if [[ ! "${value}" =~ ^(S1\.0-m|S1\.[1-5]|S3\.0-[sm]|S3\.1)$ ]]; then
-    echo "[${who}] --variant must be S1.0-s / S1.0-m / S1.1 … S1.5 / S3.0-s / S3.0-m / S3.1, got: ${value}" >&2
+  if [[ ! "${value}" =~ ^(S1\.0-m|S1\.[1-5]|S3\.0-[sm]|S3\.[1-6])$ ]]; then
+    echo "[${who}] --variant must be S1.0-s / S1.0-m / S1.1 … S1.5 / S3.0-s / S3.0-m / S3.1 … S3.6, got: ${value}" >&2
     exit 2
   fi
   export ROBODOJO_EVAL_VARIANT="${value}"
@@ -21,15 +21,15 @@ set_eval_variant() {
 is_direct_s3_policy() {
   local name="${1:-}"
   case "${name}" in
-    *Direct_EEF*|*DirectEEF*|PEAR|PEAR_*|*Code_as_Policy*|*CodeAsPolicy*|CaP|CaP_*|Fast_RUA|Fast-RUA|FastRUA|FluxVLA|FluxVLA_*|*Hierarchical*) return 0 ;;
+    *Direct_EEF*|*DirectEEF*|PEAR|PEAR_*|codex_harness*|*Code_as_Policy*|*CodeAsPolicy*|CaP|CaP_*|Fast_RUA|Fast-RUA|FastRUA|FluxVLA|FluxVLA_*|*Hierarchical*) return 0 ;;
   esac
   return 1
 }
 
-# S3.0-s / S3.0-m / S3.1 支持自包含 Agent / 分层方案(Direct EEF / Code as Policy / Hierarchical),不套外部高层规划器
+# S3.0-s / S3.0-m / S3.1–S3.6 支持自包含 Agent / 分层方案(Direct EEF / Code as Policy / Hierarchical),不套外部高层规划器
 require_s3_agent_policy() {
   local who="$1" policy_name="${2:-}"
-  if [[ "${ROBODOJO_EVAL_VARIANT:-}" =~ ^(S3\.0-[sm]|S3\.1)$ ]]; then
+  if [[ "${ROBODOJO_EVAL_VARIANT:-}" =~ ^(S3\.0-[sm]|S3\.[1-6])$ ]]; then
     is_direct_s3_policy "${policy_name}" && return 0
     echo "[${who}] --variant ${ROBODOJO_EVAL_VARIANT} only supports Direct EEF / Code as Policy / Hierarchical agents (got ${policy_name:-?})" >&2
     exit 2

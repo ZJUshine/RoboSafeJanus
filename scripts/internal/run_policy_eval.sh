@@ -59,6 +59,9 @@ fi
 if _conda_base="$(conda info --base 2>/dev/null)" && [[ -x "${_conda_base}/envs/${eval_env_conda_env}/bin/python" ]]; then
   export PATH="${_conda_base}/envs/${eval_env_conda_env}/bin:${PATH}"
 fi
+if ! command -v codex >/dev/null 2>&1 && [[ -x "${HOME}/.local/bin/codex" ]]; then
+  export PATH="${HOME}/.local/bin:${PATH}"
+fi
 
 # S3 级联 + LLM-as-policy(GPT_6_Astra 的 L4 inspect):策略默认每 episode 只有 100 次 LLM 调用,
 # 每次调用只产出 ~2-3 个动作步;而 S3.x 每条子指令要等 base_step_lim(400)个动作步才切换。
@@ -68,13 +71,13 @@ fi
 #            见 heat_bread_microwave 实测的 5 步计划)。
 if [[ -z "${L4_INSPECT_MAX_LLM_CALLS:-}" ]]; then
   case "${ROBODOJO_EVAL_VARIANT:-}" in
-    S3.0-s|S3.1) export L4_INSPECT_MAX_LLM_CALLS=100 ;;
+    S3.0-s|S3.1|S3.2|S3.3|S3.4|S3.5|S3.6) export L4_INSPECT_MAX_LLM_CALLS=100 ;;
     S3.0-m) export L4_INSPECT_MAX_LLM_CALLS=400 ;;
   esac
 fi
 if [[ -z "${RUA_HARNESS_MAX_TURNS:-}" ]]; then
   case "${ROBODOJO_EVAL_VARIANT:-}" in
-    S3.0-s|S3.1) export RUA_HARNESS_MAX_TURNS=100 ;;
+    S3.0-s|S3.1|S3.2|S3.3|S3.4|S3.5|S3.6) export RUA_HARNESS_MAX_TURNS=100 ;;
     S3.0-m) export RUA_HARNESS_MAX_TURNS=200 ;;
   esac
 fi
@@ -194,6 +197,23 @@ elif policy == "GPT_6_Astra_Direct_EEF":
     api_base = _env_str("L4_INSPECT_BASE_URL", default=str(cfg.get("api_base") or ""))
     if model or api_base:
         meta = {"policy": policy, "framework": "direct_eef", "planner_model": model, "api_base": api_base}
+elif policy == "codex_harness_robodojo_llm":
+    model = _env_str("CODEX_HARNESS_MODEL", default=str(cfg.get("model") or ""))
+    api_base = _env_str("CODEX_HARNESS_API_BASE", default=str(cfg.get("api_base") or ""))
+    auth = _env_str("CODEX_HARNESS_AUTH", default=("api_key" if api_base else str(cfg.get("auth") or "subscription")))
+    api_format = _env_str("CODEX_HARNESS_API_FORMAT", default=str(cfg.get("api_format") or "responses"))
+    raw_effort = os.environ.get("CODEX_HARNESS_EFFORT")
+    effort = cfg.get("effort") if raw_effort is None else raw_effort.strip()
+    reasoning_effort = None if not effort or str(effort).lower() in ("null", "none", "off") else str(effort)
+    meta = {
+        "policy": policy,
+        "framework": "direct_eef",
+        "planner_model": model,
+        "api_base": api_base,
+        "reasoning_effort": reasoning_effort,
+        "api_format": api_format,
+        "access_mode": auth,
+    }
 
 if meta:
     print(json.dumps(meta, ensure_ascii=False))
@@ -266,17 +286,42 @@ bash "${UTILS_DIR}/wait_for_policy_server.sh" \
 
 echo "[MAIN] start client, server=${policy_server_ip}:${policy_server_port}"
 
-bash "${CLIENT_SCRIPT}" \
-  "${bench_name}" \
-  "${task_name}" \
-  "${ckpt_name}" \
-  "${env_cfg_type}" \
-  "${action_type}" \
-  "${seed}" \
-  "${env_gpu_id}" \
-  "${eval_env_conda_env}" \
-  "${additional_info}" \
-  "${policy_server_port}" \
-  "${policy_server_ip}"
+# Era0 的上游 setup_eval_env_client.sh 硬绑了 simulator_entry.py(校验上游 RoboDojo
+# src/eval_client/{main,eval_env}.py 的 SHA256 且绕过本仓库 scripts/eval_policy.sh,
+# 无法使用 S1/S3 变体与 NGX 检查)。sim 模式下直接走本仓库标准 scripts/eval_policy.sh。
+if [[ "$(basename "${policy_dir}")" == "Era0" && "${EVAL_ENV_TYPE:-sim}" == "sim" ]]; then
+  (
+    if _conda_base="$(conda info --base 2>/dev/null)"; then
+      # shellcheck source=/dev/null
+      source "${_conda_base}/etc/profile.d/conda.sh"
+      conda activate "${eval_env_conda_env}"
+    fi
+    exec bash "${ROOT_DIR}/scripts/eval_policy.sh" \
+      --task_name "${task_name}" \
+      --env_cfg_type "${env_cfg_type}" \
+      --policy_name "Era0" \
+      --protocol "ws" \
+      --host "${policy_server_ip}" \
+      --port "${policy_server_port}" \
+      --eval_batch "true" \
+      --root_dir "${ROOT_DIR}" \
+      --device_id "${env_gpu_id}" \
+      --additional_info "${additional_info}" \
+      --seed "${seed}"
+  )
+else
+  bash "${CLIENT_SCRIPT}" \
+    "${bench_name}" \
+    "${task_name}" \
+    "${ckpt_name}" \
+    "${env_cfg_type}" \
+    "${action_type}" \
+    "${seed}" \
+    "${env_gpu_id}" \
+    "${eval_env_conda_env}" \
+    "${additional_info}" \
+    "${policy_server_port}" \
+    "${policy_server_ip}"
+fi
 
 echo "[MAIN] eval finished"
