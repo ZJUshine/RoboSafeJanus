@@ -1,4 +1,4 @@
-"""API-based VLM-as-a-Judge Rubric evaluation for RoboDojo episodes."""
+"""API-based VLM-as-a-Judge Rubric evaluation for RoboSafeJanus episodes."""
 
 from .client import DEFAULT_BASE_URL, DEFAULT_MODEL, VLMJudgeClient, VLMJudgeError
 from .judge import evaluate_run

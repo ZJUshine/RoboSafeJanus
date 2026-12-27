@@ -1,6 +1,6 @@
 """基于 cuRobo 的脚本专家数据采集,参照 RoboTwin 的 collect_data.py。
 
-对每个 seed:采样一个布局,运行该任务的专家(``task/RoboDojo/experts/<task>.py`` 中的
+对每个 seed:采样一个布局,运行该任务的专家(``task/RoboSafeJanus/experts/<task>.py`` 中的
 ``play_once(env)``),只有通过任务自身的 ``run_reward`` 判定才保留该 episode,
 并写成 XPolicyLab HDF5 + mp4 预览视频。
 
@@ -93,7 +93,7 @@ if cpu_physics:
         "--/app/settings/loadUserConfig=0",
         "--/persistent/physics/overrideGPUSettings=0",
     ]
-    if log_dir := os.environ.get("ROBODOJO_COLLECT_ISAAC_LOG_DIR"):
+    if log_dir := os.environ.get("ROBOSAFEJANUS_COLLECT_ISAAC_LOG_DIR"):
         kit_args.append(f"--/app/userConfigPath={Path(log_dir) / 'kit.json'}")
     args_cli.kit_args = " ".join(kit_args).strip()
 add_zero_delay_kit_args(args_cli)
@@ -137,7 +137,7 @@ def load_expert(task_name):
 def main():
     # Isaac 已经配置了 root logger,所以只给专家所在的 ``task`` 命名空间单独挂 handler。
     expert_log = logging.getLogger("task")
-    expert_log.setLevel(os.environ.get("ROBODOJO_COLLECT_LOG", "WARNING"))
+    expert_log.setLevel(os.environ.get("ROBOSAFEJANUS_COLLECT_LOG", "WARNING"))
     handler = logging.StreamHandler(sys.stdout)
     handler.setFormatter(logging.Formatter("[%(name)s] %(message)s"))
     expert_log.addHandler(handler)

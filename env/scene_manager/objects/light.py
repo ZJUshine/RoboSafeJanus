@@ -10,7 +10,7 @@ from utils.rotations import euler_to_quat
 
 class Light:
     """
-    A class to create and manage various types of lights in RoboDojo.
+    A class to create and manage various types of lights in RoboSafeJanus.
     Handles the creation and domain randomization of light properties.
     """
 

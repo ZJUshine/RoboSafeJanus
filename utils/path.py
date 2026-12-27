@@ -19,17 +19,16 @@ def resolve_path(config_path: str) -> str:
 
     Notes:
         Resolution rules:
-        - If path contains `$RoboDojo_ASSETS`, replace with value of the ASSETS_PATH variable
-        - Note: `$RoboDojo_*` placeholders are part of the external asset-data contract.
+        - If path contains `$RoboSafeJanus_ASSETS`, replace with value of the ASSETS_PATH variable
+        - Note: `$RoboSafeJanus_*` placeholders are part of the external asset-data contract.
         - If path contains `$NVIDIA_ASSETS`, replace with value of NVIDIA_ASSETS variable
         - If path is absolute (starts with `/`), return as-is without replacement
     """
     # Define placeholder mapping (placeholder -> actual directory path)
     path_mapping = {
-        "$RoboDojo_ASSETS": ASSETS_PATH,
-        "$Robodojo_ASSETS": ASSETS_PATH,
-        "$RoboDojo_CONF": ENV_CONFIG_PATH,
-        "$RoboDojo_HOME": ROOT_DIR,
+        "$RoboSafeJanus_ASSETS": ASSETS_PATH,
+        "$RoboSafeJanus_CONF": ENV_CONFIG_PATH,
+        "$RoboSafeJanus_HOME": ROOT_DIR,
     }
 
     # 1. Check if path is absolute (no replacement for absolute paths)

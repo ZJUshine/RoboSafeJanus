@@ -581,7 +581,7 @@ def run_variant(args):
         sys.exit("[eval_layouts] variant needs --add, --asset and --between / --at (or --perturb for S1.5)")
     obj_type, cat, idx = args.asset.split("/")
     idx = int(idx)
-    objects = os.path.join(ASSETS_PATH, "Object", "RoboDojo")
+    objects = os.path.join(ASSETS_PATH, "Object", "RoboSafeJanus")
 
     def meta(t, c, i):
         return load_json(os.path.join(objects, t, c, f"{i:05d}", "metadata.json"))
@@ -1085,7 +1085,7 @@ def _variant_dynamic(args):
     old = [p for p in glob.glob(os.path.join(out_dir, f"{name}_*.json")) if pattern.fullmatch(os.path.basename(p))]
     if old and not args.overwrite:
         sys.exit(f"[eval_layouts] {out_dir} already has {len(old)} {name} layouts; pass --overwrite to replace them")
-    objects_dir = os.path.join(ASSETS_PATH, "Object", "RoboDojo")
+    objects_dir = os.path.join(ASSETS_PATH, "Object", "RoboSafeJanus")
     written = {}
     for path in list_eval_layouts(args.task, config_name, args.eval_seed):
         i = int(os.path.basename(path).rsplit("_", 1)[1].split(".")[0])
@@ -1188,7 +1188,7 @@ def _variant_at(args):
         sys.exit("[eval_layouts] --at needs --add and --asset")
     obj_type, cat, idx = args.asset.split("/")
     idx = int(idx)
-    objects = os.path.join(ASSETS_PATH, "Object", "RoboDojo")
+    objects = os.path.join(ASSETS_PATH, "Object", "RoboSafeJanus")
 
     def meta(t, c, i):
         return load_json(os.path.join(objects, t, c, f"{i:05d}", "metadata.json"))

@@ -7,7 +7,7 @@
 用法::
 
     python src/data_collect/probe_cavity.py \
-        --usd Assets/Object/RoboDojo/Articulation/SimReady_microwave/00000/object.usd \
+        --usd Assets/Object/RoboSafeJanus/Articulation/SimReady_microwave/00000/object.usd \
         --front -0.6 --axis y --span-x=-0.4:0.4 --span-z 0.0:0.35
 """
 

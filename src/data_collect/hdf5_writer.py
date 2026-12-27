@@ -1,4 +1,4 @@
-"""把采集到的帧写成 XPolicyLab xspark v1.0 HDF5,结构与已发布的 RoboDojo 数据一致。
+"""把采集到的帧写成 XPolicyLab xspark v1.0 HDF5,结构与已发布的 RoboSafeJanus 数据一致。
 
 结构(T = 录到的帧数,存储步数 = T - 1;除特别说明外数组均为 float64)::
 

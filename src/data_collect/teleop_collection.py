@@ -1,4 +1,4 @@
-"""通过 XRoboToolkit 用 PICO 手柄遥操作 RoboDojo 任务。
+"""通过 XRoboToolkit 用 PICO 手柄遥操作 RoboSafeJanus 任务。
 
 操作者看着显示器上的 Isaac Sim 窗口,用 PICO 手柄驱动机械臂(头显上的
 XRoboToolkit App 把手柄数据推送给 PC 服务)。这里录制每个物理步的关节指令;

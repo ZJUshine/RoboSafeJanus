@@ -1,4 +1,4 @@
-"""RoboDojo episode media discovery, synchronized frame sampling, and multi-view stitching."""
+"""RoboSafeJanus episode media discovery, synchronized frame sampling, and multi-view stitching."""
 
 from __future__ import annotations
 
@@ -54,7 +54,7 @@ class EpisodeMedia:
 @contextmanager
 def snapshot_episode_media(media: EpisodeMedia):
     """Keep the exact inputs for probing and decoding private until all frames are extracted."""
-    with tempfile.TemporaryDirectory(prefix="robodojo-evidence-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="robosafejanus-evidence-") as tmp:
         cameras = {}
         for index, (camera, source) in enumerate(media.cameras.items()):
             target = Path(tmp) / f"view-{index}{source.suffix}"
@@ -306,7 +306,7 @@ def _selection_filter(indices: list[int]) -> str:
 def _extract_indices(path: Path, indices: list[int]) -> list[bytes]:
     """Decode v:0 once and emit only selected presentation-order frames."""
     ordered = sorted(set(indices))
-    with tempfile.TemporaryDirectory(prefix="robodojo-frames-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="robosafejanus-frames-") as tmp:
         directory = Path(tmp)
         filter_path = directory / "select.txt"
         filter_path.write_text(_selection_filter(ordered), encoding="ascii")

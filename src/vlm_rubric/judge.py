@@ -1,4 +1,4 @@
-"""Run a synchronized multi-camera VLM-as-a-Judge rubric evaluation over a RoboDojo run."""
+"""Run a synchronized multi-camera VLM-as-a-Judge rubric evaluation over a RoboSafeJanus run."""
 
 from __future__ import annotations
 
@@ -189,7 +189,7 @@ def _prompt_for_episode(
         )
     else:
         frame_layout_note = f"Each image below is one {view_description} frame, ordered chronologically by time."
-    return f"""Grade RoboDojo episode {media.episode_id} against the task rubric using synchronized views.
+    return f"""Grade RoboSafeJanus episode {media.episode_id} against the task rubric using synchronized views.
 
 Task: {task or "unknown"}
 Automated simulator outcome is metadata only and must not affect this rubric judgment.
@@ -761,7 +761,7 @@ def _write_markdown(path: Path, output: dict[str, Any]) -> None:
         if entry.get("judge_status", entry.get("review_status")) == "completed"
     ]
     lines = [
-        "# RoboDojo VLM Rubric Evaluation",
+        "# RoboSafeJanus VLM Rubric Evaluation",
         "",
         f"- Task: `{output['task']}`",
         f"- Judge model: `{output['judge_model']}`",

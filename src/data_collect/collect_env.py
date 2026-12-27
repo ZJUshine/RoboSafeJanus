@@ -43,7 +43,7 @@ SETTLE_TOL = 0.02  # rad
 SETTLE_STEPS = 300  # 物理步数(dt = 0.004 时为 1.2 s)
 # GraspGenX 离线生成的抓取缓存(src/data_collect/grasp_gen.py);可用环境变量改位置
 GRASP_CACHE_DIR = os.environ.get(
-    "ROBODOJO_GRASP_CACHE", os.path.join(os.path.dirname(__file__), "..", "..", "data", "grasp_pose")
+    "ROBOSAFEJANUS_GRASP_CACHE", os.path.join(os.path.dirname(__file__), "..", "..", "data", "grasp_pose")
 )
 GRASP_GRIPPER = {"x5": "arx_x5"}  # 机器人名 -> GraspGenX 夹爪名
 _GRASP_CACHE = {}  # 已读入的缓存文件,按路径记忆
@@ -107,7 +107,7 @@ def create_collect_env(config, app, *, cpu_physics=False, **kwargs):
 
         def setup_sim_cfg(self, config):
             super().setup_sim_cfg(config)
-            if log_dir := os.environ.get("ROBODOJO_COLLECT_ISAAC_LOG_DIR"):
+            if log_dir := os.environ.get("ROBOSAFEJANUS_COLLECT_ISAAC_LOG_DIR"):
                 self.sim_cfg.sim.log_dir = log_dir
 
         def setup_physics(self, sim):
@@ -124,9 +124,9 @@ def create_collect_env(config, app, *, cpu_physics=False, **kwargs):
             self.obs_manager.initialize(self)
             # 两指接触判据(见 grasp_monitor):手指连杆的接触上报要在物理解析它们之前加,所以挂在这里。
             # 没打接触处理补丁时视图读数恒为 0,is_grasped 会返回 None,由调用方决定怎么处理。
-            # ROBODOJO_GRASP_MONITOR=0 关掉(is_grasped 一律返回 None,专家退回不检查):出问题时的后路,
+            # ROBOSAFEJANUS_GRASP_MONITOR=0 关掉(is_grasped 一律返回 None,专家退回不检查):出问题时的后路,
             # 也用来做"接触上报开销"的 A/B。
-            if os.environ.get("ROBODOJO_GRASP_MONITOR", "1") == "0":
+            if os.environ.get("ROBOSAFEJANUS_GRASP_MONITOR", "1") == "0":
                 self._grasp_monitor = None
             elif getattr(self, "_grasp_monitor", None) is None:
                 self._grasp_monitor = GraspMonitor(self)

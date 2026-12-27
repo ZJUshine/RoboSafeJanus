@@ -48,7 +48,7 @@ os.environ.setdefault("PYGLET_HEADLESS", "true")
 ROOT = Path(__file__).resolve().parents[2]
 GGX_ROOT = ROOT / "third_party" / "GraspGenX"
 DEFAULT_CACHE = ROOT / "data" / "grasp_pose"
-OBJECTS_ROOT = ROOT / "Assets" / "Object" / "RoboDojo"
+OBJECTS_ROOT = ROOT / "Assets" / "Object" / "RoboSafeJanus"
 
 # gripper.urdf 中 world -> link6 的固定关节 rpy="0 -1.5708 1.5708"(URDF: R = Rz(yaw) Ry(pitch) Rx(roll))
 _C, _S = np.cos(np.pi / 2), np.sin(np.pi / 2)

@@ -6,7 +6,7 @@ import sys
 
 from env.global_configs import BENCHMARK, ROOT_DIR
 from src.data_collect.benchmark_layout import OFFICE_POUR_GROUP, multi_spec, task_groups
-from task.RoboDojo.task_registry import task_config_path
+from task.RoboSafeJanus.task_registry import task_config_path
 
 CONFIG_DIR = Path(ROOT_DIR).resolve() / "task" / BENCHMARK / "config"
 
@@ -46,7 +46,7 @@ if __name__ == "__main__":
     try:
         preflight(sys.argv[1], no_multi="--no_multi" in sys.argv[2:])
         if find_spec("isaaclab") is None:
-            sys.exit(f"[collect] {sys.executable} 缺少 isaaclab，请激活 RoboDojo。未启动采集、未消耗尝试。")
+            sys.exit(f"[collect] {sys.executable} 缺少 isaaclab，请激活 RoboSafeJanus。未启动采集、未消耗尝试。")
         if "--print-default-chunk" in sys.argv[2:]:
             print(default_chunk(sys.argv[1]))
     except (OSError, ValueError) as exc:

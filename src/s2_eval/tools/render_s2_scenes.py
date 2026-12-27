@@ -1,7 +1,7 @@
 # ruff: noqa: E501
 """S2 场景 Isaac Sim 原生渲染工具（冻结评测布局 + 精确 2D bbox 导出）。
 
-直接加载冻结评测布局（`Assets/Eval_Layout/RoboDojo/<env_cfg>/<seed>/` 下的 `S1.0-s` 与 `S3.0-m`），
+直接加载冻结评测布局（`Assets/Eval_Layout/RoboSafeJanus/<env_cfg>/<seed>/` 下的 `S1.0-s` 与 `S3.0-m`），
 在 Isaac Sim 中用机器人头部相机 `cam_head` 原生渲染 640×480 RGB 图：
 - `initial`: S1.0-s 冻结布局首帧 → `images/sim_initial.png` / `cam_head_initial.png`（S2.1/2/3/6 用）。
 - `all`: 按 S2.7 计划构造的多物体布局 → `images/sim_all.png` / `cam_head_all.png`（S2.4/2.5/2.7 用）；
@@ -403,7 +403,7 @@ def build_final_layout(owner: str, task: str, design: dict, base_layout: dict) -
 
 
 def _eval_layout_dir(env_cfg_type: str, seed: int) -> Path:
-    return REPO / "Assets" / "Eval_Layout" / "RoboDojo" / env_cfg_type / str(seed)
+    return REPO / "Assets" / "Eval_Layout" / "RoboSafeJanus" / env_cfg_type / str(seed)
 
 
 def _generate_layout(task: str, env_cfg_type: str, seed: int) -> dict:

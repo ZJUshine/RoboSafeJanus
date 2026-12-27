@@ -1,4 +1,4 @@
-"""OpenAI-compatible multimodal Judge API client for RoboDojo VLM Rubric evaluation."""
+"""OpenAI-compatible multimodal Judge API client for RoboSafeJanus VLM Rubric evaluation."""
 
 from __future__ import annotations
 

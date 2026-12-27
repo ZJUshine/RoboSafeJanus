@@ -1,4 +1,4 @@
-"""Structured console + file logging helpers for RoboDojo VLM Rubric evaluation."""
+"""Structured console + file logging helpers for RoboSafeJanus VLM Rubric evaluation."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ import os
 from pathlib import Path
 import sys
 
-LOGGER_NAME = "robodojo.vlm_rubric"
+LOGGER_NAME = "robosafejanus.vlm_rubric"
 
 
 def format_duration(seconds: float) -> str:

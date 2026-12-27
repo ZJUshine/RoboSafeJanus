@@ -1,4 +1,4 @@
-"""Apply, backup, and restore RoboDojo `_result.json` files for VLM Rubric evaluation."""
+"""Apply, backup, and restore RoboSafeJanus `_result.json` files for VLM Rubric evaluation."""
 
 from __future__ import annotations
 
@@ -552,7 +552,7 @@ def _apply_locked(
     if "eval_time" in result:
         result["sim_eval_time"] = original_eval_time
     rubric_summary: dict[str, Any] = {
-        "version": "robodojo-vlm-rubric-eval/v1",
+        "version": "robosafejanus-vlm-rubric-eval/v1",
         "generated_at": generated_at,
         "report_path": str(report_file),
         "require_three_view": require_three_view,
@@ -580,7 +580,7 @@ def _apply_locked(
     if "eval_time" in result:
         result["eval_time"] = original_eval_time
     result["result_source"] = "simulator_plus_vlm_rubric"
-    result["result_version"] = "robodojo-result/vlm-rubric-v1"
+    result["result_version"] = "robosafejanus-result/vlm-rubric-v1"
     result["details"] = normalized_details
 
     if write:

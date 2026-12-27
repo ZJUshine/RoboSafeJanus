@@ -3,7 +3,7 @@
 用法::
 
     python src/data_collect/probe_articulation.py \
-        --usd Assets/Object/RoboDojo/Articulation/SimReady_microwave/00000/object.usd
+        --usd Assets/Object/RoboSafeJanus/Articulation/SimReady_microwave/00000/object.usd
 """
 
 import argparse

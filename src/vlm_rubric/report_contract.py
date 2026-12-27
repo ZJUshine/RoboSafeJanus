@@ -9,22 +9,11 @@ import re
 
 from .media import CAMERAS, EpisodeMedia, synchronized_sample_plan
 
-SCHEMA = "robodojo-vlm-rubric/v2"
+SCHEMA = "robosafejanus-vlm-rubric/v2"
 
 # These built-in checks establish motion or stage ordering. Static checks such as
 # target identity or final alignment can separately cite a single observation.
-TEMPORAL_CRITERIA = {
-    "align_blocks": ("allowed_tool_contact",),
-    "fold_clothes": ("sleeves_before_bottom_fold",),
-    "fold_clothes_random": ("sleeves_before_bottom_fold", "random_garment_sequence"),
-    "organize_table": ("individual_object_transfer", "keyboard_frame_push"),
-    "pour_balls_into_vase": ("cup_tilt_flow",),
-    "push_T": ("allowed_table_push",),
-    "push_T_random": ("push_only_contact",),
-    "put_bottles_into_dustbin": ("individual_grasp_lower_release", "side_bottle_method"),
-    "sweep_blocks": ("brush_contact_only",),
-    "sweep_blocks_random": ("random_brush_route", "random_sweep_method"),
-}
+TEMPORAL_CRITERIA: dict[str, tuple[str, ...]] = {}
 
 
 class ResultStoreError(RuntimeError):

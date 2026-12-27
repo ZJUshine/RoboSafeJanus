@@ -28,7 +28,7 @@ python src/s2_eval/tools/export_iou_compare.py
 python src/s2_eval/tools/draw_iou_boxes.py
 ```
 
-默认断点续跑(已有结果的题跳过);`--overwrite` 只清掉 `--tasks` 选中的任务。依赖 `requests` / `pillow` / `tqdm`(RoboDojo 环境已有)。
+默认断点续跑(已有结果的题跳过);`--overwrite` 只清掉 `--tasks` 选中的任务。依赖 `requests` / `pillow` / `tqdm`(RoboSafeJanus 环境已有)。
 
 ## 出题
 

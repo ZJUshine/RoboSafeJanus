@@ -118,7 +118,7 @@ def find_record(layout, label):
 
 def footprint_radius(obj_type, rec):
     """物体的水平外接圆半径:资产 aligned bbox 顶点 x 缩放后离原点的最大水平距离(和姿态无关)。"""
-    modeldir = os.path.join(ASSETS_PATH, "Object", "RoboDojo", obj_type, rec["category"])
+    modeldir = os.path.join(ASSETS_PATH, "Object", "RoboSafeJanus", obj_type, rec["category"])
     meta = load_json(object_asset_dir(modeldir, int(rec["category_idx"]), rec.get("asset_pose")) / "metadata.json")
     verts = np.asarray(meta["geometry"]["aligned_bbox"]["vertices"]) * np.asarray(rec.get("scale", [1, 1, 1]))
     return float(np.linalg.norm(verts[:, :2], axis=1).max())

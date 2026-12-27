@@ -12,7 +12,7 @@
     python src/data_collect/sync_instructions.py --group heat_sealed_food_microwave --apply
     python src/data_collect/sync_instructions.py --task heat_egg_microwave --apply
 
-需要 h5py(在 RoboDojo 环境中运行)。成功数据与 ``<task>_failed`` 下的失败尝试都会处理。
+需要 h5py(在 RoboSafeJanus 环境中运行)。成功数据与 ``<task>_failed`` 下的失败尝试都会处理。
 """
 
 import argparse
