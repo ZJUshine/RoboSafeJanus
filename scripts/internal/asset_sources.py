@@ -2,7 +2,7 @@
 
 import shlex
 
-ROBODOJO_REPO = "RoboDojo-Benchmark/RoboDojo"
+ROBOSAFEJANUS_REPO = "RoboDojo-Benchmark/RoboDojo"
 ALCOHOL_PERSON_SCALES = {"adult": 0.89, "child": 0.80}
 
 # Approved (group, label, unscaled asset) -> (local variant, mass in kg).

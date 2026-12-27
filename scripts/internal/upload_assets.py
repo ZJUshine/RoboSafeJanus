@@ -1,7 +1,7 @@
 """把本地资产目录 ``data/RoboSafeJanus-Asset-Preview``(``Assets/`` + ``ext_assets/``)同步到 ModelScope 私有 dataset
 ``zjushine/RoboSafeJanus-Asset-Preview``,目录结构与远端一致(``scripts/init_assets.sh`` 下载到同一个位置)。
 
-只传 ``Assets/``、``ext_assets/robodojo_format/``、``ext_assets/integrate/``(包装物体引用的原件和生成脚本),只传新增 /
+只传 ``Assets/``、``ext_assets/robosafejanus_format/``、``ext_assets/integrate/``(包装物体引用的原件和生成脚本),只传新增 /
 修改过的文件,不删除远端多出来的文件。已提交的文件按仓库记在 ``.cache/modelscope/upload_*.json``
 (key 是"仓库内路径|mtime|大小"),中断后重跑即续传::
 
@@ -20,7 +20,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 sys.path.insert(0, ROOT)
 from src.data_collect.ms_repos import ASSET_NAME, ASSET_REPO  # noqa: E402
 
-ALLOW = ["Assets/*", "ext_assets/robodojo_format/*", "ext_assets/integrate/*"]
+ALLOW = ["Assets/*", "ext_assets/robosafejanus_format/*", "ext_assets/integrate/*"]
 IGNORE = ["*/__pycache__/*", "*.pyc", "*/.ms_upload_cache"]
 
 

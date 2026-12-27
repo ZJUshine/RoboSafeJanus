@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # 通过 XRoboToolkit 进行 PICO 遥操作(只录关节指令;操作者看着 Isaac Sim 窗口操作)。
 #   bash scripts/teleop_collect.sh <task_name> [episode_num] [gpu_id] [传给 src/data_collect/teleop_collection.py 的额外参数]
-# 例: bash scripts/teleop_collect.sh stack_bowls 20 0
-#     bash scripts/teleop_collect.sh stack_bowls 1 0 --input scripted --headless   # 无头显,测试整条管线
+# 例: bash scripts/teleop_collect.sh heat_bread_microwave 20 0
+#     bash scripts/teleop_collect.sh heat_bread_microwave 1 0 --input scripted --headless   # 无头显,测试整条管线
 # 需要本机运行 XRoboToolkit PC 服务(/opt/apps/roboticsservice/runService.sh),且头显上的 XRoboToolkit App
 # 已连接到本机。录制完成后用 scripts/teleop_replay.sh 渲染观测。
 set -euo pipefail

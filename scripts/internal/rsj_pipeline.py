@@ -38,7 +38,7 @@ sys.path.insert(0, str(ROOT))
 from scripts.internal.asset_sources import (  # noqa: E402
     MASS_VARIANTS,
     OBJAVERSE,
-    ROBODOJO_REPO,
+    ROBOSAFEJANUS_REPO,
     SIMREADY_REPOS,
     local_asset_path,
     objaverse_label,
@@ -59,11 +59,11 @@ ASSETS_JSON = ROOT / "task" / "robosafejanus_assets.json"
 DESIGN_DIR = ROOT / "task" / "robosafejanus_tasks"
 MIRROR = ROOT / "task" / "RoboSafeJanus"
 ALIGN = ROOT / "scripts" / "internal" / "check_task_alignment.py"
-# 与 check_task_alignment.py 共用资产来源规则:允许 RoboDojo、SimReady 与已审核的 Objaverse 冰块 / 本地电炉
-SIMREADY_FORMAT = Path("ext_assets") / "robodojo_format" / "SimReady"
-OBJECTS = Path("Assets") / "Object" / "RoboDojo"
+# 与 check_task_alignment.py 共用资产来源规则:允许 RoboSafeJanus、SimReady 与已审核的 Objaverse 冰块 / 本地电炉
+SIMREADY_FORMAT = Path("ext_assets") / "robosafejanus_format" / "SimReady"
+OBJECTS = Path("Assets") / "Object" / "RoboSafeJanus"
 EXT_MANIFEST = ROOT / "ext_assets" / "integrate" / "manifest.json"
-ALLOWED_REPOS = (ROBODOJO_REPO, *SIMREADY_REPOS, OBJAVERSE)
+ALLOWED_REPOS = (ROBOSAFEJANUS_REPO, *SIMREADY_REPOS, OBJAVERSE)
 
 COLLECT_TARGET = int(os.environ.get("RSJ_COLLECT_TARGET", "100"))  # 每个任务的采集条数
 CONFIG_NAME = "arx_x5"
@@ -354,8 +354,8 @@ def selected_mass_variant(group: str, label: str, source: str) -> tuple[str, flo
 
 
 def ingest_targets(group: str) -> list[dict]:
-    """该组每个资产 label 入库后应有的目录:SimReady 为 robodojo_format + 挂进 Assets 的目录(类型取自
-    ext_link 的 manifest,还没挂时为空),RoboDojo 官方为 ``--include`` 对应的 Assets 目录。"""
+    """该组每个资产 label 入库后应有的目录:SimReady 为 robosafejanus_format + 挂进 Assets 的目录(类型取自
+    ext_link 的 manifest,还没挂时为空),RoboSafeJanus 官方为 ``--include`` 对应的 Assets 目录。"""
     import shlex
 
     entries = read_json(EXT_MANIFEST).get("entries", {}) if EXT_MANIFEST.exists() else {}
@@ -367,9 +367,9 @@ def ingest_targets(group: str) -> list[dict]:
         item = {"label": label, "repo": repo, "revision": opt.get("--revision", ""),
                 "dir": opt.get("--include", "").rstrip("*").rstrip("/"), "paths": []}
         if local := local_asset_path(label, cmd):
-            path = f"Assets/Object/RoboDojo/{local}"
+            path = f"Assets/Object/RoboSafeJanus/{local}"
             item.update(repo="RoboSafeJanus", dir=path, paths=[path])
-        elif repo == ROBODOJO_REPO:
+        elif repo == ROBOSAFEJANUS_REPO:
             item["paths"] = [item["dir"]]
             source = item["dir"].removeprefix(f"{OBJECTS}/")
             if variant := selected_mass_variant(group, label, source):
@@ -392,7 +392,7 @@ def ingested(group: str, label: str) -> tuple[bool | None, str]:
     if not t:
         return None, ""
     where = t["paths"][-1] if t["paths"] else t["dir"]
-    if t["repo"] in (ROBODOJO_REPO, "RoboSafeJanus"):
+    if t["repo"] in (ROBOSAFEJANUS_REPO, "RoboSafeJanus"):
         return all(any((ROOT / p).glob("object.usd*")) for p in t["paths"]), where
     return all((ROOT / p / "object.usd").exists() for p in t["paths"]) and len(t["paths"]) > 1, where
 
@@ -409,7 +409,7 @@ def asset_dir(path: str) -> Path:
 
 
 def asset_exists(path: str) -> bool:
-    """``Assets/Object/RoboDojo/<path>`` 下有没有 ``object.usd(z)``。"""
+    """``Assets/Object/RoboSafeJanus/<path>`` 下有没有 ``object.usd(z)``。"""
     return bool(list(asset_dir(path).glob("object.usd*")))
 
 
@@ -452,7 +452,7 @@ def used_assets(group: str) -> dict[str, list[dict]]:
 
 
 def missing_assets(group: str) -> dict[str, list[str]]:
-    """本组任务 S1 里引用、但 ``Assets/Object/RoboDojo`` 下不存在的路径:``{label: [path]}``。"""
+    """本组任务 S1 里引用、但 ``Assets/Object/RoboSafeJanus`` 下不存在的路径:``{label: [path]}``。"""
     return {label: [u["path"] for u in used if not u["exists"]]
             for label, used in used_assets(group).items()
             if any(not u["exists"] for u in used)}

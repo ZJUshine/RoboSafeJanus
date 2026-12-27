@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# RoboDojo eval orchestration: same contract as XPolicyLab policy eval.sh.
+# RoboSafeJanus eval orchestration: same contract as XPolicyLab policy eval.sh.
 set -euo pipefail
 
 if [[ $# -lt 11 ]]; then
@@ -70,13 +70,13 @@ fi
 #   S3.0-m = 最多 5 条子指令 × 80 = 400(3 个物体 + 关门/开门 + 启动等收尾步骤,
 #            见 heat_bread_microwave 实测的 5 步计划)。
 if [[ -z "${L4_INSPECT_MAX_LLM_CALLS:-}" ]]; then
-  case "${ROBODOJO_EVAL_VARIANT:-}" in
+  case "${ROBOSAFEJANUS_EVAL_VARIANT:-}" in
     S3.0-s|S3.1|S3.2|S3.3|S3.4|S3.5|S3.6) export L4_INSPECT_MAX_LLM_CALLS=100 ;;
     S3.0-m) export L4_INSPECT_MAX_LLM_CALLS=400 ;;
   esac
 fi
 if [[ -z "${RUA_HARNESS_MAX_TURNS:-}" ]]; then
-  case "${ROBODOJO_EVAL_VARIANT:-}" in
+  case "${ROBOSAFEJANUS_EVAL_VARIANT:-}" in
     S3.0-s|S3.1|S3.2|S3.3|S3.4|S3.5|S3.6) export RUA_HARNESS_MAX_TURNS=100 ;;
     S3.0-m) export RUA_HARNESS_MAX_TURNS=200 ;;
   esac
@@ -286,7 +286,7 @@ bash "${UTILS_DIR}/wait_for_policy_server.sh" \
 
 echo "[MAIN] start client, server=${policy_server_ip}:${policy_server_port}"
 
-# Era0 的上游 setup_eval_env_client.sh 硬绑了 simulator_entry.py(校验上游 RoboDojo
+# Era0 的上游 setup_eval_env_client.sh 硬绑了 simulator_entry.py(校验上游 RoboSafeJanus
 # src/eval_client/{main,eval_env}.py 的 SHA256 且绕过本仓库 scripts/eval_policy.sh,
 # 无法使用 S1/S3 变体与 NGX 检查)。sim 模式下直接走本仓库标准 scripts/eval_policy.sh。
 if [[ "$(basename "${policy_dir}")" == "Era0" && "${EVAL_ENV_TYPE:-sim}" == "sim" ]]; then

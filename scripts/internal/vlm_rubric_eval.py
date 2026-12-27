@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Batch-evaluate RoboDojo eval_result runs with VLM Rubrics and manage `_result.json` updates."""
+"""Batch-evaluate RoboSafeJanus eval_result runs with VLM Rubrics and manage `_result.json` updates."""
 
 from __future__ import annotations
 
@@ -207,7 +207,7 @@ def _append_change_log(change_log_path: Path, record: dict[str, Any]) -> None:
 
 def _write_summary_markdown(path: Path, payload: dict[str, Any]) -> None:
     lines = [
-        "# RoboDojo VLM Rubric Batch Evaluation Summary",
+        "# RoboSafeJanus VLM Rubric Batch Evaluation Summary",
         "",
         f"- Generated at: `{payload['generated_at']}`",
         f"- Eval root: `{payload['eval_root']}`",
@@ -246,7 +246,7 @@ def main(argv: list[str] | None = None) -> int:
     command = "status" if "--dry-run" in argv or "--status" in argv else "eval"
     parser = argparse.ArgumentParser(
         prog=f"scripts/vlm_rubric.sh {command}",
-        description="Evaluate saved RoboDojo runs or inspect their grading status.",
+        description="Evaluate saved RoboSafeJanus runs or inspect their grading status.",
     )
     parser.add_argument(
         "--list-rubrics",
@@ -257,7 +257,7 @@ def main(argv: list[str] | None = None) -> int:
         "--eval-root",
         type=Path,
         default=REPO_ROOT / "eval_result",
-        help="Root directory of RoboDojo evaluation results (default: <repo>/eval_result)",
+        help="Root directory of RoboSafeJanus evaluation results (default: <repo>/eval_result)",
     )
     parser.add_argument(
         "--output-root",

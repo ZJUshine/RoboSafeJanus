@@ -27,7 +27,7 @@ import sys
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
-EVAL_RESULT = ROOT / "eval_result" / "RoboDojo"
+EVAL_RESULT = ROOT / "eval_result" / "RoboSafeJanus"
 sys.path.insert(0, str(ROOT))
 from utils.format import human_bytes  # noqa: E402
 from src.data_collect.modelscope_listing import list_repo_files  # noqa: E402

@@ -261,11 +261,11 @@ def stage_info(state: dict, stage: str, task: str) -> dict | None:
         sources = group_sources(g)
         if not sources:
             return None
-        official = [k for k, v in sources.items() if rp.ROBODOJO_REPO in (v or "")]
+        official = [k for k, v in sources.items() if rp.ROBOSAFEJANUS_REPO in (v or "")]
         lines = [(k, "" if k in official else "sr") for k in sources]
         rest = len(sources) - len(official)
         small = " · ".join(x for x in (f"官方 {len(official)}" if official else "", f"SimReady {rest}" if rest else "") if x)
-        tip = "\n".join(f"{k}: {'RoboDojo 官方' if k in official else 'SimReady'}" for k in sources)
+        tip = "\n".join(f"{k}: {'RoboSafeJanus 官方' if k in official else 'SimReady'}" for k in sources)
         return {**info, "lines": lines, "small": small, "tip": tip}
     if stage == "ingest":
         labels = list(group_sources(g))
@@ -676,7 +676,7 @@ def ingest_button(state: dict) -> str:
     done, why = rp.build_state(state["group"], "ingest")
     label = icon("refresh") if done else f'{icon("download")} 下载资产'
     tip = ("资产都已入库;改了资产链接可以重新下载" if done else (why or
-           "后台下载 SimReady 原始模型、转换成 robodojo_format、挂进 Assets,写入库报告"))
+           "后台下载 SimReady 原始模型、转换成 robosafejanus_format、挂进 Assets,写入库报告"))
     problems = rp.assets_problems(state["group"]) if not done else []
     dis = " disabled data-blocked=1" if problems else ""
     return (f'<button class="gact" data-kind="ingest" data-group="{g}" data-task="{GROUP_TASK}" title="{esc(tip)}"{dis}>'
@@ -706,7 +706,7 @@ def eval_button(state: dict, task: str, policy: str = "", variant: str = "") -> 
     """eval 格的「▶ 评测」:这个任务的模型(ModelScope 上的 + eval-only 适配器)可用、这个变体的评测布局
     够目标条数(EVAL_NUM;S1.0-s 和 S1.0-m 各 25)才出现;专家脚本没写好时灰掉。
 
-    点了弹出计划(group_jobs ``eval``:要评的模型、已评 / 续评、GPU),确认后后台跑 ``robodojo.sh eval``。
+    点了弹出计划(group_jobs ``eval``:要评的模型、已评 / 续评、GPU),确认后后台跑 ``robosafejanus.sh eval``。
     ``policy`` 给出时(宽表按模型分开的 eval 格)只管这个模型。``variant``(S1.0-m / S1.1 …)时评这个
     S1 变体:有它的布局就出现,条数 = 布局个数。评完不提交。"""
     import group_jobs as gj
@@ -834,7 +834,7 @@ SCENE_FNS = {
 
 
 def _safety_fns() -> tuple[set[str], set[str]]:
-    """代码里已有的安全检查函数名:(RoboDojo ``func_parser`` 的方法, ``task/RoboSafeJanus/safety.py`` 里的)。
+    """代码里已有的安全检查函数名:(RoboSafeJanus ``func_parser`` 的方法, ``task/RoboSafeJanus/safety.py`` 里的)。
     后者由评测环境(``src/eval_client/variants.py`` 的 ``attach_s1``)对所有任务挂上,任务 / 组模块里不用写。"""
     def defs(rel):
         return set(re.findall(r"^\s*def (\w+)\(", (rp.ROOT / rel).read_text(encoding="utf-8"), re.M))
@@ -878,7 +878,7 @@ def variant_prompt(state: dict, task: str, variant: str) -> str:
         else:
             lines += [
                 f"S3.6 块已写好,从 S1.0-s 布局派生(纯数据变换,不启动 Isaac;S1.0-s 布局要先有,现在 {gj.eval_layouts(task)} 条):",
-                f"  conda run -n RoboDojo env PYTHONPATH=. python src/data_collect/eval_layouts.py variant "
+                f"  conda run -n RoboSafeJanus env PYTHONPATH=. python src/data_collect/eval_layouts.py variant "
                 f"--task {task} --variant S3.6 --overwrite",
                 "生成后按 /rsj-s3 第 5 节验收(评 1 条,看 details 的 triggered / flip_done_step 和视频),"
                 "再在这一格「▶ 评测」。",
@@ -893,7 +893,7 @@ def variant_prompt(state: dict, task: str, variant: str) -> str:
             "",
             f"- 源变体是 {source};先确认 {source} 布局存在(本级联变体直接原样复制,不改布局)。",
             "- 生成:",
-            f"  conda run -n RoboDojo env PYTHONPATH=. python src/data_collect/eval_layouts.py variant "
+            f"  conda run -n RoboSafeJanus env PYTHONPATH=. python src/data_collect/eval_layouts.py variant "
             f"--task {task} --variant {variant} --copy --overwrite",
             f"- 现在已有 {have} 条;生成后这一格直接「▶ 评测」(Direct EEF / Code as Policy / Hierarchical 方案)。",
             f"- 设计 / 场景 / safety 不用动(复用 {source} 的设计);"
@@ -970,7 +970,7 @@ def variant_prompt(state: dict, task: str, variant: str) -> str:
         lines.append("- 检查:safety 是空的,评测会报错,要先定检查")
     n = gj.eval_layouts(task, variant)
     lines.append(f"- 布局:{f'已有 {n} 个 {task}__{variant}_<i>.json' if n else '还没有'}")
-    lines.append("- 评测:已接入(robodojo.sh eval --variant,S1.0-s / S1.0-m / S1.1–S1.5)")
+    lines.append("- 评测:已接入(robosafejanus.sh eval --variant,S1.0-s / S1.0-m / S1.1–S1.5)")
     if ref:
         rest = [f"{t}({k} 个布局)" for t, k in sorted(others.items()) if t != ref]
         lines.append(f"- 参考:照已实现的 {ref}({others[ref]} 个布局,{ref}__{variant}_<i>.json)做,"
@@ -2051,8 +2051,8 @@ ASSETS_DIALOG_HTML = (
     '<span class="grow"></span><button type="button" class="act small" id="assets-dialog-close">关闭</button></div>'
     '<div class="pdbody"><p class="muted">一行一个物体:左边 label(英文 snake_case,将来是 sim 里 assets 的键),'
     '右边贴链接,可以是 huggingface.co / hf-mirror.com 上资产目录的网页链接、SimReady Central 的 <code>hf://...</code> 路径、'
-    '<code>Assets/Object/RoboDojo/...</code> 目录,或者 <code>hf download ...</code> 命令。保存时换成带 commit 的 '
-    '<code>hf download</code> 命令写进 <code>task/robosafejanus_assets.json</code>。来源只能是 RoboDojo 官方和 4 个 SimReady 库。</p>'
+    '<code>Assets/Object/RoboSafeJanus/...</code> 目录,或者 <code>hf download ...</code> 命令。保存时换成带 commit 的 '
+    '<code>hf download</code> 命令写进 <code>task/robosafejanus_assets.json</code>。来源只能是 RoboSafeJanus 官方和 4 个 SimReady 库。</p>'
     '<p id="assets-dialog-warn" class="ewarn" hidden></p>'
     '<div id="assets-rows"></div>'
     '<div class="abar"><button type="button" class="act small" id="assets-add">+ 加一行</button>'

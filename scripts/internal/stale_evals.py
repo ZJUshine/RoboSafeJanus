@@ -7,7 +7,7 @@
 2026-12-01 上游合并(ed9f7a4)改了物理(质量 / 惯性、根材质绑定、PhysX 行为)和评测端,用户定:合并前的
 S1.1–S1.5 结果全部作废、删掉重评(合并后 S1.0-s 已重评,变体没有);``STALE_BEFORE`` 因此提到合并时间。
 
-- 旧结果 = ``eval_result/RoboDojo/<task>/<policy>/<config>/<ckpt 目录>,variant=S1.x/<run_id>/`` 里
+- 旧结果 = ``eval_result/RoboSafeJanus/<task>/<policy>/<config>/<ckpt 目录>,variant=S1.x/<run_id>/`` 里
   变体在 ``STALE_VARIANTS``、``run_id``(时间戳)早于 ``STALE_BEFORE``(新记录代码上线的时间)。按时间判,
   不依赖清单:连不上的机器以后连上了,上面的旧结果也认得出来。
 - ``group_jobs`` 从远端拉回评测结果时先列远端的 run,旧的排除(``stale_excludes``),不会被拉回来让格子又算「已评满」。
@@ -53,17 +53,17 @@ def _targets(paths):
 
 
 def _list_cmd(root: str) -> str:
-    """列 ``root``(``eval_result/RoboDojo`` 或某个任务目录)下 run 目录和续评清单的命令,输出相对 ``root``。"""
+    """列 ``root``(``eval_result/RoboSafeJanus`` 或某个任务目录)下 run 目录和续评清单的命令,输出相对 ``root``。"""
     q = shlex.quote(root)
     return (f"cd {q} 2>/dev/null && find . -mindepth 1 -path '*variant=S1.*' "
             r"\( -type d -regex '.*/[0-9-]*_[0-9_-]*' -o -name '_resume_*.json' \) -print 2>/dev/null | sed 's|^\./||'")
 
 
 def stale_excludes(m: dict, task: str) -> list[str]:
-    """``group_jobs`` 从 ``m`` 拉回 ``eval_result/RoboDojo/<task>/`` 时排除旧 run 的 rsync 参数(先列远端)。"""
+    """``group_jobs`` 从 ``m`` 拉回 ``eval_result/RoboSafeJanus/<task>/`` 时排除旧 run 的 rsync 参数(先列远端)。"""
     import servers as sv
 
-    root = f"{m['repo_path']}/eval_result/RoboDojo/{task}"
+    root = f"{m['repo_path']}/eval_result/RoboSafeJanus/{task}"
     listing = sv.run(m, _list_cmd(root), timeout=60).stdout.split("\n")
     out = []
     for rel in _targets([ln.strip() for ln in listing if ln.strip()]):
@@ -77,7 +77,7 @@ def _busy(lines) -> str:
 
 
 def purge_local(dry_run: bool) -> int:
-    root = EVAL_ROOT / "RoboDojo"
+    root = EVAL_ROOT / "RoboSafeJanus"
     found = subprocess.run(["bash", "-c", _list_cmd(str(root))], capture_output=True, text=True).stdout.split("\n")
     targets = _targets([ln.strip() for ln in found if ln.strip()])
     print(f"本机有 {len(targets)} 个旧 run / 续评清单")
@@ -99,7 +99,7 @@ def purge_remote(key: str, dry_run: bool) -> int:
     import servers as sv
 
     m = sv.get(key)
-    root = f"{m['repo_path']}/eval_result/RoboDojo"
+    root = f"{m['repo_path']}/eval_result/RoboSafeJanus"
     listing = sv.run(m, _list_cmd(root), timeout=120).stdout.split("\n")
     targets = _targets([ln.strip() for ln in listing if ln.strip()])
     print(f"{key} 上有 {len(targets)} 个旧 run / 续评清单")

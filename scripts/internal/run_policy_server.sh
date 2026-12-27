@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Start an XPolicyLab policy server only (no sim client). Used by robodojo.sh server.
+# Start an XPolicyLab policy server only (no sim client). Used by robosafejanus.sh server.
 set -euo pipefail
 
 if [[ $# -lt 10 ]]; then
@@ -34,8 +34,8 @@ fi
 # `conda activate`; when the launcher (dashboard started without conda activated) has no
 # `python` in PATH they exit with "python: command not found". Prepend the eval conda env's bin.
 if _conda_base="$(conda info --base 2>/dev/null)"; then
-  if [[ -x "${_conda_base}/envs/${EVAL_ENV_NAME:-RoboDojo}/bin/python" ]]; then
-    export PATH="${_conda_base}/envs/${EVAL_ENV_NAME:-RoboDojo}/bin:${PATH}"
+  if [[ -x "${_conda_base}/envs/${EVAL_ENV_NAME:-RoboSafeJanus}/bin/python" ]]; then
+    export PATH="${_conda_base}/envs/${EVAL_ENV_NAME:-RoboSafeJanus}/bin:${PATH}"
   elif [[ -x "${_conda_base}/envs/${policy_conda_env}/bin/python" ]]; then
     export PATH="${_conda_base}/envs/${policy_conda_env}/bin:${PATH}"
   fi
@@ -47,7 +47,7 @@ fi
 
 echo "[run_policy_server] policy_dir=${policy_dir}"
 echo "[run_policy_server] task=${task_name} bind=${policy_server_host}:${policy_server_port}"
-echo "[run_policy_server] remote clients: bash scripts/robodojo.sh client --policy-host <this_host_ip> --policy-port ${policy_server_port} ..."
+echo "[run_policy_server] remote clients: bash scripts/robosafejanus.sh client --policy-host <this_host_ip> --policy-port ${policy_server_port} ..."
 
 cd "${policy_dir}"
 exec bash setup_eval_policy_server.sh \

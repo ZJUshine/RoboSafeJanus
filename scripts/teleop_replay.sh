@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # 带相机重放已录制的遥操作 episode,写成 XPolicyLab HDF5。
 #   bash scripts/teleop_replay.sh <task_name> [gpu_id] [传给 src/data_collect/teleop_replay.py 的额外参数]
-# 例: bash scripts/teleop_replay.sh stack_bowls 0
+# 例: bash scripts/teleop_replay.sh heat_bread_microwave 0
 #
 # 与 collect_data.sh 一样,反复加载场景时渲染会泄漏显存(每个 episode 约 0.5 GB),因此每
-# `ROBODOJO_REPLAY_CHUNK` 条(默认 10)换一个新进程,新进程跳过 replay_info.json 中已有的 episode;
-# 卡住的块在 `ROBODOJO_REPLAY_CHUNK_TIMEOUT` 秒后被强杀。
+# `ROBOSAFEJANUS_REPLAY_CHUNK` 条(默认 10)换一个新进程,新进程跳过 replay_info.json 中已有的 episode;
+# 卡住的块在 `ROBOSAFEJANUS_REPLAY_CHUNK_TIMEOUT` 秒后被强杀。
 set -euo pipefail
 
 PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -18,24 +18,24 @@ gpu_id=${2:-0}
 shift $(( $# < 2 ? $# : 2 ))
 
 if ! command -v python >/dev/null 2>&1; then
-  echo "[teleop_replay] 'python' not found; activate the sim env first: conda activate RoboDojo" >&2
+  echo "[teleop_replay] 'python' not found; activate the sim env first: conda activate RoboSafeJanus" >&2
   exit 1
 fi
 
-if [[ "${ROBODOJO_ALLOW_NGX_FAIL:-0}" != "1" ]]; then
+if [[ "${ROBOSAFEJANUS_ALLOW_NGX_FAIL:-0}" != "1" ]]; then
   ngx_rc=0
   python "${PROJECT_ROOT}/scripts/internal/check_ngx.py" --quiet || ngx_rc=$?
   if [[ "$ngx_rc" == "1" ]]; then
-    echo "[teleop_replay] NGX 不可用,已阻止本次重放(图像会糊)。修好后重跑;确认要无视设 ROBODOJO_ALLOW_NGX_FAIL=1" >&2
+    echo "[teleop_replay] NGX 不可用,已阻止本次重放(图像会糊)。修好后重跑;确认要无视设 ROBOSAFEJANUS_ALLOW_NGX_FAIL=1" >&2
     exit 125
   fi
 fi
 
-chunk=${ROBODOJO_REPLAY_CHUNK:-10}
-chunk_timeout=${ROBODOJO_REPLAY_CHUNK_TIMEOUT:-$(( chunk * 180 + 300 ))}
-idle_timeout=${ROBODOJO_COLLECT_IDLE_TIMEOUT:-600}
-first_idle=${ROBODOJO_COLLECT_FIRST_IDLE:-1200}
-fatal_grace=${ROBODOJO_COLLECT_FATAL_GRACE:-120}
+chunk=${ROBOSAFEJANUS_REPLAY_CHUNK:-10}
+chunk_timeout=${ROBOSAFEJANUS_REPLAY_CHUNK_TIMEOUT:-$(( chunk * 180 + 300 ))}
+idle_timeout=${ROBOSAFEJANUS_COLLECT_IDLE_TIMEOUT:-600}
+first_idle=${ROBOSAFEJANUS_COLLECT_FIRST_IDLE:-1200}
+fatal_grace=${ROBOSAFEJANUS_COLLECT_FATAL_GRACE:-120}
 
 # 从额外参数中解析输出目录和配置名,用于定位 <config>_teleop 目录
 save_dir=$(python src/data_collect/benchmark_layout.py --root hdf5)
@@ -100,7 +100,7 @@ while :; do
   PYTHONWARNINGS=ignore::UserWarning python -u scripts/internal/proc_watchdog.py --label replay_watchdog \
     --progress '\[replay\] ' --idle "${idle_timeout}" --first-idle "${first_idle}" \
     --fatal-grace "${fatal_grace}" --timeout "${chunk_timeout}" \
-    --fatal-now "${ROBODOJO_COLLECT_FATAL_NOW-Failed to create NGX context}" -- \
+    --fatal-now "${ROBOSAFEJANUS_COLLECT_FATAL_NOW-Failed to create NGX context}" -- \
     python -u src/data_collect/teleop_replay.py \
     --task_name "${task_name}" \
     --enable_cameras \

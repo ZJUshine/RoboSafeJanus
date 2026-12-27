@@ -23,7 +23,7 @@ sys.path.insert(0, str(ROOT))
 
 from src.eval_client import eval_errors  # noqa: E402
 
-RESULT_ROOT = ROOT / "eval_result" / "RoboDojo"
+RESULT_ROOT = ROOT / "eval_result" / "RoboSafeJanus"
 DIR_RE = re.compile(r"^(\d+)_ckpt_name=(.+),action_type=([^,]+)(?:,variant=(.+))?$")
 RUN_TIME_RE = re.compile(r"^(\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2})")
 

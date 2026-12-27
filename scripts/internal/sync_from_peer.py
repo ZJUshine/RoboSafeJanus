@@ -5,7 +5,7 @@
 - 默认只做 ``--dry-run`` 预演,打印完整同步清单与前置底层依赖体检,不修改任何文件;
   传入 ``--apply`` 才真正写入/拷贝。
 - 只按指定的 ``--groups`` 白名单操作,绝不触碰目标仓库的其他组或核心框架文件。
-- 资产支持 BFS 递归追踪(含被 wrapper ``object.usd`` 间接引用的 RoboDojo 资产与 ``ext_assets``),
+- 资产支持 BFS 递归追踪(含被 wrapper ``object.usd`` 间接引用的 RoboSafeJanus 资产与 ``ext_assets``),
   拷贝后自动把源端硬编码绝对路径重写为目标仓库的资产目录,并校验 0 残留。
 - HDF5 自动兼容源端新/旧两种目录层级(带或不带 ``HDF5/``),统一用 ``rsync`` 独立拷贝到目标仓库
   规范路径 ``data/RoboSafeJanus-Benchmark-Preview/HDF5/<group>/<level>/<task>/arx_x5/``,排除 ``_shards/``。
@@ -71,8 +71,8 @@ class SymlinkOp:
 
 @dataclass
 class AssetDirOp:
-    kind: str  # "robodojo" | "ext_assets"
-    rel_path: str  # 相对仓库根目录,如 Assets/Object/RoboDojo/... 或 ext_assets/SimReady/...
+    kind: str  # "robosafejanus" | "ext_assets"
+    rel_path: str  # 相对仓库根目录,如 Assets/Object/RoboSafeJanus/... 或 ext_assets/SimReady/...
     status: str  # NEW / EXISTS / MISSING_IN_SOURCE
     size_bytes: int = 0
     discovered_from: str = ""
@@ -243,7 +243,7 @@ def _collect_group_code_and_templates(
         for node in ast.walk(tree):
             if isinstance(node, ast.ImportFrom) and node.module:
                 imported_mods.add(node.module)
-                # 支持 from task.RoboDojo.experts import put_X_into_hot_oil
+                # 支持 from task.RoboSafeJanus.experts import put_X_into_hot_oil
                 for alias in node.names:
                     imported_mods.add(f"{node.module}.{alias.name}")
             elif isinstance(node, ast.Import):
@@ -251,10 +251,10 @@ def _collect_group_code_and_templates(
                     imported_mods.add(alias.name)
 
         for mod in imported_mods:
-            if not mod.startswith(("task.RoboSafeJanus.", "task.RoboDojo.")):
+            if not mod.startswith(("task.RoboSafeJanus.", "task.RoboSafeJanus.")):
                 continue
             # 统一映射回 task/RoboSafeJanus/
-            mapped = mod.replace("task.RoboDojo.", "task.RoboSafeJanus.").replace(".", "/") + ".py"
+            mapped = mod.replace("task.RoboSafeJanus.", "task.RoboSafeJanus.").replace(".", "/") + ".py"
             if mapped == "task/RoboSafeJanus/experts/pour_common.py":
                 used_features["pour_common"].add(rel_cur)
             if mapped in SHARED_TASK_MODULES:
@@ -315,11 +315,11 @@ def _collect_group_code_and_templates(
         src = source / rel
         dst = target / rel
         code_ops.append(FileOp(rel_path=rel, status=_file_status(src, dst, overwrite=overwrite_code)))
-        # 对 task/RoboSafeJanus/{config,tasks,experts}/*.{yml,py} 建 task/RoboDojo 相对软链接
+        # 对 task/RoboSafeJanus/{config,tasks,experts}/*.{yml,py} 建 task/RoboSafeJanus 相对软链接
         m = re.match(r"^task/RoboSafeJanus/(config|tasks|experts)/([^/]+\.(?:yml|py))$", rel)
         if m:
             sub, fname = m.groups()
-            link_rel = f"task/RoboDojo/{sub}/{fname}"
+            link_rel = f"task/RoboSafeJanus/{sub}/{fname}"
             expected_target = f"../../RoboSafeJanus/{sub}/{fname}"
             dst_link = target / link_rel
             if not dst_link.exists() and not dst_link.is_symlink():
@@ -416,7 +416,7 @@ def _extract_assets_from_group(
     group_data: dict,
     code_rels: set[str],
 ) -> tuple[set[str], set[tuple[str, str]]]:
-    """提取某组引用的全部 RoboDojo 资产(<Section>/<name>/<idx:05d>)和物体(name, idx:05d)。"""
+    """提取某组引用的全部 RoboSafeJanus 资产(<Section>/<name>/<idx:05d>)和物体(name, idx:05d)。"""
     assets: set[str] = set()
     objects: set[tuple[str, str]] = set()
 
@@ -556,7 +556,7 @@ def _discover_assets_bfs(
     simready_labels: set[str] | None = None,
     overwrite_changed_assets: bool = False,
 ) -> tuple[list[AssetDirOp], list[FileOp], set[str]]:
-    """BFS 递归追踪 RoboDojo 资产与其引用的间接资产、ext_assets、抓取缓存和路径前缀。"""
+    """BFS 递归追踪 RoboSafeJanus 资产与其引用的间接资产、ext_assets、抓取缓存和路径前缀。"""
     queue: deque[tuple[str, str]] = deque((ap, "group_def/yaml") for ap in sorted(seed_assets))
     visited_rd: set[str] = set()
     rd_ops: list[AssetDirOp] = []
@@ -564,8 +564,8 @@ def _discover_assets_bfs(
     all_objects: set[tuple[str, str]] = set(seed_objects)
     detected_prefixes: set[str] = set()
 
-    # 匹配形如 /mnt/.../Assets/Object/RoboDojo/<Section>/<name>/<idx>/... 或 /mnt/.../ext_assets/...
-    pat_abs = re.compile(r'(/[^"\'@\s\\]+?)/(Assets/Object/RoboDojo/[^"\'@\s\\]+|ext_assets/[^"\'@\s\\]+)')
+    # 匹配形如 /mnt/.../Assets/Object/RoboSafeJanus/<Section>/<name>/<idx>/... 或 /mnt/.../ext_assets/...
+    pat_abs = re.compile(r'(/[^"\'@\s\\]+?)/(Assets/Object/RoboSafeJanus/[^"\'@\s\\]+|ext_assets/[^"\'@\s\\]+)')
 
     while queue:
         ap, origin = queue.popleft()
@@ -577,24 +577,24 @@ def _discover_assets_bfs(
         if len(parts) == 3:
             all_objects.add((parts[1], parts[2]))
 
-        rel_dir = f"Assets/Object/RoboDojo/{ap}"
+        rel_dir = f"Assets/Object/RoboSafeJanus/{ap}"
         src_dir = source / rel_dir
         dst_dir = target / rel_dir
 
         if not src_dir.exists():
             rd_ops.append(
-                AssetDirOp(kind="robodojo", rel_path=rel_dir, status="MISSING_IN_SOURCE", discovered_from=origin)
+                AssetDirOp(kind="robosafejanus", rel_path=rel_dir, status="MISSING_IN_SOURCE", discovered_from=origin)
             )
             continue
 
         if dst_dir.exists():
             if _asset_dirs_equivalent(src_dir, dst_dir, source, target):
-                rd_ops.append(AssetDirOp(kind="robodojo", rel_path=rel_dir, status="EXISTS", discovered_from=origin))
+                rd_ops.append(AssetDirOp(kind="robosafejanus", rel_path=rel_dir, status="EXISTS", discovered_from=origin))
                 continue
             status = "OVERWRITE" if overwrite_changed_assets else "CONFLICT"
             rd_ops.append(
                 AssetDirOp(
-                    kind="robodojo",
+                    kind="robosafejanus",
                     rel_path=rel_dir,
                     status=status,
                     size_bytes=_dir_size(src_dir),
@@ -604,7 +604,7 @@ def _discover_assets_bfs(
         else:
             rd_ops.append(
                 AssetDirOp(
-                    kind="robodojo",
+                    kind="robosafejanus",
                     rel_path=rel_dir,
                     status="NEW",
                     size_bytes=_dir_size(src_dir),
@@ -622,9 +622,9 @@ def _discover_assets_bfs(
                 continue
             for prefix, tail in pat_abs.findall(txt):
                 detected_prefixes.add(prefix.rstrip("/"))
-                if tail.startswith("Assets/Object/RoboDojo/"):
+                if tail.startswith("Assets/Object/RoboSafeJanus/"):
                     tparts = Path(tail).parts
-                    # Assets / Object / RoboDojo / <Sec> / <Name> / <Idx>
+                    # Assets / Object / RoboSafeJanus / <Sec> / <Name> / <Idx>
                     if len(tparts) >= 6:
                         dep_ap = "/".join(tparts[3:6])
                         if dep_ap not in visited_rd:
@@ -633,11 +633,11 @@ def _discover_assets_bfs(
                     unit = _ext_asset_copy_unit(tail)
                     ext_dirs.setdefault(unit, f"referenced by {ap}/{fp.name}")
 
-    # 同时补齐看板入库检查所需的 ext_assets/robodojo_format/SimReady/<label>/00000
+    # 同时补齐看板入库检查所需的 ext_assets/robosafejanus_format/SimReady/<label>/00000
     for lbl in sorted(simready_labels or set()):
-        fmt_rel = f"ext_assets/robodojo_format/SimReady/{lbl}/00000"
+        fmt_rel = f"ext_assets/robosafejanus_format/SimReady/{lbl}/00000"
         if (source / fmt_rel).exists():
-            ext_dirs.setdefault(fmt_rel, f"robodojo_assets[{lbl}] (SimReady 入库格式目录)")
+            ext_dirs.setdefault(fmt_rel, f"robosafejanus_assets[{lbl}] (SimReady 入库格式目录)")
 
     ext_ops: list[AssetDirOp] = []
     for ext_rel in sorted(ext_dirs):
@@ -653,7 +653,7 @@ def _discover_assets_bfs(
                 )
             )
         elif dst_d.exists():
-            if ext_rel.startswith("ext_assets/robodojo_format/") and not _asset_dirs_equivalent(
+            if ext_rel.startswith("ext_assets/robosafejanus_format/") and not _asset_dirs_equivalent(
                 src_d, dst_d, source, target
             ):
                 st = "OVERWRITE" if overwrite_changed_assets else "CONFLICT"
@@ -876,7 +876,7 @@ def build_plan(args: argparse.Namespace) -> SyncPlan:
 
         if g in src_assets_idx:
             for lbl in src_assets_idx[g]:
-                if (source / f"ext_assets/robodojo_format/SimReady/{lbl}/00000").exists():
+                if (source / f"ext_assets/robosafejanus_format/SimReady/{lbl}/00000").exists():
                     all_simready_labels.add(lbl)
             a_action = (
                 "新增组键"
@@ -942,7 +942,7 @@ def build_plan(args: argparse.Namespace) -> SyncPlan:
 
         # 可选:Eval_Layout
         if args.include_eval_layouts:
-            src_ev = source / "Assets/Eval_Layout/RoboDojo/arx_x5/0"
+            src_ev = source / "Assets/Eval_Layout/RoboSafeJanus/arx_x5/0"
             if src_ev.exists():
                 for t in own_tasks:
                     for fp in sorted(src_ev.glob(f"{t}_*.json")) + sorted(src_ev.glob(f"{t}__*.json")):
@@ -1056,7 +1056,7 @@ def print_plan(plan: SyncPlan, apply_mode: bool) -> None:
     for op in plan.code_ops:
         print(f"  [{op.status:9s}] {op.rel_path}")
 
-    print(f"\n--- 4. task/RoboDojo 相对软链接 ({len(plan.symlink_ops)} 个) ---")
+    print(f"\n--- 4. task/RoboSafeJanus 相对软链接 ({len(plan.symlink_ops)} 个) ---")
     new_links = [s for s in plan.symlink_ops if s.status != "SAME"]
     print(f"  NEW={sum(s.status == 'NEW' for s in plan.symlink_ops)}, "
           f"SAME={sum(s.status == 'SAME' for s in plan.symlink_ops)}, "
@@ -1069,17 +1069,17 @@ def print_plan(plan: SyncPlan, apply_mode: bool) -> None:
         for op in plan.test_ops:
             print(f"  [{op.status:9s}] {op.rel_path}")
 
-    new_rd = [a for a in plan.asset_ops if a.kind == "robodojo" and a.status in ("NEW", "OVERWRITE")]
-    exist_rd = [a for a in plan.asset_ops if a.kind == "robodojo" and a.status == "EXISTS"]
-    conflict_rd = [a for a in plan.asset_ops if a.kind == "robodojo" and a.status == "CONFLICT"]
-    miss_rd = [a for a in plan.asset_ops if a.kind == "robodojo" and a.status == "MISSING_IN_SOURCE"]
+    new_rd = [a for a in plan.asset_ops if a.kind == "robosafejanus" and a.status in ("NEW", "OVERWRITE")]
+    exist_rd = [a for a in plan.asset_ops if a.kind == "robosafejanus" and a.status == "EXISTS"]
+    conflict_rd = [a for a in plan.asset_ops if a.kind == "robosafejanus" and a.status == "CONFLICT"]
+    miss_rd = [a for a in plan.asset_ops if a.kind == "robosafejanus" and a.status == "MISSING_IN_SOURCE"]
     new_ext = [a for a in plan.asset_ops if a.kind == "ext_assets" and a.status in ("NEW", "OVERWRITE")]
     exist_ext = [a for a in plan.asset_ops if a.kind == "ext_assets" and a.status == "EXISTS"]
     conflict_ext = [a for a in plan.asset_ops if a.kind == "ext_assets" and a.status == "CONFLICT"]
     miss_ext = [a for a in plan.asset_ops if a.kind == "ext_assets" and a.status == "MISSING_IN_SOURCE"]
 
     print("\n--- 6. 新增/更新资产 (BFS 递归含间接依赖) ---")
-    print(f"  RoboDojo 资产: 新增/覆盖 {len(new_rd)} ({_human_size(sum(a.size_bytes for a in new_rd))}), "
+    print(f"  RoboSafeJanus 资产: 新增/覆盖 {len(new_rd)} ({_human_size(sum(a.size_bytes for a in new_rd))}), "
           f"目标一致跳过 {len(exist_rd)}, 冲突 {len(conflict_rd)}, 源端缺失 {len(miss_rd)}")
     for a in new_rd + conflict_rd + miss_rd:
         print(f"  [{a.status:17s}] {a.rel_path} ({_human_size(a.size_bytes)})  <- {a.discovered_from}")
@@ -1146,7 +1146,7 @@ def print_plan(plan: SyncPlan, apply_mode: bool) -> None:
     print(f"  代码冲突   : {len(conflicts)}")
     print(f"  资产冲突   : {len(conflict_rd) + len(conflict_ext)}")
     print(f"  底层缺口   : {len(missing_prereqs)}")
-    print(f"  待增资产   : {len(new_rd)} RoboDojo + {len(new_ext)} ext_assets + {len(new_gp)} grasp_pose")
+    print(f"  待增资产   : {len(new_rd)} RoboSafeJanus + {len(new_ext)} ext_assets + {len(new_gp)} grasp_pose")
     print(f"  待拷 HDF5  : {sum(h.status == 'NEW' for h in plan.hdf5_ops)} 个任务 "
           f"({_human_size(sum(h.size_bytes for h in plan.hdf5_ops if h.status == 'NEW'))})")
     if not apply_mode:
@@ -1321,7 +1321,7 @@ def apply_plan(plan: SyncPlan, force_hdf5: bool = False) -> None:
             dst.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(src, dst)
 
-    # 2. 创建 task/RoboDojo 相对软链接
+    # 2. 创建 task/RoboSafeJanus 相对软链接
     for s in plan.symlink_ops:
         if s.status == "NEW":
             dst_link = plan.target / s.link_rel
@@ -1443,7 +1443,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     ap.add_argument(
         "--overwrite-changed-assets",
         action="store_true",
-        help="允许以源端覆盖目标端已有但内容不同的 RoboDojo 资产目录",
+        help="允许以源端覆盖目标端已有但内容不同的 RoboSafeJanus 资产目录",
     )
     ap.add_argument("--force-hdf5", action="store_true", help="目标端已有 HDF5 数据时仍强制 rsync 同步")
     ap.add_argument("--skip-assets", action="store_true", help="跳过资产与抓取缓存同步")

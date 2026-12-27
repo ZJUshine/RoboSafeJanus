@@ -90,4 +90,4 @@ def build(directory):
 
 
 if __name__ == "__main__":
-    build(Path(__file__).resolve().parents[2] / "Assets/Object/RoboDojo/Geometry/electric_stove/00000")
+    build(Path(__file__).resolve().parents[2] / "Assets/Object/RoboSafeJanus/Geometry/electric_stove/00000")

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check whether local RoboDojo Assets match the latest version on Hugging Face.
+"""Check whether local RoboSafeJanus Assets match the latest version on Hugging Face.
 
 Git clones are compared by the Assets subtree ID so unrelated dataset changes
 do not trigger a warning. Other installations are compared by ASSET_VERSION.json.
@@ -45,7 +45,7 @@ def _http_get_json(url: str, timeout: float) -> tuple[Any | None, int | None, st
         url,
         headers={
             "Accept": "application/json",
-            "User-Agent": "RoboDojo-AssetVersionCheck/1.0",
+            "User-Agent": "RoboSafeJanus-AssetVersionCheck/1.0",
         },
     )
     try:
@@ -88,7 +88,7 @@ def read_local_version_manifest(real_assets_dir: Path) -> dict[str, Any] | None:
 
 def is_managed_asset_cache(assets_dir: Path, root_dir: Path) -> bool:
     """Return True when `assets_dir` is the symlink managed by `scripts/init_assets.sh`."""
-    expected_assets = Path(os.path.realpath(root_dir / ".cache" / "robodojo_assets_repo" / "Assets"))
+    expected_assets = Path(os.path.realpath(root_dir / ".cache" / "robosafejanus_assets_repo" / "Assets"))
     return assets_dir.is_symlink() and Path(os.path.realpath(assets_dir)) == expected_assets
 
 
@@ -104,7 +104,7 @@ def detect_hf_git_assets_repo(
     if not (repo_dir / ".git").exists():
         return None
 
-    expected_cache = Path(os.path.realpath(root_dir / ".cache" / "robodojo_assets_repo"))
+    expected_cache = Path(os.path.realpath(root_dir / ".cache" / "robosafejanus_assets_repo"))
     origin_url = _run_git(repo_dir, "config", "--get", "remote.origin.url") or ""
     is_default_cache = Path(os.path.realpath(repo_dir)) == expected_cache
     matches_hf_repo = hf_repo_id.lower() in origin_url.lower()
@@ -204,11 +204,11 @@ def check_assets_version(
     repo_id = (hf_repo_id or default_repo_id).strip("/")
     revision = (hf_revision or default_revision).strip()
 
-    if os.environ.get("ROBODOJO_SKIP_ASSET_CHECK") == "1":
+    if os.environ.get("ROBOSAFEJANUS_SKIP_ASSET_CHECK") == "1":
         return {
             "status": "skipped",
             "method": "none",
-            "reason": "ROBODOJO_SKIP_ASSET_CHECK=1",
+            "reason": "ROBOSAFEJANUS_SKIP_ASSET_CHECK=1",
             "assets_path": str(assets),
         }
 
@@ -227,7 +227,7 @@ def check_assets_version(
 
     git_info = detect_hf_git_assets_repo(real_assets, root, repo_id)
     if git_info is not None:
-        if (real_assets.parent / ".git" / "robodojo-assets-incomplete").exists():
+        if (real_assets.parent / ".git" / "robosafejanus-assets-incomplete").exists():
             if managed_cache:
                 incomplete_msg = "Assets installation is incomplete. Retry with `bash scripts/init_assets.sh --update`."
             else:
@@ -344,7 +344,7 @@ def format_red_warning(result: dict[str, Any]) -> str | None:
         return (
             f"\n{RED_BOLD}"
             f"========================================================================\n"
-            f"[WARNING] RoboDojo Assets directory is missing!\n"
+            f"[WARNING] RoboSafeJanus Assets directory is missing!\n"
             f"  Expected path  : {result.get('assets_path')}\n"
             f"  Action         : Run `bash scripts/init_assets.sh` to download Assets\n"
             f"========================================================================\n"
@@ -367,7 +367,7 @@ def format_red_warning(result: dict[str, Any]) -> str | None:
     )
     lines = [
         f"\n{RED_BOLD}========================================================================",
-        "[WARNING] Local RoboDojo Assets is NOT the latest Hugging Face version!",
+        "[WARNING] Local RoboSafeJanus Assets is NOT the latest Hugging Face version!",
         f"  Assets path    : {result.get('assets_path')}",
         f"  Check method   : {result.get('method')} ({result.get('hf_repo')})",
         f"  Local version  : {local_desc}",
@@ -383,7 +383,7 @@ def format_red_warning(result: dict[str, Any]) -> str | None:
     lines.extend(
         [
             action_line,
-            "  Skip check     : ROBODOJO_SKIP_ASSET_CHECK=1",
+            "  Skip check     : ROBOSAFEJANUS_SKIP_ASSET_CHECK=1",
             f"========================================================================{RESET}\n",
         ]
     )
@@ -391,13 +391,13 @@ def format_red_warning(result: dict[str, Any]) -> str | None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Check local RoboDojo Assets version against Hugging Face.")
-    parser.add_argument("--root-dir", type=Path, default=_repo_root_default(), help="RoboDojo repository root.")
+    parser = argparse.ArgumentParser(description="Check local RoboSafeJanus Assets version against Hugging Face.")
+    parser.add_argument("--root-dir", type=Path, default=_repo_root_default(), help="RoboSafeJanus repository root.")
     parser.add_argument("--assets-dir", type=Path, default=None, help="Assets directory (default: <root-dir>/Assets).")
     parser.add_argument(
         "--timeout",
         type=float,
-        default=float(os.environ.get("ROBODOJO_ASSET_CHECK_TIMEOUT", DEFAULT_TIMEOUT_SEC)),
+        default=float(os.environ.get("ROBOSAFEJANUS_ASSET_CHECK_TIMEOUT", DEFAULT_TIMEOUT_SEC)),
         help="HTTP timeout in seconds (default: 3).",
     )
     parser.add_argument("--json", action="store_true", help="Print JSON result to stdout.")

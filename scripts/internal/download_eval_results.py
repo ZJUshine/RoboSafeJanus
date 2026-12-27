@@ -4,7 +4,7 @@
 手动用的找回工具,不在评测流程里(2026-12-09 起远端评测数据评完直接 rsync 回本机,不再经 ModelScope 中转):
 本机评测结果被清理 / 丢文件时,用它从归档仓库把文件取回来。只下本机已有的 run(``_result.json`` 还在)里
 缺的 / 大小不同的文件:远端布局 ``<task>/<variant>/<policy>/<run_id>/<name>`` 对应本机
-``eval_result/RoboDojo/<task>/<policy>/<config>/<ckpt 目录>/<run_id>/<name>``。先下到
+``eval_result/RoboSafeJanus/<task>/<policy>/<config>/<ckpt 目录>/<run_id>/<name>``。先下到
 ``data/.cache/eval_download/``,下全了再挪进 run 目录;中断后再跑会续下。最后一行 ``pending=`` / ``missing=``
 给 ``group_jobs`` 解析。
 

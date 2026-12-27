@@ -30,7 +30,7 @@ SSH_OPTS = ("-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "ServerAlive
 # (24G→1, 48G→3, 84/96G→5)。2026-12-18 改:之前按 12 GB 给 24G 卡开 2 个 worker,显存挤爆后 Vulkan 渲染失败,
 # 采出整条全黑的 episode(judgement 上 start_microwave episode 64–66)。
 WORKER_GIB = 16
-CODE_DIRS = ("env", "env_cfg", "task", "src", "utils", "scripts")  # 采集 / 评测要同步过去的代码(RoboDojo 自有部分)
+CODE_DIRS = ("env", "env_cfg", "task", "src", "utils", "scripts")  # 采集 / 评测要同步过去的代码(RoboSafeJanus 自有部分)
 
 
 class ServerError(Exception):

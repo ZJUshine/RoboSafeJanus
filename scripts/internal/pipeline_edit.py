@@ -99,8 +99,8 @@ def _group_modules(path: Path, kind: str) -> list[str]:
     if not path.exists():
         return []
     text = path.read_text(encoding="utf-8")
-    names = set(re.findall(rf"task\.RoboDojo\.{kind}\.(\w+)", text))
-    names |= set(re.findall(rf"from task\.RoboDojo\.{kind} import (\w+)", text))
+    names = set(re.findall(rf"task\.RoboSafeJanus\.{kind}\.(\w+)", text))
+    names |= set(re.findall(rf"from task\.RoboSafeJanus\.{kind} import (\w+)", text))
     names = {n for n in names if n.split("_").count("X") == 1}
     return [f"task/RoboSafeJanus/{kind}/{n}.py" for n in sorted(names)]
 
@@ -436,22 +436,22 @@ def _resolve_revision(repo: str, rev: str) -> str:
 
 
 def _command(repo: str, rev: str, folder: str) -> str:
-    local = ("robodojo" if repo == rp.ROBODOJO_REPO else "simready") + f"-assets-{rev[:8]}"
+    local = ("robosafejanus" if repo == rp.ROBOSAFEJANUS_REPO else "simready") + f"-assets-{rev[:8]}"
     return f"hf download {repo} --repo-type dataset --revision {rev} --include '{folder}/*' --local-dir {local}"
 
 
 def _asset_dir(repo: str, path: str) -> str:
     parts = [x for x in path.strip("/").split("/") if x]
-    if repo == rp.ROBODOJO_REPO:  # Assets/Object/RoboDojo/<类型>/<名字>/<编号>
-        if len(parts) < 6 or parts[:3] != ["Assets", "Object", "RoboDojo"]:
-            raise EditError("RoboDojo 官方的链接要指到具体模型目录,如 Assets/Object/RoboDojo/Rigid/bread/00000")
+    if repo == rp.ROBOSAFEJANUS_REPO:  # Assets/Object/RoboSafeJanus/<类型>/<名字>/<编号>
+        if len(parts) < 6 or parts[:3] != ["Assets", "Object", "RoboSafeJanus"]:
+            raise EditError("RoboSafeJanus 官方的链接要指到具体模型目录,如 Assets/Object/RoboSafeJanus/Rigid/bread/00000")
         return "/".join(parts[:6])
     if not parts:
         raise EditError("链接里没有资产目录")
     return parts[0]  # SimReady 库:第一级目录就是一个资产(如 D00738、food_egg_chicken_b03)
 
 
-def link_to_command(link: str, robodojo_rev: str | None) -> str:
+def link_to_command(link: str, robosafejanus_rev: str | None) -> str:
     """把用户贴的链接换成 ``hf download`` 命令;已经是命令时只检查格式。不合规时抛 ``EditError``。"""
     link = link.strip()
     if link.startswith("hf download"):
@@ -462,7 +462,7 @@ def link_to_command(link: str, robodojo_rev: str | None) -> str:
         opt = {k: args[i + 1] for i, k in enumerate(args[:-1]) if k.startswith("--")}
         repo = args[2] if len(args) > 2 else ""
         if repo not in ALLOWED_REPOS:
-            raise EditError(f"来源 {repo or '(空)'} 不允许(只能是 RoboDojo 官方和 4 个 SimReady 库)")
+            raise EditError(f"来源 {repo or '(空)'} 不允许(只能是 RoboSafeJanus 官方和 4 个 SimReady 库)")
         if opt.get("--repo-type") != "dataset" or not SHA_RE.fullmatch(opt.get("--revision", "")) \
                 or not opt.get("--include"):
             raise EditError("命令要带 --repo-type dataset、--revision <40 位 commit> 和 --include '<目录>/*'")
@@ -472,15 +472,15 @@ def link_to_command(link: str, robodojo_rev: str | None) -> str:
     if m:
         repo, rev, path = m.groups()
         if repo not in ALLOWED_REPOS:
-            raise EditError(f"来源 {repo} 不允许(只能是 RoboDojo 官方和 4 个 SimReady 库)")
+            raise EditError(f"来源 {repo} 不允许(只能是 RoboSafeJanus 官方和 4 个 SimReady 库)")
         folder = _asset_dir(repo, path)
         return _command(repo, rev if SHA_RE.fullmatch(rev) else _resolve_revision(repo, rev), folder)
-    if link.startswith("Assets/Object/RoboDojo/"):
-        if not robodojo_rev:
-            raise EditError("不知道 RoboDojo 官方用哪个 revision:贴完整的 huggingface 链接或 hf download 命令")
-        return _command(rp.ROBODOJO_REPO, robodojo_rev, _asset_dir(rp.ROBODOJO_REPO, link))
+    if link.startswith("Assets/Object/RoboSafeJanus/"):
+        if not robosafejanus_rev:
+            raise EditError("不知道 RoboSafeJanus 官方用哪个 revision:贴完整的 huggingface 链接或 hf download 命令")
+        return _command(rp.ROBOSAFEJANUS_REPO, robosafejanus_rev, _asset_dir(rp.ROBOSAFEJANUS_REPO, link))
     raise EditError("认不出这个链接:贴 huggingface.co / hf-mirror.com 上资产目录的网页链接、SimReady Central 的 "
-                    "hf://... 路径、Assets/Object/RoboDojo/... 目录或 hf download 命令")
+                    "hf://... 路径、Assets/Object/RoboSafeJanus/... 目录或 hf download 命令")
 
 
 def describe_command(cmd: str) -> str:
@@ -490,7 +490,7 @@ def describe_command(cmd: str) -> str:
         return ""
     opt = {k: args[i + 1] for i, k in enumerate(args[:-1]) if k.startswith("--")}
     repo = args[2] if len(args) > 2 else ""
-    kind = "RoboDojo 官方" if repo == rp.ROBODOJO_REPO else f"SimReady · {repo.split('/')[0]}"
+    kind = "RoboSafeJanus 官方" if repo == rp.ROBOSAFEJANUS_REPO else f"SimReady · {repo.split('/')[0]}"
     return f"{kind} · {opt.get('--include', '').rstrip('*').rstrip('/')} · {opt.get('--revision', '')[:8]}"
 
 
@@ -537,8 +537,8 @@ def assets_save(group: str, rows: list, version: str, dry_run: bool = False) -> 
     try:
         import asset_candidates
 
-        rd_rev = asset_candidates.robodojo_revision(data)
-    except Exception:  # noqa: BLE001 - 只是给 Assets/Object/RoboDojo/... 补 revision
+        rd_rev = asset_candidates.robosafejanus_revision(data)
+    except Exception:  # noqa: BLE001 - 只是给 Assets/Object/RoboSafeJanus/... 补 revision
         rd_rev = None
     out, errors, new = [], {}, {}
     for i, row in enumerate(rows):
@@ -558,9 +558,9 @@ def assets_save(group: str, rows: list, version: str, dry_run: bool = False) -> 
                 continue
             cmd = old[label] if old.get(label) == link else link_to_command(link, rd_rev)
             repo = shlex.split(cmd)[2]
-            if repo != rp.ROBODOJO_REPO:  # 同一个 label 在别的组也用 SimReady 时必须是同一个模型
+            if repo != rp.ROBOSAFEJANUS_REPO:  # 同一个 label 在别的组也用 SimReady 时必须是同一个模型
                 clash = [g for g, s in data.items() if g != group and isinstance(s, dict) and s.get(label)
-                         and s[label] != cmd and shlex.split(s[label])[2:3] != [rp.ROBODOJO_REPO]]
+                         and s[label] != cmd and shlex.split(s[label])[2:3] != [rp.ROBOSAFEJANUS_REPO]]
                 if clash:
                     raise EditError(f"{', '.join(clash)} 组的 {label} 用的是另一个 SimReady 模型(挂进 Assets 都叫 "
                                     f"SimReady_{label},会冲突):用同一个链接,或者换个 label 名")

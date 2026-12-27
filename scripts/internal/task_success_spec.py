@@ -133,7 +133,7 @@ def _stubbed_imports():
                 sys.modules[name] = module
 
 
-def run_reward_calls(task: str, benchmark: str = "RoboDojo") -> tuple[Recorder, type]:
+def run_reward_calls(task: str, benchmark: str = "RoboSafeJanus") -> tuple[Recorder, type]:
     """调用任务类的 ``run_reward``,返回记录器和任务类。"""
     methods = _wrapper_methods()
     with _stubbed_imports():
@@ -223,7 +223,7 @@ def main() -> int:
 
     base = load_tasks()
     where = {t: (g, lv) for g, levels in base.items() for lv in LEVELS for t in levels.get(lv, {})}
-    implemented = {t for t in where if (ROOT_DIR / "task" / "RoboDojo" / "tasks" / f"{t}.py").exists()}
+    implemented = {t for t in where if (ROOT_DIR / "task" / "RoboSafeJanus" / "tasks" / f"{t}.py").exists()}
     names = {t.strip() for t in (args.task or "").split(",") if t.strip()}
     groups = {g.strip() for g in (args.group or "").split(",") if g.strip()}
     selected = sorted(t for t in implemented if args.all or t in names or where[t][0] in groups)

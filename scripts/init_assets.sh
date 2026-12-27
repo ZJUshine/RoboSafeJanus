@@ -11,10 +11,10 @@ error() { echo -e "\e[1;31m[ERROR] $*\e[0m"; exit 1; }
 
 # Asset source (ASSET_SOURCE):
 #   modelscope (default): private dataset zjushine/RoboSafeJanus-Asset-Preview, which holds the
-#       RoboDojo Assets plus the RoboSafeJanus changes (ARX X5 official joint limits,
+#       RoboSafeJanus Assets plus the RoboSafeJanus changes (ARX X5 official joint limits,
 #       eval layouts, extra objects). Needs `modelscope login --token <token>` first.
-#   hf: upstream RoboDojo assets on Hugging Face (without the RoboSafeJanus changes):
-#       hf://datasets/RoboDojo-Benchmark/RoboDojo/Assets/
+#   hf: upstream RoboSafeJanus assets on Hugging Face (without the RoboSafeJanus changes):
+#       hf://datasets/RoboSafeJanus-Benchmark/RoboSafeJanus/Assets/
 ASSET_SOURCE="${ASSET_SOURCE:-modelscope}"
 MS_REPO_ID="${MS_ASSET_REPO_ID:-${MS_REPO_ID:-zjushine/RoboSafeJanus-Asset-Preview}}"
 MS_REVISION="${MS_REVISION:-master}"
@@ -28,16 +28,16 @@ ASSET_ROOT="${ASSET_ROOT:-${CURRENT_DIR}/data/RoboSafeJanus-Asset-Preview}"
 MS_SOURCE_PREFIX="${MS_SOURCE_PREFIX:-}"
 
 # Hugging Face dataset repo. The remote Assets folder is stored at repo root:
-#   hf://datasets/RoboDojo-Benchmark/RoboDojo/Assets/
+#   hf://datasets/RoboSafeJanus-Benchmark/RoboSafeJanus/Assets/
 HF_ENDPOINT="${HF_ENDPOINT:-https://huggingface.co}"
-HF_REPO_ID="${HF_REPO_ID:-RoboDojo-Benchmark/RoboDojo}"
+HF_REPO_ID="${HF_REPO_ID:-RoboSafeJanus-Benchmark/RoboSafeJanus}"
 HF_REVISION="${HF_REVISION:-main}"
 HF_REPO_URL="${HF_REPO_URL:-${HF_ENDPOINT%/}/datasets/${HF_REPO_ID}}"
 
 TARGET_DIR="${CURRENT_DIR}/Assets"
 EXT_TARGET_DIR="${CURRENT_DIR}/ext_assets"
-ASSET_CACHE_DIR="${CURRENT_DIR}/.cache/robodojo_assets_repo"
-INSTALL_MARKER="${ASSET_CACHE_DIR}/.git/robodojo-assets-incomplete"
+ASSET_CACHE_DIR="${CURRENT_DIR}/.cache/robosafejanus_assets_repo"
+INSTALL_MARKER="${ASSET_CACHE_DIR}/.git/robosafejanus-assets-incomplete"
 REQUIRED_ASSET_SUBDIRS=(Robots Object Material Eval_Layout)
 UPDATE_ASSETS="false"
 
@@ -50,7 +50,7 @@ Options:
               ASSET_SOURCE=modelscope (default): re-run the resumable ModelScope download
               into ASSET_ROOT and rewrite the baked-in paths again.
               ASSET_SOURCE=hf: fetch into the sparse asset cache
-              (.cache/robodojo_assets_repo/Assets).
+              (.cache/robosafejanus_assets_repo/Assets).
   -h, --help  Show this help.
 EOF
 }
@@ -79,9 +79,9 @@ assets_ready() {
 check_download_tools() {
   if command -v conda >/dev/null 2>&1; then
     eval "$(conda shell.bash hook)" 2>/dev/null || true
-    if conda env list | grep -q "^RoboDojo "; then
-      info "Activating conda environment 'RoboDojo'..."
-      source "$HOME/miniconda3/bin/activate" RoboDojo 2>/dev/null || conda activate RoboDojo
+    if conda env list | grep -q "^RoboSafeJanus "; then
+      info "Activating conda environment 'RoboSafeJanus'..."
+      source "$HOME/miniconda3/bin/activate" RoboSafeJanus 2>/dev/null || conda activate RoboSafeJanus
     fi
   fi
 

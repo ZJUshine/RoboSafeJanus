@@ -50,7 +50,7 @@ from scripts.internal.asset_sources import (  # noqa: E402
     ALCOHOL_PERSON_SCALES,
     MASS_VARIANTS,
     OBJAVERSE,
-    ROBODOJO_REPO,
+    ROBOSAFEJANUS_REPO,
     SIMREADY_REPOS,
     local_asset_path,
     objaverse_label,
@@ -80,11 +80,11 @@ from src.data_collect.benchmark_layout import (  # noqa: E402
 try:
     from env.global_configs import BENCHMARK  # noqa: E402
 except ImportError:
-    BENCHMARK = "RoboDojo"
+    BENCHMARK = "RoboSafeJanus"
 
 import yaml  # noqa: E402
 
-from task.RoboDojo.task_registry import is_group_module  # noqa: E402
+from task.RoboSafeJanus.task_registry import is_group_module  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).parent))
 from task_success_spec import spec_for  # noqa: E402
@@ -435,8 +435,12 @@ def asset_source_errors(group: str, label: str, path: str, cmd: str | None) -> l
     if args[:2] != ["hf", "download"] or len(args) < 3 or "--include" not in args:
         return [f"资产 {label}: 来源不是 hf download ... --include ... 命令: {cmd}"]
     repo, include = args[2], args[args.index("--include") + 1]
-    if repo == ROBODOJO_REPO:
-        expected = include.removeprefix(f"Assets/Object/{BENCHMARK}/").removesuffix("/*")
+    if repo == ROBOSAFEJANUS_REPO:
+        # 上游 HF 数据集里的路径仍叫 Assets/Object/RoboDojo/,本地资产树是 Assets/Object/RoboSafeJanus/
+        prefix = f"Assets/Object/{BENCHMARK}/"
+        if include.startswith("Assets/Object/RoboDojo/"):
+            prefix = "Assets/Object/RoboDojo/"
+        expected = include.removeprefix(prefix).removesuffix("/*")
         if group == "pour_liquid_wash_cup" and label == "water_cup":
             if expected != "Rigid/mug/00015" or path != "Rigid/mug_rest_450um/00015":
                 return [
@@ -450,7 +454,7 @@ def asset_source_errors(group: str, label: str, path: str, cmd: str | None) -> l
         section, name, index = (expected.split("/") + ["", "", ""])[:3]
         scaled = rf"{re.escape(section)}/{re.escape(name)}(_s\d{{3}})?/{re.escape(index)}"
         if not re.fullmatch(scaled, path):
-            return [f"资产 {label}: sim 路径 {path} 与 RoboDojo 官方来源 {include} 不一致(可带缩放后缀 _sNNN)"]
+            return [f"资产 {label}: sim 路径 {path} 与 RoboSafeJanus 官方来源 {include} 不一致(可带缩放后缀 _sNNN)"]
     elif repo == OBJAVERSE:
         scale = ALCOHOL_PERSON_SCALES.get(label) if group == "hand_alcohol_adult" else None
         suffix = f"_s{round(scale * 100):03d}" if scale else ""
@@ -1157,7 +1161,7 @@ def check_data(
         try:
             import h5py  # noqa: F401
         except ImportError:
-            report.warn(sec, "--deep 需要 h5py(在 RoboDojo 环境中运行),跳过 hdf5 指令检查")
+            report.warn(sec, "--deep 需要 h5py(在 RoboSafeJanus 环境中运行),跳过 hdf5 指令检查")
     shards = data_dir / "_shards"
     if shards.is_dir():
         for path in sorted(p for p in shards.iterdir() if p.is_dir()):
@@ -1442,7 +1446,7 @@ def main() -> int:
         try:
             remote_files = lister(repo, args.endpoint)
         except ImportError as e:
-            report.skipped[sec] = f"缺少依赖 {e.name},请在 RoboDojo 环境中运行"
+            report.skipped[sec] = f"缺少依赖 {e.name},请在 RoboSafeJanus 环境中运行"
             continue
         except Exception as e:  # noqa: BLE001 - 网络 / 鉴权错误都只报告,不中断其他检查
             report.error(sec, f"无法列出 {repo} 的文件: {type(e).__name__}: {e}")

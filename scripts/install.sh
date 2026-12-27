@@ -102,15 +102,15 @@ setup_conda() {
     conda tos accept --override-channels --channel https://repo.anaconda.com/pkgs/main 2>/dev/null || true
     conda tos accept --override-channels --channel https://repo.anaconda.com/pkgs/r 2>/dev/null || true
   fi
-  if ! conda env list | grep -q "^RoboDojo "; then
-    info "    Creating conda environment 'RoboDojo' (Python 3.11)..."
-    conda create -n RoboDojo python=3.11 -y
+  if ! conda env list | grep -q "^RoboSafeJanus "; then
+    info "    Creating conda environment 'RoboSafeJanus' (Python 3.11)..."
+    conda create -n RoboSafeJanus python=3.11 -y
   else
-    warn "    Conda environment 'RoboDojo' already exists, skipping..."
+    warn "    Conda environment 'RoboSafeJanus' already exists, skipping..."
   fi
-  info "    Activating environment 'RoboDojo'..."
-  source "$HOME/miniconda3/bin/activate" RoboDojo 2>/dev/null || conda activate RoboDojo
-  [[ "$CONDA_DEFAULT_ENV" == "RoboDojo" ]] || error "Failed to activate conda environment 'RoboDojo'"
+  info "    Activating environment 'RoboSafeJanus'..."
+  source "$HOME/miniconda3/bin/activate" RoboSafeJanus 2>/dev/null || conda activate RoboSafeJanus
+  [[ "$CONDA_DEFAULT_ENV" == "RoboSafeJanus" ]] || error "Failed to activate conda environment 'RoboSafeJanus'"
 }
 setup_base_deps() {
   info "[2/7] Installing base pip dependencies..."
@@ -213,7 +213,7 @@ run_from() {
   [ "$found" -eq 1 ] || error "Unknown step '$from'. Valid: ${steps[*]}"
   if [ "$from" != "system" ] && [ "$from" != "conda" ]; then
     eval "$(conda shell.bash hook)" 2>/dev/null || true
-    source "$HOME/miniconda3/bin/activate" RoboDojo 2>/dev/null || conda activate RoboDojo 2>/dev/null || true
+    source "$HOME/miniconda3/bin/activate" RoboSafeJanus 2>/dev/null || conda activate RoboSafeJanus 2>/dev/null || true
   fi
   for i in "${!steps[@]}"; do
     if [ "$i" -ge "$start" ]; then
@@ -228,13 +228,13 @@ case "${1:-}" in
   -i|--install)
     run_from system
     info "Develop environment setup completed."
-    warn "Activate the environment: conda activate RoboDojo"
+    warn "Activate the environment: conda activate RoboSafeJanus"
     ;;
   --from)
     [ -n "${2:-}" ] || { echo "Error: --from requires a step name"; usage; exit 1; }
     run_from "$2"
     info "Resumed from '$2' — done."
-    warn "Activate the environment: conda activate RoboDojo"
+    warn "Activate the environment: conda activate RoboSafeJanus"
     ;;
   *)
     usage

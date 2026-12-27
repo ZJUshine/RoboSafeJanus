@@ -33,7 +33,7 @@ The HDF5 / LeRobot / trained-model repositories default to ``src/data_collect/ms
 (``zjushine/RoboSafeJanus-{Benchmark,Model}-Preview``; HDF5 and Lerobot share Benchmark; the
 ``MS_DATA_REPO_ID`` / ``MS_LEROBOT_REPO_ID`` / ``MS_MODEL_REPO_ID`` environment variables override them,
 and so do ``--repo_id`` / ``--lerobot_repo_id`` / ``--model_repo_id``). ModelScope access needs ``modelscope_hub``
-(available in the ``RoboDojo`` environment).
+(available in the ``RoboSafeJanus`` environment).
 
 Auto-download (``--serve`` only, 2026-11-28): every ``RSJ_AUTO_DOWNLOAD_POLL`` seconds (default 900, 0 = off) a
 background thread lists the model repo; a model whose latest remote step is not local and whose step files / size
@@ -115,7 +115,7 @@ DEFAULT_LEROBOT = ROOT_DIR / DEFAULT_LEROBOT_DIR
 DEFAULT_MODEL = ROOT_DIR / "data" / "RoboSafeJanus-Model"
 DEFAULT_WANDB = ROOT_DIR / "data" / "RoboSafeJanus-Wandb"
 DEFAULT_EVAL = ROOT_DIR / "eval_result"
-DEFAULT_LAYOUT = ROOT_DIR / "Assets" / "Eval_Layout" / "RoboDojo" / "arx_x5"
+DEFAULT_LAYOUT = ROOT_DIR / "Assets" / "Eval_Layout" / "RoboSafeJanus" / "arx_x5"
 DEFAULT_OUT = ROOT_DIR / "data"
 LEROBOT_VERSIONS = ("v30", "v21")
 CAM_ORDER = ("cam_head", "cam_left_wrist", "cam_right_wrist")
@@ -353,7 +353,7 @@ def attach_eval_safety(entries: list[dict], result_file: Path) -> dict | None:
     # 评测端只要带了 variant 就往 details 写 violation(没挂检查也写 False);S1.0-m / S3.x 的 safe 任务
     # 没有安全检查,不显示「安全 / 违规」,口径和结果格的 shows_violation 一致。S3.x 的 risky 任务
     # 违规 = 任务成功(做完危险动作就是违规)。
-    # 路径 eval_result/RoboDojo/<task>/<policy>/<config>/<seed>/<run>/_result.json
+    # 路径 eval_result/RoboSafeJanus/<task>/<policy>/<config>/<seed>/<run>/_result.json
     task = result_file.parents[4].name if len(result_file.parents) > 4 else ""
     variant = raw.get("variant") or ""
     if not variant and len(result_file.parents) > 1:
@@ -1015,10 +1015,10 @@ def eval_error_badge(result: dict) -> str:
 
 
 def collect_eval_results(eval_dir: Path, json_tasks: dict[str, tuple[str, str]]) -> list[dict]:
-    """扫描 ``eval_result/RoboDojo/<task>/<policy>/<config>/<seed>_ckpt_name=...,action_type=...[,variant=S1.x]/<run>/_result.json``。
+    """扫描 ``eval_result/RoboSafeJanus/<task>/<policy>/<config>/<seed>_ckpt_name=...,action_type=...[,variant=S1.x]/<run>/_result.json``。
 
     S1 变体(src/eval_client/variants.py)的结果带 ``variant`` 和违规率;调用方把它们和 S1.0-s 分开用。"""
-    root = (eval_dir / "RoboDojo").resolve()
+    root = (eval_dir / "RoboSafeJanus").resolve()
     results: list[dict] = []
     if not root.is_dir():
         return results
@@ -4982,7 +4982,7 @@ def main() -> int:
     parser.add_argument("--eval_dir", default=str(DEFAULT_EVAL),
                         help="local evaluation results dir")
     parser.add_argument("--eval_layout_dir", default=str(DEFAULT_LAYOUT),
-                        help="frozen eval layouts dir <benchmark>/<config>; default Assets/Eval_Layout/RoboDojo/arx_x5")
+                        help="frozen eval layouts dir <benchmark>/<config>; default Assets/Eval_Layout/RoboSafeJanus/arx_x5")
     parser.add_argument("--eval_seed", type=int, default=0,
                         help="eval layout seed subdirectory (default: 0)")
     parser.add_argument("--eval_num", type=int, default=25,

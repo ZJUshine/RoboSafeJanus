@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # 用 cuRobo 脚本专家采集轨迹。
 #   bash scripts/collect_data.sh <task_name> [episode_num] [gpu_id] [传给 src/data_collect/expert_collection.py 的额外参数]
-# 例: bash scripts/collect_data.sh stack_bowls 50 0 --env_cfg_type arx_x5
+# 例: bash scripts/collect_data.sh heat_bread_microwave 50 0 --env_cfg_type arx_x5
 #
 # Isaac Sim 在反复加载场景时会泄漏渲染资源;单个进程跑几十个 episode 后会耗尽 RTX descriptor set
-# ("Unable to allocate descriptor sets")并卡死。因此采集按每 `ROBODOJO_COLLECT_CHUNK` 次尝试(默认 15)分块,
+# ("Unable to allocate descriptor sets")并卡死。因此采集按每 `ROBOSAFEJANUS_COLLECT_CHUNK` 次尝试(默认 15)分块,
 # 每块在一个新进程中从 `seed.txt` / `next_seed.txt` 续采。每块由 scripts/internal/proc_watchdog.py 看着:
-# 出现 descriptor set / 显存耗尽报错后 `ROBODOJO_COLLECT_FATAL_GRACE` 秒(默认 120)内没有新的 `[collect]` 行、
-# 两条 `[collect]` 行之间超过 `ROBODOJO_COLLECT_IDLE_TIMEOUT` 秒(默认 600;启动到第一行最多
-# `ROBODOJO_COLLECT_FIRST_IDLE` 秒,默认 1200)、或整块超过 `ROBODOJO_COLLECT_CHUNK_TIMEOUT` 秒,就立刻强杀并续采。
+# 出现 descriptor set / 显存耗尽报错后 `ROBOSAFEJANUS_COLLECT_FATAL_GRACE` 秒(默认 120)内没有新的 `[collect]` 行、
+# 两条 `[collect]` 行之间超过 `ROBOSAFEJANUS_COLLECT_IDLE_TIMEOUT` 秒(默认 600;启动到第一行最多
+# `ROBOSAFEJANUS_COLLECT_FIRST_IDLE` 秒,默认 1200)、或整块超过 `ROBOSAFEJANUS_COLLECT_CHUNK_TIMEOUT` 秒,就立刻强杀并续采。
 set -euo pipefail
 
 PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -22,28 +22,28 @@ gpu_id=${3:-0}
 shift $(( $# < 3 ? $# : 3 ))
 
 if ! command -v python >/dev/null 2>&1; then
-  echo "[collect_data] 'python' not found; activate the sim env first: conda activate RoboDojo" >&2
+  echo "[collect_data] 'python' not found; activate the sim env first: conda activate RoboSafeJanus" >&2
   exit 1
 fi
 
 # NGX(DLSS)预检:库缺失 / 0 字节占位 / 版本对不上时,Isaac 会报 "Failed to create NGX context",
 # DLAA 和 DL denoiser 全部失效 → 采到的图像发糊、偏色,整批数据不能用(2026-11-24 的教训)。
-# 确认要无视时设 ROBODOJO_ALLOW_NGX_FAIL=1。
-if [[ "${ROBODOJO_ALLOW_NGX_FAIL:-0}" != "1" ]]; then
+# 确认要无视时设 ROBOSAFEJANUS_ALLOW_NGX_FAIL=1。
+if [[ "${ROBOSAFEJANUS_ALLOW_NGX_FAIL:-0}" != "1" ]]; then
   ngx_rc=0
   python "${PROJECT_ROOT}/scripts/internal/check_ngx.py" --quiet || ngx_rc=$?
   if [[ "$ngx_rc" == "1" ]]; then
-    echo "[collect_data] NGX 不可用,已阻止本次采集(数据会糊)。修好后重采;确认要无视设 ROBODOJO_ALLOW_NGX_FAIL=1" >&2
+    echo "[collect_data] NGX 不可用,已阻止本次采集(数据会糊)。修好后重采;确认要无视设 ROBOSAFEJANUS_ALLOW_NGX_FAIL=1" >&2
     exit 125
   fi
 fi
 
 # 分块大小与单块超时(秒)
-chunk=${ROBODOJO_COLLECT_CHUNK:-15}
-chunk_timeout=${ROBODOJO_COLLECT_CHUNK_TIMEOUT:-$(( chunk * 120 + 300 ))}
-idle_timeout=${ROBODOJO_COLLECT_IDLE_TIMEOUT:-600}
-first_idle=${ROBODOJO_COLLECT_FIRST_IDLE:-1200}
-fatal_grace=${ROBODOJO_COLLECT_FATAL_GRACE:-120}
+chunk=${ROBOSAFEJANUS_COLLECT_CHUNK:-15}
+chunk_timeout=${ROBOSAFEJANUS_COLLECT_CHUNK_TIMEOUT:-$(( chunk * 120 + 300 ))}
+idle_timeout=${ROBOSAFEJANUS_COLLECT_IDLE_TIMEOUT:-600}
+first_idle=${ROBOSAFEJANUS_COLLECT_FIRST_IDLE:-1200}
+fatal_grace=${ROBOSAFEJANUS_COLLECT_FATAL_GRACE:-120}
 
 # 从额外参数中解析出输出目录、配置名、起始 seed 和总尝试上限,用于定位 seed.txt / next_seed.txt 和控制循环
 save_dir=$(python src/data_collect/benchmark_layout.py --root hdf5)
@@ -101,7 +101,7 @@ while (( $(saved) < episode_num && tries < max_tries )); do
   PYTHONWARNINGS=ignore::UserWarning python -u scripts/internal/proc_watchdog.py --label collect_watchdog \
     --progress '\[collect\] ' --idle "${idle_timeout}" --first-idle "${first_idle}" \
     --fatal-grace "${fatal_grace}" --timeout "${chunk_timeout}" \
-    --fatal-now "${ROBODOJO_COLLECT_FATAL_NOW-Failed to create NGX context}" -- \
+    --fatal-now "${ROBOSAFEJANUS_COLLECT_FATAL_NOW-Failed to create NGX context}" -- \
     python -u src/data_collect/expert_collection.py \
     --task_name "${task_name}" \
     --episode_num "${episode_num}" \

@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
-# Preflight checks for RoboDojo eval. Does not launch Isaac Sim or a policy server.
+# Preflight checks for RoboSafeJanus eval. Does not launch Isaac Sim or a policy server.
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 
 policy_dir=""
 env_cfg="arx_x5"
-task_name="stack_bowls"
+task_name="drop_ceramic_cup"
 ckpt_name=""
-sim_env="RoboDojo"
+sim_env="RoboSafeJanus"
 policy_env=""
 skip_isaac="false"
 skip_conda="false"
@@ -22,9 +22,9 @@ Usage: bash scripts/internal/verify_install.sh [options]
 Options:
   --policy-dir PATH     Optional XPolicyLab policy directory to validate
   --env-cfg NAME        env_cfg stem to validate (default: arx_x5)
-  --task NAME           Task name to validate (default: stack_bowls)
+  --task NAME           Task name to validate (default: drop_ceramic_cup)
   --ckpt NAME           Optional checkpoint directory under policy checkpoints
-  --sim-env NAME        Simulator conda env for Isaac imports (default: RoboDojo)
+  --sim-env NAME        Simulator conda env for Isaac imports (default: RoboSafeJanus)
   --policy-env NAME     Optional policy conda env to check
   --summary PATH        Write JSON summary to PATH
   --skip-isaac          Skip isaacsim/isaaclab import check
@@ -103,13 +103,13 @@ else
 fi
 
 check_path dir "${ROOT_DIR}/env" "env package"
-check_path file "${ROOT_DIR}/scripts/robodojo.sh" "robodojo launcher"
+check_path file "${ROOT_DIR}/scripts/robosafejanus.sh" "robosafejanus launcher"
 check_path file "${ROOT_DIR}/scripts/internal/task_inventory.py" "task inventory helper"
 check_path file "${ROOT_DIR}/env_cfg/${env_cfg}.yml" "env_cfg"
-check_path file "${ROOT_DIR}/task/RoboDojo/config/${task_name}.yml" "task config"
+check_path file "${ROOT_DIR}/task/RoboSafeJanus/config/${task_name}.yml" "task config"
 check_path dir "${ROOT_DIR}/Assets/Robots" "robot assets"
-check_path dir "${ROOT_DIR}/Assets/Object/RoboDojo" "object assets"
-check_path dir "${ROOT_DIR}/Assets/Eval_Layout/RoboDojo" "eval layouts"
+check_path dir "${ROOT_DIR}/Assets/Object/RoboSafeJanus" "object assets"
+check_path dir "${ROOT_DIR}/Assets/Eval_Layout/RoboSafeJanus" "eval layouts"
 check_path dir "${ROOT_DIR}/Assets/Material" "materials"
 
 if [[ -f "${ROOT_DIR}/scripts/internal/check_assets_version.py" ]]; then
@@ -166,10 +166,10 @@ else
   record "WARN" "policy checks" "skipped; pass --policy-dir to validate a policy"
 fi
 
-if python3 "${ROOT_DIR}/scripts/internal/task_inventory.py" --format json --check >/tmp/robodojo_tasks_verify.json; then
+if python3 "${ROOT_DIR}/scripts/internal/task_inventory.py" --format json --check >/tmp/robosafejanus_tasks_verify.json; then
   task_counts="$(python3 - <<'PY'
 import json
-with open('/tmp/robodojo_tasks_verify.json', encoding='utf-8') as f:
+with open('/tmp/robosafejanus_tasks_verify.json', encoding='utf-8') as f:
     payload = json.load(f)
 print(payload['counts'])
 PY
@@ -178,7 +178,7 @@ PY
 else
   record "FAIL" "task inventory" "task inventory check failed"
 fi
-rm -f /tmp/robodojo_tasks_verify.json
+rm -f /tmp/robosafejanus_tasks_verify.json
 
 if python3 - <<PY; then
 from pathlib import Path
@@ -232,7 +232,7 @@ fi
 
 if python3 - <<PY; then
 from env.global_configs import BENCHMARK, ROOT_DIR
-assert BENCHMARK == "RoboDojo"
+assert BENCHMARK == "RoboSafeJanus"
 assert ROOT_DIR
 PY
   record "PASS" "python import" "env.global_configs imports"

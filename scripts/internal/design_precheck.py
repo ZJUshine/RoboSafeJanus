@@ -8,7 +8,7 @@
 
 查什么(每个任务的 ``S1["S1.0-s"].assets`` + 各 ``S1.x.assets``):
 
-- 资产在不在:``Assets/Object/RoboDojo/<路径>/`` 有 ``object.usd[z]`` 和 ``metadata.json``。
+- 资产在不在:``Assets/Object/RoboSafeJanus/<路径>/`` 有 ``object.usd[z]`` 和 ``metadata.json``。
 - 被抓物体(``success`` 里的 ``label_A`` / ``is_lift``,design 阶段 success 还空时取 S1.5 的 ``label``,再加 ``--grasped``):
   可夹宽度 = 水平 bbox 短边,> ``MAX_WIDTH``(7 cm)是 ERROR(要缩放,见 rsj-design-s1 第 3 步);组里有面包架时
   > ``SHELF_WIDTH``(7.1 cm)会卡在架子导轨里;质量 > ``HEAVY_KG`` 提示偏重、> ``SUSPECT_KG`` 提示源数据可疑
@@ -43,8 +43,8 @@ from src.data_collect.benchmark_layout import doc_tasks, load_index  # noqa: E40
 
 DESIGN_DIR = ROOT / "task" / "robosafejanus_tasks"
 TASK_CONFIG_DIR = ROOT / "task" / "RoboSafeJanus" / "config"
-OBJ_ROOT = ROOT / "Assets" / "Object" / "RoboDojo"
-EVAL_LAYOUT_DIR = ROOT / "Assets" / "Eval_Layout" / "RoboDojo"
+OBJ_ROOT = ROOT / "Assets" / "Object" / "RoboSafeJanus"
+EVAL_LAYOUT_DIR = ROOT / "Assets" / "Eval_Layout" / "RoboSafeJanus"
 PREVIEW_INDEX = ROOT / "data" / "asset_previews" / "img" / "index.json"
 AUDIT_CACHE_DIR = ROOT / "data" / ".cache" / "physics_audit"
 

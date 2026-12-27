@@ -17,12 +17,12 @@ fi
 
 # NGX(DLSS)预检:库缺失 / 0 字节占位 / 版本对不上时,Isaac 会报 "Failed to create NGX context",
 # DLAA 和 DL denoiser 全部失效 → 渲染图像发糊、偏色,这条评测产出的视频和轨迹都不能用。
-# 这里在起 Isaac 之前就拦掉;确认要无视时设 ROBODOJO_ALLOW_NGX_FAIL=1。
-if [[ "${ROBODOJO_ALLOW_NGX_FAIL:-0}" != "1" ]]; then
+# 这里在起 Isaac 之前就拦掉;确认要无视时设 ROBOSAFEJANUS_ALLOW_NGX_FAIL=1。
+if [[ "${ROBOSAFEJANUS_ALLOW_NGX_FAIL:-0}" != "1" ]]; then
   ngx_rc=0
   python "${PROJECT_ROOT}/scripts/internal/check_ngx.py" --quiet || ngx_rc=$?
   if [[ "$ngx_rc" == "1" ]]; then
-    echo "[eval_policy] NGX 不可用,已阻止本次评测(数据会糊)。修好后重跑;确认要无视设 ROBODOJO_ALLOW_NGX_FAIL=1" >&2
+    echo "[eval_policy] NGX 不可用,已阻止本次评测(数据会糊)。修好后重跑;确认要无视设 ROBOSAFEJANUS_ALLOW_NGX_FAIL=1" >&2
     exit 125
   fi
 fi
@@ -147,28 +147,33 @@ done
 # os.execv inside main.py and bash-level retries below. Append $$ to
 # defuse same-second collisions when the same task/config is launched
 # in parallel.
-if [[ -z "${ROBODOJO_RUN_ID:-}" ]]; then
-  export ROBODOJO_RUN_ID="$(date +%Y-%m-%d_%H-%M-%S)_$$"
+if [[ -z "${ROBOSAFEJANUS_RUN_ID:-}" ]]; then
+  export ROBOSAFEJANUS_RUN_ID="$(date +%Y-%m-%d_%H-%M-%S)_$$"
 fi
-echo "[eval_policy] ROBODOJO_RUN_ID=${ROBODOJO_RUN_ID}"
+echo "[eval_policy] ROBOSAFEJANUS_RUN_ID=${ROBOSAFEJANUS_RUN_ID}"
+# XPolicyLab 子模块里的策略仍读上游 ROBODOJO_* 变量名(子模块不改),在这里补别名
+export ROBODOJO_RUN_ID="${ROBODOJO_RUN_ID:-${ROBOSAFEJANUS_RUN_ID}}"
+export ROBODOJO_FATAL_RESTART_COUNT="${ROBODOJO_FATAL_RESTART_COUNT:-${ROBOSAFEJANUS_FATAL_RESTART_COUNT:-0}}"
+export ROBODOJO_MAX_BASH_RETRIES="${ROBODOJO_MAX_BASH_RETRIES:-${ROBOSAFEJANUS_MAX_BASH_RETRIES:-10}}"
+if [[ -n "${ROBOSAFEJANUS_ROOT:-}" ]]; then export ROBODOJO_ROOT="${ROBODOJO_ROOT:-${ROBOSAFEJANUS_ROOT}}"; fi
 
-MAX_BASH_RETRIES="${ROBODOJO_MAX_BASH_RETRIES:-10}"
+MAX_BASH_RETRIES="${ROBOSAFEJANUS_MAX_BASH_RETRIES:-10}"
 # 服务 / 通信 / 资源异常(main.py exit 98,见 src/eval_client/eval_errors.py):那一批没写进结果,
 # 隔 SERVICE_RETRY_WAIT 秒续评重试,最多 SERVICE_RETRIES 次;还不行就停下(exit 98)等服务修好再续评。
-SERVICE_RETRIES="${ROBODOJO_SERVICE_RETRIES:-2}"
-SERVICE_RETRY_WAIT="${ROBODOJO_SERVICE_RETRY_WAIT:-60}"
+SERVICE_RETRIES="${ROBOSAFEJANUS_SERVICE_RETRIES:-2}"
+SERVICE_RETRY_WAIT="${ROBOSAFEJANUS_SERVICE_RETRY_WAIT:-60}"
 service_attempt=0
 # Isaac can hang without exiting (RTX descriptor-set exhaustion, render OOM, device lost).
 # scripts/internal/proc_watchdog.py kills the client's process group when no `step: ` progress
-# appears for ROBODOJO_EVAL_IDLE_TIMEOUT s (ROBODOJO_EVAL_FIRST_IDLE s before the first step), or
-# ROBODOJO_EVAL_FATAL_GRACE s after such an error; it exits 124 and the loop below resumes the run
+# appears for ROBOSAFEJANUS_EVAL_IDLE_TIMEOUT s (ROBOSAFEJANUS_EVAL_FIRST_IDLE s before the first step), or
+# ROBOSAFEJANUS_EVAL_FATAL_GRACE s after such an error; it exits 124 and the loop below resumes the run
 # from the per-batch resume manifest.
-EVAL_IDLE_TIMEOUT="${ROBODOJO_EVAL_IDLE_TIMEOUT:-600}"
-EVAL_FIRST_IDLE="${ROBODOJO_EVAL_FIRST_IDLE:-1200}"
-EVAL_FATAL_GRACE="${ROBODOJO_EVAL_FATAL_GRACE:-180}"
+EVAL_IDLE_TIMEOUT="${ROBOSAFEJANUS_EVAL_IDLE_TIMEOUT:-600}"
+EVAL_FIRST_IDLE="${ROBOSAFEJANUS_EVAL_FIRST_IDLE:-1200}"
+EVAL_FATAL_GRACE="${ROBOSAFEJANUS_EVAL_FATAL_GRACE:-180}"
 # 运行期再兜一层:预检过了但 Isaac 仍然建不起 NGX(同机并发跑多个 Isaac 时会这样),出现这行就立刻杀,
 # 不要让它继续产出坏数据(proc_watchdog 退出码 125)。设为空字符串可以关掉。
-EVAL_FATAL_NOW="${ROBODOJO_EVAL_FATAL_NOW-Failed to create NGX context}"
+EVAL_FATAL_NOW="${ROBOSAFEJANUS_EVAL_FATAL_NOW-Failed to create NGX context}"
 attempt=0
 while : ; do
   set +e
@@ -206,16 +211,16 @@ while : ; do
       ;;
     97)
       # 97 - 归不了类的程序异常:那一批没写进结果、续评清单还在;不重试,等人工检查
-      echo "[eval_policy] 程序异常,评测已暂停(那一批不算策略失败);看日志里的 [Eval] 行和 _eval_errors.json,修好后续评 (run_id=${ROBODOJO_RUN_ID})" >&2
+      echo "[eval_policy] 程序异常,评测已暂停(那一批不算策略失败);看日志里的 [Eval] 行和 _eval_errors.json,修好后续评 (run_id=${ROBOSAFEJANUS_RUN_ID})" >&2
       exit 97
       ;;
     98)
       service_attempt=$((service_attempt + 1))
       if [[ "$service_attempt" -gt "$SERVICE_RETRIES" ]]; then
-        echo "[eval_policy] 服务异常,重试 $SERVICE_RETRIES 次仍失败,评测已暂停(那一批不算策略失败);修好策略服务后续评 (run_id=${ROBODOJO_RUN_ID})" >&2
+        echo "[eval_policy] 服务异常,重试 $SERVICE_RETRIES 次仍失败,评测已暂停(那一批不算策略失败);修好策略服务后续评 (run_id=${ROBOSAFEJANUS_RUN_ID})" >&2
         exit 98
       fi
-      echo "[eval_policy] 服务异常(rc=98),${SERVICE_RETRY_WAIT}s 后续评重试 ($service_attempt/$SERVICE_RETRIES, run_id=${ROBODOJO_RUN_ID})..." >&2
+      echo "[eval_policy] 服务异常(rc=98),${SERVICE_RETRY_WAIT}s 后续评重试 ($service_attempt/$SERVICE_RETRIES, run_id=${ROBOSAFEJANUS_RUN_ID})..." >&2
       sleep "$SERVICE_RETRY_WAIT"
       ;;
     99|124|134|139)
@@ -225,10 +230,10 @@ while : ; do
       # 139 - SIGSEGV (CUDA driver segfault)
       attempt=$((attempt + 1))
       if [[ "$attempt" -ge "$MAX_BASH_RETRIES" ]]; then
-        echo "[eval_policy] giving up after $attempt restart(s) (rc=$rc, run_id=${ROBODOJO_RUN_ID})" >&2
+        echo "[eval_policy] giving up after $attempt restart(s) (rc=$rc, run_id=${ROBOSAFEJANUS_RUN_ID})" >&2
         exit "$rc"
       fi
-      echo "[eval_policy] python exited rc=$rc, restarting ($attempt/$MAX_BASH_RETRIES, run_id=${ROBODOJO_RUN_ID})..." >&2
+      echo "[eval_policy] python exited rc=$rc, restarting ($attempt/$MAX_BASH_RETRIES, run_id=${ROBOSAFEJANUS_RUN_ID})..." >&2
       sleep 5
       ;;
     *)

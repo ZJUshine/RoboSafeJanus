@@ -13,7 +13,7 @@
 
     ingest   「下载资产」(按组,任务名记作 ``__group__``):资产链接填好且来源合规后,
              ``source ext_assets/integrate/pxrenv.sh`` + ``simready_assets.py --group <g> --report``
-             下载 SimReady 原始模型、转换成 robodojo_format、挂进 Assets;全部入库后写入库报告
+             下载 SimReady 原始模型、转换成 robosafejanus_format、挂进 Assets;全部入库后写入库报告
              (有没入库的看日志里的 ❌)
     collect  「采集」:该任务的专家脚本写好之后,补采到 RSJ_COLLECT_TARGET 条(``collect_data_parallel.sh``;有残留分片时
              按原条数续采;任务 YAML 注释里写了 ``--layout_template <路径>`` 的自动带上)
@@ -28,9 +28,9 @@
              S1.1–S1.5 ``VARIANT_EVAL_NUM``(25)条,S3 两大框架(Direct EEF / Code as Policy)
              统一 ``S3_EVAL_NUM``(5)条(布局仍按 ``EVAL_NUM``=25 生成)。Direct EEF / Code as Policy
              这类 S3 Agent 方案 2026-12-14 起只排 ``S3.0-s`` / ``S3.0-m``,不再排 S1.0-s 基础 / S1.x
-             (``robodojo.sh eval``,seed 0,arx_x5,动作空间取 deploy.yml);
+             (``robosafejanus.sh eval``,seed 0,arx_x5,动作空间取 deploy.yml);
              risky 没有自己的模型时用同组 safe 模型 zero-shot。
-             没评满的接着同一个 ``ROBODOJO_RUN_ID`` 续评,评满的跳过。每条流水线用一对 GPU(policy + sim),
+             没评满的接着同一个 ``ROBOSAFEJANUS_RUN_ID`` 续评,评满的跳过。每条流水线用一对 GPU(policy + sim),
              填几对就并行几条。评完不提交
     layouts  「生成布局」(评测布局格):布局文件(config + tasks)写好后,在 Isaac 里分批
              (每批 20 个 seed,一个进程)检查哪些 seed 能稳定沉降(``eval_layouts.py check``),
@@ -46,7 +46,7 @@
 退回老的中转)。采集:远端 ``--keep_shards`` 采,采集期间就把新完成的分片增量 rsync 到
 ``data/.cache/remote_pull/<run>/shards/``,采完补齐分片 / 整包拉 ``<rdir>/<task>``,按远端 ``seed.txt`` 核对后
 用 ``merge_shards.py`` 接到本地数据之后(编号接续、seed 去重)。ModelScope 只作归档。评测拉回
-``eval_result/RoboDojo/<task>/`` 和 ``eval_logs/``。
+``eval_result/RoboSafeJanus/<task>/`` 和 ``eval_logs/``。
 远端没跑完时再点一次、选同一台机器就续上(远端还在跑就接着看,跑完了就拉回);采集没拉回前不能换机器(seed 段会撞)。
 拉回并核对通过后删远端这次运行的目录(``RSJ_KEEP_REMOTE=1`` 保留);没跑完 / 没拉回时保留,以便续跑。
 模型不自动同步(缺的在计划里列出来)。采集 / 评测前会把布局 / 任务 YAML(含多物体干扰物来源)用到、
@@ -121,7 +121,7 @@ LEROBOT = rp.LEROBOT_DIR
 HDF5_REPO = ms_repos.DATA_REPO  # 2026-12-06 起 -Preview 仓库(见 src/data_collect/ms_repos.py)
 LEROBOT_REPO = ms_repos.LEROBOT_REPO
 START_SEED = 100000
-SEED_STRIDE = int(os.environ.get("ROBODOJO_SEED_STRIDE", "1000"))
+SEED_STRIDE = int(os.environ.get("ROBOSAFEJANUS_SEED_STRIDE", "1000"))
 FREE_GPU_MIB = 2000  # 显存占用低于这个值算空闲卡
 TEMPLATE_RE = re.compile(r"--layout_template\s+([^\s,;()。，；（）]+)")
 KIND_LABEL = {"ingest": "下载资产", "collect": "采集", "export": "转换 LeRobot", "upload": "上传 ModelScope",
@@ -282,10 +282,10 @@ POLICY_ENV_OPTIONAL = {
                 "FLUXVLA_VLA_URL", "FLUXVLA_VLA_POLICY", "FLUXVLA_VLA_CKPT", "FLUXVLA_VLA_ENV",
                 "FLUXVLA_SRC_DIR", "ARK_API_KEY",
                 "http_proxy", "https_proxy", "NO_PROXY", "no_proxy"),
-    "WallX_API": ("WALLX_WS_URL", "WALLX_EMBODIMENT", "ROBODOJO_STEP_LIM_SCALE",
+    "WallX_API": ("WALLX_WS_URL", "WALLX_EMBODIMENT", "ROBOSAFEJANUS_STEP_LIM_SCALE",
                   "http_proxy", "https_proxy", "no_proxy"),
     "PokeBot_RoboAPI": ("PLATFORM_BASE_URL", "PLATFORM_MODEL", "PLATFORM_ROBOT",
-                        "ROBODOJO_STEP_LIM_SCALE",
+                        "ROBOSAFEJANUS_STEP_LIM_SCALE",
                         "http_proxy", "https_proxy", "no_proxy"),
     "Xiaomi_Robotics_1": ("HF_HUB_OFFLINE", "TRANSFORMERS_OFFLINE"),
 }
@@ -332,10 +332,10 @@ SHARED_SERVER_ENABLED = os.environ.get("RSJ_SHARED_POLICY_SERVER", "1") not in (
 SHARED_SERVER_UNSUPPORTED = ("LingBot_VA", *EVAL_ONLY_POLICIES, *CLOUD_VLA_POLICIES)
 SHARED_SERVER_WAIT_TIMEOUT = 1800
 MODEL_DIR = ROOT / "data" / "RoboSafeJanus-Model"  # download_models_from_modelscope.py 的 --local_dir
-EVAL_RESULT = ROOT / "eval_result" / "RoboDojo"
+EVAL_RESULT = ROOT / "eval_result" / "RoboSafeJanus"
 EVAL_REPO = ms_repos.EVAL_REPO  # 评测结果 + 视频
 EVAL_UPLOAD = HERE / "upload_eval_results.py"
-EVAL_LAYOUT = ROOT / "Assets" / "Eval_Layout" / "RoboDojo" / EVAL_CFG / str(EVAL_SEED)
+EVAL_LAYOUT = ROOT / "Assets" / "Eval_Layout" / "RoboSafeJanus" / EVAL_CFG / str(EVAL_SEED)
 EVAL_LOGS = ROOT / "eval_logs"
 # 远端评完、把结果拉回本地的 step(``job_progress`` 据此改显示本地已拉回几条,别整段都写「50/50」)
 # 评测数据(含轨迹 HDF5)一律 rsync 拉回,不再经 ModelScope 中转(2026-12-09 用户定):轨迹默认不存
@@ -372,7 +372,7 @@ REMOTE_DIR = "data/.rsj_remote"  # 远端仓库下每次运行的目录
 KEEP_REMOTE = os.environ.get("RSJ_KEEP_REMOTE", "") not in ("", "0", "false", "False")
 PULL_DIR = ROOT / "data" / ".cache" / "remote_pull"  # 远端采集拉回来先放这里,再 merge_shards 合并
 REMOTE_POLL = 60  # 秒
-ASSET_ROOT = "Assets/Object/RoboDojo"
+ASSET_ROOT = "Assets/Object/RoboSafeJanus"
 
 
 def now() -> str:
@@ -1120,12 +1120,12 @@ def _machine_fields(m: dict) -> dict:
 
 
 def task_asset_dirs(task: str) -> list[str]:
-    """任务 YAML 里用到的物体资产目录 ``Assets/Object/RoboDojo/<Section>/<name>/<index>``(本地存在的)。"""
+    """任务 YAML 里用到的物体资产目录 ``Assets/Object/RoboSafeJanus/<Section>/<name>/<index>``(本地存在的)。"""
     import yaml
 
     path = rp.MIRROR / "config" / f"{task}.yml"
     if not path.exists():
-        path = ROOT / "task" / "RoboDojo" / "config" / f"{task}.yml"
+        path = ROOT / "task" / "RoboSafeJanus" / "config" / f"{task}.yml"
     cfg = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     out = []
     for section, items in cfg.items():
@@ -1510,7 +1510,7 @@ def _seeds(path: Path) -> list[int]:
 
 def layout_template(task: str) -> str | None:
     """任务 YAML 注释里写的 ``--layout_template <路径>``(layout 阶段约定的写法)。"""
-    for base in (rp.MIRROR / "config", ROOT / "task" / "RoboDojo" / "config"):
+    for base in (rp.MIRROR / "config", ROOT / "task" / "RoboSafeJanus" / "config"):
         path = base / f"{task}.yml"
         if path.exists():
             m = TEMPLATE_RE.search(path.read_text(encoding="utf-8"))
@@ -2020,7 +2020,7 @@ def upload_plan(group: str, task: str, dry_run: bool = True) -> dict:
 
 
 def _ingest_cmd(group: str, *extra: str) -> list[str]:
-    """``simready_assets.py`` 要 pxr:先 source pxrenv.sh(激活 RoboDojo 环境),走 hf-mirror。"""
+    """``simready_assets.py`` 要 pxr:先 source pxrenv.sh(激活 RoboSafeJanus 环境),走 hf-mirror。"""
     script = ("python", "ext_assets/integrate/simready_assets.py", "--group", group, *extra)
     args = " ".join(shlex.quote(x) for x in script)
     return ["bash", "-c", f"source {PXRENV} && export HF_ENDPOINT={shlex.quote(HF_ENDPOINT)} && {args}"]
@@ -2045,7 +2045,7 @@ def ingest_plan(group: str, task: str) -> dict:
     out = (proc.stdout + proc.stderr).strip()
     if proc.returncode != 0:
         raise PlanError("dry-run 失败:\n" + "\n".join(out.splitlines()[-40:]))
-    lines = [f"{group}:下载 SimReady 原始模型 → 转换成 robodojo_format → 挂进 Assets/Object/RoboDojo", "",
+    lines = [f"{group}:下载 SimReady 原始模型 → 转换成 robosafejanus_format → 挂进 Assets/Object/RoboSafeJanus", "",
              "计划(simready_assets.py --dry_run):", *("  " + ln for ln in out.splitlines()[-60:]), "",
              f"全部入库后写入库报告 {ingest_report(group)};有资产没入库就看日志里的 ❌。",
              f"走 {HF_ENDPOINT};Palatial 资产几百 MB,可能要几分钟到几十分钟。已入库且来源一致的跳过。"]
@@ -2216,16 +2216,18 @@ def _deploy_cfg(policy: str) -> dict:
 
 
 def policy_env(policy: str) -> str:
-    """``robodojo.sh eval --policy-env``:deploy.yml 有 ``policy_uv_env_path`` 的是 ``uv``(Pi_0 / Pi_05),
+    """``robosafejanus.sh eval --policy-env``:deploy.yml 有 ``policy_uv_env_path`` 的是 ``uv``(Pi_0 / Pi_05),
     否则是 conda 环境(deploy.yml 的 ``policy_conda_env``,没写时用小写的 policy 名,如 lingbot_vla)。"""
     cfg = _deploy_cfg(policy)
     if cfg.get("policy_uv_env_path"):
         return "uv"
-    return str(cfg.get("policy_conda_env") or policy.lower())
+    env = str(cfg.get("policy_conda_env") or policy.lower())
+    # XPolicyLab deploy.yml 里仿真环境仍写上游名 RoboDojo,本仓库的仿真 conda 环境叫 RoboSafeJanus
+    return "RoboSafeJanus" if env == "RoboDojo" else env
 
 
 def policy_action_type(policy: str) -> str:
-    """``robodojo.sh eval --action-type``:deploy.yml 的 ``action_type``(没写 / null 时 ``joint``)。
+    """``robosafejanus.sh eval --action-type``:deploy.yml 的 ``action_type``(没写 / null 时 ``joint``)。
 
     OpenWAM 是 EE 空间策略(``ee``,model.py 里非 ee 直接报错);结果目录名里的 ``action_type=``
     也跟着它走,否则评完看板找不到结果(``eval_runs`` 只认这个目录)。"""
@@ -2388,7 +2390,7 @@ def eval_target(task: str, variant: str = "", policy: str = "") -> int:
 
 
 def eval_result_base(task: str, policy: str, ckpt: str, variant: str = "") -> Path:
-    """``eval_result/RoboDojo/<task>/<policy>/<config>/<seed>_ckpt_name=<ckpt>,action_type=<ee|joint>[,variant=S1.x]``。
+    """``eval_result/RoboSafeJanus/<task>/<policy>/<config>/<seed>_ckpt_name=<ckpt>,action_type=<ee|joint>[,variant=S1.x]``。
     ``action_type`` 取 deploy.yml(``policy_action_type``),和 ``main.py`` 用 ``additional_info`` 拼的目录一致。"""
     suffix = f",variant={variant}" if variant else ""
     return (EVAL_RESULT / task / policy / EVAL_CFG
@@ -2859,7 +2861,7 @@ def eval_plan(group: str, task: str, policy: str = "", machine: str = "", varian
                   f"每条约 1–2 小时。中断后再点一次就续评;日志在 {rp.rel(EVAL_LOGS)}/。"]
     if remote:
         lines += [f"远端:先同步代码 + 这个任务的评测布局 + 缺的资产(自动) + 要续评的结果,"
-                  f"评完把 eval_result/RoboDojo/{task}/(含轨迹 HDF5)和日志拉回本地;"
+                  f"评完把 eval_result/RoboSafeJanus/{task}/(含轨迹 HDF5)和日志拉回本地;"
                   f"要归档到 ModelScope {EVAL_REPO} 的话,评完在格子里点「⬆ 上传」。"]
     lines += ["评完不用提交。"]
     return {"group": group, "task": task, "kind": "eval", "policy": policy_key(wanted),
@@ -3454,7 +3456,7 @@ def _step(group: str, task: str, text: str) -> None:
 def _sh(cmd: list[str]) -> int:
     print("$ " + " ".join(cmd), flush=True)
     # 子脚本(collect_data.sh 等)直接调 `python`:当前解释器目录放到 PATH 最前,
-    # 看板没 conda activate 启动时也能用到 RoboDojo 环境
+    # 看板没 conda activate 启动时也能用到 RoboSafeJanus 环境
     path = f"{Path(sys.executable).parent}{os.pathsep}{os.environ.get('PATH', '')}"
     return subprocess.call(cmd, cwd=str(ROOT), env={**os.environ, "PATH": path})
 
@@ -3466,7 +3468,7 @@ def run_collect(group: str, task: str, gpus: str, machine: str = "", per_gpu: in
     t = collect_plan(group, task, m["key"])["plan"]
     if not t["episode_num"]:
         return 0
-    os.environ["ROBODOJO_PER_GPU"] = str(per_gpu or sv.per_gpu_default(m))
+    os.environ["ROBOSAFEJANUS_PER_GPU"] = str(per_gpu or sv.per_gpu_default(m))
     _step(group, task, f"采集({t['have']} → {rp.COLLECT_TARGET})")
     cmd = ["bash", "scripts/collect_data_parallel.sh", task, str(t["episode_num"]), gpus]
     if t["start_seed"]:
@@ -3748,8 +3750,8 @@ def _plan_remote_eval_lanes(queue: list[dict], pairs: list[tuple[int, int]],
 
 def _eval_cmd(item: dict, task: str, pair: tuple[int, int], target: int, variant: str,
               traj: bool = False) -> list[str]:
-    """一个模型的 ``robodojo.sh eval`` 命令(本机 / 远端一样);``traj`` 时加 ``--save-traj``(每条存轨迹 HDF5)。"""
-    cmd = ["bash", "scripts/robodojo.sh", "eval", "--policy-dir", f"XPolicyLab/policy/{item['policy']}",
+    """一个模型的 ``robosafejanus.sh eval`` 命令(本机 / 远端一样);``traj`` 时加 ``--save-traj``(每条存轨迹 HDF5)。"""
+    cmd = ["bash", "scripts/robosafejanus.sh", "eval", "--policy-dir", f"XPolicyLab/policy/{item['policy']}",
            "--task", task, "--ckpt", item["ckpt"], "--policy-env", policy_env(item["policy"]),
            "--action-type", policy_action_type(item["policy"]),
            "--env-cfg", EVAL_CFG, "--eval-num", str(target), "--seed", str(EVAL_SEED),
@@ -3760,8 +3762,8 @@ def _eval_cmd(item: dict, task: str, pair: tuple[int, int], target: int, variant
 
 def _eval_client_cmd(item: dict, task: str, env_gpu: int, target: int, variant: str,
                      port: int, host: str = "127.0.0.1", traj: bool = False) -> list[str]:
-    """连接常驻多客户端 Policy Server 的 ``robodojo.sh client`` 命令。"""
-    cmd = ["bash", "scripts/robodojo.sh", "client", "--policy-dir", f"XPolicyLab/policy/{item['policy']}",
+    """连接常驻多客户端 Policy Server 的 ``robosafejanus.sh client`` 命令。"""
+    cmd = ["bash", "scripts/robosafejanus.sh", "client", "--policy-dir", f"XPolicyLab/policy/{item['policy']}",
            "--task", task, "--ckpt", item["ckpt"],
            "--action-type", policy_action_type(item["policy"]),
            "--env-cfg", EVAL_CFG, "--eval-num", str(target), "--seed", str(EVAL_SEED),
@@ -3958,7 +3960,7 @@ def start_policy_server(policy: str, ckpt: str, gpus: str, task: str = "") -> di
         host = "127.0.0.1"
         srv_log = EVAL_LOGS / f"_server_{policy}_g{policy_gpu}_{datetime.now():%Y%m%d_%H%M%S}.log"
         srv_cmd = [
-            "bash", "scripts/robodojo.sh", "server",
+            "bash", "scripts/robosafejanus.sh", "server",
             "--policy-dir", f"XPolicyLab/policy/{policy}",
             "--task", task or ckpt, "--ckpt", ckpt,
             "--env-cfg", EVAL_CFG, "--action-type", policy_action_type(policy),
@@ -3969,7 +3971,8 @@ def start_policy_server(policy: str, ckpt: str, gpus: str, task: str = "") -> di
         srv_env = {
             **os.environ,
             "OMNI_KIT_ACCEPT_EULA": "YES",
-            "ROBODOJO_ROOT": str(ROOT),
+            "ROBOSAFEJANUS_ROOT": str(ROOT),
+            "ROBODOJO_ROOT": str(ROOT),  # XPolicyLab 策略仍读上游变量名
             "XPOLICYLAB_MULTI_CLIENT": "1",
             **policy_env_vars(policy)[0],
         }
@@ -4063,7 +4066,7 @@ def _acquire_shared_server(item: dict, task: str, policy_gpu: int,
         host = "127.0.0.1"
         srv_log = EVAL_LOGS / f"_server_{policy}_g{policy_gpu}_{datetime.now():%Y%m%d_%H%M%S}.log"
         srv_cmd = [
-            "bash", "scripts/robodojo.sh", "server",
+            "bash", "scripts/robosafejanus.sh", "server",
             "--policy-dir", f"XPolicyLab/policy/{policy}",
             "--task", task, "--ckpt", ckpt,
             "--env-cfg", EVAL_CFG, "--action-type", policy_action_type(policy),
@@ -4074,7 +4077,8 @@ def _acquire_shared_server(item: dict, task: str, policy_gpu: int,
         srv_env = {
             **os.environ,
             "OMNI_KIT_ACCEPT_EULA": "YES",
-            "ROBODOJO_ROOT": str(ROOT),
+            "ROBOSAFEJANUS_ROOT": str(ROOT),
+            "ROBODOJO_ROOT": str(ROOT),  # XPolicyLab 策略仍读上游变量名
             "XPOLICYLAB_MULTI_CLIENT": "1",
             **policy_env_vars(policy)[0],
         }
@@ -4197,8 +4201,9 @@ def remote_shared_server(m: dict, policy: str, ckpt: str, policy_gpu: int, task:
         if port <= 0:
             raise PlanError(f"{m['key']} 上找不到空闲端口")
         envs = "".join(f"{k}={shlex.quote(v)} " for k, v in policy_env_vars(policy, m)[0].items())
-        inner = (f"XPOLICYLAB_MULTI_CLIENT=1 ROBODOJO_ROOT={shlex.quote(m['repo_path'])} {envs}"
-                 f"bash scripts/robodojo.sh server --policy-dir XPolicyLab/policy/{policy}"
+        inner = (f"XPOLICYLAB_MULTI_CLIENT=1 ROBOSAFEJANUS_ROOT={shlex.quote(m['repo_path'])} "
+                 f"ROBODOJO_ROOT={shlex.quote(m['repo_path'])} {envs}"
+                 f"bash scripts/robosafejanus.sh server --policy-dir XPolicyLab/policy/{policy}"
                  f" --task {shlex.quote(task or ckpt)} --ckpt {shlex.quote(ckpt)} --env-cfg {EVAL_CFG}"
                  f" --action-type {policy_action_type(policy)} --seed {EVAL_SEED}"
                  f" --policy-gpu {int(policy_gpu)} --policy-env {policy_env(policy)}"
@@ -4321,14 +4326,15 @@ def run_eval(group: str, task: str, gpus: str, policy: str = "", machine: str = 
                                            int(srv["port"]), str(srv["host"]), traj)
                 else:
                     cmd = _eval_cmd(item_m, task, pair, item_m["target"], variant, traj)
-                # 本机评测:RoboDojo 根目录就是仓库根;不设时 setup_eval_env_client.sh 会退回到
-                # 不存在的 ../RoboDojo-eval,客户端直接 bash: no such file。
-                env = {**os.environ, "OMNI_KIT_ACCEPT_EULA": "YES", "ROBODOJO_ROOT": str(ROOT),
-                       "ROBODOJO_SKIP_ASSET_CHECK": "1", "PYTHONFAULTHANDLER": "1",
+                # 本机评测:RoboSafeJanus 根目录就是仓库根;不设时 setup_eval_env_client.sh 会退回到
+                # 不存在的 ../RoboSafeJanus-eval,客户端直接 bash: no such file。
+                env = {**os.environ, "OMNI_KIT_ACCEPT_EULA": "YES", "ROBOSAFEJANUS_ROOT": str(ROOT),
+                       "ROBODOJO_ROOT": str(ROOT),
+                       "ROBOSAFEJANUS_SKIP_ASSET_CHECK": "1", "PYTHONFAULTHANDLER": "1",
                        **policy_env_vars(item_m["policy"])[0]}
                 if item_m["run_id"]:
-                    env["ROBODOJO_RUN_ID"] = item_m["run_id"]
-                prefix = f"ROBODOJO_RUN_ID={item_m['run_id']} " if item_m["run_id"] else ""
+                    env["ROBOSAFEJANUS_RUN_ID"] = item_m["run_id"]
+                prefix = f"ROBOSAFEJANUS_RUN_ID={item_m['run_id']} " if item_m["run_id"] else ""
                 print(f"$ {prefix}{' '.join(cmd)}\n  日志 {log}", flush=True)
                 fp = open(log, "w", encoding="utf-8")  # noqa: SIM115 - 进程结束后关
                 procs.append((pair, item_m, subprocess.Popen(cmd, cwd=str(ROOT), stdout=fp, stderr=subprocess.STDOUT,
@@ -4396,7 +4402,7 @@ def _rsync(m: dict, *args: str) -> int:
 
 
 def stale_excludes(m: dict, task: str) -> list[str]:
-    """从 ``m`` 拉回 ``eval_result/RoboDojo/<task>/`` 时排除的 S1.1–S1.5 旧 run(``stale_evals.py``:2026-11-22 加过程
+    """从 ``m`` 拉回 ``eval_result/RoboSafeJanus/<task>/`` 时排除的 S1.1–S1.5 旧 run(``stale_evals.py``:2026-11-22 加过程
     记录之前评的,用户定删掉重评);远端还留着的话拉回来会让格子又算「已评满」、不重评。"""
     from stale_evals import stale_excludes as _excludes
 
@@ -4433,7 +4439,7 @@ def shard_seeds(root: Path, task: str) -> set[int]:
 
 
 def sync_code(m: dict) -> None:
-    """代码 + 抓取缓存同步到远端仓库(不加 --delete;task/RoboDojo 的相对软链接原样保留)。
+    """代码 + 抓取缓存同步到远端仓库(不加 --delete;task/RoboSafeJanus 的相对软链接原样保留)。
 
     ``task/robosafejanus_tasks`` 例外:这个目录是任务定义的镜像,单独带
     ``--delete`` 同步;2026-11-27 合并掉的旧 ``task/robosafejanus_sim`` 在远端顺手删掉。
@@ -4662,7 +4668,7 @@ def run_collect_remote(group: str, task: str, gpus: str, m: dict, per_gpu: int |
             cmd += ["--layout_template", r["template"]]
         if r.get("multi_quota"):
             cmd += ["--multi_quota", r["multi_quota"]]
-        inner = f"export ROBODOJO_PER_GPU={n} && " + " ".join(shlex.quote(c) for c in cmd)
+        inner = f"export ROBOSAFEJANUS_PER_GPU={n} && " + " ".join(shlex.quote(c) for c in cmd)
         _step(group, task, f"{m['key']} 上采集 {r['episode_num']} 条(GPU {gpus},每卡 {n} 个 worker)")
         print(f"$ [{m['key']}] {inner}", flush=True)
         r["pid"] = remote_launch(m, rdir, inner)
@@ -4841,7 +4847,7 @@ def run_eval_remote(group: str, task: str, gpus: str, policy: str, m: dict, vari
     if missing_assets:  # 缺的资产 + 它们引用到的原件;传完把写死的本机绝对路径改成远端仓库路径
         _step(group, task, f"同步 {len(missing_assets)} 个缺少的资产到 {m['key']}")
         sync_assets(m, missing_assets)
-    for item in queue:  # 要续评的结果(+ 还在的续评清单)先推过去(ROBODOJO_RUN_ID 接着同一个目录评)
+    for item in queue:  # 要续评的结果(+ 还在的续评清单)先推过去(ROBOSAFEJANUS_RUN_ID 接着同一个目录评)
         if item["run_id"]:
             base = eval_result_base(task, item["policy"], item["ckpt"], variant)
             rel = rp.rel(base / item["run_id"])
@@ -4882,11 +4888,12 @@ def run_eval_remote(group: str, task: str, gpus: str, policy: str, m: dict, vari
                 p_gpu = pair[0]
             log = f"{rp.rel(EVAL_LOGS)}/{task}{tag}_{item['policy']}_p{p_gpu}_{stamp}.log"
             item_logs[item["policy"]] = log
-            run_id = f"ROBODOJO_RUN_ID={shlex.quote(item['run_id'])} " if item["run_id"] else ""
+            run_id = f"ROBOSAFEJANUS_RUN_ID={shlex.quote(item['run_id'])} " if item["run_id"] else ""
             # 远端仓库路径和本机不同名,必须显式告诉适配器 / setup 脚本
+            run_id += f"ROBOSAFEJANUS_ROOT={shlex.quote(m['repo_path'])} "
             run_id += f"ROBODOJO_ROOT={shlex.quote(m['repo_path'])} "
             if srv is not None:  # 复用远端常驻服务:client 模式不用再查资产版本
-                run_id += "ROBODOJO_SKIP_ASSET_CHECK=1 "
+                run_id += "ROBOSAFEJANUS_SKIP_ASSET_CHECK=1 "
             run_id += "".join(f"{k}={shlex.quote(v)} " for k, v in policy_env_vars(item["policy"], m)[0].items())
             cmds.append(f"{run_id}{' '.join(shlex.quote(c) for c in cmd)} > {shlex.quote(log)} 2>&1 || fail=1")
         lanes.append(cmds)

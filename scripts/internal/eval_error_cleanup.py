@@ -11,7 +11,7 @@
 
 异常 detail 本身没有视频 / 轨迹文件,所以重编号只会把后面的文件往前挪。动手前每个运行的
 ``_result.json`` / 续评清单 / 改名对照都备份到 ``--backup``。正在评的运行(有进程带着同一个
-``ROBODOJO_RUN_ID``)跳过,等评完再跑一次。
+``ROBOSAFEJANUS_RUN_ID``)跳过,等评完再跑一次。
 
     python scripts/internal/eval_error_cleanup.py            # 只打印计划
     python scripts/internal/eval_error_cleanup.py --apply    # 执行
@@ -45,7 +45,7 @@ DEFAULT_BACKUP = ROOT / "data" / "debug" / f"{datetime.now():%Y%m%d}_eval_error_
 
 
 def live_run_ids() -> set[str]:
-    """本机正在用的 ``ROBODOJO_RUN_ID``(评测客户端和 group_jobs 起的 robodojo.sh 都带着它)。"""
+    """本机正在用的 ``ROBOSAFEJANUS_RUN_ID``(评测客户端和 group_jobs 起的 robosafejanus.sh 都带着它)。"""
     ids = set()
     uid = os.getuid()
     for proc in Path("/proc").iterdir():
@@ -58,7 +58,7 @@ def live_run_ids() -> set[str]:
         except OSError:
             continue
         for item in env:
-            if item.startswith(b"ROBODOJO_RUN_ID="):
+            if item.startswith(b"ROBOSAFEJANUS_RUN_ID="):
                 ids.add(item.split(b"=", 1)[1].decode(errors="replace"))
     return ids
 
@@ -158,7 +158,7 @@ def apply_clean(plan: dict, dest: Path) -> dict:
     data["success_rate"] = sum(bool(d.get("success")) for d in new_details.values()) / n
     data["score"] = 100 * sum(float(d.get("score") or 0.0) for d in new_details.values()) / n
     if data.get("variant"):
-        task = run_dir.relative_to(ROOT / "eval_result" / "RoboDojo").parts[0]
+        task = run_dir.relative_to(ROOT / "eval_result" / "RoboSafeJanus").parts[0]
         data.update(variant_totals(new_details, data["variant"], task, n))
     data.pop("exhausted", None)  # 布局又空出来了,续评要接着评
     result_path = run_dir / "_result.json"
@@ -203,7 +203,7 @@ def main() -> int:
     failed = 0
     for result_path in runs:
         run_dir = result_path.parent
-        rel = run_dir.relative_to(ROOT / "eval_result" / "RoboDojo")
+        rel = run_dir.relative_to(ROOT / "eval_result" / "RoboSafeJanus")
         variant = rel.parts[3].split("variant=")[-1] if "variant=" in rel.parts[3] else "S1.0-s"
         label = f"{rel.parts[0]} / {rel.parts[1]} / {variant} / {run_dir.name}"
         if run_dir.name in live:

@@ -222,7 +222,7 @@ def needs_shim(src):
 
 
 # ``lingbotvla_cli.yaml`` 里 ``data.norm_stats_file`` 是训练机上的绝对路径(如
-# ``/mnt/xuancun/RoboDojo/XPolicyLab/.../norm_stats/x.json``),换机器评测时必然找不到。
+# ``/mnt/xuancun/RoboSafeJanus/XPolicyLab/.../norm_stats/x.json``),换机器评测时必然找不到。
 # 上传时该 JSON 会放在 run 级的 ``assets/norm_stats/`` 下,评测适配器则按
 # ``policy/<POLICY>/lingbot_vla/<norm_stats_file>`` 解析相对路径。
 NORM_STATS_RE = re.compile(r"^(?P<indent>[ \t]*)norm_stats_file:[ \t]*(?P<value>\S.*?)[ \t]*$", re.MULTILINE)

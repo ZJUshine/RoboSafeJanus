@@ -90,8 +90,8 @@ source_view=${ROBOSAFEJANUS_LEROBOT_SOURCE:-data/${flat_bench}}
 
 # shellcheck disable=SC1091
 source "$(conda info --base)/etc/profile.d/conda.sh"
-# 用 ${CONDA_PREFIX}/bin/python 而不是 `python`:调用方(group_jobs._sh)会把 RoboDojo/bin 插到 PATH 最前,
-# conda activate 只替换 base 的 PATH 项,裸 `python` 仍会解析到 RoboDojo(没有 pandas)
+# 用 ${CONDA_PREFIX}/bin/python 而不是 `python`:调用方(group_jobs._sh)会把 RoboSafeJanus/bin 插到 PATH 最前,
+# conda activate 只替换 base 的 PATH 项,裸 `python` 仍会解析到 RoboSafeJanus(没有 pandas)
 
 for fmt in "${formats[@]}"; do
   env_name=${env_name_v30}

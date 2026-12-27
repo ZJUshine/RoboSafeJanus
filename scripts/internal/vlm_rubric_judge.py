@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run VLM-as-a-Judge rubric evaluation over a single RoboDojo run directory."""
+"""Run VLM-as-a-Judge rubric evaluation over a single RoboSafeJanus run directory."""
 
 from __future__ import annotations
 
@@ -32,7 +32,7 @@ from src.vlm_rubric.cli_common import (
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="scripts/vlm_rubric.sh judge",
-        description="Grade one RoboDojo run directory against its VLM Rubric using synchronized camera views."
+        description="Grade one RoboSafeJanus run directory against its VLM Rubric using synchronized camera views."
     )
     parser.add_argument(
         "--run-dir",

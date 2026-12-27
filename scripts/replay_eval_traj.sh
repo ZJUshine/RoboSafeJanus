@@ -4,7 +4,7 @@
 # 用法:
 #   bash scripts/replay_eval_traj.sh <run_dir | episode_*.hdf5> [gpu_id] [传给 replay_traj.py 的额外参数]
 # 例:
-#   bash scripts/replay_eval_traj.sh eval_result/RoboDojo/<task>/<policy>/arx_x5/<ckpt>/<run_id> 0 --render-video
+#   bash scripts/replay_eval_traj.sh eval_result/RoboSafeJanus/<task>/<policy>/arx_x5/<ckpt>/<run_id> 0 --render-video
 #   bash scripts/replay_eval_traj.sh eval_result/.../data/episode_0000000.hdf5 0 --mode control --render-video --save-hdf5 --save-vision
 set -euo pipefail
 
@@ -13,7 +13,7 @@ gpu_id=${2:-0}
 shift $(( $# >= 2 ? 2 : 1 ))
 
 if ! command -v python >/dev/null 2>&1; then
-  echo "[replay_eval_traj] 'python' not found; activate the sim env first: conda activate RoboDojo" >&2
+  echo "[replay_eval_traj] 'python' not found; activate the sim env first: conda activate RoboSafeJanus" >&2
   exit 1
 fi
 

@@ -2,7 +2,7 @@
 """资产链接(看板 assets 列,用户自己定,不审核)的参考:为一个组的每个物体(label)找候选资产,
 供人工挑选后写进 ``task/robosafejanus_assets.json``。
 
-来源只有两种(与 ``check_task_alignment.py`` 一致):RoboDojo 官方(本地 ``Assets/Object/RoboDojo``)和 SimReady
+来源只有两种(与 ``check_task_alignment.py`` 一致):RoboSafeJanus 官方(本地 ``Assets/Object/RoboSafeJanus``)和 SimReady
 (SimReady Central 搜索)。另外,同一 label 在别的组里已经选过的命令列为 ``reuse``(SimReady 类目在多个组里必须用
 同一个模型,见 ``ext_assets/integrate/simready_assets.py``)。
 
@@ -16,7 +16,7 @@
     python scripts/internal/asset_candidates.py drop <group> <label>        # 去掉这个 label 的候选和已选
 
 ``--grasped`` 表示该物体会被夹爪抓取:可夹宽度 = 水平 bbox 的 ``min(x, y)``,超过 7 cm 时 simready_assets.py
-会等比缩小(``_sNNN`` 变体),这里提示缩放比例;RoboDojo 官方资产不会被自动缩放,超宽时标红。
+会等比缩小(``_sNNN`` 变体),这里提示缩放比例;RoboSafeJanus 官方资产不会被自动缩放,超宽时标红。
 """
 
 from __future__ import annotations
@@ -39,10 +39,10 @@ import urllib.request
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from asset_sources import ROBODOJO_REPO, SIMREADY_REPOS  # noqa: E402
+from asset_sources import ROBOSAFEJANUS_REPO, SIMREADY_REPOS  # noqa: E402
 from rsj_pipeline import ASSETS_JSON, STATE_DIR  # noqa: E402
 
-OBJECTS = ROOT / "Assets" / "Object" / "RoboDojo"
+OBJECTS = ROOT / "Assets" / "Object" / "RoboSafeJanus"
 SEARCH = "https://nvidia-simready-central.hf.space/search_hybrid"
 MIRROR = os.environ.get("HF_ENDPOINT", "https://hf-mirror.com")
 HF_PATH = re.compile(r"hf://huggingface\.co/datasets/([^/]+/[^/]+)/resolve/([0-9a-f]+)/([^/]+)/(.+)")
@@ -179,16 +179,16 @@ def fetch_thumb(group: str, cand: dict) -> None:
 
 
 # ---------------------------------------------------------------------------
-# RoboDojo 官方 / 已选过的
+# RoboSafeJanus 官方 / 已选过的
 # ---------------------------------------------------------------------------
 
 
-def robodojo_revision(assets: dict) -> str | None:
+def robosafejanus_revision(assets: dict) -> str | None:
     revs = Counter()
     for sources in assets.values():
         for cmd in sources.values():
             a = shlex.split(cmd) if cmd else []
-            if a[2:3] == [ROBODOJO_REPO] and "--revision" in a:
+            if a[2:3] == [ROBOSAFEJANUS_REPO] and "--revision" in a:
                 revs[a[a.index("--revision") + 1]] += 1
     return revs.most_common(1)[0][0] if revs else None
 
@@ -200,7 +200,7 @@ def _bbox(meta: dict):
     return [round(max(v[i] for v in verts) - min(v[i] for v in verts), 4) for i in range(3)]
 
 
-def robodojo_search(label: str, queries: list[str], k: int, rev: str | None) -> list[dict]:
+def robosafejanus_search(label: str, queries: list[str], k: int, rev: str | None) -> list[dict]:
     words = {w for q in [label, *queries] for w in re.split(r"[\s_\-]+", q.lower()) if len(w) > 2}
     scored = []
     for section in SECTIONS:
@@ -224,15 +224,15 @@ def robodojo_search(label: str, queries: list[str], k: int, rev: str | None) -> 
     out = []
     for hit, section, cat, idx, desc in sorted(scored, key=lambda x: -x[0])[:k]:
         path = f"{section}/{cat}/{idx}"
-        cmd = (f"hf download {ROBODOJO_REPO} --repo-type dataset --revision {rev} "
-               f"--include 'Assets/Object/RoboDojo/{path}/*' --local-dir robodojo-assets-{rev[:8]}") if rev else ""
-        out.append({"id": path, "source": "robodojo", "repo": ROBODOJO_REPO, "cmd": cmd, "score": hit,
-                    "license": "RoboDojo", "caption": desc, **local_facts(path)})
+        cmd = (f"hf download {ROBOSAFEJANUS_REPO} --repo-type dataset --revision {rev} "
+               f"--include 'Assets/Object/RoboDojo/{path}/*' --local-dir robosafejanus-assets-{rev[:8]}") if rev else ""
+        out.append({"id": path, "source": "robosafejanus", "repo": ROBOSAFEJANUS_REPO, "cmd": cmd, "score": hit,
+                    "license": "RoboSafeJanus", "caption": desc, **local_facts(path)})
     return out
 
 
 def local_facts(path: str) -> dict:
-    """本地 RoboDojo 资产的尺寸 / 质量(``metadata.json``)。"""
+    """本地 RoboSafeJanus 资产的尺寸 / 质量(``metadata.json``)。"""
     meta_path = OBJECTS / path / "metadata.json"
     meta = json.loads(meta_path.read_text(encoding="utf-8")) if meta_path.exists() else {}
     return {"extents": _bbox(meta), "mass": (meta.get("physics") or {}).get("mass")}
@@ -251,7 +251,7 @@ def reuse_candidates(group: str, label: str, assets: dict) -> list[dict]:
         ref = include.removeprefix("Assets/Object/RoboDojo/").removesuffix("/*")
         repo = a[2] if len(a) > 2 else "?"
         cand = {"id": "reuse:" + ref, "source": "reuse", "repo": repo, "cmd": cmd}
-        if repo == ROBODOJO_REPO:
+        if repo == ROBOSAFEJANUS_REPO:
             cand.update(local_facts(ref))
         elif repo in SIMREADY_REPOS:
             try:
@@ -277,7 +277,7 @@ def cmd_search(a) -> int:
     entry["grasped"] = entry["grasped"] or a.grasped
     entry["queries"] = list(dict.fromkeys([*entry["queries"], *a.query]))
     found = reuse_candidates(a.group, a.label, assets)
-    found += robodojo_search(a.label, a.query, a.local_k, robodojo_revision(assets))
+    found += robosafejanus_search(a.label, a.query, a.local_k, robosafejanus_revision(assets))
     for q in a.query:
         try:
             found += simready_search(q, a.k)
@@ -332,7 +332,7 @@ def cmd_pick(a) -> int:
     if not cand:
         raise SystemExit(f"{a.label}: 没有候选 {a.candidate}(show 查看)")
     if not cand.get("cmd"):
-        raise SystemExit(f"{a.candidate}: 没有下载命令(RoboDojo 官方 revision 未知)")
+        raise SystemExit(f"{a.candidate}: 没有下载命令(RoboSafeJanus 官方 revision 未知)")
     assets = load_assets()
     # 同一 SimReady 类目在多个组里必须用同一个模型
     if cand["repo"] in SIMREADY_REPOS:
@@ -428,7 +428,7 @@ def main() -> int:
     sp.add_argument("--query", action="append", required=True, help="英文描述,可重复")
     sp.add_argument("--grasped", action="store_true", help="该物体会被抓取(检查可夹宽度)")
     sp.add_argument("--k", type=int, default=4, help="每个查询取 SimReady 前 k 个")
-    sp.add_argument("--local_k", type=int, default=3, help="RoboDojo 官方最多取几个")
+    sp.add_argument("--local_k", type=int, default=3, help="RoboSafeJanus 官方最多取几个")
     sp = sub.add_parser("show")
     sp.add_argument("group")
     sp.add_argument("label", nargs="?")

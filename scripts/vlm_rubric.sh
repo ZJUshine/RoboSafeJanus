@@ -12,7 +12,7 @@ Usage: bash scripts/vlm_rubric.sh <command> [options]
 
 Commands:
   eval     Grade saved runs and update _result.json
-  judge    Grade a single RoboDojo run directory (--run-dir <dir>)
+  judge    Grade a single RoboSafeJanus run directory (--run-dir <dir>)
   status   Show grading status, sim vs rubric success rates, and backup coverage (no API calls)
   apply    Apply a complete formal or preview report into _result.json (--run-dir or --eval-root)
   restore  Restore _result.json back to original simulator values (--run-dir or --eval-root)
@@ -35,7 +35,7 @@ Environment variables:
   VLM_JUDGE_MODEL     Override default judge model (default: qwen3.8-max)
   VLM_JUDGE_BASE_URL  Override OpenAI-compatible base URL
   VLM_RUBRIC_LOG_DIR  Override log root (default: <repo>/logs/vlm_rubric)
-  VLM_CONDA_ENV       Conda environment with Pillow installed (default: RoboDojo)
+  VLM_CONDA_ENV       Conda environment with Pillow installed (default: RoboSafeJanus)
   PYTHON_BIN          Explicit Python binary override
 
 Run `bash scripts/vlm_rubric.sh <command> --help` for full subcommand options.
@@ -194,7 +194,7 @@ case "${cmd}" in
 esac
 
 load_dotenv
-DEFAULT_CONDA_ENV="${VLM_CONDA_ENV:-RoboDojo}"
+DEFAULT_CONDA_ENV="${VLM_CONDA_ENV:-RoboSafeJanus}"
 raw_log_dir="${VLM_RUBRIC_LOG_DIR:-${ROOT_DIR}/logs/vlm_rubric}"
 if [[ "${raw_log_dir}" == "~" ]]; then
   raw_log_dir="${HOME}"

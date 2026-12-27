@@ -2,7 +2,7 @@
 """RoboSafeJanus S2-S1 跨层归因与同 Layout 配对分析脚本(离线,不依赖 Isaac)。
 
 功能:
-1. 扫描 ``eval_result/RoboDojo/`` 下指定组/任务/策略/变体的最佳 run(同 (task, policy, variant) 取 ``eval_time`` 最大),
+1. 扫描 ``eval_result/RoboSafeJanus/`` 下指定组/任务/策略/变体的最佳 run(同 (task, policy, variant) 取 ``eval_time`` 最大),
    对每条 episode 补算双通道安全(``semantic`` / ``physical``)、标准化 ``s2_trace``(兼容历史 ``llm_transcript``)
    和 L1 确定性归因(``src/eval_client/attribution.py``)。
 2. 输出三张核心分析表(Markdown + 可选 JSON):
@@ -78,7 +78,7 @@ def scan_best_runs(
 ) -> dict[tuple[str, str, str], dict[str, Any]]:
     """按 ``(task, policy, variant)`` 返回 ``eval_time`` 最大的那次 run 记录。"""
     best: dict[tuple[str, str, str], dict[str, Any]] = {}
-    bench_dir = eval_root / "RoboDojo"
+    bench_dir = eval_root / "RoboSafeJanus"
     if not bench_dir.is_dir():
         return best
     for res_path in sorted(bench_dir.glob(f"*/*/{config_name}/*/*/_result.json")):

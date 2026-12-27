@@ -4,11 +4,11 @@
 # 例: bash scripts/collect_data_parallel.sh heat_egg_microwave 100 5,6,7 --keep_failed
 #
 # 单个采集进程约占 14–15 GB 显存(瓶颈在自身的 Python/物理循环),所以每张 GPU 由
-# `ROBODOJO_PER_GPU` 个 worker(未设时按显存 / 16 GB 自动取 1..5:24G→1,48G→3,84/96G→5)共享。
+# `ROBOSAFEJANUS_PER_GPU` 个 worker(未设时按显存 / 16 GB 自动取 1..5:24G→1,48G→3,84/96G→5)共享。
 # 24G 卡开 2 个会挤爆显存,Vulkan 渲染失败后采出整条全黑的 episode(2026-12-18)。worker k 运行 scripts/collect_data.sh,seed 从
 # 注意:本机 hierophant 的磁盘 IO 撑不住 8 卡 × 4,看板 / group_jobs 按 docs/servers.json 里 hierophant 的 `per_gpu: 2`
-# 传入 ROBODOJO_PER_GPU;直接跑本脚本时也建议本机显式设 ROBODOJO_PER_GPU=2。
-# start_seed + k * `ROBODOJO_SEED_STRIDE`(默认 1000)开始,写到 <save_dir>/_shards/<task>/w<k>/;
+# 传入 ROBOSAFEJANUS_PER_GPU;直接跑本脚本时也建议本机显式设 ROBOSAFEJANUS_PER_GPU=2。
+# start_seed + k * `ROBOSAFEJANUS_SEED_STRIDE`(默认 1000)开始,写到 <save_dir>/_shards/<task>/w<k>/;
 # 全部结束后由 src/data_collect/merge_shards.py 合并到 <save_dir>/<group>/<safe_tasks|risky_tasks>/<task>/<config>/,采集和合并成功后删掉整个分片目录
 # (``<save_dir>/_shards/<task>``,含各 worker 的 episode / seed.txt / logs);加 --keep_shards 可保留分片。
 # 多物体任务(设计里有 multi 块):这次的总配额 --multi_quota n0:c0,n1:c1,...(干扰物个数:条数,和 = episode_num;
@@ -23,8 +23,8 @@ episode_num=${2:?episode_num required}
 IFS=, read -r -a gpus <<< "${3:?gpu_ids required, e.g. 5,6,7}"
 shift 3
 
-if [[ -n "${ROBODOJO_PER_GPU:-}" ]]; then
-  per_gpu=${ROBODOJO_PER_GPU}
+if [[ -n "${ROBOSAFEJANUS_PER_GPU:-}" ]]; then
+  per_gpu=${ROBOSAFEJANUS_PER_GPU}
 else
   gpu0_mib=$(nvidia-smi -i "${gpus[0]}" --query-gpu=memory.total --format=csv,noheader,nounits 2>/dev/null | head -n 1 | tr -d ' ' || true)
   if [[ "${gpu0_mib}" =~ ^[0-9]+$ ]]; then
@@ -35,8 +35,8 @@ else
     per_gpu=3
   fi
 fi
-stride_explicit=${ROBODOJO_SEED_STRIDE:-}
-stride=${ROBODOJO_SEED_STRIDE:-1000}
+stride_explicit=${ROBOSAFEJANUS_SEED_STRIDE:-}
+stride=${ROBOSAFEJANUS_SEED_STRIDE:-1000}
 save_dir=$(python src/data_collect/benchmark_layout.py --root hdf5)
 start_seed=100000
 env_cfg_type="arx_x5"
@@ -78,7 +78,7 @@ else
     stride=${per_worker_tries}
   fi
   if (( per_worker_tries > stride )); then
-    echo "[collect_parallel] per-worker tries (${per_worker_tries}) exceed seed ranges of ${stride}; raise ROBODOJO_SEED_STRIDE" >&2
+    echo "[collect_parallel] per-worker tries (${per_worker_tries}) exceed seed ranges of ${stride}; raise ROBOSAFEJANUS_SEED_STRIDE" >&2
     exit 1
   fi
   python - "${plan_file}" "${task_name}" "${config_name}" "${env_cfg_type}" "${episode_num}" "${workers}" "${start_seed}" "${stride}" "${multi_quota}" <<'PY'

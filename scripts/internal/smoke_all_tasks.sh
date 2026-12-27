@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
-# Internal smoke/benchmark sweep for runnable RoboDojo tasks.
+# Internal smoke/benchmark sweep for runnable RoboSafeJanus tasks.
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 
+# XPolicyLab bench_name 契约:子模块里按 bench_name == "RoboDojo" 判断,不要改
 dataset="RoboDojo"
 execution_mode="eval"
 ckpt=""
@@ -17,7 +18,8 @@ gpu_ids=""
 policy_gpu_ids=""
 env_gpu_ids=""
 policy_env=""
-eval_env="RoboDojo"
+# 仿真 conda 环境名
+eval_env="RoboSafeJanus"
 eval_num="1"
 policy_name=""
 policy_host=""
@@ -25,7 +27,7 @@ policy_port=""
 bind_host="0.0.0.0"
 connect_timeout="5"
 policy_dir=""
-variant="${ROBODOJO_EVAL_VARIANT:-}"
+variant="${ROBOSAFEJANUS_EVAL_VARIANT:-}"
 run_id="$(date +%Y-%m-%d_%H-%M-%S)_smoke"
 summary_path=""
 markdown_path=""
@@ -42,7 +44,7 @@ usage() {
   cat <<'EOF'
 Usage: bash scripts/internal/smoke_all_tasks.sh [options]
 
-Runs RoboDojo tasks through scripts/robodojo.sh eval, client, or server. Default is
+Runs RoboSafeJanus tasks through scripts/robosafejanus.sh eval, client, or server. Default is
 sequential; pass `--gpu-ids` or `--policy-gpu-ids/--env-gpu-ids` for balanced
 multi-GPU parallel execution.
 
@@ -65,7 +67,7 @@ Options:
   --markdown PATH     Markdown summary path (default: smoke_results/<run_id>.md)
   --run-id ID         Stable run id used in result paths and summaries.
   --eval-num NUM      Episode count for each task (default: 1). Use `native` to use per-task counts from _task.yml.
-  --dataset NAME      eval.sh dataset arg (default: RoboDojo)
+  --dataset NAME      eval.sh dataset arg / XPolicyLab bench_name (default: RoboDojo)
   --ckpt NAME         Policy checkpoint name (required)
   --env-cfg NAME      env_cfg stem (default: arx_x5)
   --expert-num NUM    Expert data count argument (default: 100)
@@ -79,12 +81,12 @@ Options:
   --policy-gpu ID     GPU id for policy server (default: 0)
   --env-gpu ID        GPU id for Isaac Sim client (default: 0)
   --policy-env NAME   Policy conda env or uv env path (required)
-  --eval-env NAME     Simulator conda env (default: RoboDojo)
+  --eval-env NAME     Simulator conda env (default: RoboSafeJanus)
   --policy-dir PATH   Policy directory containing eval.sh (required)
   -h, --help          Show this help
 
 Examples:
-  bash scripts/internal/smoke_all_tasks.sh --policy-dir XPolicyLab/policy/demo_policy --ckpt ckpt --policy-env env --only stack_bowls
+  bash scripts/internal/smoke_all_tasks.sh --policy-dir XPolicyLab/policy/demo_policy --ckpt ckpt --policy-env env --only heat_bread_microwave
   bash scripts/internal/smoke_all_tasks.sh --policy-dir XPolicyLab/policy/demo_policy --ckpt ckpt --policy-env env --dimension memory
   bash scripts/internal/smoke_all_tasks.sh --policy-dir XPolicyLab/policy/demo_policy --ckpt ckpt --policy-env env --eval-num native --gpu-ids 0,1,2,3
 EOF
@@ -119,7 +121,7 @@ while [[ $# -gt 0 ]]; do
     --resume) resume="true"; shift ;;
     --all) shift ;;
     --fail-fast) fail_fast="true"; shift ;;
-    --save-traj) export ROBODOJO_SAVE_TRAJ=1; shift ;;
+    --save-traj) export ROBOSAFEJANUS_SAVE_TRAJ=1; shift ;;
     --dry-run) dry_run="true"; shift ;;
     --limit) need_value "$@"; limit="$2"; shift 2 ;;
     --summary) need_value "$@"; summary_path="$2"; shift 2 ;;
@@ -335,7 +337,7 @@ payload = {
 Path(json_path).write_text(json.dumps(payload, indent=2), encoding="utf-8")
 
 lines = [
-    f"# RoboDojo Smoke Summary `{run_id}`",
+    f"# RoboSafeJanus Smoke Summary `{run_id}`",
     "",
     f"- eval_num: `{eval_num}`",
     f"- dimensions: `{dimensions or 'all'}`",
@@ -523,62 +525,7 @@ import json
 import sys
 from pathlib import Path
 
-RUNTIME_WEIGHTS = {
-    "imitate_sorting_sequence/arx_x5": 10596,
-    "press_by_number/arx_x5": 2955,
-    "sweep_blocks_random/arx_x5": 2392,
-    "align_blocks/arx_x5": 2013,
-    "plug_in_charger/arx_x5": 1777,
-    "fold_clothes/arx_x5": 1435,
-    "pour_by_language/arx_x5": 9448,
-    "fill_egg_holder/arx_x5": 3063,
-    "pack_objects_into_box/arx_x5": 2725,
-    "pour_balls_into_vase/arx_x5": 2509,
-    "solve_equation/arx_x5": 1867,
-    "insert_key/arx_x5": 1396,
-    "play_tic_tac_toe/arx_x5": 9323,
-    "arrange_largest_number_random/arx_x5": 3101,
-    "match_and_pick_from_conveyor/arx_x5": 2915,
-    "sort_nesting_dolls_by_size/arx_x5": 2377,
-    "stack_blocks_by_language/arx_x5": 1733,
-    "store_laptop_and_headphones/arx_x5": 1715,
-    "fasten_screws/arx_x5": 7876,
-    "make_toast_random/arx_x5": 3775,
-    "swap_blocks/arx_x5": 2941,
-    "stack_bowls/arx_x5": 1806,
-    "pour_liquid_into_cup_random/arx_x5": 1798,
-    "hang_mugs/arx_x5": 1734,
-    "general_pickup/arx_x5": 1201,
-    "play_stacking_toy/arx_x5": 5416,
-    "make_kong/arx_x5": 3818,
-    "pick_from_conveyor_by_image/arx_x5": 3150,
-    "pack_objects_into_box_random/arx_x5": 2917,
-    "play_Xylophone/arx_x5": 2174,
-    "hang_mugs_random/arx_x5": 2047,
-    "push_T_random/arx_x5": 1593,
-    "classify_objects_by_language/arx_x5": 4955,
-    "cover_blocks/arx_x5": 3837,
-    "make_toast/arx_x5": 3781,
-    "pour_liquid_into_cup/arx_x5": 2543,
-    "arrange_largest_number/arx_x5": 2346,
-    "store_laptop_and_headphones_random/arx_x5": 1981,
-    "swap_T/arx_x5": 1746,
-    "classify_objects/arx_x5": 4881,
-    "organize_table/arx_x5": 4104,
-    "store_tools_in_toolbox/arx_x5": 3783,
-    "sweep_blocks/arx_x5": 2170,
-    "fold_clothes_random/arx_x5": 1858,
-    "stack_blocks_random/arx_x5": 1768,
-    "deposit_coin/arx_x5": 1373,
-    "stack_blocks/arx_x5": 1252,
-    "build_tower/arx_x5": 4750,
-    "fill_pen_holder/arx_x5": 4698,
-    "sort_nesting_dolls_by_size_random/arx_x5": 3021,
-    "put_bottles_into_dustbin/arx_x5": 2887,
-    "insert_tubes/arx_x5": 2296,
-    "stack_bowls_random/arx_x5": 2146,
-    "push_T/arx_x5": 1311,
-}
+RUNTIME_WEIGHTS: dict[str, int] = {}
 
 
 def score(groups: list[list[dict]]) -> tuple[int, int]:
@@ -759,7 +706,7 @@ run_eval_for_task() {
   local task_host="${5:-}"
   local task_port="${6:-}"
   local task_run_id="${run_id}_${task}"
-  local result_path="${ROOT_DIR}/eval_result/RoboDojo/${task}/${policy_name}/${env_cfg}/${seed}_ckpt_name=${ckpt},action_type=${action_type}/${task_run_id}/_result.json"
+  local result_path="${ROOT_DIR}/eval_result/RoboSafeJanus/${task}/${policy_name}/${env_cfg}/${seed}_ckpt_name=${ckpt},action_type=${action_type}/${task_run_id}/_result.json"
   local log_path="${log_dir}/${task}.log"
   local rc elapsed eval_time message start_sec end_sec
 
@@ -772,7 +719,7 @@ run_eval_for_task() {
   set +e
   if [[ "${execution_mode}" == "eval" ]]; then
     eval_cmd=(
-      bash "${ROOT_DIR}/scripts/robodojo.sh" eval
+      bash "${ROOT_DIR}/scripts/robosafejanus.sh" eval
       --dataset "${dataset}"
       --task "${task}"
       --ckpt "${ckpt}"
@@ -788,7 +735,7 @@ run_eval_for_task() {
     )
   else
     eval_cmd=(
-      bash "${ROOT_DIR}/scripts/robodojo.sh" client
+      bash "${ROOT_DIR}/scripts/robosafejanus.sh" client
       --dataset "${dataset}"
       --task "${task}"
       --env-cfg "${env_cfg}"
@@ -811,8 +758,8 @@ run_eval_for_task() {
   if [[ "${dry_run}" == "true" ]]; then
     eval_cmd+=(--dry-run)
   fi
-  ROBODOJO_RUN_ID="${task_run_id}" \
-  ROBODOJO_FATAL_RESTART_COUNT=0 \
+  ROBOSAFEJANUS_RUN_ID="${task_run_id}" \
+  ROBOSAFEJANUS_FATAL_RESTART_COUNT=0 \
   "${eval_cmd[@]}" \
     > "${log_path}" 2>&1
   rc=$?
@@ -859,7 +806,7 @@ run_server_for_group() {
 
   echo "[smoke_all_tasks] START SERVER bootstrap_task=${bootstrap_task} policy_gpu=${task_policy_gpu} bind=${task_host}:${task_port}"
   server_cmd=(
-    bash "${ROOT_DIR}/scripts/robodojo.sh" server
+    bash "${ROOT_DIR}/scripts/robosafejanus.sh" server
     --dataset "${dataset}"
     --task "${bootstrap_task}"
     --ckpt "${ckpt}"

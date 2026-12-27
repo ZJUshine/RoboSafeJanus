@@ -4,7 +4,7 @@
 # 例:bash scripts/gen_grasps.sh pour_liquid_into_cup 0
 #     bash scripts/gen_grasps.sh pour_liquid_into_cup 0 --overwrite
 #
-# 两步:先在当前 python(RoboDojo 环境,需要 yaml)里从 task/RoboDojo/config/<task>.yml 列出 Rigid 段的
+# 两步:先在当前 python(RoboSafeJanus 环境,需要 yaml)里从 task/RoboSafeJanus/config/<task>.yml 列出 Rigid 段的
 # <category>/<index>,再用 GraspGenX 自己的 venv(third_party/GraspGenX/.venv,可用 GRASPGENX_PYTHON 覆盖)
 # 运行 grasp_gen.py。已有缓存的资产会跳过;输出在
 # data/grasp_pose/<gripper>/<category>/<index>.npz(交互查看用 scripts/view_grasps.sh)。
@@ -30,7 +30,7 @@ import yaml
 
 objs = []
 for task in sys.argv[1].split(","):
-    cfg = yaml.safe_load(open(f"task/RoboDojo/config/{task}.yml"))
+    cfg = yaml.safe_load(open(f"task/RoboSafeJanus/config/{task}.yml"))
     for group in cfg.get("Rigid") or []:
         for cat in group.get("category", []):
             for idx in cat.get("index", [0]):

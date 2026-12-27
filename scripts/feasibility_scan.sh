@@ -4,7 +4,7 @@
 # 例: bash scripts/feasibility_scan.sh heat_sandwich_microwave 50 0 --funnel_grasps 20
 #
 # 结果写到 data/debug/feasibility/<task>/scan.jsonl(可续跑)和 summary.json。Isaac 同一进程反复载入场景约 20 次后
-# 会卡死,所以每 ROBODOJO_SCAN_CHUNK(默认 15)个 seed 换一个新进程,单块超过 ROBODOJO_SCAN_CHUNK_TIMEOUT 秒强杀。
+# 会卡死,所以每 ROBOSAFEJANUS_SCAN_CHUNK(默认 15)个 seed 换一个新进程,单块超过 ROBOSAFEJANUS_SCAN_CHUNK_TIMEOUT 秒强杀。
 set -euo pipefail
 
 PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -18,12 +18,12 @@ gpu_id=${3:-0}
 shift $(( $# < 3 ? $# : 3 ))
 
 if ! command -v python >/dev/null 2>&1; then
-  echo "[feasibility_scan] 'python' not found; activate the sim env first: conda activate RoboDojo" >&2
+  echo "[feasibility_scan] 'python' not found; activate the sim env first: conda activate RoboSafeJanus" >&2
   exit 1
 fi
 
-chunk=${ROBODOJO_SCAN_CHUNK:-15}
-chunk_timeout=${ROBODOJO_SCAN_CHUNK_TIMEOUT:-$(( chunk * 300 + 300 ))}
+chunk=${ROBOSAFEJANUS_SCAN_CHUNK:-15}
+chunk_timeout=${ROBOSAFEJANUS_SCAN_CHUNK_TIMEOUT:-$(( chunk * 300 + 300 ))}
 
 out_dir="data/debug/feasibility/${task_name}"
 args=("$@")

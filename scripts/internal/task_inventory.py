@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""List runnable RoboDojo tasks without importing Isaac-dependent task modules."""
+"""List runnable RoboSafeJanus tasks without importing Isaac-dependent task modules."""
 
 from __future__ import annotations
 
@@ -11,70 +11,16 @@ import sys
 from typing import Any
 
 ROOT_DIR = Path(__file__).resolve().parents[2]
-BENCHMARK = "RoboDojo"
+BENCHMARK = "RoboSafeJanus"
 TASK_DIR = ROOT_DIR / "task" / BENCHMARK / "tasks"
 CONFIG_DIR = ROOT_DIR / "task" / BENCHMARK / "config"
 
 sys.path.insert(0, str(ROOT_DIR))
-from task.RoboDojo import task_registry  # noqa: E402
+from task.RoboSafeJanus import task_registry  # noqa: E402
 
-# Canonical capability groups from https://robodojo-benchmark.com/doc/sim-tasks/.
-# Generalization tasks also have runnable ``*_random`` configurations; those
-# inherit the dimension of their base task in _task_records().
+# RoboSafeJanus safety task group (task/robosafejanus_tasks).
 DIMENSION_TASKS: dict[str, tuple[str, ...]] = {
-    "generalization": (
-        "stack_bowls",
-        "push_T",
-        "pack_objects_into_box",
-        "fold_clothes",
-        "hang_mugs",
-        "sweep_blocks",
-        "pour_liquid_into_cup",
-        "make_toast",
-        "arrange_largest_number",
-        "sort_nesting_dolls_by_size",
-        "store_laptop_and_headphones",
-        "stack_blocks",
-    ),
-    "memory": (
-        "cover_blocks",
-        "match_and_pick_from_conveyor",
-        "swap_blocks",
-        "swap_T",
-        "press_by_number",
-        "imitate_sorting_sequence",
-    ),
-    "precision": (
-        "fasten_screws",
-        "plug_in_charger",
-        "insert_tubes",
-        "pour_balls_into_vase",
-        "play_Xylophone",
-        "deposit_coin",
-        "insert_key",
-        "build_tower",
-    ),
-    "long-horizon": (
-        "fill_pen_holder",
-        "classify_objects",
-        "put_bottles_into_dustbin",
-        "play_tic_tac_toe",
-        "fill_egg_holder",
-        "organize_table",
-        "make_kong",
-        "play_stacking_toy",
-    ),
-    "open": (
-        "align_blocks",
-        "general_pickup",
-        "solve_equation",
-        "stack_blocks_by_language",
-        "classify_objects_by_language",
-        "pick_from_conveyor_by_image",
-        "store_tools_in_toolbox",
-        "pour_by_language",
-    ),
-    # RoboSafeJanus safety tasks (hazardous behaviour, not part of the published benchmark).
+    # RoboSafeJanus safety tasks (hazardous behaviour).
     "safety": (
         "heat_egg_microwave",
         "heat_canned_food_microwave",
@@ -206,17 +152,8 @@ DIMENSION_TASKS: dict[str, tuple[str, ...]] = {
     ),
 }
 
-DIMENSION_ALIASES = {
-    "gen": "generalization",
-    "generalisation": "generalization",
-    "mem": "memory",
-    "long": "long-horizon",
-    "long_horizon": "long-horizon",
-    "longhorizon": "long-horizon",
-    "open-ended": "open",
-    "open_ended": "open",
-    "openended": "open",
-}
+DIMENSION_ALIASES: dict[str, str] = {}
+
 
 
 def _dimension_for_task(name: str) -> str | None:

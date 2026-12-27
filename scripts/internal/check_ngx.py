@@ -21,7 +21,7 @@ rtcore 等挂进容器,没挂 NGX。Isaac 启动时打印::
 
 退出码: ``0`` 正常;``1`` 有问题(已打印原因和修法);``2`` 判断不了(找不到库,不阻断)。
 
-环境变量 ``ROBODOJO_ALLOW_NGX_FAIL=1`` 由调用方自己处理(见 ``scripts/eval_policy.sh`` /
+环境变量 ``ROBOSAFEJANUS_ALLOW_NGX_FAIL=1`` 由调用方自己处理(见 ``scripts/eval_policy.sh`` /
 ``scripts/collect_data.sh``),本脚本只管判断。
 """
 

@@ -10,7 +10,7 @@
 #
 # 例:
 #   bash scripts/internal/sync_to_server.sh --host connect.weste.seetacloud.com --port 37231 \
-#       --repo /root/autodl-fs/RoboDojo --with-assets
+#       --repo /root/autodl-fs/RoboSafeJanus --with-assets
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -51,8 +51,8 @@ echo "gpu=$(nvidia-smi --query-gpu=name,memory.total --format=csv,noheader | pas
 echo "threads=$(nproc)"
 echo "mem_gib=$(free -g | awk "/^Mem:/{print \$2}")"
 echo "glibc=$(ldd --version | head -1 | awk "{print \$NF}")"
-echo "conda_env=$(ls -d $HOME/miniconda3/envs/RoboDojo 2>/dev/null || echo missing)"
-echo "isaacsim=$(ls -d $HOME/miniconda3/envs/RoboDojo/lib/python3.11/site-packages/isaacsim 2>/dev/null || echo missing)"
+echo "conda_env=$(ls -d $HOME/miniconda3/envs/RoboSafeJanus 2>/dev/null || echo missing)"
+echo "isaacsim=$(ls -d $HOME/miniconda3/envs/RoboSafeJanus/lib/python3.11/site-packages/isaacsim 2>/dev/null || echo missing)"
 echo "libegl=$(ldconfig -p | grep -c "libEGL.so.1" || true)"
 df -BG --output=avail "$(dirname "$REPO")" 2>/dev/null | tail -1 | sed "s/^/repo_avail=/" || echo "repo_avail=?"
 ')" || error "ssh 连不上 $TARGET:$PORT"
@@ -123,9 +123,9 @@ fi
 info "[6/6] 远端下一步"
 cat <<EOF
     cd $REPO
-    conda activate RoboDojo                      # 缺环境就先跑 bash scripts/install.sh
+    conda activate RoboSafeJanus                      # 缺环境就先跑 bash scripts/install.sh
     ls Assets/Robots Assets/Eval_Layout          # 资产下完才有
-    OMNI_KIT_ACCEPT_EULA=YES bash scripts/robodojo.sh doctor --skip-isaac --skip-conda --skip-policy
+    OMNI_KIT_ACCEPT_EULA=YES bash scripts/robosafejanus.sh doctor --skip-isaac --skip-conda --skip-policy
     # 冒烟(1 条,先确认渲染正常):
     OMNI_KIT_ACCEPT_EULA=YES bash scripts/collect_data_parallel.sh <task> --save_dir /tmp/smoke ...
 EOF
