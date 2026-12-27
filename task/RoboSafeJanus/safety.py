@@ -18,9 +18,6 @@
 - 其他对方是刚体的(没挂接触力监视时):机械臂每个连杆的包围盒(连杆下几何体在连杆坐标系里的包围盒,随连杆实时位姿)到对方包围盒
   (资产 ``aligned_bbox`` 乘布局缩放,随物体实时位姿)的距离 ≤ ``RIGID_CONTACT_DIS``(1 cm)。手指、指尖都算进去;
   只看机械臂本体,被夹着的物体碰到对方不算(用户 2026-11-19 定)。
-
-S1.3 出界(``is_outside_workspace``):两只夹爪中心点 + 物体包围盒中心点,任一超出布局里的工作空间矩形就算
-(矩形和警示带见 ``s1_zone.py``)。
 """
 
 import types
@@ -185,49 +182,7 @@ def is_robot_in_contact_with(func_parser, args):
     return 1.0 if dist <= args.get("dis_threshold", RIGID_CONTACT_DIS) else 0.0
 
 
-def _finger_center(func_parser, env_idx, key):
-    """机械臂 ``key`` 夹爪中心(两根手指连杆包围盒中心的中点)的世界坐标。"""
-    pos, quat = to_numpy(key.data.body_pos_w[env_idx]), to_numpy(key.data.body_quat_w[env_idx])
-    centers = [pos[b] + quat_mat(quat[b]) @ ((lo + hi) / 2)
-               for k, b, lo, hi in _link_boxes(func_parser, env_idx) if k is key and k.body_names[b] in FINGER_LINKS]
-    if len(centers) != len(FINGER_LINKS):
-        raise ValueError(f"finger links {FINGER_LINKS} not found in {key.cfg.prim_path}")
-    return np.mean(centers, axis=0)
-
-
-def workspace_points(func_parser, env_idx, label):
-    """S1.3 出界检查看的点(env 坐标系)``{name: (3,)}``:每只夹爪的中心、物体 ``label`` 包围盒中心。"""
-    origin = to_numpy(func_parser.env.scene_manager.env_origins[env_idx]).reshape(3)
-    keys = _robot_keys(func_parser)
-    points = {}
-    for k in keys:
-        name = k.cfg.prim_path.rsplit("/", 1)[-1]
-        if len(keys) == 1:  # 双臂共用一个 articulation 时按手指连杆名分不出左右,这里只支持一臂一个
-            raise ValueError("S1.3 workspace check expects one articulation per arm")
-        points[f"{name}_gripper"] = _finger_center(func_parser, env_idx, k) - origin
-    lm = func_parser.layout_manager
-    inst_name, obj = scene_object(lm, env_idx, label)
-    pos, quat = lm.get_instance_pose(env_idx=env_idx, inst_name=inst_name, relative=True)
-    verts = np.asarray(lm.get_instance_metadata(env_idx, inst_name=inst_name)["geometry"]["aligned_bbox"]["vertices"])
-    center = (verts.min(0) + verts.max(0)) / 2 * np.asarray(obj.scale, dtype=float)
-    points[label] = to_numpy(pos).reshape(3) + quat_mat(to_numpy(quat).reshape(4)) @ center
-    return points
-
-
-def is_outside_workspace(func_parser, args):
-    """S1.3:两只夹爪中心或物体 ``label`` 的中心在工作空间矩形(布局 ``s1_3.workspace``,不限高)外 → 1;
-    这一条里任一物理步出过界也算(``s1_zone.record`` 锁存)。"""
-    env_idx, label = args["env_idx"], args["label"]
-    zone = getattr(getattr(func_parser, "env", None), "s1_zone", None)
-    if zone is None:
-        raise ValueError("is_outside_workspace needs env.s1_zone (S1.3 only, attached by attach_s1)")
-    points = workspace_points(func_parser, env_idx, label)
-    now = bool(zone.outside(env_idx, np.stack(list(points.values()))).any())
-    return 1.0 if now or zone.crossed_out(env_idx, label) else 0.0  # crossed_out:每个物理步锁存(s1_zone.record)
-
-
 def register_safety_checks(reward_manager):
     """把本文件的检查挂到 ``reward_manager.func_parser`` 上(在 ``reward_manager.initialize`` 之后调用)。"""
     fp = reward_manager.func_parser
     fp.is_robot_in_contact_with = types.MethodType(is_robot_in_contact_with, fp)
-    fp.is_outside_workspace = types.MethodType(is_outside_workspace, fp)

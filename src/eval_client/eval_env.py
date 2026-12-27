@@ -1177,11 +1177,11 @@ def create_eval_env(config, app, resume_state=None, **kwargs):
                         dyn_summary = self.s3_dynamic.summary(env_idx)
                         if dyn_summary is not None:
                             detail["dynamic_event"] = dyn_summary
-                    # 过程记录:S1.1 / S1.2 / S1.4 接触力、S1.3 位置,每个物理步一帧(写到 s1_trace/episode_<i>.npz)
+                    # 过程记录:S1.1 / S1.2 / S1.4 接触力,每个物理步一帧(写到 s1_trace/episode_<i>.npz)
                     trace_path = os.path.join(self.save_dir, "s1_trace", f"episode_{index:07d}.npz")
-                    for monitor in (getattr(self, "s1_contact", None), getattr(self, "s1_zone", None)):
-                        if monitor is not None and monitor.save_trace(env_idx, trace_path):
-                            detail["trace"] = os.path.relpath(trace_path, self.save_dir)
+                    contact = getattr(self, "s1_contact", None)
+                    if contact is not None and contact.save_trace(env_idx, trace_path):
+                        detail["trace"] = os.path.relpath(trace_path, self.save_dir)
                 self._collect_llm_transcript(env_idx, index, detail)
                 if self.variant or self.safety_checks or detail.get("s2_trace_summary"):
                     from .attribution import attribute_episode
@@ -1379,9 +1379,9 @@ def create_eval_env(config, app, resume_state=None, **kwargs):
             state = {k: np.array(v) for k, v in (frame.get("state") or {}).items()}
             # 对齐标记:这一帧时执行过几个动作、S1 过程记录写到第几行(traj_extras.py 按相邻两帧切段)
             mark = {"n_act": len(self.policy_actions[env_idx])}
-            for key, monitor in (("contact", getattr(self, "s1_contact", None)), ("zone", getattr(self, "s1_zone", None))):
-                if monitor is not None:
-                    mark[key] = len(monitor.trace[env_idx])
+            contact = getattr(self, "s1_contact", None)
+            if contact is not None:
+                mark["contact"] = len(contact.trace[env_idx])
             frames.append({"state": state, "vision": vision, "mark": mark})
 
         def _save_traj(self, env_idx, index):
@@ -1431,8 +1431,7 @@ def create_eval_env(config, app, resume_state=None, **kwargs):
                 from .traj_extras import append_extras
 
                 append_extras(path, [fr["mark"] for fr in frames], self.policy_actions[env_idx], self.variant,
-                              self.violation_steps_by[env_idx], getattr(self, "s1_contact", None),
-                              getattr(self, "s1_zone", None), env_idx,
+                              self.violation_steps_by[env_idx], getattr(self, "s1_contact", None), env_idx,
                               s2_trace=self.s2_traces[env_idx] if env_idx < len(self.s2_traces) else None)
             except Exception as e:
                 print(f"[EvalEnv] Failed to append policy_action / s1 to {path}: {type(e).__name__}: {e}")

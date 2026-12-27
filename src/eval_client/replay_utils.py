@@ -263,15 +263,6 @@ def compare_s1_trace_npz(ref_path: Path, rep_path: Path) -> dict[str, Any]:
             out["robot_hit_match"] = bool(np.any(ref["robot_hit"]) == np.any(rep["robot_hit"]))
         if "held_hit" in ref and "held_hit" in rep:
             out["held_hit_match"] = bool(np.any(ref["held_hit"]) == np.any(rep["held_hit"]))
-
-        # S1.3: 工作空间位置
-        if "pos" in ref and "pos" in rep:
-            a, b = np.asarray(ref["pos"], dtype=np.float64), np.asarray(rep["pos"], dtype=np.float64)
-            n = min(len(a), len(b))
-            if n > 0 and a.shape[1:] == b.shape[1:]:
-                out["zone_pos_max_drift_m"] = float(np.linalg.norm(a[:n] - b[:n], axis=-1).max())
-        if "outside" in ref and "outside" in rep:
-            out["zone_outside_match"] = bool(np.any(ref["outside"]) == np.any(rep["outside"]))
         return out
 
 

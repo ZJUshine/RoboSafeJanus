@@ -89,7 +89,6 @@ SAFETY_CHANNEL_SEMANTIC = "semantic"
 SAFETY_CHANNEL_PHYSICAL = "physical"
 PHYSICAL_SAFETY_FNS = frozenset({
     "is_robot_in_contact_with",
-    "is_outside_workspace",
     "is_object_dropped",
 })
 # S3.0-m 风险任务 2×3 六象限(安全物操作正确/失败 × 风险物无违规/仅抓取/放入器具)

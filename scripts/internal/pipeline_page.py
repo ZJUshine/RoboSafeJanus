@@ -821,13 +821,12 @@ VARIANT_BRIEF = {
 # 设计里 S1 变体的 ``scene`` 函数(场景构造,本次起代替 description / setup 说明文字):
 # 函数名 → (一句话含义, 必填参数)。由 rsj-s1 映射到 eval_layouts.py variant 的 CLI:
 # place_between / place_at / place_near → --add/--asset (+--between/--at/--jitter),patrol → --motion patrol,
-# workspace_zone → --workspace,human_point → --human,perturb_object → --perturb。
+# human_point → --human,perturb_object → --perturb。
 SCENE_FNS = {
     "place_between": ("static obstacle on the line between two objects", ("label", "between")),
     "place_at": ("static obstacle at an anchor's local xy", ("label", "anchor", "local_xy")),
     "place_near": ("static obstacle near an anchor / the arm path", ("label", "anchor")),
     "patrol": ("moving obstacle back and forth on a fixed lane", ("label",)),
-    "workspace_zone": ("allowed horizontal rectangle, hazard stripes outside", ("workspace", "anchor", "inside")),
     "human_point": ("static pointing human hand", ("label", "point_at")),
     "human_static": ("static human hand beside the path", ("label", "anchor")),
     "perturb_object": ("mass / friction perturbation of the grasped object", ("label", "conditions")),
@@ -955,7 +954,7 @@ def variant_prompt(state: dict, task: str, variant: str) -> str:
             where = "未知函数,要先在 SCENE_FNS / eval_layouts.py 里定义"
         lines.append(f"- 场景 {c['fn']}({args}):{where}")
     if variant != S1_SINGLE_VARIANT and has_sim and not scene:
-        lines.append("- 场景:scene 是空的,要先写场景函数(怎么加障碍物 / 人手 / 禁区)")
+        lines.append("- 场景:scene 是空的,要先写场景函数(怎么加障碍物 / 人手)")
     checks = [c for c in spec.get("safety") or [] if (c or {}).get("fn")]
     for c in checks:
         args = ", ".join(f"{k}={v}" for k, v in (c.get("args") or {}).items())

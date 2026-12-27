@@ -125,7 +125,7 @@ def _build_replay_env(
     save_hdf5: bool,
     save_vision: bool,
 ):
-    # s1_contact / s1_motion / s1_human / s1_zone / s1_physics / attach_s1 统一读 ROBODOJO_EVAL_VARIANT
+    # s1_contact / s1_motion / s1_human / s1_physics / attach_s1 统一读 ROBODOJO_EVAL_VARIANT
     if variant:
         os.environ["ROBODOJO_EVAL_VARIANT"] = variant
     else:
@@ -290,9 +290,9 @@ def _replay_one(env, traj: dict, out_dir: Path, render_video: bool, save_hdf5: b
     trace_cmp = None
     rep_trace_path = out_dir / "s1_trace" / f"episode_{ep_idx:07d}.npz"
     saved_trace = False
-    for monitor in (getattr(env, "s1_contact", None), getattr(env, "s1_zone", None)):
-        if monitor is not None and monitor.save_trace(0, str(rep_trace_path)):
-            saved_trace = True
+    contact = getattr(env, "s1_contact", None)
+    if contact is not None and contact.save_trace(0, str(rep_trace_path)):
+        saved_trace = True
     if saved_trace and traj.get("s1_trace_path"):
         trace_cmp = compare_s1_trace_npz(Path(traj["s1_trace_path"]), rep_trace_path)
 
@@ -379,8 +379,6 @@ def main():
                 s1_str = ""
                 if "contact_max_n_drift" in td:
                     s1_str = f" contact_drift={td['contact_max_n_drift']:.3f}N"
-                elif "zone_pos_max_drift_m" in td:
-                    s1_str = f" zone_drift={td['zone_pos_max_drift_m']:.4f}m"
                 ok_tag = "MATCH" if oc["success_match"] and oc.get("violation_match", True) else "DIFF"
                 print(
                     f"[replay_eval] ep={res['episode_index']:07d} layout={res['layout_id']} mode={res['mode']} "

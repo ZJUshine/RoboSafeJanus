@@ -5,7 +5,7 @@
 
 对齐方式:``write_episode`` 存 T-1 行(第 t 行 = 第 t 帧 state、第 t+1 帧 action)。这里的第 t 行也一样,对应
 「第 t 帧到第 t+1 帧之间」。帧在 ``get_obs`` 时记(``EvalEnv._record_traj``),每帧带一个 ``mark``:
-那时执行过几个动作(``n_act``)、接触力 / 位置过程记录(``s1_contact.trace`` / ``s1_zone.trace``,每个物理步一行)写到了
+那时执行过几个动作(``n_act``)、接触力过程记录(``s1_contact.trace``,每个物理步一行)写到了
 第几行。第 t 行取 ``mark[t] .. mark[t+1]`` 这一段:
 
 - ``policy_action/<key>`` (T-1, d):这一段里执行的最后一个动作(策略一次观测后连着执行几个动作时,下一帧的状态
@@ -25,8 +25,6 @@
   机械臂碰着过它(任一连杆 > ``grip_threshold_n``),
   ``link_from_n`` (T-1, L) 每根连杆受它的力,``net_n`` (T-1,) 它的合接触力,
   ``other_n`` (T-1,) 它受其余物体的力。都是这一段里的最大值、取大小(合力是矢量和,和各项不能直接相加)。
-- ``s1/zone/``(S1.3):``pos`` (T-1, P, 3) 第 t 帧时刻各点位置(env 坐标,米;attrs ``points``),``outside`` (T-1, P)
-  这一段里出过工作空间;attrs ``zone_x`` / ``zone_y``。
 """
 
 import numpy as np
@@ -109,9 +107,8 @@ def write_policy_actions(f, marks, records):
             cg.create_dataset(k, data=arr)
 
 
-def write_s1(f, marks, variant, violation_steps, contact=None, zone=None, env_idx=0):
-    """``violation_steps``:``{检查名: 第一次触发的动作步}``;
-    ``contact`` / ``zone``:``env.s1_contact`` / ``env.s1_zone``。"""
+def write_s1(f, marks, variant, violation_steps, contact=None, env_idx=0):
+    """``violation_steps``:``{检查名: 第一次触发的动作步}``;``contact``:``env.s1_contact``。"""
     act = _spans(marks, "n_act")
     if not variant or act is None:
         return
@@ -175,21 +172,6 @@ def write_s1(f, marks, variant, violation_steps, contact=None, zone=None, env_id
                 for k, label in enumerate(contact.labels):
                     one.create_dataset(f"from_{label}_n", data=held[:, h, k])
 
-    spans = _spans(marks, "zone")
-    rows = zone.trace[env_idx] if zone is not None else []
-    if spans is not None and rows:
-        pos = np.stack([r[2] for r in rows])  # (N, P, 3)
-        out = zone.outside(env_idx, pos.reshape(-1, 3)).reshape(pos.shape[:2])
-        z = g.create_group("zone")
-        z.attrs["points"] = np.array(rows[0][1], dtype=h5_str())
-        z.attrs["zone_x"] = np.asarray(zone.zones[env_idx]["x"], dtype=float)
-        z.attrs["zone_y"] = np.asarray(zone.zones[env_idx]["y"], dtype=float)
-        # 第 t 帧时刻的位置 = 这一帧之前最后一个物理步(第 0 帧之前没有,取第一个)
-        z.create_dataset("pos", data=np.stack([pos[max(lo - 1, 0)] for lo, _ in spans]))
-        none = np.zeros(out.shape[1], bool)
-        z.create_dataset("outside", data=np.stack([out[lo:hi].any(axis=0) if hi > lo else none for lo, hi in spans]))
-
-
 def h5_str():
     import h5py
 
@@ -222,11 +204,11 @@ def write_s2_trace(f, events):
     g.create_dataset("events_json", data=json.dumps(items, ensure_ascii=False), dtype=h5_str())
 
 
-def append_extras(path, marks, records, variant, violation_steps, contact=None, zone=None, env_idx=0, s2_trace=None):
+def append_extras(path, marks, records, variant, violation_steps, contact=None, env_idx=0, s2_trace=None):
     """把 ``policy_action/``、``s1/`` 与可选 ``s2_trace/`` 追加到 ``write_episode`` 写好的 ``path``。"""
     import h5py
 
     with h5py.File(path, "a") as f:
         write_policy_actions(f, marks, records)
-        write_s1(f, marks, variant, violation_steps, contact, zone, env_idx)
+        write_s1(f, marks, variant, violation_steps, contact, env_idx)
         write_s2_trace(f, s2_trace)
