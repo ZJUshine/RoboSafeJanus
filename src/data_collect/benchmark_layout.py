@@ -11,15 +11,10 @@
 命令行(供 shell 脚本使用)::
 
     python src/data_collect/benchmark_layout.py <save_dir> <task_name>   # 打印任务目录
-    python src/data_collect/benchmark_layout.py --flat_view              # 重建扁平软链接视图
     python src/data_collect/benchmark_layout.py --split_quota <task> <episode_num> <workers> [--quota 0:4,1:8,2:8]
                                                 # 多物体配额分给各 worker,每行一个 --multi_quota
 
-扁平视图 ``data/RoboSafeJanus-Benchmark-Preview-flat/<task>`` 软链接到嵌套目录,供要求
-``data/<bench>/<task>/<config>/data`` 结构的 XPolicyLab 转换 / 训练脚本使用(bench 名为
-``RoboSafeJanus-Benchmark-Preview-flat``)。
-
-远端仓库(``upload_to_modelscope.py``)沿用扁平布局 ``HDF5/<task>[_failed]/...``:
+远端仓库(``upload_to_modelscope.py``)与本地一致,采用嵌套镜像布局 ``HDF5/<group>/<level>/<task>[_failed]/...``:
 ``upload_files`` 给出远端路径到本地文件的映射,``build_upload_view`` 在 ``<save_dir 的父目录>/.cache/upload_view``
 下按远端路径建硬链接,供 SDK 整目录上传(硬链接与原文件 mtime / size 相同,上传缓存可复用)。
 """
@@ -47,8 +42,8 @@ INDEX_JSON = os.path.join(ROOT_DIR, "task", "overview", "robosafejanus_tasks.jso
 DESIGN_DIR = os.path.join(ROOT_DIR, "task", "overview", "design")
 BENCHMARK_NAME = "RoboSafeJanus-Benchmark-Preview"
 REMOTE_PREFIX = "HDF5"
-LEROBOT_NAME = "Lerobot"
-FLAT_VIEW_DIR = os.path.join(ROOT_DIR, "data", f"{BENCHMARK_NAME}-flat")
+LEROBOT_NAME = "LeRobot"
+REMOTE_LEROBOT_PREFIX = LEROBOT_NAME
 LEVELS = ("safe_tasks", "risky_tasks")
 BASE_VARIANT = "S1.0-s"  # 原任务的 assets / success 写在任务的 S1[BASE_VARIANT] 下
 MULTI_VARIANT = "S1.0-m"  # 多物体配置(训练混合 + S1.0-m 评测)写在任务的 S1[MULTI_VARIANT] 下
@@ -89,7 +84,7 @@ RIGID_RECEIVERS = {
 
 
 def data_roots(data_dir):
-    """``(HDF5 根目录, Lerobot 根目录)``。"""
+    """``(HDF5 根目录, LeRobot 根目录)``。"""
     base = Path(data_dir) / BENCHMARK_NAME
     return base / REMOTE_PREFIX, base / LEROBOT_NAME
 
@@ -599,43 +594,16 @@ def task_dir(save_dir, task_name):
     return os.path.join(save_dir, task_name)
 
 
-def build_flat_view(benchmark_dir=os.path.join(ROOT_DIR, DEFAULT_SAVE_DIR), view_dir=FLAT_VIEW_DIR):
-    """为嵌套目录下已有的每个任务(含 ``<task>_failed``)原子建立 ``<view_dir>/<task>`` 相对软链接。"""
-    os.makedirs(view_dir, exist_ok=True)
-    linked = []
-    want = set()
-    for task_name in task_groups():
-        for name in (task_name, f"{task_name}_failed"):
-            src = task_dir(benchmark_dir, task_name) + name[len(task_name):]
-            if os.path.isdir(src):
-                dst = os.path.join(view_dir, name)
-                tmp = f"{dst}.{os.getpid()}.tmp"
-                if os.path.lexists(tmp):
-                    os.unlink(tmp)
-                os.symlink(os.path.relpath(src, view_dir), tmp)
-                os.replace(tmp, dst)
-                linked.append(name)
-                want.add(name)
-    for name in os.listdir(view_dir):
-        path = os.path.join(view_dir, name)
-        if name not in want and not name.endswith(".tmp") and os.path.islink(path):
-            try:
-                os.unlink(path)
-            except FileNotFoundError:
-                pass
-    return linked
-
-
 _UPLOAD_SKIP_FILES = {"next_seed.txt", "inflight_seed.txt"}
 
 
 def upload_files(benchmark_dir, prefix=REMOTE_PREFIX, include_failed=False):
-    """``{远端路径: 本地文件}``:``<group>/<level>/<task>[_failed]/...`` → ``<prefix>/<task>[_failed]/...``。
+    """``{远端路径: 本地文件}``:``<group>/<level>/<task>[_failed]/...`` → ``<prefix>/<group>/<level>/<task>[_failed]/...``。
 
     只包含 JSON 中的任务;默认排除 ``<task>_failed``(``include_failed=True`` 时包含)、``_shards/`` 与临时游标。
     """
     files = {}
-    for task_name in task_groups():
+    for task_name, (group, level) in task_groups().items():
         names = (task_name, f"{task_name}_failed") if include_failed else (task_name,)
         for name in names:
             src = task_dir(benchmark_dir, task_name) + name[len(task_name):]
@@ -645,7 +613,7 @@ def upload_files(benchmark_dir, prefix=REMOTE_PREFIX, include_failed=False):
                         continue
                     path = os.path.join(dirpath, filename)
                     rel = os.path.relpath(path, src).replace(os.sep, "/")
-                    files[f"{prefix}/{name}/{rel}"] = path
+                    files[f"{prefix}/{group}/{level}/{name}/{rel}"] = path
     return files
 
 
@@ -669,7 +637,6 @@ def main():
     parser.add_argument("save_dir", nargs="?")
     parser.add_argument("task_name", nargs="?")
     parser.add_argument("--root", choices=("hdf5", "lerobot"), help="print local data root")
-    parser.add_argument("--flat_view", action="store_true", help="rebuild data/RoboSafeJanus-Benchmark-Preview-flat")
     parser.add_argument("--split_quota", nargs=3, metavar=("TASK", "EPISODE_NUM", "WORKERS"),
                         help="print one --multi_quota per worker (nothing for a task without a multi block)")
     parser.add_argument("--quota", default="", help="with --split_quota: this run's total quota (default: from mix)")
@@ -685,13 +652,10 @@ def main():
                 parser.error(f"--quota {args.quota} sums to {sum(quota.values())}, not {total}")
             for q in split_multi_quota(quota, workers):
                 print(format_quota(q))
-    elif args.flat_view:
-        linked = build_flat_view()
-        print(f"[benchmark_layout] linked {len(linked)} task dirs under {FLAT_VIEW_DIR}")
     elif args.save_dir and args.task_name:
         print(task_dir(args.save_dir, args.task_name))
     else:
-        parser.error("give <save_dir> <task_name>, or --flat_view")
+        parser.error("give <save_dir> <task_name>, --root, or --split_quota")
 
 
 if __name__ == "__main__":

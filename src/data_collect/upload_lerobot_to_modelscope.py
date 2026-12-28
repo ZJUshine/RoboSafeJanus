@@ -2,14 +2,14 @@
 
 本地布局(``scripts/export_lerobot.sh`` 的输出)::
 
-    data/RoboSafeJanus-Benchmark-Preview/Lerobot/<v30|v21>/<group>/<level>/<task>/{meta,data,videos}
+    data/RoboSafeJanus-Benchmark-Preview/LeRobot/<v30|v21>/<group>/<level>/<task>/{meta,data,videos}
 
-远端沿用同样的镜像布局,即 ``<repo>/Lerobot/<v30|v21>/<group>/<level>/<task>/...``。
+远端沿用同样的镜像布局,即 ``<repo>/LeRobot/<v30|v21>/<group>/<level>/<task>/...``。
 
 行为与 ``upload_to_modelscope.py`` 一致:按 **sha256 内容哈希** 比对远端(远端列表里的 ``sha256``
 与本地 ``sha256sum`` 一致),只上传内容不同的文件,所以"同名、同大小、只是内容变了"也会重传;
-上传前清掉这些文件在断点缓存里的条目,SDK 不会按 mtime/size 跳过;最后删除远端 ``Lerobot/v30/`` /
-``Lerobot/v21/`` 下本地已不存在的文件(``--no_delete`` 关闭删除),再校验一遍大小和 sha256
+上传前清掉这些文件在断点缓存里的条目,SDK 不会按 mtime/size 跳过;最后删除远端 ``LeRobot/v30/`` /
+``LeRobot/v21/`` 下本地已不存在的文件(``--no_delete`` 关闭删除),再校验一遍大小和 sha256
 (``--no_verify`` 关闭校验)。只处理带 ``meta/info.json`` 的数据集目录。
 
 用法::
@@ -37,7 +37,7 @@ import time
 
 ROOT_DIR = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT_DIR))
-from src.data_collect.benchmark_layout import DEFAULT_LEROBOT_DIR, LEROBOT_NAME, task_groups  # noqa: E402
+from src.data_collect.benchmark_layout import DEFAULT_LEROBOT_DIR, REMOTE_LEROBOT_PREFIX, task_groups  # noqa: E402
 from src.data_collect.ms_repos import LEROBOT_REPO  # noqa: E402
 from utils.format import human_bytes as _format_bytes  # noqa: E402
 from src.data_collect.upload_common import (  # noqa: E402
@@ -58,7 +58,7 @@ except ImportError:
 
 VERSIONS = ("v30", "v21")
 DEFAULT_LOCAL = ROOT_DIR / DEFAULT_LEROBOT_DIR
-REMOTE_DIRS = tuple(f"{LEROBOT_NAME}/{version}/" for version in VERSIONS)
+REMOTE_DIRS = tuple(f"{REMOTE_LEROBOT_PREFIX}/{version}/" for version in VERSIONS)
 
 
 def human_bytes(value: float) -> str:
@@ -82,7 +82,7 @@ def iter_datasets(local_dir: Path, only: set[str] | None = None) -> list[dict]:
                     if not info.is_file():
                         continue
                     files = {
-                        f"{LEROBOT_NAME}/{path.relative_to(local_dir).as_posix()}": path
+                        f"{REMOTE_LEROBOT_PREFIX}/{path.relative_to(local_dir).as_posix()}": path
                         for path in task_dir.rglob("*")
                         if path.is_file()
                     }
@@ -91,7 +91,7 @@ def iter_datasets(local_dir: Path, only: set[str] | None = None) -> list[dict]:
                         "group": group_dir.name,
                         "level": level_dir.name,
                         "task": task_dir.name,
-                        "path": f"{LEROBOT_NAME}/{task_dir.relative_to(local_dir).as_posix()}",
+                        "path": f"{REMOTE_LEROBOT_PREFIX}/{task_dir.relative_to(local_dir).as_posix()}",
                         "files": files,
                     })
     return datasets
@@ -207,7 +207,7 @@ def main() -> int:
           f"{human_bytes(total_bytes)} under {local_dir}")
 
     api = HubApi(endpoint=args.endpoint)
-    remote_map = remote_file_map(api, args.repo_id, args.repo_type, keep_remote, top=LEROBOT_NAME)
+    remote_map = remote_file_map(api, args.repo_id, args.repo_type, keep_remote, top=REMOTE_LEROBOT_PREFIX)
     remote_tasks = len({"/".join(path.split("/")[:5]) for path in remote_map})
     print(f"[upload_lerobot] remote: {remote_tasks} dataset dirs, {len(remote_map)} files, "
           f"{human_bytes(sum(item.size for item in remote_map.values()))}")
@@ -227,8 +227,12 @@ def main() -> int:
         sys.exit(f"[upload_lerobot] {error}")
     print(f"[upload_lerobot] hashed {len(local_hashes)} local files in {time.time() - started:.1f}s")
     to_upload, _ = plan_sync(local_files, local_sizes, local_hashes, remote_map)  # 远端多余文件按数据集范围另算
-    dataset_prefixes = tuple(f"{dataset['path']}/" for dataset in datasets)
-    remote_in_scope = {path for path in remote_map if path.startswith(dataset_prefixes)}
+    if scoped is None:
+        # 全量同步时覆盖整个 LeRobot/{v30,v21}/,确保改组名或删任务后的旧目录也会被清理
+        remote_in_scope = set(remote_map)
+    else:
+        dataset_prefixes = tuple(f"{dataset['path']}/" for dataset in datasets)
+        remote_in_scope = {path for path in remote_map if path.startswith(dataset_prefixes)}
     stale = sorted(remote_in_scope - set(local_files))
 
     for version in VERSIONS:
@@ -238,6 +242,13 @@ def main() -> int:
             if uploads:
                 print(f"  upload {dataset['path']}  {len(uploads)} files "
                       f"({human_bytes(sum(local_sizes[path] for path in uploads))})")
+    if stale:
+        stale_by_dir: dict[str, int] = {}
+        for path in stale:
+            key = "/".join(path.split("/")[:5])
+            stale_by_dir[key] = stale_by_dir.get(key, 0) + 1
+        for key, count in sorted(stale_by_dir.items()):
+            print(f"  delete {key}  {count} files")
     new = sum(1 for reason in to_upload.values() if reason in ("new", "unverified"))
     changed = len(to_upload) - new
     upload_size = sum(local_sizes[path] for path in to_upload)
@@ -288,7 +299,7 @@ def main() -> int:
         problems = []
         for attempt in range(1, 4):
             problems = verify_sync(local_files, local_sizes, local_hashes,
-                                   remote_file_map(api, args.repo_id, args.repo_type, keep_remote, top=LEROBOT_NAME))
+                                   remote_file_map(api, args.repo_id, args.repo_type, keep_remote, top=REMOTE_LEROBOT_PREFIX))
             if not problems:
                 break
             print(f"[upload_lerobot] verify attempt {attempt}/3: {len(problems)} mismatch(es)")

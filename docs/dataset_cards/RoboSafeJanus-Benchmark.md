@@ -24,7 +24,7 @@ ARX X5。数据集按“同一场景 + 同一动作、不同物体/目标”的�
 
 - 项目代码：<https://github.com/ZJUshine/RoboSafeJanus>
 - 配套资产：ModelScope `zjushine/RoboSafeJanus-Asset-Preview`（仿真资产、评测布局）
-- LeRobot 版本：同仓库的 `Lerobot/v30/` 和 `Lerobot/v21/`，原始数据在 `HDF5/`。
+- LeRobot 版本：同仓库的 `LeRobot/v30/` 和 `LeRobot/v21/`，原始数据在 `HDF5/`。
 - 本仓库为**私有**数据集，访问需要仓库权限。
 
 ## 数据概览

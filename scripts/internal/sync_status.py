@@ -91,6 +91,7 @@ from src.data_collect.benchmark_layout import (  # noqa: E402
     DEFAULT_SAVE_DIR,
     INDEX_JSON,
     LEROBOT_NAME,
+    REMOTE_LEROBOT_PREFIX,
     LEVELS,
     REMOTE_PREFIX,
     task_groups,
@@ -549,31 +550,47 @@ def list_repo_tree(repo_id: str, repo_type: str, depth: int, top: str | None = N
 
 
 def collect_remote(repo_id: str | None, repo_type: str, prefix: str,
-                   listing: tuple[list, str | None] | None = None) -> tuple[dict[str, dict], str | None]:
-    """远端 HDF5 任务:``<prefix>/<task>/`` 文件夹在就算已上传。
+                   listing: tuple[list, str | None] | None = None,
+                   json_tasks: dict[str, tuple[str, str]] | None = None) -> tuple[dict[str, dict], str | None]:
+    """远端 HDF5 任务:认嵌套镜像 ``<prefix>/<group>/<level>/<task>/``(也兼容识别遗留扁平 ``<prefix>/<task>/``)。
 
-    ``listing`` 是 ``list_repo_tree(..., remote_depth(prefix))`` 的结果(build_snapshot 并行列),没有时自己列。
+    ``listing`` 是 ``list_repo_tree(..., len(prefix_parts) + 3)`` 的结果(build_snapshot 并行列),没有时自己列。
     只列到任务文件夹,所以 ``files`` / ``size`` / ``episodes`` 都是 None(不知道)。
     """
     if not repo_id:
         return {}, "未配置 repo_id"
     prefix_parts = prefix.strip("/").split("/") if prefix else []
     top = prefix_parts[0] if prefix_parts else None
-    items, error = listing or list_repo_tree(repo_id, repo_type, len(prefix_parts) + 1, top)
+    items, error = listing or list_repo_tree(repo_id, repo_type, len(prefix_parts) + 3, top)
     if error:
         return {}, error
+    dirs = {item.path for item in items if getattr(item, "type", "blob") == "tree"}
+    children: dict[str, list[str]] = {}
+    for path in dirs:
+        parent, _, name = path.rpartition("/")
+        children.setdefault(parent, []).append(name)
+
+    root = "/".join(prefix_parts)
     result: dict[str, dict] = {}
-    for item in items:
-        parts = item.path.split("/")
-        if getattr(item, "type", "blob") != "tree" or len(parts) != len(prefix_parts) + 1:
-            continue
-        if parts[: len(prefix_parts)] != prefix_parts:
-            continue
-        task = parts[-1]
-        result[task] = {
-            "name": task, "base": task.removesuffix("_failed"), "failed": task.endswith("_failed"),
-            "files": None, "size": None, "episodes": None,
-        }
+    for first in children.get(root, []):
+        levels = [name for name in children.get(f"{root}/{first}", []) if name in LEVELS]
+        if levels:
+            found = [(first, level, task, f"{root}/{first}/{level}/{task}")
+                     for level in levels for task in children.get(f"{root}/{first}/{level}", [])]
+        else:
+            # 遗留扁平目录 <prefix>/<task>/
+            found = [(None, None, first, f"{root}/{first}")]
+        for group, level, task, directory in found:
+            base = task.removesuffix("_failed")
+            entry = {
+                "name": task, "base": base, "failed": task.endswith("_failed"),
+                "group": group, "level": level, "path": directory,
+                "files": None, "size": None, "episodes": None,
+            }
+            spec = (json_tasks or {}).get(base)
+            prev = result.get(task)
+            if prev is None or (spec is not None and (group, level) == spec):
+                result[task] = entry
     return result, None
 
 
@@ -653,7 +670,7 @@ def collect_lerobot_remote(
     empty = {version: {} for version in LEROBOT_VERSIONS}
     if not repo_id:
         return empty, "未配置 LeRobot repo_id"
-    items, error = listing or list_repo_tree(repo_id, repo_type, LEROBOT_REMOTE_DEPTH, LEROBOT_NAME)
+    items, error = listing or list_repo_tree(repo_id, repo_type, LEROBOT_REMOTE_DEPTH, REMOTE_LEROBOT_PREFIX)
     if error:
         return empty, error
     dirs = {item.path for item in items if getattr(item, "type", "blob") == "tree"}
@@ -664,7 +681,7 @@ def collect_lerobot_remote(
 
     result: dict[str, dict[str, dict]] = {version: {} for version in LEROBOT_VERSIONS}
     for version in LEROBOT_VERSIONS:
-        root = f"{LEROBOT_NAME}/{version}"
+        root = f"{REMOTE_LEROBOT_PREFIX}/{version}"
         for first in children.get(root, []):
             levels = [name for name in children.get(f"{root}/{first}", []) if name in LEVELS]
             if levels:
@@ -675,7 +692,7 @@ def collect_lerobot_remote(
             for group, level, raw_task, directory in found:
                 task = resolve_task_name(raw_task, known_tasks)
                 spec = json_tasks.get(task)
-                result[version][task] = {
+                entry = {
                     "task": task,
                     "path": directory,
                     "group": group or (spec[0] if spec else "—"),
@@ -685,6 +702,10 @@ def collect_lerobot_remote(
                     "files": None,
                     "size": None,
                 }
+                prev = result[version].get(task)
+                # 同一任务在远端同时存在旧组路径和新组路径时,优先保留与当前 JSON (group, level) 一致的条目
+                if prev is None or (spec is not None and (entry["group"], entry["level"]) == spec):
+                    result[version][task] = entry
     return result, None
 
 
@@ -1291,7 +1312,9 @@ def remote_status(local: dict | None, remote: dict | None) -> str:
         return "remote_only"
     if local and not remote:
         return "missing"
-    if remote["episodes"] is None:  # 远端只列到任务文件夹:在就算已上传
+    if remote.get("group") != local.get("group") or remote.get("level") != local.get("level"):
+        return "diff"
+    if remote["episodes"] is None:  # 远端只列到任务文件夹:嵌套路径匹配且在就算已上传
         return "synced"
     if local["episodes"] == remote["episodes"] and local["size"] == remote["size"]:
         return "synced"
@@ -1320,7 +1343,11 @@ def lerobot_remote_status(local: dict | None, remote: dict | None) -> str:
         return "local_only"
     if not local and remote:
         return "remote_only"
-    if remote["episodes"] is None and remote["files"] is None:  # 远端只列到任务文件夹:在就算已上传
+    if (local.get("group") and remote.get("group") and local["group"] != remote["group"]) or (
+        local.get("level") and remote.get("level") and local["level"] != remote["level"]
+    ):
+        return "diff"
+    if remote["episodes"] is None and remote["files"] is None:  # 远端只列到任务文件夹:路径匹配且在就算已上传
         return "synced"
     if local["episodes"] is None or remote["episodes"] is None:
         return "unknown"
@@ -1888,10 +1915,10 @@ def build_snapshot(
 ) -> dict:
     # 分别列两种数据的子目录和模型仓库,同时扫本地
     pool = ThreadPoolExecutor(max_workers=3)
-    hdf5_depth = len(prefix.strip("/").split("/")) + 1 if prefix else 1
+    hdf5_depth = len(prefix.strip("/").split("/")) + 3 if prefix else 3
     listings = {key: pool.submit(*job) for key, repo, job in (
         ("hdf5", repo_id, (list_repo_tree, repo_id, repo_type, hdf5_depth, prefix.strip("/").split("/")[0])),
-        ("lerobot", lerobot_repo_id, (list_repo_tree, lerobot_repo_id, repo_type, LEROBOT_REMOTE_DEPTH, LEROBOT_NAME)),
+        ("lerobot", lerobot_repo_id, (list_repo_tree, lerobot_repo_id, repo_type, LEROBOT_REMOTE_DEPTH, REMOTE_LEROBOT_PREFIX)),
         ("model", model_repo_id, (list_repo_files, model_repo_id, "model")),
     ) if repo}
     pool.shutdown(wait=False)
@@ -1904,7 +1931,7 @@ def build_snapshot(
     group_order, task_order = json_order(json_tasks)
     local = collect_local(local_dir, json_tasks)
     lerobot = collect_lerobot(lerobot_dir)
-    remote, remote_error = collect_remote(repo_id, repo_type, prefix, listing("hdf5"))
+    remote, remote_error = collect_remote(repo_id, repo_type, prefix, listing("hdf5"), json_tasks)
     models, wandb_runs, model_error = collect_models(
         model_repo_id, json_tasks, model_local_dir or DEFAULT_MODEL, wandb_dir or DEFAULT_WANDB, listing("model")
     )
@@ -2413,7 +2440,7 @@ def markdown(snapshot: dict, refresh: int) -> str:
         "> LeRobot 列前半是本地导出，后半是 ModelScope 上的 LeRobot 数据集：`本地 ❌ 无` 未导出、`远端 ⬆️ 待上传` 未上传、`远端 ✅ 同步` 远端有这个任务文件夹。",
         "> `JSON 外`：本地有数据但不在任务合集（`task/overview/robosafejanus_tasks.json`）中，上传脚本会跳过。",
         "> `✅ 就绪`：`task/RoboSafeJanus/{tasks,config,experts}/<task>` 三件齐全；`put_*` / `place_*` 别名视为同一任务。",
-        "> LeRobot 路径：`data/RoboSafeJanus-Benchmark-Preview/Lerobot/<v30|v21>/<group>/<level>/<task>`。",
+        "> LeRobot 路径：`data/RoboSafeJanus-Benchmark-Preview/LeRobot/<v30|v21>/<group>/<level>/<task>`。",
         "> `视频`：`<task>/<config>/preview_video/episode_*_<cam>.mp4` 的头部相机条数；用 `--serve` 打开看板可点 🎬 播放（缩略图缓存在 `<out_dir>/video_thumbs/`）。",
         f"> `评测布局`：`{snapshot['eval_layout_dir']}/S1/S1.0-s/{snapshot['eval_seed']}/<task>_<i>.json` 的条数（目标 {layout_stats['eval_num']}）；有 `S1.0-m` 块的任务另有 `S1/S1.0-m/{snapshot['eval_seed']}/<task>_<i>.json`（目标同样是 {layout_stats['eval_num']}）。`❌ 无` 表示还没冻结评测布局，用 `python src/data_collect/eval_layouts.py check` + `write`（多物体加 `--multi`）生成，见 `docs/data_collection.md` 第 8 节。",
         "",

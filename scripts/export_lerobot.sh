@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # 把 data/RoboSafeJanus-Benchmark-Preview/HDF5 按任务转换成 LeRobot,写到与原数据同样分组的目录:
-#   data/RoboSafeJanus-Benchmark-Preview/Lerobot/v30/<group>/<safe_tasks|risky_tasks>/<task>/  (v3.0)
-#   data/RoboSafeJanus-Benchmark-Preview/Lerobot/v21/<group>/<safe_tasks|risky_tasks>/<task>/  (v2.1)
+#   data/RoboSafeJanus-Benchmark-Preview/LeRobot/v30/<group>/<safe_tasks|risky_tasks>/<task>/  (v3.0)
+#   data/RoboSafeJanus-Benchmark-Preview/LeRobot/v21/<group>/<safe_tasks|risky_tasks>/<task>/  (v2.1)
 #   bash scripts/export_lerobot.sh [task_glob] [--format v30|v21|both] [传给 v3.0 转换器的额外参数]
 # 例:
 #   bash scripts/export_lerobot.sh                                   # 全部已采集任务,两种格式
@@ -9,22 +9,20 @@
 #   bash scripts/export_lerobot.sh 'pour_water_*' --format v30 --max_episode 50
 #
 # 导出别处的数据(如 data/official_limits/RoboSafeJanus-Benchmark-Preview/HDF5):
-#   ROBOSAFEJANUS_LEROBOT_SOURCE=data/official-limits-flat \
-#   ROBOSAFEJANUS_LEROBOT_BENCH=official-limits-flat \
-#   ROBOSAFEJANUS_LEROBOT_V30_ROOT=data/official_limits/RoboSafeJanus-Benchmark-Preview/Lerobot/v30 \
-#   ROBOSAFEJANUS_LEROBOT_V21_ROOT=data/official_limits/RoboSafeJanus-Benchmark-Preview/Lerobot/v21 \
+#   ROBOSAFEJANUS_LEROBOT_SOURCE=data/official_limits/RoboSafeJanus-Benchmark-Preview/HDF5 \
+#   ROBOSAFEJANUS_LEROBOT_BENCH=official_limits \
+#   ROBOSAFEJANUS_LEROBOT_V30_ROOT=data/official_limits/RoboSafeJanus-Benchmark-Preview/LeRobot/v30 \
+#   ROBOSAFEJANUS_LEROBOT_V21_ROOT=data/official_limits/RoboSafeJanus-Benchmark-Preview/LeRobot/v21 \
 #     bash scripts/export_lerobot.sh
 #
-# v3.0 从 HDF5 导出(XPolicyLab/scripts/transform_lerobot_v30_format.py);v2.1 不再从 HDF5
-# 重新导出,而是由 src/data_collect/lerobot_v30_to_v21.py 从同一任务的 v3.0 派生
+# v3.0 从嵌套 HDF5 目录直接导出(XPolicyLab/scripts/transform_lerobot_v30_format.py 已原生支持嵌套架构,
+# 不再需要扁平软链接视图);v2.1 由 src/data_collect/lerobot_v30_to_v21.py 从同一任务的 v3.0 派生
 # (按帧切片 + CRF 30 重编码,比直接导出快一个数量级),所以 --format v21 要求 v3.0 已导出。
 # 额外参数只传给 v3.0 转换器。
 #
 # 两种格式分别在独立的 conda 环境里运行(环境变量可覆盖):
 #   ROBOSAFEJANUS_LEROBOT_V30_ENV (默认 xpolicy_lerobot_v30)
 #   ROBOSAFEJANUS_LEROBOT_V21_ENV (默认 xpolicy_lerobot_v21)
-# 创建方法见 docs/data_collection.md。转换器只认 data/<bench>/<task>/<config>/data 三层结构,
-# 所以从 data/RoboSafeJanus-Benchmark-Preview-flat(按任务的软链接视图,脚本会先重建)读取。
 # 已存在的任务输出会被覆盖,<task>_failed 不导出。
 set -euo pipefail
 
@@ -81,12 +79,9 @@ hdf5_root=$(python src/data_collect/benchmark_layout.py --root hdf5)
 lerobot_root=${PROJECT_ROOT}/$(python src/data_collect/benchmark_layout.py --root lerobot)
 out_root_v30=${ROBOSAFEJANUS_LEROBOT_V30_ROOT:-${lerobot_root}/v30}
 out_root_v21=${ROBOSAFEJANUS_LEROBOT_V21_ROOT:-${lerobot_root}/v21}
-# 源数据默认走 data/RoboSafeJanus-Benchmark-Preview-flat 扁平软链接视图;要导出别处的数据(例如
-# data/official_limits/RoboSafeJanus-Benchmark-Preview/HDF5)时,先用同样的方式建一个扁平视图,再用
-# ROBOSAFEJANUS_LEROBOT_SOURCE 指向它、ROBOSAFEJANUS_LEROBOT_BENCH 给出视图目录名
-# (转换器按 data/<bench>/<task>/<config>/data 解析路径)。自定义视图不会自动重建。
-flat_bench=${ROBOSAFEJANUS_LEROBOT_BENCH:-RoboSafeJanus-Benchmark-Preview-flat}
-source_view=${ROBOSAFEJANUS_LEROBOT_SOURCE:-data/${flat_bench}}
+# 源数据直接读嵌套目录 data/RoboSafeJanus-Benchmark-Preview/HDF5/<group>/<level>/<task>/<config>/data
+source_hdf5=${ROBOSAFEJANUS_LEROBOT_SOURCE:-${hdf5_root}}
+bench_name=${ROBOSAFEJANUS_LEROBOT_BENCH:-RoboSafeJanus-Benchmark-Preview}
 
 # shellcheck disable=SC1091
 source "$(conda info --base)/etc/profile.d/conda.sh"
@@ -109,19 +104,15 @@ fi
 first_env=${env_name_v30}
 [[ "${formats[0]}" == "v21" ]] && first_env=${env_name_v21}
 conda activate "${first_env}"
-if [[ -z "${ROBOSAFEJANUS_LEROBOT_SOURCE:-}" ]]; then
-  python src/data_collect/benchmark_layout.py --flat_view
-else
-  echo "[export_lerobot] 使用自定义扁平视图 ${source_view} (bench=${flat_bench})"
-fi
 
 failed=()
-for task_link in "${source_view}"/${task_glob}; do
-  task_name=$(basename "${task_link}")
-  [[ "${task_name}" == *_failed || ! -d "${task_link}/${env_cfg_type}/data" ]] && continue
+shopt -s nullglob
+for task_dir in "${source_hdf5}"/*/{safe_tasks,risky_tasks}/${task_glob}; do
+  [[ -d "${task_dir}" ]] || continue
+  task_name=$(basename "${task_dir}")
+  [[ "${task_name}" == *_failed || ! -d "${task_dir}/${env_cfg_type}/data" ]] && continue
   # 输出放在 <out_root>/<group>/<level>/ 下,repo_id 为任务名
-  task_dir=$(python src/data_collect/benchmark_layout.py "${hdf5_root}" "${task_name}")
-  group_rel=$(dirname "${task_dir#"${hdf5_root}"/}")
+  group_rel=$(dirname "${task_dir#"${source_hdf5}"/}")
 
   v30_dir="${out_root_v30}/${group_rel}/${task_name}"
   for fmt in "${formats[@]}"; do
@@ -131,7 +122,7 @@ for task_link in "${source_view}"/${task_glob}; do
       echo "[export_lerobot] v30 ${task_name} -> ${v30_dir}"
       conda activate "${env_name_v30}"
       if ! HF_LEROBOT_HOME="$(dirname "${v30_dir}")" "${CONDA_PREFIX}/bin/python" XPolicyLab/scripts/transform_lerobot_v30_format.py \
-          "${flat_bench}.${task_name}.${env_cfg_type}" --repo_id "${task_name}" "${extra_args[@]}"; then
+          "${bench_name}.${task_name}.${env_cfg_type}" --repo_id "${task_name}" "${extra_args[@]}"; then
         failed+=("v30:${task_name}")
         # v3.0 失败时不能用残缺的 v3.0 派生 v2.1
         break

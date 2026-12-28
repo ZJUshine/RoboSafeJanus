@@ -45,7 +45,7 @@
 | `src/data_collect/teleop_collection.py` / `xr_input.py` / `teleop_replay.py` | 遥操作录制、手柄输入、重放渲染                            | 改按键映射 / IK / 输入设备  |
 | `src/data_collect/eval_layouts.py`                                | 为新任务 / 探针任务冻结评测布局                          | 需要新增评测布局时          |
 | `src/data_collect/upload_to_modelscope.py`                        | 把 `data/RoboSafeJanus-Benchmark-Preview/HDF5` 同步到 ModelScope 私有 dataset 仓库 | 一般不改               |
-| `src/data_collect/upload_lerobot_to_modelscope.py`                | 把 `data/RoboSafeJanus-Benchmark-Preview/Lerobot` 的 v30/v21 导出同步到 ModelScope 私有 dataset 仓库 | 一般不改               |
+| `src/data_collect/upload_lerobot_to_modelscope.py`                | 把 `data/RoboSafeJanus-Benchmark-Preview/LeRobot` 的 v30/v21 导出同步到 ModelScope 私有 dataset 仓库 | 一般不改               |
 | `src/data_collect/lerobot_v30_to_v21.py`                          | 从同任务的 LeRobot v3.0 导出派生 v2.1(`export_lerobot.sh` 调用)                | 一般不改               |
 | `src/data_collect/upload_common.py`                               | 上传共用:本地 → 远端 `HDF5/<task>/` 路径映射、dry-run 计划 | 一般不改               |
 | `src/data_collect/sync_instructions.py`                           | 把已采集 hdf5 的 `instruction` 原地改成 `task/overview/design/<group>.json` 中的指令 | 确认一组任务的指令后   |
@@ -684,11 +684,11 @@ bash scripts/init_assets.sh          # 下载到 data/RoboSafeJanus-Asset-Previe
 
 ## 8.5 上传到 ModelScope 私有仓库
 
-远端沿用**扁平布局**,与本地的嵌套目录不同:
+远端与本地保持一致的**嵌套镜像布局**:
 
 ```
 data/RoboSafeJanus-Benchmark-Preview/HDF5/<group>/<level>/<task>[_failed]/<config>/...   (本地)
-<repo>/HDF5/<task>[_failed]/<config>/...                           (远端)
+<repo>/HDF5/<group>/<level>/<task>[_failed]/<config>/...                                 (远端)
 ```
 
 脚本只上传 任务定义(`task/overview/design`) 中的任务(映射见 `benchmark_layout.upload_files`),`_shards/` 和 JSON 之外的目录不上传(会打印 `skip`)。上传前在 `data/.cache/upload_view/HDF5/` 下按远端路径给**内容不同**的文件建硬链接,SDK 只上传这个视图;硬链接不占额外空间。`--prefix` 可改远端顶层目录名。
@@ -709,8 +709,8 @@ python src/data_collect/upload_to_modelscope.py --repo_id <user>/<repo> --dry_ru
 python src/data_collect/upload_to_modelscope.py --repo_id <user>/<repo>
 ```
 
-- 远端路径 `<repo>/HDF5/<task>/...`(见上)。仓库不存在时自动建为**私有** dataset,已存在但非私有时报错退出;默认排除 `<task>_failed/` 失败尝试目录(需要一并同步时加 `--include_failed`)。正在采集的任务等结束再传。
-- 数据集卡片源文件在 `docs/dataset_cards/`(`RoboSafeJanus-Benchmark.md` / `RoboSafeJanus-Benchmark-Lerobot.md`)。共用仓库根目录的 `README.md` 需单独同步,上传脚本只处理各自的 `HDF5/` 或 `Lerobot/` 子树。
+- 远端路径 `<repo>/HDF5/<group>/<level>/<task>/...`(见上)。仓库不存在时自动建为**私有** dataset,已存在但非私有时报错退出;默认排除 `<task>_failed/` 失败尝试目录(需要一并同步时加 `--include_failed`)。正在采集的任务等结束再传。
+- 数据集卡片源文件在 `docs/dataset_cards/`(`RoboSafeJanus-Benchmark.md` / `RoboSafeJanus-Benchmark-Lerobot.md`)。共用仓库根目录的 `README.md` 需单独同步,上传脚本只处理各自的 `HDF5/` 或 `LeRobot/` 子树。
 - 可反复运行:每次都以**远端 sha256 vs 本地 sha256** 重新对账,中断后重跑只补剩余差异,内容相同的文件服务端复用、不重复传输。上传结束后会再拉一次远端列表逐文件校验大小和 sha256,有任何不一致就以非 0 退出(`--no_verify` 关闭校验);这类失败在同步看板上会显示为任务失败。
 - ModelScope 在国内可直连,不需要代理;国际站用 `--endpoint https://www.modelscope.ai`。
 
@@ -817,8 +817,8 @@ ls $TASK_DIR/<config>/data | wc -l
 把 `data/RoboSafeJanus-Benchmark-Preview/HDF5` 按任务逐个转换成 LeRobot v3.0 和/或 v2.1,键与 RoboSafeJanus 发布的 LeRobot 导出相同。v3.0 由 XPolicyLab 官方转换器 `XPolicyLab/scripts/transform_lerobot_v30_format.py` 从 HDF5 导出;v2.1 由 `src/data_collect/lerobot_v30_to_v21.py` 从同任务的 v3.0 派生,不再从 HDF5 重新导出。输出与原数据同样分组:
 
 ```
-data/RoboSafeJanus-Benchmark-Preview/Lerobot/v30/<group>/<level>/<task>/{data,meta,videos}   # v3.0,repo_id = <task>
-data/RoboSafeJanus-Benchmark-Preview/Lerobot/v21/<group>/<level>/<task>/{data,meta,videos}   # v2.1,repo_id = <task>
+data/RoboSafeJanus-Benchmark-Preview/LeRobot/v30/<group>/<level>/<task>/{data,meta,videos}   # v3.0,repo_id = <task>
+data/RoboSafeJanus-Benchmark-Preview/LeRobot/v21/<group>/<level>/<task>/{data,meta,videos}   # v2.1,repo_id = <task>
 ```
 
 两种格式各自在独立 conda 环境中运行(v3.0 转换器依赖 LeRobot 0.4.4,v2.1 派生要按 0.3.3 / 其 datasets 版本写元数据),不影响 Isaac Sim 的 `RoboSafeJanus` 环境(一次性创建):
@@ -841,13 +841,13 @@ bash scripts/export_lerobot.sh 'heat_*_microwave' --format v30      # 只导 v3.
 - `--format` 可取 `v30` / `v21` / `both`,默认 `both`;`--format` 之外的参数原样透传给 v3.0 转换器。`--format v21` 要求该任务的 v3.0 已导出,v3.0 失败时同一任务不会再派生 v2.1。
 - v2.1 派生:每个 episode 按整数帧号从 v3.0 的分块 mp4 切出,用与 `transform_lerobot_v21_format.py` 相同的参数(libsvtav1、CRF 30、g=2、yuv420p)重编码。`info.json` / `tasks.jsonl` / `episodes.jsonl` 与 parquet(含 schema 元数据)和直接从 HDF5 导出的完全一致;`episodes_stats.jsonl` 按 0.3.3 的方式计算,图像统计来自解码后的 v3.0 帧,与直接导出差约 1e-3。v3.0 是 CRF 18,重编码后相对 HDF5 原图的 PSNR 约低 0.5 dB(≈40 dB),体积与直接导出持平。100 条的任务约 1 分钟(直接导出约 40 分钟)。也可单独运行:`conda run -n xpolicy_lerobot_v21 python src/data_collect/lerobot_v30_to_v21.py <v30 任务目录> <v21 任务目录> [--workers N]`。
 - v2.1 依赖 v3.0:v3.0 重新导出(例如 HDF5 改了)后要再导一次 v2.1;同步看板会把 `meta/info.json` 早于 v3.0 的 v2.1 标为"早于 v3.0"。
-- 环境名可用 `ROBOSAFEJANUS_LEROBOT_V30_ENV` / `ROBOSAFEJANUS_LEROBOT_V21_ENV` 覆盖(v3.0 也兼容旧的 `ROBOSAFEJANUS_LEROBOT_ENV`);输出根目录默认 `data/RoboSafeJanus-Benchmark-Preview/Lerobot/v30` 和 `.../v21`,可用 `ROBOSAFEJANUS_LEROBOT_V30_ROOT` / `ROBOSAFEJANUS_LEROBOT_V21_ROOT` 覆盖。
-- 转换器只认 `data/<bench>/<task>/<config>/data` 三层结构,脚本先运行 `python src/data_collect/benchmark_layout.py --flat_view` 重建扁平软链接视图 `data/RoboSafeJanus-Benchmark-Preview-flat/<task>`,再以 bench 名 `RoboSafeJanus-Benchmark-Preview-flat` 读取;其他需要三层结构的 XPolicyLab 脚本也用这个视图。
-- 导出别处的数据(如 `data/official_limits/RoboSafeJanus-Benchmark-Preview/HDF5`)时,按同样方式在 `data/` 下建一个扁平视图(如 `data/official-limits-flat/<task>` 软链接到 `<group>/<level>/<task>`),再用 `ROBOSAFEJANUS_LEROBOT_SOURCE` 指向该视图、`ROBOSAFEJANUS_LEROBOT_BENCH` 给出视图目录名(bench 名,不能含 `.`),配合 `ROBOSAFEJANUS_LEROBOT_V30_ROOT` / `ROBOSAFEJANUS_LEROBOT_V21_ROOT` 写到独立输出根目录。设置了 `ROBOSAFEJANUS_LEROBOT_SOURCE` 时脚本不会重建主库视图;任务仍按 任务定义(`task/overview/design`) 决定输出分组。
+- 环境名可用 `ROBOSAFEJANUS_LEROBOT_V30_ENV` / `ROBOSAFEJANUS_LEROBOT_V21_ENV` 覆盖(v3.0 也兼容旧的 `ROBOSAFEJANUS_LEROBOT_ENV`);输出根目录默认 `data/RoboSafeJanus-Benchmark-Preview/LeRobot/v30` 和 `.../v21`,可用 `ROBOSAFEJANUS_LEROBOT_V30_ROOT` / `ROBOSAFEJANUS_LEROBOT_V21_ROOT` 覆盖。
+- `XPolicyLab/scripts/transform_lerobot_v30_format.py` 已原生支持读取嵌套 HDF5 目录 `data/<bench>/HDF5/<group>/<level>/<task>/<config>/data`,不再需要扁平软链接视图。
+- 导出别处的数据(如 `data/official_limits/RoboSafeJanus-Benchmark-Preview/HDF5`)时,用 `ROBOSAFEJANUS_LEROBOT_SOURCE` 指向该 HDF5 根目录、`ROBOSAFEJANUS_LEROBOT_BENCH` 给出 `data/` 下的一级目录名,配合 `ROBOSAFEJANUS_LEROBOT_V30_ROOT` / `ROBOSAFEJANUS_LEROBOT_V21_ROOT` 写到独立输出根目录。
 - 默认 `arx_x5`(`ROBOSAFEJANUS_LEROBOT_ENV_CFG` 可改)、每个任务最多 200 条(转换器的 `--max_episode` 默认值),视频 AV1。已存在的任务输出会被覆盖,`<task>_failed` 不导出。
 - v3.0 转换使用无界编码队列(`encoder_queue_maxsize=0`):离线转换不会因为 AV1 编码跟不上读取而丢帧(默认队列 30 会静默丢帧,导致同一个分块 mp4 内后续 episode 全部错位)。导出结束后还会把 `videos/<cam>/{from,to}_timestamp` 按文件内整数帧号重建,消除逐 episode 浮点累加导致的 `to_timestamp * fps` 落在整数下方。已导出的数据集可用 `python XPolicyLab/scripts/transform_lerobot_v30_format.py --postprocess_only <task>`(配合 `HF_LEROBOT_HOME` 指向该任务的 group 目录)只重建时间戳;如果导出时丢过帧,时间戳修复无法补回内容,必须重新导出。
-- 加载:v3.0 用 `LeRobotDataset("<task>", root="data/RoboSafeJanus-Benchmark-Preview/Lerobot/v30/<group>/<level>/<task>")`;v2.1 换成 `data/RoboSafeJanus-Benchmark-Preview/Lerobot/v21/...`,并在 `xpolicy_lerobot_v21` 环境中读取。
-- 上传到 ModelScope(镜像布局 `Lerobot/v30/...`、`Lerobot/v21/...`,默认只传任务定义(`task/overview/design`)中的任务,加 `--include_non_json` 可放开):
+- 加载:v3.0 用 `LeRobotDataset("<task>", root="data/RoboSafeJanus-Benchmark-Preview/LeRobot/v30/<group>/<level>/<task>")`;v2.1 换成 `data/RoboSafeJanus-Benchmark-Preview/LeRobot/v21/...`,并在 `xpolicy_lerobot_v21` 环境中读取。
+- 上传到 ModelScope(镜像布局 `LeRobot/v30/...`、`LeRobot/v21/...`,默认只传任务定义(`task/overview/design`)中的任务,加 `--include_non_json` 可放开):
 
 ```bash
 python src/data_collect/upload_lerobot_to_modelscope.py \
@@ -979,7 +979,7 @@ python scripts/internal/sync_status.py --watch 120 --serve 8765
 - `JSON 对齐` 列对照 任务定义(`task/overview/design`):`✅ 一致` 表示任务存在且本地/LeRobot 的 group/level 与 JSON 相同;`⚠️ 位置不符` 会给出实际位置;`⚠️ JSON 外` 表示本地、远端或 LeRobot 中有 JSON 之外的任务;`○ 仅定义` 表示 JSON 中有但本地/远端都还没有数据。
 - `HDF5（本地 / ModelScope）` 一列按 episode 数和总大小逐任务对比:前半是本地,后半是 ModelScope;`✅ 同步` 表示条数和总大小都一致,`⚠️ 不一致` 会给出大小差。
 - `JSON 外` 表示本地有数据但不在 任务定义(`task/overview/design`) 中(上传脚本会跳过);`仅远端` 表示远端有、本地没有的旧任务。
-- LeRobot 列前半是本地导出(`data/RoboSafeJanus-Benchmark-Preview/Lerobot/<v30|v21>/<group>/<level>/<task>/meta/info.json` 的 `total_episodes`),后半检查 ModelScope 上的 `Lerobot/<v30|v21>/<group>/<level>/<task>/`。
+- LeRobot 列前半是本地导出(`data/RoboSafeJanus-Benchmark-Preview/LeRobot/<v30|v21>/<group>/<level>/<task>/meta/info.json` 的 `total_episodes`),后半检查 ModelScope 上的 `LeRobot/<v30|v21>/<group>/<level>/<task>/`。
 - 总状态新增 `⬆️ LeRobot 待上传`:本地 v30/v21 都已导出、但 ModelScope 上的 LeRobot 数据集条数还不一致。
 
 ---

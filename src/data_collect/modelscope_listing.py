@@ -38,6 +38,42 @@ def _normalize(item):
     })
 
 
+def _ls_non_recursive(legacy, repo_id, kind, revision, root):
+    """非递归列一个目录。dataset 仓库用 ``repo/tree`` 翻页列全,避免 ``legacy.list_repo_files(recursive=False)`` 只取第 1 页(100 条)截断。"""
+    if str(kind).lower() == "dataset":
+        all_files = []
+        page_number = 1
+        page_size = 200
+        while True:
+            params = {
+                "Revision": revision,
+                "Recursive": "False",
+                "PageNumber": page_number,
+                "PageSize": page_size,
+            }
+            if root and root != "/":
+                params["Root"] = root
+            resp = legacy._request_repo_tree(
+                f"datasets/{repo_id}/repo/tree",
+                params,
+                repo_id=repo_id,
+                authorized=getattr(legacy, "_tree_reads_ok", False),
+            )
+            data = legacy._json_data(resp)
+            if isinstance(data, list):
+                files = data
+            elif isinstance(data, dict):
+                files = data.get("Files") or data.get("files") or []
+            else:
+                files = []
+            all_files.extend(files)
+            if len(files) < page_size:
+                break
+            page_number += 1
+        return all_files
+    return legacy.list_repo_files(repo_id, kind, revision=revision, recursive=False, root=root)
+
+
 def list_repo_files(api, repo_id, repo_type, revision=None, depth=2, workers=16, max_split=4, top=None):
     """``repo_id`` 的全部文件(``FileInfo``,含目录项)。``depth`` 层以内逐层非递归列,其下按目录递归列。
 
@@ -49,7 +85,9 @@ def list_repo_files(api, repo_id, repo_type, revision=None, depth=2, workers=16,
     revision = revision or "master"
 
     def ls(root, recursive):
-        return legacy.list_repo_files(repo_id, kind, revision=revision, recursive=recursive, root=root)
+        if not recursive:
+            return _ls_non_recursive(legacy, repo_id, kind, revision, root)
+        return legacy.list_repo_files(repo_id, kind, revision=revision, recursive=True, root=root)
 
     def ls_recursive(root):
         try:
@@ -104,7 +142,7 @@ def list_repo_tree(api, repo_id, repo_type, depth, revision=None, workers=16, to
     revision = revision or "master"
 
     def ls(root):
-        return legacy.list_repo_files(repo_id, kind, revision=revision, recursive=False, root=root)
+        return _ls_non_recursive(legacy, repo_id, kind, revision, root)
 
     items, level = [], [None]
     with ThreadPoolExecutor(max_workers=workers) as pool:

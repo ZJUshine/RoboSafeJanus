@@ -13,9 +13,8 @@
     eval_layout Assets/Eval_Layout/<BENCHMARK>/<config>/<stage>/<variant>/<seed>/<task>_<i>.json 是否存在、资产是否一致
     data        data/RoboSafeJanus-Benchmark-Preview/HDF5:目录是否在 JSON 规定的位置、seed / hdf5 / layout 数量、
                 每个 episode 实际用到的资产是否与 JSON 一致(--deep 再读 hdf5 指令,需要 h5py)
-    flat        data/RoboSafeJanus-Benchmark-Preview-flat 软链接视图
-    lerobot     data/RoboSafeJanus-Benchmark-Preview/Lerobot/<v21|v30>/... 导出目录
-    modelscope  远端 <repo>/HDF5/<task>/ 与 JSON、本地数据逐文件(大小)是否一致(需要 modelscope_hub)
+    lerobot     data/RoboSafeJanus-Benchmark-Preview/LeRobot/<v21|v30>/... 导出目录
+    modelscope  远端 <repo>/HDF5/<group>/<level>/<task>/ 与 JSON、本地数据逐文件(大小)是否一致(需要 modelscope_hub)
 
 用法::
 
@@ -61,6 +60,7 @@ from src.data_collect.benchmark_layout import (  # noqa: E402
     DESIGN_DIR,
     INDEX_JSON,
     LEROBOT_NAME,
+    REMOTE_LEROBOT_PREFIX,
     LEVELS,
     REMOTE_PREFIX,
     data_roots,
@@ -103,8 +103,7 @@ S3_DYNAMIC_MODES = {"swap", "drop_in", "evacuate"}
 # 成功判定参数里引用 label 的键
 LABEL_ARGS = ("label", "label_A", "label_B", "label_C")
 LEROBOT_VERSIONS = ("v21", "v30")
-FLAT_VIEW_CMD = "python src/data_collect/benchmark_layout.py --flat_view"
-SECTIONS = ("json", "code", "config", "inventory", "eval_layout", "data", "flat", "lerobot", "modelscope")
+SECTIONS = ("json", "code", "config", "inventory", "eval_layout", "data", "lerobot", "modelscope")
 LEVEL_ORDER = {"ERROR": 0, "WARN": 1, "INFO": 2}
 
 
@@ -1254,31 +1253,6 @@ def check_hdf5_instruction(report, sec, task, candidates, cdir, where, h5py) -> 
         report.warn(sec, msg, task)
 
 
-def check_flat(report: Report, tasks: dict, data_dir: Path, flat_dir: Path) -> None:
-    sec = "flat"
-    if not flat_dir.is_dir():
-        report.info(sec, f"{flat_dir} 不存在(export_lerobot.sh 会自动建)")
-        return
-    linked = set()
-    for entry in sorted(flat_dir.iterdir()):
-        base = entry.name.removesuffix("_failed")
-        if not entry.is_symlink():
-            report.warn(sec, f"{entry.name} 不是软链接")
-            continue
-        linked.add(entry.name)
-        if base not in tasks:
-            report.error(sec, f"{entry.name} 不在 JSON 中", base)
-            continue
-        expected = Path(task_dir(str(data_dir), base) + entry.name[len(base):])
-        if not entry.exists():
-            report.error(sec, f"{entry.name} 是断链 -> {os.readlink(entry)}", base)
-        elif entry.resolve() != expected.resolve():
-            report.error(sec, f"{entry.name} -> {os.readlink(entry)},应指向 {expected}", base)
-    for name, _, tdir in task_entries(data_dir, Report(), sec, tasks):
-        if tdir.name not in linked:
-            report.warn(sec, f"{tdir.name} 有数据但没有软链接;运行 {FLAT_VIEW_CMD}", name)
-
-
 def check_lerobot(report: Report, tasks: dict, data_dir: Path, lerobot_dir: Path) -> None:
     sec = "lerobot"
     if not lerobot_dir.is_dir():
@@ -1314,35 +1288,56 @@ def list_modelscope(repo_id: str, endpoint: str | None) -> dict[str, int]:
 def check_remote(
     report: Report, sec: str, tasks: dict, remote: dict[str, int], local_files: dict[str, dict[str, int]], prefix: str
 ) -> None:
-    """远端为扁平布局 ``<prefix>/<task>[_failed]/<config>/...``,逐文件对照本地(按大小)。"""
+    """远端采用嵌套镜像布局 ``<prefix>/<group>/<level>/<task>[_failed]/<config>/...``,逐文件对照本地(按大小)。"""
     remote_tasks: dict[str, dict[str, int]] = defaultdict(dict)
+    remote_loc: dict[str, set[tuple[str, str]]] = defaultdict(set)
     outside: Counter = Counter()
+    legacy_flat: Counter = Counter()
     for path, size in remote.items():
         parts = path.split("/")
-        if parts[0] in ("collect", LEROBOT_NAME, "RoboSafeJanus"):
+        if parts[0] in ("collect", LEROBOT_NAME, REMOTE_LEROBOT_PREFIX, "RoboSafeJanus"):
             # 中转、LeRobot 与保留的旧 HDF5 路径不参与当前 HDF5 校验
             continue
-        if parts[0] != prefix or len(parts) < 3:
+        if parts[0] != prefix:
             if len(parts) > 1:
                 outside[parts[0]] += 1
             continue
-        remote_tasks[parts[1]]["/".join(parts[2:])] = size
+        if len(parts) >= 5 and parts[2] in ("safe_tasks", "risky_tasks"):
+            group, level, task = parts[1], parts[2], parts[3]
+            remote_tasks[task]["/".join(parts[4:])] = size
+            remote_loc[task].add((group, level))
+        elif len(parts) >= 3:
+            legacy_flat[parts[1]] += 1
     for top, n in sorted(outside.items()):
-        report.warn(sec, f"远端 {top}/ 下有 {n} 个文件,不是 {prefix}/<task>/ 格式")
+        report.warn(sec, f"远端 {top}/ 下有 {n} 个文件,不是 {prefix}/<group>/<level>/<task>/ 格式")
+    for name, n in sorted(legacy_flat.items()):
+        report.error(sec, f"远端仍存在旧扁平目录 {prefix}/{name}/({n} 个文件),应迁至嵌套 {prefix}/<group>/<level>/{name}/",
+                     name.removesuffix("_failed"))
+    for name, locs in sorted(remote_loc.items()):
+        base = name.removesuffix("_failed")
+        if base in tasks:
+            want = (tasks[base]["group"], tasks[base]["level"])
+            for loc in sorted(locs):
+                if loc != want:
+                    report.error(
+                        sec,
+                        f"远端 {prefix}/{loc[0]}/{loc[1]}/{name}/ 与 JSON 位置 {want[0]}/{want[1]} 不符",
+                        base,
+                    )
     for name in sorted(set(remote_tasks) - set(local_files)):
         base = name.removesuffix("_failed")
         n = len(remote_tasks[name])
         if base not in tasks:
-            report.error(sec, f"远端 {prefix}/{name}/({n} 个文件)不在 JSON 中(改名或删除前的旧任务?)", base)
+            report.error(sec, f"远端 {prefix}/.../{name}/({n} 个文件)不在 JSON 中(改名或删除前的旧任务?)", base)
         elif name.endswith("_failed"):
-            report.info(sec, f"远端保留了失败样本 {prefix}/{name}/({n} 个文件;默认不同步 _failed)", base)
+            report.info(sec, f"远端保留了失败样本 {prefix}/.../{name}/({n} 个文件;默认不同步 _failed)", base)
         else:
-            report.warn(sec, f"远端 {prefix}/{name}/({n} 个文件)本地没有", base)
+            report.warn(sec, f"远端 {prefix}/.../{name}/({n} 个文件)本地没有", base)
     for name in sorted(local_files):
         base = name.removesuffix("_failed")
         local = local_files[name]
         if name not in remote_tasks:
-            report.warn(sec, f"本地 {name}({len(local)} 个文件)尚未上传到 {prefix}/{name}/", base)
+            report.warn(sec, f"本地 {name}({len(local)} 个文件)尚未上传到 {prefix}/<group>/<level>/{name}/", base)
             continue
         theirs = remote_tasks[name]
         missing = sorted(set(local) - set(theirs))
@@ -1350,9 +1345,9 @@ def check_remote(
         changed = sorted(p for p in set(local) & set(theirs) if local[p] != theirs[p])
         for label, paths in (("尚未上传", missing), ("远端多出(本地已没有)", extra), ("大小与远端不同", changed)):
             if paths:
-                report.warn(sec, f"{prefix}/{name}: {len(paths)} 个文件{label},如 {paths[0]}", base)
+                report.warn(sec, f"{prefix}/.../{name}: {len(paths)} 个文件{label},如 {paths[0]}", base)
         if not (missing or extra or changed):
-            report.info(sec, f"{prefix}/{name}: {len(local)} 个文件与本地一致", base)
+            report.info(sec, f"{prefix}/.../{name}: {len(local)} 个文件与本地一致", base)
 
 
 # ---------------------------------------------------------------------------
@@ -1428,8 +1423,6 @@ def main() -> int:
     data_report = report if "data" in sections else Report()
     local_files = check_data(data_report, tasks, implemented, data_dir, args.deep)
     benchmark = data_dir.parent if data_dir.name == REMOTE_PREFIX else data_dir
-    if "flat" in sections:
-        check_flat(report, tasks, data_dir, benchmark.with_name(f"{BENCHMARK_NAME}-flat"))
     if "lerobot" in sections:
         check_lerobot(report, tasks, data_dir, data_roots(benchmark.parent)[1])
     for sec, repo, lister in (("modelscope", args.modelscope, list_modelscope),):

@@ -1,7 +1,7 @@
 """上传脚本共用:本地 → 远端映射、内容级同步计划、断点缓存维护。
 
-远端布局为扁平的 ``<prefix>/<task>[_failed]/<config>/...``(默认 prefix ``HDF5``),本地是
-``data/RoboSafeJanus-Benchmark-Preview/HDF5/<group>/<level>/<task>/...``,映射见 ``benchmark_layout.upload_files``。
+远端布局与本地一致,采用嵌套镜像 ``<prefix>/<group>/<level>/<task>[_failed]/<config>/...``(默认 prefix ``HDF5``),
+本地是 ``data/RoboSafeJanus-Benchmark-Preview/HDF5/<group>/<level>/<task>/...``,映射见 ``benchmark_layout.upload_files``。
 
 同步判定以 **sha256 内容哈希** 为准(远端 ``list_repo_files`` 的 ``sha256`` 字段与本地 ``sha256sum``
 一致),不再依赖 ``路径|mtime|size``:本地内容变了但文件名、大小、修改时间都没变时也会重传。
@@ -70,7 +70,12 @@ def require_pipeline_approval(tasks, tag):
 
 
 def _task_of(path):
-    return path.split("/")[1] if path.count("/") >= 2 else path
+    parts = path.split("/")
+    # 嵌套布局: <prefix>/<group>/<safe_tasks|risky_tasks>/<task>/...
+    if len(parts) >= 5 and parts[2] in ("safe_tasks", "risky_tasks"):
+        return f"{parts[1]}/{parts[2]}/{parts[3]}"
+    # 兼容旧扁平布局打印: <prefix>/<task>/...
+    return parts[1] if len(parts) >= 3 else path
 
 
 # ---------------------------------------------------------------------------

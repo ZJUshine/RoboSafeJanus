@@ -122,8 +122,7 @@ OMNI_KIT_ACCEPT_EULA=YES bash scripts/robosafejanus.sh eval \
 
 ## 5. 数据上传
 
-- 远端(ModelScope `zjushine/RoboSafeJanus-Benchmark-Preview`)保持**扁平布局** `HDF5/<task>/<config>/...`,不要改成
-  本地的嵌套布局。LeRobot 与 HDF5 共用 Benchmark 仓库,本地和远端都是 `Lerobot/<v30|v21>/<group>/<level>/<task>/`。
+- 远端(ModelScope `zjushine/RoboSafeJanus-Benchmark-Preview`)与本地保持一致的**嵌套镜像布局**:`HDF5/<group>/<level>/<task>/<config>/...` 与 `LeRobot/<v30|v21>/<group>/<level>/<task>/`(本地和远端顶层目录统一为 `LeRobot`,不再保留 `RoboSafeJanus-Benchmark-Preview-flat` 扁平软链接视图;`XPolicyLab` LeRobot 转换脚本已原生支持读取嵌套 HDF5 目录)。
   资产用 `RoboSafeJanus-Asset-Preview`。默认值集中在 `src/data_collect/ms_repos.py`,可用 `MS_DATA_REPO_ID` /
   `MS_LEROBOT_REPO_ID` / `MS_ASSET_REPO_ID` / `MS_EVAL_REPO_ID` / `MS_MODEL_REPO_ID` 覆盖;旧仓库保留不删、也不再往里写。远端采集的数据默认直接
   rsync 拉回本机(2026-12-09 起,`RSJ_COLLECT_VIA_MODELSCOPE=1` 才走 ModelScope 中转),ModelScope 只作归档。

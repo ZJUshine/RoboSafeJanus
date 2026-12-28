@@ -1,7 +1,7 @@
 """把采集数据目录(默认 ``data/RoboSafeJanus-Benchmark-Preview/HDF5``)同步到 ModelScope 私有 dataset 仓库。
 
-远端沿用扁平布局:``data/RoboSafeJanus-Benchmark-Preview/HDF5/<group>/<level>/<task>[_failed]/<config>/...``
-→ ``<repo>/HDF5/<task>[_failed]/<config>/...``(``--prefix`` 可改顶层目录名)。只上传
+远端与本地一致,采用嵌套镜像布局:``data/RoboSafeJanus-Benchmark-Preview/HDF5/<group>/<level>/<task>[_failed]/<config>/...``
+→ ``<repo>/HDF5/<group>/<level>/<task>[_failed]/<config>/...``(``--prefix`` 可改顶层目录名)。只上传
 任务定义(``task/overview/design``)中的任务;映射见 ``benchmark_layout.upload_files``。
 
 判定是否要传以 **sha256 内容哈希** 为准:本地算一遍,和远端 ``list_repo_files`` 返回的 ``sha256``
@@ -46,7 +46,7 @@ import time
 
 ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 sys.path.insert(0, ROOT_DIR)
-from src.data_collect.benchmark_layout import DEFAULT_SAVE_DIR, REMOTE_PREFIX, build_upload_view, upload_view_dir  # noqa: E402
+from src.data_collect.benchmark_layout import DEFAULT_SAVE_DIR, REMOTE_PREFIX, build_upload_view, task_groups, upload_view_dir  # noqa: E402
 from src.data_collect.ms_repos import DATA_REPO  # noqa: E402
 from src.data_collect.upload_common import (  # noqa: E402
     local_sha256_map,
@@ -97,7 +97,7 @@ local_dir = os.path.abspath(args.local_dir)
 if not os.path.isdir(local_dir):
     sys.exit(f"[upload_to_modelscope] local_dir not found: {local_dir}")
 prefix = args.prefix.strip("/")
-if not prefix or prefix in (".", "..", "Lerobot", "collect") or any(c in prefix for c in "/\\*?["):
+if not prefix or prefix in (".", "..", "Lerobot", "LeRobot", "collect") or any(c in prefix for c in "/\\*?["):
     parser.error("--prefix must be a single HDF5 directory name, separate from Lerobot and collect")
 if args.group or args.task:
     scoped = scoped_tasks(args.group, args.task)
@@ -105,9 +105,10 @@ if args.group or args.task:
         sys.exit(f"[upload_to_modelscope] groups {args.group} have no own tasks")
     if not args.dry_run:
         require_pipeline_approval(scoped, "upload_to_modelscope")
-    allow_patterns = [f"{prefix}/{task}/*" for task in scoped]
+    mapping = task_groups()
+    allow_patterns = [f"{prefix}/{mapping[task][0]}/{mapping[task][1]}/{task}/*" for task in scoped]
     if args.include_failed:
-        allow_patterns += [f"{prefix}/{task}_failed/*" for task in scoped]
+        allow_patterns += [f"{prefix}/{mapping[task][0]}/{mapping[task][1]}/{task}_failed/*" for task in scoped]
     scope = " ".join(f"--{k} {' '.join(v)}" for k, v in (("group", args.group), ("task", args.task)) if v)
     print(f"[upload_to_modelscope] {scope}: "
           f"{len(scoped)} tasks {scoped}")
@@ -116,7 +117,7 @@ else:
 # upload_folder 会再追加 DEFAULT_IGNORE_PATTERNS,这里也带上,本地 / 远端文件列表才能正确对比
 ignore_patterns = [*args.exclude]
 if not args.include_failed:
-    ignore_patterns.append(f"{prefix}/*_failed/*")
+    ignore_patterns += [f"{prefix}/*/*/*_failed/*", f"{prefix}/*_failed/*"]
 filter_ignore = [*ignore_patterns, *DEFAULT_IGNORE_PATTERNS]
 view_dir = upload_view_dir(local_dir)
 cache_dir = os.path.join(os.path.dirname(local_dir), ".cache")
