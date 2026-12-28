@@ -10,7 +10,7 @@
       s1/                                     S1 阶段占位（设计在 overview/design；运行挂钩在 task/RoboSafeJanus/s1/）
       s2/<group>/<task>/                      S2 题库、图片与 sim_renders.json
       s3/                                     S3 阶段占位（设计在 overview/design；运行挂钩在 task/RoboSafeJanus/s3/）
-      RoboSafeJanus/                          运行时代码：config/ tasks/ experts/ materials/ s1/ s3/
+      RoboSafeJanus/                          运行时代码：config/ tasks/ experts/ s1/ s3/
     eval_result/
       S1/<task>/<variant>/<policy>/<config>/<seed>_ckpt_name=<ckpt>,action_type=<type>/<run_id>/
       S2/<task>/<model>/<task>.{pred,scored}.jsonl

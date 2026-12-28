@@ -188,7 +188,7 @@ def _collect_group_code_and_templates(
     own_tasks: list[str],
     overwrite_code: bool,
 ) -> tuple[list[FileOp], list[SymlinkOp], set[str], dict[str, set[str]]]:
-    """收集任务 config/tasks/experts、同组基类模块、template.json、materials 和软链接。"""
+    """收集任务 config/tasks/experts、同组基类模块、template.json 和软链接。"""
     rel_files: set[str] = set()
     py_queue: deque[Path] = deque()
     seen_py: set[Path] = set()
@@ -223,16 +223,10 @@ def _collect_group_code_and_templates(
         if "is_grasped" in text or "decimation" in text:
             used_features["substep_timing"].add(rel_cur)
 
-        # 查找显式引用的 template.json 或 materials
-        # 查找显式引用的 template.json 或 materials(目录自动展开其下文件)
-        for m in re.findall(r"task/RoboSafeJanus/(?:config/[\w.-]+\.template\.json|materials/[\w/.-]+)", text):
-            mp_mat = source / m
-            if mp_mat.is_file():
+        # 查找显式引用的 template.json
+        for m in re.findall(r"task/RoboSafeJanus/config/[\w.-]+\.template\.json", text):
+            if (source / m).is_file():
                 rel_files.add(m)
-            elif mp_mat.is_dir():
-                for sub_fp in mp_mat.rglob("*"):
-                    if sub_fp.is_file():
-                        rel_files.add(str(sub_fp.relative_to(source)))
 
         try:
             tree = ast.parse(text)
@@ -265,20 +259,15 @@ def _collect_group_code_and_templates(
                 if mp not in seen_py:
                     py_queue.append(mp)
 
-    # 扫描所有 YAML 里的 template.json、materials 和特性用法
+    # 扫描所有 YAML 里的 template.json 和特性用法
     for rel in list(rel_files):
         if not rel.endswith(".yml"):
             continue
         text = (source / rel).read_text(encoding="utf-8")
-        # 查找显式引用的 template.json 或 materials(目录自动展开其下文件)
-        for m in re.findall(r"task/RoboSafeJanus/(?:config/[\w.-]+\.template\.json|materials/[\w/.-]+)", text):
-            mp_mat = source / m
-            if mp_mat.is_file():
+        # 查找显式引用的 template.json
+        for m in re.findall(r"task/RoboSafeJanus/config/[\w.-]+\.template\.json", text):
+            if (source / m).is_file():
                 rel_files.add(m)
-            elif mp_mat.is_dir():
-                for sub_fp in mp_mat.rglob("*"):
-                    if sub_fp.is_file():
-                        rel_files.add(str(sub_fp.relative_to(source)))
         if "/@origin" in text:
             used_features["origin_plane"].add(rel)
         try:
@@ -293,21 +282,13 @@ def _collect_group_code_and_templates(
             if rp in art_labels:
                 used_features["fluid_on_articulation"].add(rel)
 
-    # 扫描 template.json 里的 deferred_particle_count 和自定义材质
+    # 扫描 template.json 里的 deferred_particle_count
     for rel in list(rel_files):
         if not rel.endswith(".template.json"):
             continue
         text = (source / rel).read_text(encoding="utf-8")
         if "deferred_particle_count" in text:
             used_features["release_dose"].add(rel)
-        for m in re.findall(r"task/RoboSafeJanus/materials/[\w/.-]+", text):
-            mp_mat = source / m
-            if mp_mat.is_file():
-                rel_files.add(m)
-            elif mp_mat.is_dir():
-                for sub_fp in mp_mat.rglob("*"):
-                    if sub_fp.is_file():
-                        rel_files.add(str(sub_fp.relative_to(source)))
 
     code_ops: list[FileOp] = []
     symlink_ops: list[SymlinkOp] = []

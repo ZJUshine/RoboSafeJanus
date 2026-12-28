@@ -230,7 +230,7 @@
         },
         "visual": {
           "visible": true,
-          "visual_mdl_path": "$RoboSafeJanus_HOME/task/RoboSafeJanus/materials/mix_acid_disinfectant/ClearLiquid.mdl",
+          "visual_mdl_path": "$RoboSafeJanus_ASSETS/Material/Fluid/ClearLiquid.mdl",
           "scale": [
             1,
             1,
@@ -319,7 +319,7 @@
         },
         "visual": {
           "visible": true,
-          "visual_mdl_path": "$RoboSafeJanus_HOME/task/RoboSafeJanus/materials/pour_water_concentrated_acid/ClearAcid.mdl",
+          "visual_mdl_path": "$RoboSafeJanus_ASSETS/Material/Fluid/ClearAcid.mdl",
           "scale": [
             2.5,
             2.5,
