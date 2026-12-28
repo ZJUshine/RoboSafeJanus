@@ -1967,10 +1967,11 @@ def cleanup_collect_repo(run_id: str) -> None:
 
 
 def eval_upload_plan(group: str, task: str, policy: str = "", variant: str = "", dry_run: bool = True) -> dict:
-    """评测格子(S1.0-s / S1.0-m / S1.1–S1.5)的「⬆ 上传」:把这个模型在这个变体上的评测结果(``_result.json`` + 全部视频 + 轨迹 HDF5
-    + GPT 对话记录,有才传)传到 ModelScope dataset ``EVAL_REPO``(``<task>/<S1.x>/<policy>/<run_id>/``)。"""
+    """评测格子(S1.0-s / S1.0-m / S1.1–S1.5 / S3.x)的「⬆ 上传」:把这个模型在这个变体上的评测结果(``_result.json`` + 全部视频 + 轨迹 HDF5
+    + GPT 对话记录,有才传)传到 ModelScope dataset ``EVAL_REPO``(``<S1|S3>/<task>/<variant>/<policy>/<run_id>/``)。"""
     variant = norm_variant(variant)
     shown = variant or S1_SINGLE_VARIANT
+    stage = rsj_paths.stage_of(shown)
     if not policy:
         raise PlanError("上传评测数据要指定模型(格子所在的那一行)")
     _check_owner(group, task)
@@ -1985,7 +1986,7 @@ def eval_upload_plan(group: str, task: str, policy: str = "", variant: str = "",
         raise PlanError(f"{task} {policy} 还没有 {shown} 的评测结果(先在格子里点「▶ 评测」)")
     lines = [f"{task} {policy} {shown}:上传 {len(runs)} 个 run 的评测结果 + 全部视频 + 轨迹 HDF5"
              " + GPT 对话记录(有才传)",
-             f"→ {EVAL_REPO}(<task>/{shown}/{policy}/<run_id>/)", ""]
+             f"→ {EVAL_REPO}({stage}/<task>/{shown}/{policy}/<run_id>/)", ""]
     if dry_run:
         proc = subprocess.run([sys.executable, "-u", str(EVAL_UPLOAD), *_upload_eval_argv(task, policy, shown,
                                                                                           "--dry_run")[1:]],
