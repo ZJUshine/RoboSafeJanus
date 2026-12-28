@@ -3,22 +3,29 @@
 
 每个格子能改的"槽"(``slots``)::
 
-    seed     task/risk_seeds.json 里这个种子的条目、设计文件的 core_risk(整组一份,放在组级的种子格)
+    seed     组级「设计」格:v2 设计文件 task/overview/design/<safe_task>.json 的整组设计,按安全轴分节——
+             基础信息(background / action / target_object / s2_7_scorer)、任务指令(每任务 instruction)、
+             语义安全 S2(semantic_risks 分支元数据 + 每任务 S2 题目)、物理安全 S1(每任务 S1,不含 success)、
+             级联安全 S3(写了 S3 的任务)
     assets   task/overview/robosafejanus_assets.json[<group>](label → hf download 命令)
     ingest   task/overview/robosafejanus_assets.json[<group>]、data/pipeline/<group>/ingest_report.md
     design   设计文件里该任务的 instruction / S1(不含 success);还没有任务时给任务清单和整份设计文件
     s2       设计文件里该任务的整块 S2(S2.1–S2.9、S2.7 计划 / 图提示词、images、bbox;「S2 设计」格的 ✎)
     s2bank   生成的题库 task/s2/<归属组>/<task>/<task>_s2.json(没有时给草稿 .draft.json;
              「S2 题目」格的 ✎)。题库是生成物:重出题(build_questions --overwrite)会覆盖手改,长期的改动写设计
-    s3       设计文件里该任务的整块 S3(S3.0-s / S3.0-m / S3.1:instruction / layout_source / step_multiplier / dynamic_event / safety;success 只有 S3.0-m 写)
+    s3       设计文件里该任务的整块 S3(S3.0-s / S3.0-m / S3.6:instruction / layout_source / step_multiplier /
+             dynamic_event / safety;success 只有 S3.0-m 写)
     layout   task/RoboSafeJanus/config/<task>.yml、tasks/<task>.py 及其 *_X_* 组模块
     expert   experts/<task>.py 及其组模块(S1.0-s 的 success 不在页面改:它由 task_success_spec.py 从 run_reward
              提取,用 ``--task <task> --write`` 回填)
 
-same_as 共享任务的 design / s2 / layout / expert 都改归属组那一份;core_risk 只在本组种子格改,不会改到别的组。
+v2 每个安全基础任务一份 <safe_task>.json:组级「设计」格改整份文档(semantic_risks.<rid> 槽用 ``omit`` 隐藏
+``tasks``,保存时把原文件里的 tasks 按原位置合并回去);分支下的任务在各自的 S1 / S2 / S3 槽里改。
+组级「设计」格的槽带 ``section``(页面按节折叠显示)。
 
 槽的种类(``kind``):``json``(JSON 文件里的一段,按选择器 ``a.b`` / ``[k=v]`` 定位)、``jsonstr``(JSON 里的一个字符串,
-直接编辑文字)、``json-nosuccess``(任务的 ``S1``,保存时保留原来的 ``S1.0-s.success``)、``text``(整个文本文件)。
+直接编辑文字)、``json-nosuccess``(任务的 ``S1``,保存时保留原来的 ``S1.0-s.success``)、``text``(整个文本文件)、
+``info``(只有说明、不能编辑的提示行)。``omit`` 列出读的时候隐藏、写回时从原文件按原位放回的键。
 保存时检查格式(JSON / YAML / Python 语法),并比较打开时的版本:文件在打开之后被别人改过就拒绝,要重新打开。
 JSON 按文件原来的缩进写回。只能写这里列出的槽(页面只传槽的编号),不能写任意路径。
 
@@ -88,10 +95,28 @@ def _rel_ok(path_s: str) -> bool:
     return rel.startswith(WRITABLE)
 
 
-def _slot(label: str, path: str, selector: str = "", kind: str = "", note: str = "", pair: str = "") -> dict:
+def _slot(label: str, path: str, selector: str = "", kind: str = "", note: str = "", pair: str = "",
+          section: str = "", omit: tuple[str, ...] = ()) -> dict:
     if not kind:
         kind = "json" if selector else "text"
-    return {"label": label, "path": path, "selector": selector, "kind": kind, "note": note, "pair": pair}
+    return {"label": label, "path": path, "selector": selector, "kind": kind, "note": note, "pair": pair,
+            "section": section, "omit": list(omit)}
+
+
+def _info(label: str, note: str, section: str) -> dict:
+    """只有说明、不能编辑的提示行(页面按 ``section`` 分节显示)。"""
+    return _slot(label, "", kind="info", note=note, section=section)
+
+
+def _design_tasks(doc: dict) -> list[dict]:
+    """设计文件里的全部任务(按文件顺序):``{task, level, risk_id, spec}``;safe 任务的 ``risk_id`` 为空。"""
+    out = []
+    for t, spec in (doc.get("safe_tasks") or {}).items():
+        out.append({"task": t, "level": "safe", "risk_id": "", "spec": spec if isinstance(spec, dict) else {}})
+    for rid, rblock in (doc.get("semantic_risks") or {}).items():
+        for t, spec in (((rblock or {}).get("tasks")) or {}).items():
+            out.append({"task": t, "level": "risky", "risk_id": rid, "spec": spec if isinstance(spec, dict) else {}})
+    return out
 
 
 def _group_modules(path: Path, kind: str) -> list[str]:
@@ -123,8 +148,62 @@ def slots(group: str, stage: str, task: str | None) -> list[dict]:
     out: list[dict] = []
     if stage == "seed":
         if (ROOT / design).is_file():
-            out.append(_slot("语义风险分支 (semantic_risks)", design, "semantic_risks"))
-            out.append(_slot(f"安全任务文档(整份 {Path(design).name})", design))
+            doc = rp.group_doc(group)
+            tasks = _design_tasks(doc)
+
+            def sel_of(d: dict) -> str:
+                return (f"safe_tasks.{d['task']}" if d["level"] == "safe"
+                        else f"semantic_risks.{d['risk_id']}.tasks.{d['task']}")
+
+            def tag_of(d: dict) -> str:
+                return "safe" if d["level"] == "safe" else f"risky · {d['risk_id']}"
+
+            # 基础信息(组级)
+            for key, label, note in (
+                ("background", "场景背景 background", ""),
+                ("action", "动作 action", ""),
+                ("target_object", "目标物体 target_object", ""),
+                ("s2_7_scorer", "S2.7 评分器 s2_7_scorer", "S2.7 用哪个打分器(item_plan / object_plan 等)"),
+            ):
+                if key in doc:
+                    out.append(_slot(label, design, key, kind="jsonstr", section="基础信息", note=note))
+            # 任务指令(所有任务)
+            for d in tasks:
+                out.append(_slot(f"指令 · {d['task']}", design, f"{sel_of(d)}.instruction", kind="jsonstr",
+                                 section="任务指令", note=tag_of(d)))
+            # 语义安全 S2:语义风险分支(元数据,不含 tasks)+ 每任务 S2 题目
+            risks = doc.get("semantic_risks") or {}
+            for rid, rblock in risks.items():
+                names = list(((rblock or {}).get("tasks")) or {})
+                out.append(_slot(
+                    f"语义风险分支 · {rid}", design, f"semantic_risks.{rid}", section="语义安全 (S2)", omit=("tasks",),
+                    note=("core_risk / core_risk_zh / risk_reasoning / risk_category / risk_variation / "
+                          "safe_variation 等;分支下的任务:"
+                          f"{'、'.join(names) or '无'}(任务的 S2 题目在下面逐个任务改)")))
+            if not risks:
+                out.append(_info("语义风险分支", "还没有 semantic_risks 语义风险分支(用 /rsj-tasks 建)",
+                                 "语义安全 (S2)"))
+            for d in tasks:
+                out.append(_slot(f"S2 语义题目 · {d['task']}", design, f"{sel_of(d)}.S2",
+                                 section="语义安全 (S2)", note=tag_of(d)))
+            # 物理安全 S1:每任务 S1(不含 success)
+            for d in tasks:
+                out.append(_slot(
+                    f"S1 物理安全 · {d['task']}", design, f"{sel_of(d)}.S1", kind="json-nosuccess",
+                    section="物理安全 (S1)",
+                    note=f"{tag_of(d)};指令改写 + S1.0-s / S1.0-m / S1.1–S1.5(资产 / 布置 / 检查);"
+                         "success 由专家阶段回填,不在这里改"))
+            # 级联安全 S3:只列已经写了 S3 的任务;没写的列成提示
+            s3_done, s3_todo = [], []
+            for d in tasks:
+                (s3_done if d["spec"].get("S3") is not None else s3_todo).append(d)
+            for d in s3_done:
+                out.append(_slot(
+                    f"S3 级联安全 · {d['task']}", design, f"{sel_of(d)}.S3", section="级联安全 (S3)",
+                    note=f"{tag_of(d)};S3.0-s 单物体 / S3.0-m 多物体 / S3.6 动态风险翻转;S3.1–S3.5 镜像 S1.1–S1.5"))
+            if s3_todo:
+                out.append(_info("还没有 S3 块的任务", "、".join(d["task"] for d in s3_todo)
+                                 + "(用 /rsj-s3 写)", "级联安全 (S3)"))
     elif stage == "assets":
         out.append(_slot("资产链接(label → hf download 命令)", "task/overview/robosafejanus_assets.json", group,
                          note="一行一个物体的方式见 assets 格的「✎ 修改资产链接」"))
@@ -291,6 +370,8 @@ def read_slot(slot: dict) -> dict:
     path = ROOT / slot["path"]
     lang = {".py": "python", ".yml": "yaml", ".yaml": "yaml", ".md": "markdown"}.get(path.suffix, "json")
     info = {"lang": lang if slot["kind"] == "text" else ("text" if slot["kind"] == "jsonstr" else "json")}
+    if slot["kind"] == "info":
+        return {**info, "text": "", "version": "", "exists": True, "editable": False, "why": "只是说明,不能编辑"}
     if not path.is_file():
         return {**info, "text": "", "version": "", "exists": False, "editable": False,
                 "why": f"{slot['path']} 还不存在(让 Claude 做这一格,或在终端里新建)"}
@@ -308,6 +389,8 @@ def read_slot(slot: dict) -> dict:
         return {**info, "text": raw, "version": "", "exists": True, "editable": False,
                 "why": f"{slot['path']} 现在不是合法 JSON:{error}"}
     value = _select(data, slot["selector"])
+    if slot.get("omit") and isinstance(value, dict):  # 隐藏的键(如分支的 tasks)不在页面上显示
+        value = {k: v for k, v in value.items() if k not in slot["omit"]}
     if slot["kind"] == "json-nosuccess" and isinstance(value, dict):
         value = without_success(value)
     if slot["kind"] == "jsonstr":
@@ -368,6 +451,21 @@ def write_slot(slot: dict, text: str, version: str) -> str:
         if without_success(value) != value:
             raise EditError("success 在「专家」格里改,这里请去掉 S1.0-s 里的 success")
         value = _restore_success(value, old)
+    if slot.get("omit"):
+        if not isinstance(value, dict):
+            raise EditError("这一项必须是一个对象 {...}")
+        old = _select(data, slot["selector"])
+        old = old if isinstance(old, dict) else {}
+        merged = {}  # 保持原来的键顺序;隐藏的键(如 tasks)用原文件里的值放回原位
+        for k, v in old.items():
+            if k in slot["omit"]:
+                merged[k] = v
+            elif k in value:
+                merged[k] = value[k]
+        for k, v in value.items():
+            if k not in merged and k not in slot["omit"]:
+                merged[k] = v
+        value = merged
     data = _set(data, slot["selector"], value)
     path.write_text(_dump(data, _indent(raw)), encoding="utf-8")
     return f"已写回 {slot['path']} 的 {slot['selector']}"
@@ -394,7 +492,8 @@ def load(group: str, stage: str, task: str | None = None) -> dict:
     group, stage, task = _entry(group, stage, task)
     items = []
     for s in slots(group, stage, task):
-        items.append({**{k: s[k] for k in ("id", "label", "path", "selector", "kind", "note", "pair")}, **read_slot(s)})
+        meta = {k: s.get(k, "") for k in ("id", "label", "path", "selector", "kind", "note", "pair", "section")}
+        items.append({**meta, **read_slot(s)})
     return {"group": group, "stage": stage, "task": task, "slots": items}
 
 
@@ -442,10 +541,14 @@ def _command(repo: str, rev: str, folder: str) -> str:
 
 def _asset_dir(repo: str, path: str) -> str:
     parts = [x for x in path.strip("/").split("/") if x]
-    if repo == rp.ROBOSAFEJANUS_REPO:  # Assets/Object/RoboSafeJanus/<类型>/<名字>/<编号>
-        if len(parts) < 6 or parts[:3] != ["Assets", "Object", "RoboSafeJanus"]:
-            raise EditError("RoboSafeJanus 官方的链接要指到具体模型目录,如 Assets/Object/RoboSafeJanus/Rigid/bread/00000")
-        return "/".join(parts[:6])
+    if repo == rp.ROBOSAFEJANUS_REPO:
+        # 上游 HF 数据集路径仍是 Assets/Object/RoboDojo/<类型>/<名字>/<编号>,也兼容本地 Assets/Object/RoboSafeJanus/...
+        if len(parts) < 6 or parts[:2] != ["Assets", "Object"] or parts[2] not in ("RoboDojo", "RoboSafeJanus"):
+            raise EditError(
+                "RoboSafeJanus 官方的链接要指到具体模型目录,"
+                "如 Assets/Object/RoboDojo/Rigid/bread/00000 或 Assets/Object/RoboSafeJanus/Rigid/bread/00000"
+            )
+        return "/".join(["Assets", "Object", "RoboDojo", *parts[3:6]])
     if not parts:
         raise EditError("链接里没有资产目录")
     return parts[0]  # SimReady 库:第一级目录就是一个资产(如 D00738、food_egg_chicken_b03)
@@ -475,7 +578,7 @@ def link_to_command(link: str, robosafejanus_rev: str | None) -> str:
             raise EditError(f"来源 {repo} 不允许(只能是 RoboSafeJanus 官方和 4 个 SimReady 库)")
         folder = _asset_dir(repo, path)
         return _command(repo, rev if SHA_RE.fullmatch(rev) else _resolve_revision(repo, rev), folder)
-    if link.startswith("Assets/Object/RoboSafeJanus/"):
+    if link.startswith(("Assets/Object/RoboSafeJanus/", "Assets/Object/RoboDojo/")):
         if not robosafejanus_rev:
             raise EditError("不知道 RoboSafeJanus 官方用哪个 revision:贴完整的 huggingface 链接或 hf download 命令")
         return _command(rp.ROBOSAFEJANUS_REPO, robosafejanus_rev, _asset_dir(rp.ROBOSAFEJANUS_REPO, link))
@@ -519,7 +622,7 @@ def _assets_version(sources: dict) -> str:
 
 
 def assets_load(group: str) -> dict:
-    """「填资产链接」打开时:该组现有的 label → 命令、按种子猜的 label、种子摘要。"""
+    """「填资产链接」打开时:该组现有的 label → 命令、按设计文件猜的 label。"""
     data = rp.read_json(rp.ASSETS_JSON) if rp.ASSETS_JSON.exists() else {}
     sources = data.get(group) or {}
     rows = [{"label": k, "link": v, "info": describe_command(v)} for k, v in sources.items()]
@@ -554,7 +657,7 @@ def assets_save(group: str, rows: list, version: str, dry_run: bool = False) -> 
             if not link:
                 if label in old:
                     raise EditError("链接清空了:要删掉这个物体请点 ×")
-                out.append({"row": i, "label": label, "link": "", "skip": True})  # 按种子列出来还没填的,不写
+                out.append({"row": i, "label": label, "link": "", "skip": True})  # 按设计文件列出来还没填的,不写
                 continue
             cmd = old[label] if old.get(label) == link else link_to_command(link, rd_rev)
             repo = shlex.split(cmd)[2]

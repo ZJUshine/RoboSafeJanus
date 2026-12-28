@@ -6,8 +6,8 @@
     task/overview/design/<group>.json   每个任务:指令、S1(变体说明 + 资产 / 布置 / 检查,S1.0-s 的
                                             assets / success)、S2 题目;2026-11-27 由 task/robosafejanus_sim 合并去重
 
-看板 ``data/PIPELINE.html``(``pipeline_page.py``)直接从这些文件算进度:种子 / 资产 / 入库 / 设计 /
-布局 / 专家 各自只看文件在不在,没有「提交」「批准」「驳回」。检查用
+看板 ``data/PIPELINE.html``(``pipeline_page.py``)直接从这些文件算进度:设计(语义安全 S2 / 物理安全 S1 /
+级联安全 S3) / 资产 / 入库 / S1 设计 / 布局 / 专家 各自只看文件在不在,没有「提交」「批准」「驳回」。检查用
 ``python scripts/internal/check_task_alignment.py`` 手动跑;``sync_status.py`` 仍负责数据 / 评测格。
 
 这个模块只放路径、任务清单、资产来源与入库目标,以及几项「文件齐了没有」的判断,供看板与
@@ -16,7 +16,7 @@
 
 用法::
 
-    python scripts/internal/rsj_pipeline.py status [group]   # 每组每任务:种子 / 设计 / 布局 / 专家的文件状态
+    python scripts/internal/rsj_pipeline.py status [group]   # 每组每任务:设计 / 资产 / 入库 / S1 设计 / 布局 / 专家
     python scripts/internal/rsj_pipeline.py html             # 重新生成看板
 """
 
@@ -69,7 +69,7 @@ CONFIG_NAME = "arx_x5"
 # 看板「任务构造」的列(不再是审核阶段,只看文件)
 BUILD_STAGES = ("seed", "assets", "ingest", "design", "layout", "expert")
 STAGE_DESC = {
-    "seed": "种子",
+    "seed": "设计(语义安全 S2 / 物理安全 S1 / 级联安全 S3)",
     "assets": "资产链接",
     "ingest": "下载资产 / 入库",
     "design": "S1 设计 / 仿真设置",
@@ -182,7 +182,7 @@ def safe_tasks_of(group: str) -> list[str]:
 
 
 def seed_entry(group: str) -> dict | None:
-    """从 ``<safe_task>.json`` 读取种子/语义风险概要(v2 单一事实源,替代原 risk_seeds.json)。"""
+    """从 ``<safe_task>.json`` 读取设计里的语义风险概要(v2 单一事实源,替代原 risk_seeds.json)。"""
     doc = group_doc(group)
     risks = doc.get("semantic_risks") or {}
     if not doc or not risks:
@@ -369,9 +369,19 @@ def ingest_targets(group: str) -> list[dict]:
             path = f"Assets/Object/RoboSafeJanus/{local}"
             item.update(repo="RoboSafeJanus", dir=path, paths=[path])
         elif repo == ROBOSAFEJANUS_REPO:
-            item["paths"] = [item["dir"]]
-            source = item["dir"].removeprefix(f"{OBJECTS}/")
-            if variant := selected_mass_variant(group, label, source):
+            # 上游 HF 数据集里的路径仍叫 Assets/Object/RoboDojo/,本地资产树是 Assets/Object/RoboSafeJanus/
+            raw_dir = item["dir"]
+            if raw_dir.startswith("Assets/Object/RoboDojo/"):
+                source = raw_dir.removeprefix("Assets/Object/RoboDojo/")
+                local_path = str(OBJECTS / source)
+            elif raw_dir.startswith(f"{OBJECTS}/"):
+                source = raw_dir.removeprefix(f"{OBJECTS}/")
+                local_path = raw_dir
+            else:
+                source = raw_dir
+                local_path = raw_dir
+            item["paths"] = [local_path] if local_path else []
+            if source and (variant := selected_mass_variant(group, label, source)):
                 item["paths"].append(str(OBJECTS / variant[0]))
         elif repo:
             item["paths"] = [str(SIMREADY_FORMAT / label / "00000")]
@@ -392,7 +402,7 @@ def ingested(group: str, label: str) -> tuple[bool | None, str]:
         return None, ""
     where = t["paths"][-1] if t["paths"] else t["dir"]
     if t["repo"] in (ROBOSAFEJANUS_REPO, "RoboSafeJanus"):
-        return all(any((ROOT / p).glob("object.usd*")) for p in t["paths"]), where
+        return bool(t["paths"]) and all(any((ROOT / p).glob("object.usd*")) for p in t["paths"]), where
     return all((ROOT / p / "object.usd").exists() for p in t["paths"]) and len(t["paths"]) > 1, where
 
 
@@ -511,7 +521,7 @@ def cmd_status(group: str | None) -> int:
         seed = seed_entry(g)
         assets_ok, assets_why = build_state(g, "assets")
         ingest_ok, ingest_why = build_state(g, "ingest")
-        print(f"\n{g}  (种子 {'有' if seed else '没有'} · 资产 {'✓' if assets_ok else '✗'} · "
+        print(f"\n{g}  (设计 {'有' if seed else '没有'} · 资产 {'✓' if assets_ok else '✗'} · "
               f"入库 {'✓' if ingest_ok else '✗'})")
         if not assets_ok:
             print(f"  assets: {assets_why}")
@@ -540,7 +550,7 @@ def cmd_html() -> int:
 def main() -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)
-    sp = sub.add_parser("status", help="每组每任务:种子 / 资产 / 入库 / 设计 / 布局 / 专家的文件状态")
+    sp = sub.add_parser("status", help="每组每任务:设计 / 资产 / 入库 / S1 设计 / 布局 / 专家的文件状态")
     sp.add_argument("group", nargs="?")
     sub.add_parser("html", help="重新生成看板")
     a = p.parse_args()

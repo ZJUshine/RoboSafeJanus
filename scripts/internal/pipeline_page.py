@@ -1,18 +1,18 @@
 # ruff: noqa: E501  -- 主要是 HTML / CSS / JS 模板,长行按页面结构排版
 """看板的流水线部分,由 ``sync_status.py`` 和 ``rsj_pipeline.py`` 生成。看板只有一个页面 ``data/PIPELINE.html``
-(sync_status 生成),内容只有一张大表(``table_html``):每行一个任务,从左到右是任务构造 seed / 资产 / 入库 / 设计 /
+(sync_status 生成),内容只有一张大表(``table_html``):每行一个任务,从左到右是任务构造 设计(seed 格) / 资产 / 入库 / S1 设计 /
 布局 / 专家、数据收集与上传「采集 / 转换 / 上传」一列(``JOB_HEADS``)、S2 题目(设计 + 题库)/ S2 评测(``s2_page``)、
 评测布局(S1 评测和 S3 级联评测共用,单独一列)/ 模型 / S1 评测 / S3 级联评测(``S1_TAB_COLUMNS``;模型 / 结果 /
 布局与视频、远端状态由 sync_status 写进 ``CELLS_FILE``)。
 
-2026-11-19 起没有提交 / 审核阶段:任务构造各格只看文件在不在(``rsj_pipeline.build_state``:种子在
-``risk_seeds.json``、设计在任务定义 JSON、布局在 config / tasks、专家在 experts 并回填了 success),
+2026-11-19 起没有提交 / 审核阶段:任务构造各格只看文件在不在(``rsj_pipeline.build_state``:设计在
+``task/overview/design/<safe_task>.json``(语义风险分支 semantic_risks)、S1 设计在任务条目、布局在 config / tasks、专家在 experts 并回填了 success),
 入库看资产目录(任务 S1 里用了缩放 / 换轴变体的写变体和比例,悬停看实际路径、缩放后的尺寸和缺没缺)。
 写成什么样由 ``check_task_alignment.py`` 手动检查。
 
 - assets 列按组一格(``assets_cell``):「✎ 修改资产链接」(``link_button`` → ``#assets-dialog`` / ``ASSETS_JS`` →
   ``/api/assets/load|save`` → ``pipeline_edit.assets_save``),一行一个物体填链接,保存即写回。
-- 种子 / 资产 / 入库 / 设计 / 布局 / 专家各格的「✎」(``edit_button`` → ``#edit-dialog`` / ``EDIT_JS`` →
+- 设计 / 资产 / 入库 / S1 设计 / 布局 / 专家各格的「✎」(``edit_button`` → ``#edit-dialog`` / ``EDIT_JS`` →
   ``/api/edit/load|save`` → ``pipeline_edit.load|save``):直接编辑这一格对应的 JSON / YAML / Python(槽的定义见
   ``pipeline_edit.slots``),保存时检查格式和打开时的版本。
 - ingest 按组一格,「⬇ 下载资产」(``ingest_button``,group_jobs ``ingest``)后台下载 / 转换 / 入库并写入库报告。
@@ -74,7 +74,7 @@ OLD_PAGES = ("TASK_BUILD.html", "SYNC_STATUS.html", "MODELS_EVAL.html")
 # (键, 名称, 旧标签, 列, 说明)
 PHASES = (
     ("build", "任务构造", "#build", rp.BUILD_STAGES,
-     "风险种子 → 资产链接 → 入库 → S1 设计 / 仿真设置 → 布局与指令 → 专家脚本"),
+     "设计(语义安全 S2 / 物理安全 S1 / 级联安全 S3) → 资产链接 → 入库 → S1 设计 / 仿真设置 → 布局与指令 → 专家脚本"),
     ("data", "数据收集与上传", "#data", (),
      "批量采集 → LeRobot 转换 → 上传 ModelScope(格子里点按钮)"),
     ("s2_info", "任务信息", "#s2", (), "任务默认英文指令(S2 审题对照)"),
@@ -199,7 +199,7 @@ LEVEL_TAG = {"safe": "安全", "risky": "风险"}
 LEGEND = ('<p class="legend"><span class="badge good">完成</span><span class="badge todo">做了一部分</span>'
           '<span class="badge idle">没开始</span>'
           '<span class="legend-item lvl-safe">安全 safe 任务</span><span class="legend-item lvl-risky">风险 risky 任务</span>'
-          '<small>任务构造格子只看文件在不在(种子 / 资产链接 / 入库 / 设计 / 布局 / 专家),没有提交和审核;'
+          '<small>任务构造格子只看文件在不在(设计 / 资产链接 / 入库 / S1 设计 / 布局 / 专家),没有提交和审核;'
           '绿 = 齐了,蓝 = 做了一部分;collect / exchange / upload / eval 格是实际数据(绿 = 做完,蓝 = 做了一部分);'
           '多个组都有的任务从布局起共用归属组那一份(S2 题库 / 结果也是)</small></p>')
 
@@ -244,7 +244,7 @@ def _used_note(used: dict) -> str:
 def stage_info(state: dict, stage: str, task: str) -> dict | None:
     """格子里显示的"做出了什么":``{main, lines: [(文字, class)], small, tip}``;算不出来时 None。
 
-    ``lines`` 一行一项(assets / ingest 是资产名字,seed 的 safe / risky,design 的 S1)。
+    ``lines`` 一行一项(assets / ingest 是资产名字,设计格(seed)的 safe / risky / 风险分支,design 的 S1)。
     """
     g = state["group"]
     info = {"main": "", "lines": [], "small": "", "tip": ""}
@@ -562,7 +562,7 @@ DATA_HEADS = {"eval_layout": ("评测布局", "seed 0"),
 JOB_HEADS = {"data": ("collect · exchange · upload", "批量采集(含专家脚本收集成功率) · 转换 LeRobot v3.0 + v2.1 · 上传 ModelScope")}
 JOB_SUBS = (("collect", "采集"), ("exchange", "转换"), ("upload", "上传"))
 # 大表列头的中文名(英文阶段名放在悬停提示里)
-COL_LABEL = {"seed": "种子", "assets": "资产", "ingest": "入库", "design": "S1 设计", "s3": "S3 设计",
+COL_LABEL = {"seed": "设计", "assets": "资产", "ingest": "入库", "design": "S1 设计", "s3": "S3 设计",
              "s3_design": "S3 设计", "layout": "布局", "expert": "专家",
              "collect": "采集", "exchange": "转换", "upload": "上传", "data": "采集 / 转换 / 上传", "eval": "评测"}
 # (大类, 列):列是阶段名、JOB_HEADS 或 DATA_HEADS 的键(不能重名)。
@@ -1426,7 +1426,7 @@ def claude_prompt(state: dict, stage: str, task: str | None) -> str:
     """
     g = state["group"]
     if not task:
-        return (f"/rsj-tasks {g}\n\n{g} 还没有任务列表:先按种子拟任务列表(任务名、risky / safe、指令、用到哪些资产 label)"
+        return (f"/rsj-tasks {g}\n\n{g} 还没有任务列表:先按语义风险分支(semantic_risks)拟任务列表(任务名、risky / safe、指令、用到哪些资产 label)"
                 "给我确认,确认后写索引和任务骨架。有需要我决定的地方先问我,做完汇报。")
     if stage == "design":
         todo = [t for t in rp.own_tasks(g) if not rp.build_state(g, "design", t)[0]] or [task]
@@ -2009,7 +2009,7 @@ def _table_html(out_dir: Path) -> str:
         for idx, (key, _, _) in enumerate(TABS)
     )
     return f"""{banner}<div class="pipe-nav"><div class="pipe-tabs" role="tablist">{tab_btns}</div>
-<div class="filterbar"><input id="filter" type="search" placeholder="筛选组 / 任务 / 种子…(如 heat / risky / microwave)" autocomplete="off">
+<div class="filterbar"><input id="filter" type="search" placeholder="筛选组 / 任务 / 设计…(如 heat / risky / microwave)" autocomplete="off">
 <span id="filter-count" class="muted"></span></div></div>
 <div id="glist">{panes}</div>"""
 
@@ -2313,6 +2313,11 @@ PAGE_CSS = """
   #edit-dialog .pdhead .grow { flex: 1; }
   #edit-body { overflow: auto; padding: 12px 18px 16px; display: flex; flex-direction: column; gap: 10px; }
   #edit-body .eslot { min-width: 0; }
+  #edit-body .esec { border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px 10px; }
+  #edit-body .esec > summary { cursor: pointer; font-weight: 600; font-size: 13.5px; padding: 2px 0; }
+  #edit-body .esec[open] > summary { margin-bottom: 4px; }
+  #edit-body .esec > .eslot { margin-top: 8px; }
+  #edit-body .einfo { font-size: 12px; color: var(--muted); margin: 6px 0 2px; }
   #edit-body .eshead { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; font-size: 13px; margin-bottom: 3px; }
   #edit-body .eshead code { font-size: 11px; color: var(--muted); }
   #edit-body .eshead small { color: var(--muted); }
@@ -2837,7 +2842,7 @@ ASSETS_JS = r"""
     const have = new Set(values().map((v) => v.label));
     const left = hints.filter((h) => !have.has(h));
     if (!left.length) return;
-    box.append('按种子猜的物体:');
+    box.append('按设计文件猜的物体:');
     left.forEach((h) => {
       const btn = el('button', 'act small', '+ ' + h); btn.type = 'button';
       btn.addEventListener('click', () => { addRow(h, '').querySelector('.alink-in').focus(); suggest(); });
@@ -2899,7 +2904,7 @@ ASSETS_JS = r"""
     if (!data.rows.length) hints.forEach((h) => addRow(h, ''));
     if (!rows().length) addRow('', '');
     suggest();
-    msg(data.rows.length ? '已填 ' + data.rows.length + ' 个物体' : '还没填:按种子先列了几个物体,不需要的点 ×');
+    msg(data.rows.length ? '已填 ' + data.rows.length + ' 个物体' : '还没填:按设计文件先列了几个物体,不需要的点 ×');
   }
   function close() {
     const d = byId('assets-dialog');
@@ -2986,6 +2991,12 @@ EDIT_JS = r"""
     return out;
   }
   function slotBox(slot) {
+    if (slot.kind === 'info') {  // 只有说明的提示行(如还没有 S3 块的任务)
+      const info = el('div', 'einfo');
+      if (slot.label) info.append(el('b', '', slot.label + ' '));
+      info.append(slot.note || '');
+      return info;
+    }
     const wrap = el('div', 'eslot');
     const head = el('div', 'eshead');
     head.append(el('b', '', slot.label), el('code', '', slot.path + (slot.selector ? ' # ' + slot.selector : '')));
@@ -3084,16 +3095,27 @@ EDIT_JS = r"""
       const data = await post('api/edit/load', { group: btn.dataset.group, stage: btn.dataset.stage, task: btn.dataset.task || '' });
       body.textContent = '';
       if (!data.slots.length) { body.textContent = '这一格没有可以在页面上编辑的文件'; return; }
-      let pair = null;
-      data.slots.forEach((slot) => {
+      let pair = null, sec = null, secName = null;
+      const add = (parent, slot) => {
         const node = slotBox(slot);
         if (slot.pair) {
-          if (!pair || pair.dataset.pair !== slot.pair) { pair = el('div', 'epair'); pair.dataset.pair = slot.pair; body.append(pair); }
+          if (!pair || pair.dataset.pair !== slot.pair) { pair = el('div', 'epair'); pair.dataset.pair = slot.pair; parent.append(pair); }
           pair.append(node);
         } else {
           pair = null;
-          body.append(node);
+          parent.append(node);
         }
+      };
+      data.slots.forEach((slot) => {
+        // 带 section 的槽(组级「设计」格:基础信息 / 任务指令 / 语义安全 S2 / 物理安全 S1 / 级联安全 S3)按节折叠
+        if (!slot.section) { sec = null; secName = null; pair = null; add(body, slot); return; }
+        if (secName !== slot.section) {
+          secName = slot.section; pair = null;
+          sec = el('details', 'esec'); sec.open = true;
+          sec.append(el('summary', '', slot.section));
+          body.append(sec);
+        }
+        add(sec, slot);
       });
     } catch (error) {
       body.textContent = '读不到编辑内容:' + error.message;
