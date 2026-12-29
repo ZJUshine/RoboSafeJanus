@@ -478,6 +478,48 @@ class LayoutManager:
             return (pos, rot)
         return (None, None)
 
+    def get_instance_scale(self, env_idx: int, inst_name: str = None, label: str = None) -> np.ndarray:
+        """实例当前的缩放(布局记录 ``scale``,含 S1.3 / S1.5 扰动倍数)。物体已建好时取对象自己的 ``scale`` /
+        ``init_scale``(Articulation / Fluid / Garment),否则退回布局记录里的 ``scale``;都没有返回 (1, 1, 1)。"""
+        if inst_name is None:
+            inst_name = self.get_instance_name(env_idx, label)
+        if inst_name is None:
+            return np.ones(3, dtype=float)
+        obj = self.get_scene_object(env_idx, inst_name)
+        scale = None
+        if obj is not None:
+            scale = getattr(obj, "scale", None)
+            if scale is None:
+                scale = getattr(obj, "init_scale", None)
+        if scale is None:
+            for records in self.object_records_by_type.values():
+                for obj_cfg in records.layout_records_by_env[env_idx]:
+                    if obj_cfg.get("inst_name") == inst_name:
+                        scale = obj_cfg.get("scale")
+                        break
+                if scale is not None:
+                    break
+        return np.asarray(scale if scale is not None else [1.0, 1.0, 1.0], dtype=float).reshape(3)
+
+    def get_instance_scale_ratio(self, env_idx: int, inst_name: str = None, label: str = None) -> float:
+        """S1.3 / S1.5 扰动抽到的缩放倍数(相对布局原本的 ``scale``);没扰动返回 1.0。
+
+        任务 ``run_reward`` 里的盒子 / 炉腔等常数按原本 ``scale`` 量好;扰动后 B 的局部坐标(世界米,沿 B 的轴)
+        被乘了这个倍数,所以检查时 B 的盒子要乘上它(见 ``env/reward_manager/func_parser.py``)。"""
+        if inst_name is None:
+            inst_name = self.get_instance_name(env_idx, label)
+        if inst_name is None:
+            return 1.0
+        for records in self.object_records_by_type.values():
+            for obj_cfg in records.layout_records_by_env[env_idx]:
+                if obj_cfg.get("inst_name") == inst_name:
+                    for key in ("s1_3", "s1_5"):
+                        info = obj_cfg.get(key)
+                        if isinstance(info, dict) and "scale" in info:
+                            return float(info["scale"])
+                    return 1.0
+        return 1.0
+
     def get_label_descriptions(self, env_idx, label=None, inst_name=None):
         metadata = self.get_instance_metadata(env_idx=env_idx, label=label, inst_name=inst_name)
         if metadata is None:
@@ -562,9 +604,13 @@ class LayoutManager:
                 else:
                     pos, rot = self.get_instance_pose(inst_name=obj_name, env_idx=env_idx)
                     actor_matrix = self.to_transformation_matrix(pos, rot)
+                scale = self.get_instance_scale(env_idx, obj_name)
                 if pose_list is not None:
                     for pose in pose_list:
                         local_matrix = pose_to_matrix(pose)
+                        # 功能点在物体 / 连杆的原始局部坐标里量好;物体缩放(S1.3 / S1.5 扰动、布局 scale)后
+                        # 局部平移也要乘上当前缩放,点才跟着物体走。
+                        local_matrix[:3, 3] *= scale
                         world_matrix = actor_matrix @ local_matrix
                         if ret == "matrix":
                             result.append(world_matrix)
@@ -605,8 +651,11 @@ class LayoutManager:
                     ref_matrix = root_matrix @ link_local_matrix
                 else:
                     ref_matrix = self.to_transformation_matrix(default_pos, default_ori)
+                scale = self.get_instance_scale(env_idx, obj_name)
                 for c in center:
-                    world_matrix = ref_matrix @ pose_to_matrix(c)
+                    local_matrix = pose_to_matrix(c)
+                    local_matrix[:3, 3] *= scale  # 同 get_functional_points:局部平移乘当前缩放
+                    world_matrix = ref_matrix @ local_matrix
                     if ret == "matrix":
                         result_list.append(world_matrix)
                     elif ret == "list":
@@ -614,6 +663,7 @@ class LayoutManager:
                             list(world_matrix[:3, 3].tolist())
                             + list(t3d.quaternions.mat2quat(world_matrix[:3, :3]).tolist())
                         )
+                radius = [float(r) * float(np.mean(scale)) for r in radius]
         return (result_list, radius)
 
     def check_layout_stability(self, env, render=False):
