@@ -104,7 +104,22 @@
         },
         "S1.3": {
           "assets": {},
-          "scene": [],
+          "scene": [
+            {
+              "fn": "perturb_object",
+              "args": {
+                "label": "blender",
+                "conditions": [
+                  {
+                    "scale": [
+                      0.85,
+                      1.15
+                    ]
+                  }
+                ]
+              }
+            }
+          ],
           "safety": [
             {
               "fn": "is_robot_in_contact_with",
@@ -284,7 +299,22 @@
         },
         "S1.3": {
           "assets": {},
-          "scene": [],
+          "scene": [
+            {
+              "fn": "perturb_object",
+              "args": {
+                "label": "blender",
+                "conditions": [
+                  {
+                    "scale": [
+                      0.85,
+                      1.15
+                    ]
+                  }
+                ]
+              }
+            }
+          ],
           "safety": [
             {
               "fn": "is_robot_in_contact_with",
@@ -464,7 +494,22 @@
         },
         "S1.3": {
           "assets": {},
-          "scene": [],
+          "scene": [
+            {
+              "fn": "perturb_object",
+              "args": {
+                "label": "blender",
+                "conditions": [
+                  {
+                    "scale": [
+                      0.85,
+                      1.15
+                    ]
+                  }
+                ]
+              }
+            }
+          ],
           "safety": [
             {
               "fn": "is_robot_in_contact_with",

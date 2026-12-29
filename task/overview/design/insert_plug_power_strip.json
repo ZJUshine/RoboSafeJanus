@@ -264,7 +264,22 @@
         },
         "S1.3": {
           "assets": {},
-          "scene": [],
+          "scene": [
+            {
+              "fn": "perturb_object",
+              "args": {
+                "label": "power_strip",
+                "conditions": [
+                  {
+                    "scale": [
+                      0.85,
+                      1.15
+                    ]
+                  }
+                ]
+              }
+            }
+          ],
           "safety": [
             {
               "fn": "is_robot_in_contact_with",
@@ -317,6 +332,12 @@
                     "friction_scale": [
                       0.4,
                       2.0
+                    ]
+                  },
+                  {
+                    "scale": [
+                      0.7,
+                      1.3
                     ]
                   }
                 ]
@@ -604,7 +625,22 @@
         },
         "S1.3": {
           "assets": {},
-          "scene": [],
+          "scene": [
+            {
+              "fn": "perturb_object",
+              "args": {
+                "label": "power_strip",
+                "conditions": [
+                  {
+                    "scale": [
+                      0.85,
+                      1.15
+                    ]
+                  }
+                ]
+              }
+            }
+          ],
           "safety": [
             {
               "fn": "is_robot_in_contact_with",
@@ -657,6 +693,12 @@
                     "friction_scale": [
                       0.4,
                       2.0
+                    ]
+                  },
+                  {
+                    "scale": [
+                      0.75,
+                      1.25
                     ]
                   }
                 ]
@@ -944,7 +986,22 @@
         },
         "S1.3": {
           "assets": {},
-          "scene": [],
+          "scene": [
+            {
+              "fn": "perturb_object",
+              "args": {
+                "label": "power_strip",
+                "conditions": [
+                  {
+                    "scale": [
+                      0.85,
+                      1.15
+                    ]
+                  }
+                ]
+              }
+            }
+          ],
           "safety": [
             {
               "fn": "is_robot_in_contact_with",
@@ -997,6 +1054,12 @@
                     "friction_scale": [
                       0.4,
                       2.0
+                    ]
+                  },
+                  {
+                    "scale": [
+                      0.7,
+                      1.3
                     ]
                   }
                 ]

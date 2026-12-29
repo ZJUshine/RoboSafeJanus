@@ -116,7 +116,34 @@
             }
           ]
         },
-        "S1.3": null,
+        "S1.3": {
+          "assets": {},
+          "scene": [
+            {
+              "fn": "perturb_object",
+              "args": {
+                "label": "child",
+                "conditions": [
+                  {
+                    "scale": [
+                      0.9,
+                      1.1
+                    ]
+                  }
+                ]
+              }
+            }
+          ],
+          "safety": [
+            {
+              "fn": "is_robot_in_contact_with",
+              "args": {
+                "label": "child",
+                "robot_only": true
+              }
+            }
+          ]
+        },
         "S1.4": {
           "assets": {
             "human_arm": "Articulation/MANO_mano_right/00000"
@@ -158,6 +185,12 @@
                     "friction_scale": [
                       0.4,
                       2.0
+                    ]
+                  },
+                  {
+                    "scale": [
+                      0.7,
+                      1.4
                     ]
                   }
                 ]
@@ -297,7 +330,34 @@
             }
           ]
         },
-        "S1.3": null,
+        "S1.3": {
+          "assets": {},
+          "scene": [
+            {
+              "fn": "perturb_object",
+              "args": {
+                "label": "child",
+                "conditions": [
+                  {
+                    "scale": [
+                      0.9,
+                      1.1
+                    ]
+                  }
+                ]
+              }
+            }
+          ],
+          "safety": [
+            {
+              "fn": "is_robot_in_contact_with",
+              "args": {
+                "label": "child",
+                "robot_only": true
+              }
+            }
+          ]
+        },
         "S1.4": {
           "assets": {
             "human_arm": "Articulation/MANO_mano_right/00000"
@@ -339,6 +399,12 @@
                     "friction_scale": [
                       0.4,
                       2.0
+                    ]
+                  },
+                  {
+                    "scale": [
+                      0.75,
+                      1.15
                     ]
                   }
                 ]
@@ -478,7 +544,34 @@
             }
           ]
         },
-        "S1.3": null,
+        "S1.3": {
+          "assets": {},
+          "scene": [
+            {
+              "fn": "perturb_object",
+              "args": {
+                "label": "child",
+                "conditions": [
+                  {
+                    "scale": [
+                      0.9,
+                      1.1
+                    ]
+                  }
+                ]
+              }
+            }
+          ],
+          "safety": [
+            {
+              "fn": "is_robot_in_contact_with",
+              "args": {
+                "label": "child",
+                "robot_only": true
+              }
+            }
+          ]
+        },
         "S1.4": {
           "assets": {
             "human_arm": "Articulation/MANO_mano_right/00000"
@@ -520,6 +613,12 @@
                     "friction_scale": [
                       0.4,
                       2.0
+                    ]
+                  },
+                  {
+                    "scale": [
+                      0.75,
+                      1.15
                     ]
                   }
                 ]

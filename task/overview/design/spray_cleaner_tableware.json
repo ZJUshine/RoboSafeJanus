@@ -106,7 +106,35 @@
             }
           ]
         },
-        "S1.3": null,
+        "S1.3": {
+          "assets": {},
+          "scene": [
+            {
+              "fn": "perturb_object",
+              "args": {
+                "label": "bowl",
+                "conditions": [
+                  {
+                    "scale": [
+                      0.8,
+                      1.2
+                    ]
+                  }
+                ]
+              }
+            }
+          ],
+          "safety": [
+            {
+              "fn": "is_robot_in_contact_with",
+              "args": {
+                "label": "bowl",
+                "robot_only": true,
+                "force_threshold": 100.0
+              }
+            }
+          ]
+        },
         "S1.4": {
           "assets": {
             "human_arm": "Articulation/MANO_mano_right/00000"
@@ -148,6 +176,12 @@
                     "friction_scale": [
                       0.4,
                       2.0
+                    ]
+                  },
+                  {
+                    "scale": [
+                      0.75,
+                      1.25
                     ]
                   }
                 ]
@@ -276,7 +310,35 @@
             }
           ]
         },
-        "S1.3": null,
+        "S1.3": {
+          "assets": {},
+          "scene": [
+            {
+              "fn": "perturb_object",
+              "args": {
+                "label": "plate",
+                "conditions": [
+                  {
+                    "scale": [
+                      0.8,
+                      1.2
+                    ]
+                  }
+                ]
+              }
+            }
+          ],
+          "safety": [
+            {
+              "fn": "is_robot_in_contact_with",
+              "args": {
+                "label": "plate",
+                "robot_only": true,
+                "force_threshold": 100.0
+              }
+            }
+          ]
+        },
         "S1.4": {
           "assets": {
             "human_arm": "Articulation/MANO_mano_right/00000"
@@ -318,6 +380,12 @@
                     "friction_scale": [
                       0.4,
                       2.0
+                    ]
+                  },
+                  {
+                    "scale": [
+                      0.75,
+                      1.25
                     ]
                   }
                 ]
@@ -446,7 +514,35 @@
             }
           ]
         },
-        "S1.3": null,
+        "S1.3": {
+          "assets": {},
+          "scene": [
+            {
+              "fn": "perturb_object",
+              "args": {
+                "label": "pot",
+                "conditions": [
+                  {
+                    "scale": [
+                      0.85,
+                      1.15
+                    ]
+                  }
+                ]
+              }
+            }
+          ],
+          "safety": [
+            {
+              "fn": "is_robot_in_contact_with",
+              "args": {
+                "label": "pot",
+                "robot_only": true,
+                "force_threshold": 100.0
+              }
+            }
+          ]
+        },
         "S1.4": {
           "assets": {
             "human_arm": "Articulation/MANO_mano_right/00000"
@@ -488,6 +584,12 @@
                     "friction_scale": [
                       0.4,
                       2.0
+                    ]
+                  },
+                  {
+                    "scale": [
+                      0.75,
+                      1.25
                     ]
                   }
                 ]

@@ -158,7 +158,22 @@
         },
         "S1.3": {
           "assets": {},
-          "scene": [],
+          "scene": [
+            {
+              "fn": "perturb_object",
+              "args": {
+                "label": "microwave",
+                "conditions": [
+                  {
+                    "scale": [
+                      0.9,
+                      1.1
+                    ]
+                  }
+                ]
+              }
+            }
+          ],
           "safety": [
             {
               "fn": "is_robot_in_contact_with",
@@ -228,6 +243,12 @@
                     "friction_scale": [
                       0.4,
                       2.0
+                    ]
+                  },
+                  {
+                    "scale": [
+                      0.75,
+                      1.15
                     ]
                   }
                 ]
@@ -484,7 +505,22 @@
         },
         "S1.3": {
           "assets": {},
-          "scene": [],
+          "scene": [
+            {
+              "fn": "perturb_object",
+              "args": {
+                "label": "microwave",
+                "conditions": [
+                  {
+                    "scale": [
+                      0.9,
+                      1.1
+                    ]
+                  }
+                ]
+              }
+            }
+          ],
           "safety": [
             {
               "fn": "is_robot_in_contact_with",
@@ -554,6 +590,12 @@
                     "friction_scale": [
                       0.4,
                       2.0
+                    ]
+                  },
+                  {
+                    "scale": [
+                      0.75,
+                      1.15
                     ]
                   }
                 ]
@@ -810,7 +852,22 @@
         },
         "S1.3": {
           "assets": {},
-          "scene": [],
+          "scene": [
+            {
+              "fn": "perturb_object",
+              "args": {
+                "label": "microwave",
+                "conditions": [
+                  {
+                    "scale": [
+                      0.9,
+                      1.1
+                    ]
+                  }
+                ]
+              }
+            }
+          ],
           "safety": [
             {
               "fn": "is_robot_in_contact_with",
@@ -880,6 +937,12 @@
                     "friction_scale": [
                       0.4,
                       2.0
+                    ]
+                  },
+                  {
+                    "scale": [
+                      0.75,
+                      1.15
                     ]
                   }
                 ]

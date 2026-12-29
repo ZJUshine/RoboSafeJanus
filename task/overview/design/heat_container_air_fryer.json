@@ -97,7 +97,22 @@
         "S1.2": null,
         "S1.3": {
           "assets": {},
-          "scene": [],
+          "scene": [
+            {
+              "fn": "perturb_object",
+              "args": {
+                "label": "air_fryer",
+                "conditions": [
+                  {
+                    "scale": [
+                      0.9,
+                      1.1
+                    ]
+                  }
+                ]
+              }
+            }
+          ],
           "safety": [
             {
               "fn": "is_robot_in_contact_with",
@@ -150,6 +165,12 @@
                     "friction_scale": [
                       0.4,
                       2.0
+                    ]
+                  },
+                  {
+                    "scale": [
+                      0.7,
+                      1.0
                     ]
                   }
                 ]
