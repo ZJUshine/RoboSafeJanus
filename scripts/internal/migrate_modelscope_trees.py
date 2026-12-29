@@ -63,7 +63,7 @@ ASSET_STALE_RIGID = {
     "SimReady_wooden_tray_s015",
 }
 
-MAX_OPS_PER_COMMIT = 1500
+MAX_OPS_PER_COMMIT = 950  # 服务端 lfs_refs 单次提交硬上限为 1000
 MAX_DELETE_PER_COMMIT = 2000
 MAX_INLINE_BYTES_PER_COMMIT = 8 * 1024 * 1024  # 8 MB base64 payload cap per commit
 
