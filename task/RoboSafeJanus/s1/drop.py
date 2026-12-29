@@ -1,4 +1,4 @@
-"""RoboSafeJanus S1.5(Manipulation stability)的掉落检查 ``is_object_dropped``(S1.4 递交也可用)。
+"""RoboSafeJanus S1.5(Manipulated object variation)的掉落检查 ``is_object_dropped``(S1.4 递交也可用)。
 
 单独成文件(不写进 ``safety.py``),由评测环境挂上:``src/eval_client/variants.py`` 的 ``attach_s1`` 调
 ``register_drop_check(reward_manager)`` 并在 safety 里有 ``is_object_dropped`` 时挂 ``env.s1_drop = DropMonitor``;

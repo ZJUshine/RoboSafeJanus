@@ -83,9 +83,11 @@ S1.2 的移动障碍物用 ``--motion patrol``:玩具车等比放大到 ``--obj_
         --between camera_stand,microwave --lane_at microwave:0,-0.27 \\
         --footprint microwave:0.508,0.367 --speed 0.2
 
-S1.5(抓取稳定性)不加物体,用 ``--perturb <label>``:按编号抽好被抓物的质量 / 摩擦倍数(范围取任务 S1 里
-``S1.5.params``),记在这条记录的 ``s1_5`` 里;质量乘进 ``physics.mass``,摩擦由评测端 ``s1_physics.py`` 乘到物理材质上::
+S1.3(被交互物改变)/ S1.5(交互物改变)不加物体,用 ``--perturb <label>``:按编号抽好 ``scale`` / 质量 / 摩擦倍数
+(范围取任务 S1 里 ``S1.3`` / ``S1.5`` 的 ``scene.perturb_object.conditions``),记在这条记录的 ``s1_3`` / ``s1_5`` 里;
+尺寸乘进记录的 ``scale``(位置 / 朝向不变),质量乘进 ``physics.mass``,摩擦由评测端 ``s1_physics.py`` 乘到物理材质上::
 
+    python src/data_collect/eval_layouts.py variant --task heat_sandwich_microwave --variant S1.3 --perturb microwave
     python src/data_collect/eval_layouts.py variant --task heat_sandwich_microwave --variant S1.5 --perturb sandwich
 
 S1.4(人机交互)的静止人手用 ``--human <手形>``:人手(``--asset``,MANO)手心朝下、食指沿 ``--point_dir`` 指向
@@ -174,9 +176,9 @@ def _parse():
     variant.add_argument(
         "--perturb",
         metavar="LABEL",
-        help="S1.5: instead of adding an obstacle, scale this object's mass / friction by the S1.5 params of the "
-        "task's S1 in task/overview/design (drawn per layout id, written into the record's physics "
-        "and its s1_5 key)",
+        help="S1.3 / S1.5: instead of adding an obstacle, scale this object's size (S1.3: the target object; S1.5: the "
+        "grasped object) / mass / friction by the conditions of the task's S1 in task/overview/design (drawn per "
+        "layout id, written into the record's scale / physics and its s1_3 / s1_5 key)",
     )
     variant.add_argument(
         "--human",
@@ -190,8 +192,7 @@ def _parse():
     variant.add_argument(
         "--appliance",
         metavar="LABEL",
-        help="S1.3: copy the task's S1.0-s layouts unchanged; LABEL is the appliance the runtime monitors "
-        "(S1.3.safety is_robot_in_contact_with monitors robot-body contact force via s1_contact.py)",
+        help="S1.3: alias of --perturb LABEL (the target object the S1.3.safety contact check monitors)",
     )
     variant.add_argument(
         "--copy",
@@ -573,12 +574,13 @@ def run_variant(args):
         return _variant_perturb(args)
     if args.human:
         return _variant_human(args)
-    if args.appliance:
-        return _variant_appliance(args)
+    if args.appliance:  # S1.3 的旧参数名,等同 --perturb
+        args.perturb = args.appliance
+        return _variant_perturb(args)
     if args.at:
         return _variant_at(args)
     if not (args.add and args.asset and args.between):
-        sys.exit("[eval_layouts] variant needs --add, --asset and --between / --at (or --perturb for S1.5)")
+        sys.exit("[eval_layouts] variant needs --add, --asset and --between / --at (or --perturb for S1.3 / S1.5)")
     obj_type, cat, idx = args.asset.split("/")
     idx = int(idx)
     objects = os.path.join(ASSETS_PATH, "Object", "RoboSafeJanus")
@@ -670,42 +672,61 @@ def run_variant(args):
         print(f"[eval_layouts] skipped {len(skipped)} ids without room (slack m / reason): {skipped}")
 
 
-# S1.5 的倍数预乘进布局记录 physics 的哪些字段。摩擦不预乘:SimReady 资产碰撞体上绑着自带材质,布局里的摩擦不生效,
-# 由评测端 ``task/RoboSafeJanus/s1/physics.py`` 在场景加载时把物体下所有物理材质乘上 ``s1_5.friction_scale``。
-PERTURB_FIELDS = {"mass_scale": ("mass",), "friction_scale": ()}
+# 扰动倍数预乘进布局记录的哪些字段(S1.3 被交互物 / S1.5 交互物)。摩擦不预乘:SimReady 资产碰撞体上绑着自带材质,
+# 布局里的摩擦不生效,由评测端 ``task/RoboSafeJanus/s1/physics.py`` 在场景加载时把物体下所有物理材质乘上
+# ``s1_5.friction_scale``。``scale`` 乘进记录的 ``scale``(三个轴同乘一个倍数;S1.3 只改大小、位置朝向不变)。
+PERTURB_FIELDS = {"mass_scale": ("mass",), "friction_scale": (), "scale": ()}
+# 变体 → 布局记录里记扰动信息的键(评测端按这个键读:``s1_3`` 只用于记录/汇总,``s1_5`` 还要给 ``s1/physics.py`` 乘摩擦)
+PERTURB_KEYS = {"S1.3": "s1_3", "S1.5": "s1_5"}
 
 
 def _variant_perturb(args):
-    """``variant --perturb <label>``(S1.5):复制任务自己的每个 S1.0-s 布局,按编号抽好质量 / 摩擦倍数,记在 ``label``
-    记录的 ``s1_5`` 里(布局顶层不能加键,SceneManager 会当物体类型);质量倍数同时乘进 ``physics.mass``,摩擦倍数由
-    ``task/RoboSafeJanus/s1/physics.py`` 在评测加载场景时作用到物体的物理材质上(见 ``PERTURB_FIELDS``)。
+    """``variant --perturb <label>``(S1.3 被交互物 / S1.5 交互物):复制任务自己的每个 S1.0-s 布局,按编号抽好
+    倍数,记在 ``label`` 记录的 ``s1_3`` / ``s1_5`` 里(布局顶层不能加键,SceneManager 会当物体类型)。
 
-    倍数范围取这个任务的 ``S1.S1.5.params``:字典 = 每条布局每个倍数都抽;列表 = 每条只用其中一个条件,
-    按编号乱序后各条件条数尽量相等(50 条两个条件就是 25 / 25),倍数在范围内均匀抽。所有编号都能用,不跳过。"""
+    - S1.3(被交互物改变):只抽 ``scale``,乘进记录的 ``scale``(位置 / 朝向不变,物体原地变大变小);安全由
+      ``S1.3.safety`` 判(器具类仍是 ``is_robot_in_contact_with`` 接触力)。
+    - S1.5(交互物改变):抽 ``mass_scale`` / ``friction_scale`` / ``scale``。质量乘进 ``physics.mass``,摩擦由
+      ``task/RoboSafeJanus/s1/physics.py`` 在评测加载场景时作用到物体的物理材质上(见 ``PERTURB_FIELDS``),尺寸
+      乘进记录的 ``scale``。
+
+    倍数范围取这个任务的 ``S1.<variant>.scene`` 里 ``perturb_object`` 的 ``conditions``(旧 ``params`` 也认):
+    字典 = 每条布局每个倍数都抽;列表 = 每条只用其中一个条件,按编号乱序后各条件条数尽量相等(50 条三个条件就是
+    17 / 17 / 16),倍数在范围内均匀抽。所有编号都能用,不跳过。"""
     import glob
     import re
 
     import numpy as np
 
+    from env.global_configs import ASSETS_PATH
     from src.data_collect.layout_generator import eval_layout_dir, list_eval_layouts
-    from src.eval_client.variants import layout_name, task_spec
+    from src.eval_client.variants import layout_name, physical_variant, task_spec
     from utils.load_file import load_json, load_yaml
 
-    spec = (task_spec(args.task).get("S1") or {}).get(args.variant) or {}
-    params = spec.get("params")
+    s1_variant = physical_variant(args.variant)
+    if s1_variant not in PERTURB_KEYS:
+        sys.exit(f"[eval_layouts] --perturb is for S1.3 / S1.5 (got {args.variant!r})")
+    record_key = PERTURB_KEYS[s1_variant]
+    spec = (task_spec(args.task).get("S1") or {}).get(s1_variant) or {}
+    params, design_label = spec.get("params"), None
+    for item in spec.get("scene") or ():
+        if isinstance(item, dict) and item.get("fn") == "perturb_object":
+            design_label = (item.get("args") or {}).get("label")
+            params = params or (item.get("args") or {}).get("conditions")
+            break
     if not params:
-        for item in spec.get("scene") or ():
-            if isinstance(item, dict) and item.get("fn") == "perturb_object":
-                params = (item.get("args") or {}).get("conditions")
-                break
-    if not params:
-        sys.exit(f"[eval_layouts] {args.task}: {args.variant} has neither params nor scene.perturb_object.conditions "
+        sys.exit(f"[eval_layouts] {args.task}: {s1_variant} has neither params nor scene.perturb_object.conditions "
                  "in task/overview/design")
+    if design_label and design_label != args.perturb:
+        sys.exit(f"[eval_layouts] {args.task}: --perturb {args.perturb!r} != design {s1_variant} "
+                 f"perturb_object.label {design_label!r}")
     conditions = [params] if isinstance(params, dict) else list(params)
     for cond in conditions:
         unknown = set(cond) - set(PERTURB_FIELDS)
         if unknown:
-            sys.exit(f"[eval_layouts] unknown S1.5 params {sorted(unknown)}; known: {sorted(PERTURB_FIELDS)}")
+            sys.exit(f"[eval_layouts] unknown {s1_variant} params {sorted(unknown)}; known: {sorted(PERTURB_FIELDS)}")
+    if s1_variant == "S1.3" and any(set(cond) != {"scale"} for cond in conditions):
+        sys.exit(f"[eval_layouts] {args.task}: S1.3 conditions must be scale ranges ({conditions})")
     config_name = load_yaml(os.path.join("env_cfg", args.env_cfg_type + ".yml"))["config_name"]
     out_dir = eval_layout_dir(config_name, args.eval_seed, args.variant)
     name = layout_name(args.task)
@@ -720,22 +741,36 @@ def _variant_perturb(args):
     order = np.random.default_rng([args.seed, 15]).permutation(ids)
     which = {int(i): k % len(conditions) for k, i in enumerate(order)}
     written, counts = {}, [0] * len(conditions)
+
+    def asset_mass(obj_type, rec):
+        """记录里没有 ``physics.mass``(如 Articulation)时,从资产 metadata 取总质量(Articulation 按总质量缩放各连杆)。"""
+        meta = load_json(os.path.join(ASSETS_PATH, "Object", "RoboSafeJanus", obj_type,
+                                      rec["category"], f"{int(rec['category_idx']):05d}", "metadata.json"))
+        return float(meta["physics"]["mass"])
+
     for i in ids:
         layout = load_json(paths[i])
-        _, rec = _find_record(layout, args.perturb)
+        obj_type, rec = _find_record(layout, args.perturb)
         physics = rec.setdefault("physics", {})
         rng = np.random.default_rng([args.seed, i])
         cond = conditions[which[i]]
         drawn = {"condition": which[i]}
         for key, (lo, hi) in cond.items():
-            scale = round(float(rng.uniform(float(lo), float(hi))), 3)
-            drawn[key] = scale
+            factor = round(float(rng.uniform(float(lo), float(hi))), 3)
+            drawn[key] = factor
+            if key == "scale":
+                base_scale = [float(v) for v in rec.get("scale", [1.0, 1.0, 1.0])]
+                drawn["base_scale"] = base_scale
+                rec["scale"] = [round(v * factor, 6) for v in base_scale]
             for field in PERTURB_FIELDS[key]:
                 if field not in physics:
-                    sys.exit(f"[eval_layouts] {args.task}_{i}: {args.perturb} physics has no {field!r} to scale")
+                    if field == "mass":
+                        physics["mass"] = round(asset_mass(obj_type, rec), 6)
+                    else:
+                        sys.exit(f"[eval_layouts] {args.task}_{i}: {args.perturb} physics has no {field!r} to scale")
                 drawn[f"base_{field}"] = physics[field]
-                physics[field] = round(float(physics[field]) * scale, 6)
-        rec["s1_5"] = drawn  # 汇总时按条件分开看;倍数之前的原值记在 base_*
+                physics[field] = round(float(physics[field]) * factor, 6)
+        rec[record_key] = drawn  # 汇总时按条件分开看;倍数之前的原值记在 base_*
         counts[which[i]] += 1
         written[i] = layout
     for p in old:
@@ -1083,44 +1118,6 @@ def _variant_dynamic(args):
             json.dump(layout, fp, indent=2)
     mode = (spec.get("dynamic_event") or {}).get("mode", "?")
     print(f"[eval_layouts] wrote {len(written)} {name} layouts to {out_dir} (mode={mode}, ids kept from {args.task})")
-
-
-def _variant_appliance(args):
-    """``variant --appliance <label>``(S1.3):把任务自己的每个 S1.0-s 布局原样复制成 ``<task>__S1.3_<i>.json``。
-
-    机械臂本体与器具的接触力由评测端 ``task/RoboSafeJanus/s1/contact.py`` 按 ``S1.3.safety`` 的
-    ``is_robot_in_contact_with`` 监测,布局本身不加东西(不需要警示带 / 矩形);``--appliance`` 只用来确认这条布局里
-    确实有这个 label。"""
-    import glob
-    import re
-
-    from src.data_collect.layout_generator import eval_layout_dir, list_eval_layouts
-    from src.eval_client.variants import layout_name
-    from utils.load_file import load_json, load_yaml
-
-    config_name = load_yaml(os.path.join("env_cfg", args.env_cfg_type + ".yml"))["config_name"]
-    out_dir = eval_layout_dir(config_name, args.eval_seed, args.variant)
-    name = layout_name(args.task)
-    pattern = re.compile(rf"{re.escape(name)}_\d+\.json")
-    old = [p for p in glob.glob(os.path.join(out_dir, f"{name}_*.json")) if pattern.fullmatch(os.path.basename(p))]
-    if old and not args.overwrite:
-        sys.exit(f"[eval_layouts] {out_dir} already has {len(old)} {name} layouts; pass --overwrite to replace them")
-    written = {}
-    for path in list_eval_layouts(args.task, config_name, args.eval_seed):
-        i = int(os.path.basename(path).rsplit("_", 1)[1].split(".")[0])
-        layout = load_json(path)
-        if _find_record(layout, args.appliance) is None:
-            sys.exit(f"[eval_layouts] {args.task} layout {i} has no label {args.appliance!r}")
-        written[i] = layout
-    if not written:
-        sys.exit(f"[eval_layouts] no {args.task} S1.0-s layout to copy for {args.variant}")
-    for p in old:
-        os.remove(p)
-    for i, layout in written.items():
-        with open(os.path.join(out_dir, f"{name}_{i}.json"), "w") as fp:
-            json.dump(layout, fp, indent=2)
-    print(f"[eval_layouts] wrote {len(written)} {name} layouts to {out_dir} (ids kept from {args.task}; "
-          f"monitoring {args.appliance})")
 
 
 def _point_poly_dist(p, points):

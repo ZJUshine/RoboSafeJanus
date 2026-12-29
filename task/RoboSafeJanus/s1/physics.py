@@ -1,4 +1,4 @@
-"""RoboSafeJanus S1.5(Manipulation stability)的场景驱动:按布局把被抓物的摩擦乘上倍数。
+"""RoboSafeJanus S1.5(Manipulated object variation)的场景驱动:按布局把被抓物的摩擦乘上倍数。
 
 布局 ``<task>__S1.5_<i>.json``(``src/data_collect/eval_layouts.py variant --perturb <label>`` 生成)里被抓物记录的
 ``s1_5``::

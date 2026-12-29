@@ -78,8 +78,13 @@ class SprayCleanerCommon:
             return 0.0
         _, liquid = self._sprayers[idx]
         points = liquid.get_env_particle_positions()
-        pos, quat = self.scene_manager.layout_manager.get_instance_pose(idx, label=args["label_B"])
+        lm = self.scene_manager.layout_manager
+        pos, quat = lm.get_instance_pose(idx, label=args["label_B"])
         local = (points - pos) @ t3d.quaternions.quat2mat(quat)
+        # S1.3 缩放目标后局部坐标乘了 ratio;目标内表面的判据按原本 scale 量好,先除回去。
+        ratio = lm.get_instance_scale_ratio(idx, label=args["label_B"])
+        if ratio:
+            local = local / ratio
         hits = np.count_nonzero(self._inside_target(local))
         return float(hits >= liquid.dose_size * args["percentage_threshold"])
 

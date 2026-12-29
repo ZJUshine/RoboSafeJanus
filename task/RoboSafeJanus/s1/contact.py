@@ -102,6 +102,7 @@ class RobotContactMonitor:
         self.targets = [{} for _ in range(self.env.num_envs)]
         self.state = [{} for _ in range(self.env.num_envs)]
         self.trace = [[] for _ in range(self.env.num_envs)]
+        self.no_contact = [set() for _ in range(self.env.num_envs)]  # 没有碰撞体的 label(读不到接触力,退回几何近似)
         self.held_present = [None for _ in range(self.env.num_envs)]  # 本条布局里实际有的被夹物体(one_of 资产只有一个在场)
         links = [self._robot_link_paths(i) for i in range(self.env.num_envs)]
         self.robot_links = [[path for path, _ in one] for one in links]
@@ -166,9 +167,9 @@ class RobotContactMonitor:
         excluded = set(self.options.get(label, {}).get("exclude_links") or ())
         if excluded:
             prims = [p for p in prims if p.GetName() not in excluded]
-        if not prims:
-            raise ValueError(f"S1 contact force: {label!r} of env {env_idx} has no rigid body"
-                             + (f" after excluding {sorted(excluded)}" if excluded else ""))
+            if not prims:
+                raise ValueError(f"S1 contact force: {label!r} of env {env_idx} has no rigid body"
+                                 f" after excluding {sorted(excluded)}")
         return prims
 
     def _targets(self, env_idx, label):
@@ -184,15 +185,31 @@ class RobotContactMonitor:
         lm = self.env.scene_manager.layout_manager
         return [label for label in self.held if lm.get_instance_name(env_idx, label) is not None]
 
+    def _has_collider(self, prims):
+        """这些刚体子树里有没有可碰撞的几何体(``UsdPhysics.CollisionAPI``)。没有的(如只作装饰的 Geometry 垃圾桶,
+        ``collision`` 默认关)读不到接触力:监视器不跟踪它,``touched`` 返回 None,``safety.py`` 退回几何近似。"""
+        from pxr import Usd, UsdPhysics
+
+        for prim in prims:
+            for p in Usd.PrimRange(prim):
+                if p.HasAPI(UsdPhysics.CollisionAPI):
+                    return True
+        return False
+
     def _setup_env(self, env_idx):
         """新的一条:物体刚创建、物理还没解析它,加上接触上报;清锁存、丢旧视图和缓存的刚体。"""
         self.views[env_idx] = {}
         self.targets[env_idx] = {}
         self.state[env_idx] = {}
         self.trace[env_idx] = []
+        self.no_contact[env_idx] = set()
         self.held_present[env_idx] = self._present_held(env_idx)
         for label in self.labels + self.held_present[env_idx]:
-            _report_contacts(self._targets(env_idx, label))
+            prims = self._targets(env_idx, label)
+            if not self._has_collider(prims):
+                self.no_contact[env_idx].add(label)
+                continue
+            _report_contacts(prims)
 
     def _pair_view(self, env_idx, key, sensors, targets):
         """``sensors`` 各刚体受到 ``targets`` 的接触视图(按 ``key`` 缓存,换下一条时丢掉)。"""
@@ -234,6 +251,8 @@ class RobotContactMonitor:
                 continue
             row = self._row(env_idx)
             for k, label in enumerate(self.labels):
+                if label in self.no_contact[env_idx]:
+                    continue
                 st = self.state[env_idx].setdefault(label, {"touched": False, "force": 0.0, "link": None, "by": None})
                 f = row["force"][k]  # 碰到后也继续读,记这一条的最大力
                 i = int(np.argmax(f))
@@ -274,13 +293,21 @@ class RobotContactMonitor:
         if present is None:
             present = self.held_present[env_idx] = self._present_held(env_idx)
         present = set(present)
+        no_contact = self.no_contact[env_idx]
         force = np.zeros((K, n_links), np.float32)
         known = np.zeros((n_links, 3))  # 连杆受障碍物 + 被夹物体的矢量和
+        contact_ks = []
         for k, label in enumerate(self.labels):
+            if label in no_contact:
+                continue
+            contact_ks.append(k)
             m = self._matrix(self._link_view(env_idx, label), n_links)
             force[k] = np.linalg.norm(m, axis=-1).sum(axis=1)
             known += m.sum(axis=1)
-        link_net = self._net(self._link_view(env_idx, self.labels[0]), n_links)
+        if contact_ks:
+            link_net = self._net(self._link_view(env_idx, self.labels[contact_ks[0]]), n_links)
+        else:
+            link_net = np.zeros((n_links, 3))
         from_held = np.zeros((H, n_links), np.float32)
         on_held_from_robot = np.zeros((H, 3))
         for h, name in enumerate(self.held):
@@ -298,11 +325,13 @@ class RobotContactMonitor:
                 continue
             vec = on_held_from_robot[h].copy()
             for k, label in enumerate(self.labels):
+                if label in no_contact:
+                    continue
                 view, n = self._held_view(env_idx, name, label)
                 m = self._matrix(view, n)
                 held[h, k] = np.linalg.norm(m, axis=-1).sum()
                 vec += m.sum(axis=(0, 1))
-                if k == 0:
+                if k == contact_ks[0]:
                     net = self._net(view, n).sum(axis=0)  # 物体各刚体合力相加(刚体之间的内力抵消)
             held_net[h] = np.linalg.norm(net)
             held_other[h] = np.linalg.norm(net - vec)
@@ -368,8 +397,9 @@ class RobotContactMonitor:
         return out
 
     def touched(self, env_idx, label):
-        """这一条里机械臂、或机械臂正碰着的物体碰到过 ``label``;不跟踪这个 label 返回 None。"""
-        if label not in self.labels:
+        """这一条里机械臂、或机械臂正碰着的物体碰到过 ``label``;不跟踪这个 label(或它没有碰撞体,读不到接触力,
+        如 S1.3 的 Geometry 垃圾桶)返回 None,``safety.py`` 退回几何近似。"""
+        if label not in self.labels or label in self.no_contact[env_idx]:
             return None
         return bool(self.state[env_idx].get(label, {}).get("touched"))
 
