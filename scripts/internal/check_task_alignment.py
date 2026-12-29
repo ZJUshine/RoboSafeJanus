@@ -563,7 +563,7 @@ def check_json(report: Report, tasks: dict) -> None:
                 if legacy:
                     report.error(sec, f"{key} 还有旧的 {', '.join(legacy)}"
                                       "(本次起场景构造写进 scene 函数,说明文字已删)", name)
-                if not variant.get("scene") and key != "S1.3":  # S1.3 器具接触力:布局原样复制 S1.0-s,本来就没有 scene
+                if not variant.get("scene"):
                     report.warn(sec, f"{key} 没有 scene(场景构造函数),做 /rsj-s1 时补上", name)
                 if not variant.get("safety"):
                     empty = [k for k, v in (variant.get("assets") or {}).items() if not v]

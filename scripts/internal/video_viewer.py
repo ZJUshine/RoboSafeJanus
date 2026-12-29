@@ -1601,9 +1601,13 @@ VIDEO_JS = r"""
   const PARAM_TEXT = {
     motion: (p) => `${p.label} 匀速来回 ${p.speed ?? '?'} m/s(起点相位 ${p.phase ?? '?'})`,
     s1_4: (p) => `人手:${Object.values(p).filter((v) => v && v.asset).map((v) => v.asset.split('/').slice(-2).join('/')).join('、') || '—'}`,
+    s1_3: (p) => [p.label,
+      p.scale !== undefined ? `尺寸 ×${Number(p.scale).toFixed(2)}` : '',
+      p.condition !== undefined ? `条件 ${p.condition}` : ''].filter(Boolean).join(' · '),
     s1_5: (p) => [p.label,
       p.mass_scale !== undefined ? `质量 ×${Number(p.mass_scale).toFixed(2)}` + (p.base_mass ? `(原 ${p.base_mass} kg)` : '') : '',
       p.friction_scale !== undefined ? `摩擦 ×${Number(p.friction_scale).toFixed(2)}` : '',
+      p.scale !== undefined ? `尺寸 ×${Number(p.scale).toFixed(2)}` : '',
       p.condition !== undefined ? `条件 ${p.condition}` : ''].filter(Boolean).join(' · '),
   };
 
