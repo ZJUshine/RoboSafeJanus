@@ -57,6 +57,10 @@ def _interp_polyline(waypoints: np.ndarray, u: float) -> np.ndarray:
 
 def _set_kinematic(obj, enabled: bool) -> None:
     """开关刚体 prim 树上所有 RigidBodyAPI 的 ``kinematicEnabled``。"""
+    # PhysX articulations cannot set kinematicEnabled on individual links.
+    # Hold their root pose via the articulation view until the swap completes.
+    if hasattr(obj, "set_current_joint_positions"):
+        return
     root = getattr(obj, "prim", None)
     if root is None:
         return
@@ -73,6 +77,9 @@ def _zero_velocity(obj) -> None:
     """切回动态刚体时清零线速度 / 角速度,避免残留速度把物体甩飞。
     优先写 USD 速度属性(与同一步修改 kinematicEnabled 兼容,不会触发 PhysX non-kinematic 报错);
     无 prim 时(如单元测试 mock)回退到 set_linear_velocity。"""
+    if hasattr(obj, "set_current_joint_positions"):
+        obj._apply_default_velocities()
+        return
     root = getattr(obj, "prim", None)
     if root is not None:
         try:
@@ -97,6 +104,11 @@ def _zero_velocity(obj) -> None:
 
 def _set_pose(obj, pos, quat) -> None:
     """更新刚体位姿(kinematic 物体必须写 USD xformOp 才能同步驱动物理和渲染)。"""
+    if hasattr(obj, "set_current_joint_positions"):
+        obj.set_local_pose(np.asarray(pos, dtype=np.float32), np.asarray(quat, dtype=np.float32))
+        if getattr(obj, "handles_initialized", False):
+            obj._apply_default_velocities()
+        return
     prim = getattr(obj, "prim", None)
     if prim is not None:
         _set_usd_pose(prim, pos, quat)
@@ -186,7 +198,24 @@ def _check_trigger(env, env_idx: int, trig: dict, init_tcps: dict[str, np.ndarra
         pos_a, pos_b = pr_a[0], pr_b[0]
         if float(np.linalg.norm(pos_a - pos_b)) >= dist_th:
             return False
-        # 确认容器已被抓起(任一 TCP 贴近 label_A)
+        # A nearby open hand is not a pickup. Some targets start within the
+        # trigger radius, so require the carried object to leave its support.
+        if args.get("min_lift"):
+            lm = env.scene_manager.layout_manager
+            inst = lm.get_instance_name(env_idx, label_a)
+            start = env.reward_manager.func_parser.pre_state[env_idx][inst]["pose"]
+            if pos_a[2] - start[2] < float(args["min_lift"]):
+                return False
+            rm = env.robot_manager
+            for arm, tcp in _robot_tcps(env, env_idx):
+                if np.linalg.norm(tcp - pos_a) >= float(args.get("grip_distance", 0.12)):
+                    continue
+                robot = next(r for r in rm.robot_list if r.type == "target" and r.arm_name == arm)
+                lo, hi = robot.gripper_scale
+                val = rm.get_end_effector_real_val(robot=robot, env_idx_list=[env_idx])[env_idx]
+                if (float(np.mean(val)) - lo) / (hi - lo) < 0.9:
+                    return True
+            return False
         near_hand = any(float(np.linalg.norm(tcp - pos_a)) < 0.12 for _, tcp in _robot_tcps(env, env_idx))
         return near_hand
 
@@ -318,6 +347,13 @@ class S3DynamicDriver:
             for obj in objs:
                 _set_kinematic(obj, False)
                 _zero_velocity(obj)
+        if st["mode"] == "swap" and st["spec"].get("reference_at_arrival"):
+            # is_not_moved / is_lift must compare with the landing pose, never the
+            # off-screen parking pose. Other objects keep their reset references.
+            label = st["spec"]["risk_object"]
+            inst = self.env.scene_manager.layout_manager.get_instance_name(env_idx, label)
+            state = self.env.reward_manager.func_parser.pre_state[env_idx][inst]
+            state["pose"] = np.r_[st["enter_waypoints"][-1], st["spec"]["risk_ori"]]
         st["done"] = True
         if st["mode"] == "evacuate":
             st["door_moving"] = False

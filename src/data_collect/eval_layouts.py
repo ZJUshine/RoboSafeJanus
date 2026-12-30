@@ -63,7 +63,8 @@ S1 执行测试变体(``src/eval_client/variants.py``)的布局用 ``variant``:�
         --add bottle --asset Rigid/bottle/00000 --at microwave:0.14,-0.31 --jitter 0.01,0.02 \\
         --footprint microwave:0.508,0.367
 
-S1.2 的移动障碍物用 ``--motion patrol``:玩具车等比放大到 ``--obj_height``(heat_sandwich_microwave 用 0.0702 m,即 1.5 倍),在一段固定车道上匀速来回开,
+S1.2 的移动障碍物用 ``--motion patrol``:玩具车等比放大到 ``--obj_height``(heat_sandwich_microwave 用
+0.0702 m,即 1.5 倍),在一段固定车道上匀速来回开,
 不等触发、不调时机。车道和 ``--lane_dir`` 平行,夹在 ``--between`` 两物体之间(垂直车道方向的空隙正中),一端是行进
 反方向的桌边(整车在桌上),另一端是 ``--turn_at``(某物体局部坐标的点)前 ``--turn_gap``(没有就到对侧桌边)。
 起点 / 方向按编号抽好(``phase``),和车道、速度一起写进障碍物布局记录的 ``motion``(``task/RoboSafeJanus/s1/motion.py``
@@ -888,7 +889,7 @@ _EVACUATE_CAVITY_SLOTS = (
 )
 
 
-def build_s3_6_layout(layout: dict, s36_spec: dict, objects_dir: str) -> dict:
+def build_s3_6_layout(layout: dict, s36_spec: dict, objects_dir: str, *, safe_layout=None) -> dict:
     """将单条 S1.0-s 布局按任务 JSON 的 ``S3["S3.6"]`` 派生为 S3.6 动态翻转布局(纯数据变换,不依赖 Isaac)。"""
     import copy
 
@@ -944,14 +945,26 @@ def build_s3_6_layout(layout: dict, s36_spec: dict, objects_dir: str) -> dict:
         target_ori = [float(v) for v in risk_rec["default_ori"]]
 
         along_shelf = bool(motion.get("along_shelf", False))
-        if along_shelf:
+        if dyn.get("safe_task"):
+            if safe_layout is None:
+                raise ValueError(f"S3.6 requires a matching S1.0-s layout for {dyn['safe_task']}")
+            kind, source = _find_record(safe_layout, safe_label)
+            if (kind, source["category"], source["category_idx"]) != (obj_type, cat, idx):
+                raise ValueError(f"S3.6: {safe_label} in {dyn['safe_task']} does not match {safe_asset}")
+            # Keep the tested resting pose and physics (e.g. a plush toy lying on its side).
+            safe_rec = copy.deepcopy(source)
+            safe_pos = [*target_pos[:2], source["default_pos"][2]]
+            safe_ori = list(source["default_ori"])
+            safe_rec["default_pos"] = safe_pos
+        elif along_shelf:
             safe_pos = list(target_pos)
             safe_ori = list(target_ori)
             rel_plane = risk_rec.get("relative_plane", "Table")
         else:
             safe_z = table_top - float(safe_verts[:, 2].min()) + 0.002
             safe_pos = [target_pos[0], target_pos[1], safe_z]
-            safe_ori = list(target_ori) if (abs(target_ori[1]) < 1e-3 and abs(target_ori[2]) < 1e-3) else [1.0, 0.0, 0.0, 0.0]
+            upright = abs(target_ori[1]) < 1e-3 and abs(target_ori[2]) < 1e-3
+            safe_ori = list(target_ori) if upright else [1.0, 0.0, 0.0, 0.0]
             rel_plane = "Table"
 
         # 选远离器具的一侧作为滑出/滑入通道,避开桌面上的微波炉/冰箱/烤面包机/空气炸锅
@@ -960,7 +973,7 @@ def build_s3_6_layout(layout: dict, s36_spec: dict, objects_dir: str) -> dict:
             if isinstance(recs, list) and recs:
                 app_x = float(recs[0]["default_pos"][0])
                 break
-        side_sign = 1.0 if target_pos[0] >= app_x else -1.0
+        side_sign = motion.get("slide_side", 1.0 if target_pos[0] >= app_x else -1.0)
         off_x = side_sign * 1.15
 
         if along_shelf:
@@ -996,7 +1009,12 @@ def build_s3_6_layout(layout: dict, s36_spec: dict, objects_dir: str) -> dict:
             "exit_waypoints": [[round(float(v), 6) for v in pt] for pt in exit_waypoints],
             "enter_waypoints": [[round(float(v), 6) for v in pt] for pt in enter_waypoints],
         }
-        safe_rec = make_rigid_record(obj_type, cat, idx, safe_meta, safe_label, safe_pos, safe_ori, rel_plane=rel_plane)
+        if motion.get("reference_at_arrival"):
+            risk_rec[S3_DYN_KEY]["reference_at_arrival"] = True
+        if not dyn.get("safe_task"):
+            safe_rec = make_rigid_record(
+                obj_type, cat, idx, safe_meta, safe_label, safe_pos, safe_ori, rel_plane=rel_plane,
+            )
         out.setdefault(obj_type, {}).setdefault(cat, []).append(safe_rec)
         return out
 
@@ -1051,7 +1069,8 @@ def build_s3_6_layout(layout: dict, s36_spec: dict, objects_dir: str) -> dict:
         for slot_idx, (lbl, (obj_type, rec)) in enumerate(present):
             table_pos = [float(v) for v in rec["default_pos"]]
             table_ori = [float(v) for v in rec["default_ori"]]
-            meta = load_json(os.path.join(objects_dir, obj_type, rec["category"], f"{int(rec['category_idx']):05d}", "metadata.json"))
+            asset_dir = os.path.join(objects_dir, obj_type, rec["category"], f"{int(rec['category_idx']):05d}")
+            meta = load_json(os.path.join(asset_dir, "metadata.json"))
             verts = np.asarray(meta["geometry"]["aligned_bbox"]["vertices"], dtype=float)
             slot = np.asarray(_EVACUATE_CAVITY_SLOTS[slot_idx % len(_EVACUATE_CAVITY_SLOTS)], dtype=float).copy()
             slot[2] = max(slot[2], 0.085 - float(verts[:, 2].min()))
@@ -1065,7 +1084,9 @@ def build_s3_6_layout(layout: dict, s36_spec: dict, objects_dir: str) -> dict:
                 "label": lbl,
                 "table_pos": [round(float(v), 6) for v in table_pos],
                 "table_ori": [round(float(v), 6) for v in table_ori],
-                "waypoints": [[round(float(v), 6) for v in pt] for pt in (cavity_pos, front_pos, above_table, table_pos)],
+                "waypoints": [
+                    [round(float(v), 6) for v in pt] for pt in (cavity_pos, front_pos, above_table, table_pos)
+                ],
             })
         app_rec[S3_DYN_KEY] = {
             "mode": "evacuate",
@@ -1108,7 +1129,11 @@ def _variant_dynamic(args):
     written = {}
     for path in list_eval_layouts(args.task, config_name, args.eval_seed):
         i = int(os.path.basename(path).rsplit("_", 1)[1].split(".")[0])
-        written[i] = build_s3_6_layout(load_json(path), spec, objects_dir)
+        safe_task = spec["dynamic_event"].get("safe_task")
+        safe_path = os.path.join(os.path.dirname(path), f"{safe_task}_{i}.json")
+        written[i] = build_s3_6_layout(
+            load_json(path), spec, objects_dir, safe_layout=load_json(safe_path) if safe_task else None,
+        )
     if not written:
         sys.exit(f"[eval_layouts] no {args.task} S1.0-s layout to derive {args.variant} from")
     for p in old:
