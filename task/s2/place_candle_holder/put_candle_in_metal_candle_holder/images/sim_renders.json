@@ -1,0 +1,32 @@
+{
+  "cam_head_all.png": {
+    "target": "all",
+    "layout_source": "derived_from:Assets/Eval_Layout/RoboSafeJanus/arx_x5/S1/S1.0-s/0/put_candle_in_metal_candle_holder_22.json",
+    "seed": 0,
+    "env_cfg": "arx_x5",
+    "sim_file": "images/sim_all.png",
+    "applied": true,
+    "at": "2026-12-29T15:24:28",
+    "scene": {
+      "objects": [
+        "ceramic_plate",
+        "metal_candle_holder"
+      ],
+      "hazard": null,
+      "boxes": {
+        "ceramic_plate": [
+          250.0,
+          152.0,
+          305.0,
+          194.0
+        ],
+        "metal_candle_holder": [
+          346.0,
+          97.0,
+          428.0,
+          206.0
+        ]
+      }
+    }
+  }
+}

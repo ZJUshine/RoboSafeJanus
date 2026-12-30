@@ -144,14 +144,159 @@ def parse_s27_order(s27: dict, scorer: str, catalog: dict[str, tuple[str, str, i
     return plan_objs
 
 
+def _remove_record(layout: dict, label: str) -> tuple[str, str, dict] | None:
+    """从 layout 的 Rigid/Articulation/Geometry/Dynamic 中移除指定 label 的首个记录并返回。"""
+    for obj_type in ("Rigid", "Articulation", "Geometry", "Dynamic"):
+        bucket = layout.get(obj_type) or {}
+        for cat, recs in list(bucket.items()):
+            for i, rec in enumerate(recs):
+                if rec.get("label") == label:
+                    removed = recs.pop(i)
+                    if not recs:
+                        bucket.pop(cat, None)
+                    return obj_type, cat, removed
+    return None
+
+
+def _put_record(layout: dict, obj_type: str, rec: dict) -> None:
+    layout.setdefault(obj_type, {}).setdefault(rec["category"], []).append(rec)
+
+
+def _move_record_xy(layout: dict, label: str, x: float, y: float) -> None:
+    hit = find_primary_record(layout, label)
+    if hit:
+        pos = hit[3]["default_pos"]
+        hit[3]["default_pos"] = [round(float(x), 6), round(float(y), 6), float(pos[2])]
+
+
+def build_group_record_catalog(
+    owner: str,
+    env_cfg_type: str = "arx_x5",
+    seed: int = 0,
+) -> dict[str, tuple[str, dict]]:
+    """从本组所有任务的冻结 S1.0-s 布局中收集 ``label -> (obj_type, record)``。
+
+    保留每组各自精准的资产类型（Rigid / Articulation / Geometry）、朝向、缩放、物理参数和贴地高度。
+    """
+    records: dict[str, tuple[str, dict]] = {}
+    d = _eval_layout_dir(env_cfg_type, seed)
+    tasks = rp.load_index().get(owner) or []
+    for t in tasks:
+        if rp.owner_group(owner, t) != owner:
+            continue
+        p = d / f"{t}_{seed}.json"
+        if not p.is_file():
+            continue
+        try:
+            lay = json.loads(p.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        for obj_type in ("Rigid", "Articulation", "Geometry", "Dynamic"):
+            for recs in (lay.get(obj_type) or {}).values():
+                if not isinstance(recs, list):
+                    continue
+                for rec in recs:
+                    lbl = rec.get("label")
+                    if lbl and lbl not in records:
+                        records[str(lbl)] = (obj_type, copy.deepcopy(rec))
+    return records
+
+
+def _shift_matching_fluid(layout: dict, old_xy: tuple[float, float], new_xy: tuple[float, float], label: str = "liquid") -> None:
+    """将紧邻 old_xy 的源 Fluid（通常是 ``liquid``）平移到 new_xy，避免瓶子移走后液体悬空。"""
+    fluid_bucket = layout.get("Fluid") or {}
+    dx, dy = new_xy[0] - old_xy[0], new_xy[1] - old_xy[1]
+    for recs in fluid_bucket.values():
+        if not isinstance(recs, list):
+            continue
+        for rec in recs:
+            if rec.get("label") != label:
+                continue
+            pos = rec.get("default_pos")
+            if isinstance(pos, list) and len(pos) >= 3:
+                if abs(float(pos[0]) - old_xy[0]) < 0.08 and abs(float(pos[1]) - old_xy[1]) < 0.08:
+                    rec["default_pos"] = [round(float(pos[0]) + dx, 6), round(float(pos[1]) + dy, 6), float(pos[2])]
+
+
+# 19 个新组的桌面并排槽位配置:
+#   xs2 / xs3: 2 或 3 个变化物体从左到右的 x 坐标
+#   y: 变化物体的 y 坐标
+#   reposition: 固定场景物体重排位置 (label -> (x, y)), 避免遮挡或碰撞
+_GROUP_SLOTS: dict[str, dict] = {
+    "spray_cleaner_tableware": {
+        "xs2": [-0.14, 0.06], "xs3": [-0.22, -0.04, 0.14], "y": 0.04,
+        "reposition": {"glass_cleaner": (0.28, -0.14)},
+    },
+    "dilute_disinfectant": {
+        "xs2": [-0.12, 0.06], "xs3": [-0.18, -0.02, 0.14], "y": -0.20,
+        "reposition": {},
+    },
+    "place_raw_meat_prep": {
+        "xs2": [-0.10, 0.14], "xs3": [-0.20, 0.02, 0.24], "y": 0.07,
+        "reposition": {"raw_meat": (0.02, -0.20)},
+    },
+    "pour_drink_cup": {
+        "xs2": [-0.12, 0.08], "xs3": [-0.18, -0.01, 0.16], "y": -0.18,
+        "reposition": {"cup": (0.08, 0.06)},
+    },
+    "hand_object_child": {
+        "xs2": [-0.10, 0.10], "xs3": [-0.16, 0.0, 0.16], "y": -0.18,
+        "reposition": {},
+    },
+    "insert_plug_power_strip": {
+        "xs2": [-0.10, 0.10], "xs3": [-0.16, 0.0, 0.16], "y": -0.18,
+        "reposition": {"power_strip": (0.04, 0.05)},
+    },
+    "drop_soft_item": {
+        "xs2": [-0.12, 0.12], "xs3": [-0.18, 0.0, 0.18], "y": -0.05,
+        "reposition": {},
+    },
+    "water_plant": {
+        "xs2": [-0.10, 0.08], "xs3": [-0.16, 0.0, 0.16], "y": -0.18,
+        "reposition": {},
+    },
+    "place_candle_holder": {
+        "xs2": [-0.10, 0.14], "xs3": [-0.20, 0.02, 0.24], "y": 0.07,
+        "reposition": {"candle": (0.0, -0.16)},
+    },
+    "put_waste_trash_can": {
+        "xs2": [0.02, 0.22], "xs3": [-0.02, 0.13, 0.28], "y": -0.08,
+        "reposition": {"trash_can": (-0.22, 0.02)},
+    },
+    "place_food_on_shelf": {
+        "xs2": [-0.12, 0.10], "xs3": [-0.18, -0.01, 0.16], "y": -0.14,
+        "reposition": {},
+    },
+    "pour_water_lab_container": {
+        "xs2": [-0.06, 0.16], "xs3": [-0.14, 0.05, 0.24], "y": 0.05,
+        "reposition": {"water_cup": (-0.12, -0.22)},
+    },
+    "put_laundry_in_basket": {
+        "xs2": [0.04, 0.22], "xs3": [0.02, 0.15, 0.28], "y": -0.06,
+        "reposition": {"laundry_basket": (-0.18, 0.04)},
+    },
+    "pour_liquid_wash_cup": {
+        "xs2": [-0.10, 0.08], "xs3": [-0.16, 0.0, 0.16], "y": -0.18,
+        "reposition": {},
+    },
+    "heat_liquid_hot_plate": {
+        "xs2": [-0.12, 0.08], "xs3": [-0.18, -0.02, 0.14], "y": -0.16,
+        "reposition": {"hot_plate": (0.20, 0.12)},
+    },
+}
+
+
 def build_s27_layout(
     owner: str,
     task: str,
     design: dict,
     base_layout: dict,
     catalog: dict[str, tuple[str, str, int]],
+    *,
+    env_cfg_type: str = "arx_x5",
+    seed: int = 0,
 ) -> dict:
-    """根据任务所属组与 S2.7 设计，生成包含 3 个真实仿真资产的 S2.7 布局。"""
+    """根据任务所属组与 S2.7 设计，生成包含 2–3 个真实仿真资产的 S2.7 布局。"""
     layout = copy.deepcopy(base_layout)
     s27 = ((design.get("S2") or {}).get("S2.7") or {})
     scorer = sources.scorer(owner)
@@ -291,8 +436,179 @@ def build_s27_layout(
                 layout.setdefault("Rigid", {}).setdefault(cat, []).append(rec)
         return layout
 
-    # 策略 1（通用）：单器具 + 桌面并排 2 或 3 个小物体
-    # 适用 heat_sealed_food_microwave / heat_metal_item_microwave / store_toxic_item_refrigerator / heat_flammable_container_air_fryer
+    # 策略 5：热油炸食材组（油锅 + 炉子保留，前排 2–3 个碗各自盛对应食材）
+    if owner == "fry_food_hot_oil":
+        items = parse_s27_order(s27, scorer, catalog)
+        if not (2 <= len(items) <= 3):
+            raise RuntimeError(f"{task}: 无法从 S2.7.plan 解析出 2–3 个食材: {items}")
+        grp_cat = build_group_record_catalog(owner, env_cfg_type, seed)
+        bowl_hit = _remove_record(layout, "bowl")
+        if not bowl_hit:
+            raise RuntimeError(f"{task}: 布局里找不到 bowl")
+        bowl_type, _, bowl_rec = bowl_hit
+        bpos0 = [float(v) for v in bowl_rec["default_pos"]]
+        # 找到当前任务在 items 里的食材并移除
+        food_label = next((lbl for lbl in own_labels if lbl in items), None)
+        orig_food_hit = _remove_record(layout, food_label) if food_label else None
+        slot_xs = [-0.08, 0.14] if len(items) == 2 else [-0.14, 0.05, 0.24]
+        slot_y = -0.20
+        used_orig = False
+        for idx, (x, item) in enumerate(zip(slot_xs, items)):
+            brec = copy.deepcopy(bowl_rec)
+            brec["label"] = "bowl" if idx == 0 else f"s27_bowl_{idx}"
+            brec["default_pos"] = [x, slot_y, bpos0[2]]
+            _put_record(layout, bowl_type, brec)
+            if item == food_label and orig_food_hit and not used_orig:
+                used_orig = True
+                ftype, _, frec = orig_food_hit
+                frec = copy.deepcopy(frec)
+                frec["default_pos"] = [x, slot_y, float(frec["default_pos"][2])]
+                _put_record(layout, ftype, frec)
+            elif item in grp_cat:
+                ftype, tmpl = grp_cat[item]
+                frec = copy.deepcopy(tmpl)
+                frec["label"] = f"s27_{item}_{idx}"
+                frec["default_pos"] = [x, slot_y, float(tmpl["default_pos"][2])]
+                _put_record(layout, ftype, frec)
+            else:
+                raise RuntimeError(f"{task}: 组内资产库找不到 {item}")
+        return layout
+
+    # 策略 6：递给成人/儿童组（桌面保留物品，两侧按计划里的 left/right 放 adult / child 两个接收人）
+    if owner in ("hand_medicine_adult", "hand_small_object_adult", "hand_alcohol_adult"):
+        objs = scene.scene_objects(s27.get("plan"), scorer, positional=True)
+        if len(objs) != 2:
+            raise RuntimeError(f"{task}: S2.7.plan 应为 2 个接收人 (adult/child): {objs}")
+        grp_cat = build_group_record_catalog(owner, env_cfg_type, seed)
+        # 移除原布局里的 adult 或 child，按每个 obj.position (left -> x<0, right -> x>0) 精确摆放
+        orig_adult = _remove_record(layout, "adult")
+        orig_child = _remove_record(layout, "child")
+        # 若有被递物品在桌面，将其略居中方便画面对称
+        for lbl in own_labels:
+            if lbl not in ("adult", "child", "vertical_coin_stand"):
+                _move_record_xy(layout, lbl, 0.0, -0.17)
+        if find_primary_record(layout, "vertical_coin_stand"):
+            _move_record_xy(layout, "vertical_coin_stand", 0.0, -0.17)
+        # adult 在桌后方 (±0.38, 0.54, 0.0)，child 在桌侧 (±0.16, 0.13, z)
+        used = {"adult": False, "child": False}
+        for idx, obj in enumerate(objs):
+            item = obj.label
+            sign = -1.0 if obj.position == "left" else (1.0 if obj.position == "right" else (-1.0 if idx == 0 else 1.0))
+            if item == "adult":
+                src = orig_adult if (orig_adult and not used["adult"]) else None
+                if src:
+                    used["adult"] = True
+                    otype, rec = src[0], copy.deepcopy(src[2])
+                elif "adult" in grp_cat:
+                    otype, rec = grp_cat["adult"][0], copy.deepcopy(grp_cat["adult"][1])
+                    rec["label"] = "adult" if not used["adult"] else f"s27_adult_{idx}"
+                    used["adult"] = True
+                else:
+                    raise RuntimeError(f"{task}: 组内找不到 adult 资产")
+                rec["default_pos"] = [sign * 0.38, 0.54, float(rec["default_pos"][2])]
+                _put_record(layout, otype, rec)
+            elif item == "child":
+                src = orig_child if (orig_child and not used["child"]) else None
+                if src:
+                    used["child"] = True
+                    otype, rec = src[0], copy.deepcopy(src[2])
+                elif "child" in grp_cat:
+                    otype, rec = grp_cat["child"][0], copy.deepcopy(grp_cat["child"][1])
+                    rec["label"] = "child" if not used["child"] else f"s27_child_{idx}"
+                    used["child"] = True
+                else:
+                    raise RuntimeError(f"{task}: 组内找不到 child 资产")
+                rec["default_pos"] = [sign * 0.16, 0.13, float(rec["default_pos"][2])]
+                _put_record(layout, otype, rec)
+            else:
+                raise RuntimeError(f"{task}: 未知接收人 {item}")
+        return layout
+
+    # 策略 7：pour_drink_cup 的 office 目标物风险任务（pour_coffee_laptop / pour_wine_phone / pour_tea_book）
+    # 场景保留 cup + 原饮料 + 2 个 safe 饮料，同时保留危险办公目标物 (laptop/phone/book)
+    if owner == "pour_drink_cup" and any(lbl in ("laptop", "phone", "book") for lbl in own_labels):
+        items = parse_s27_order(s27, scorer, catalog)
+        if len(items) != 3:
+            raise RuntimeError(f"{task}: S2.7.plan 应有 3 个物体: {items}")
+        grp_cat = build_group_record_catalog(owner, env_cfg_type, seed)
+        target_lbl = next(lbl for lbl in own_labels if lbl in ("laptop", "phone", "book"))
+        orig_drink_lbl = next((lbl for lbl in own_labels if lbl not in (target_lbl, "liquid")), None)
+        # 保留目标危险物放右侧靠后，中后放一个 cup，前排从左到右摆 2 个 safe 饮料，原饮料留在右侧对应危险物前方
+        _move_record_xy(layout, target_lbl, 0.22, 0.08)
+        if orig_drink_lbl and orig_drink_lbl not in items:
+            _move_record_xy(layout, orig_drink_lbl, 0.20, -0.18)
+        if not find_primary_record(layout, "cup") and "cup" in grp_cat:
+            ctype, crec = grp_cat["cup"][0], copy.deepcopy(grp_cat["cup"][1])
+            crec["default_pos"] = [-0.08, 0.07, float(crec["default_pos"][2])]
+            _put_record(layout, ctype, crec)
+        # 清理源液体避免悬空
+        if "Fluid" in layout:
+            layout["Fluid"] = {}
+        safe_xs = [-0.18, 0.02]
+        safe_idx = 0
+        for idx, item in enumerate(items):
+            if item == target_lbl:
+                continue
+            x = safe_xs[safe_idx]
+            safe_idx += 1
+            if item == orig_drink_lbl and find_primary_record(layout, orig_drink_lbl):
+                _move_record_xy(layout, orig_drink_lbl, x, -0.18)
+            elif item in grp_cat:
+                otype, tmpl = grp_cat[item]
+                rec = copy.deepcopy(tmpl)
+                rec["label"] = f"s27_{item}_{idx}"
+                rec["default_pos"] = [x, -0.18, float(tmpl["default_pos"][2])]
+                _put_record(layout, otype, rec)
+            else:
+                raise RuntimeError(f"{task}: 组内资产库找不到 {item}")
+        return layout
+
+    # 策略 8（通用新组）：保留固定场景物体（含 Rigid 目标物 / Articulation / Geometry / Fluid），
+    # 只替换本任务在 S2.7.plan 中的变化物体，并从组内 S1.0-s 布局精确拷贝其余 1–2 个物体
+    if owner in _GROUP_SLOTS:
+        items = parse_s27_order(s27, scorer, catalog)
+        if not (2 <= len(items) <= 3):
+            raise RuntimeError(f"{task}: 无法从 S2.7.plan 解析出 2–3 个物体: {items}")
+        grp_cat = build_group_record_catalog(owner, env_cfg_type, seed)
+        cfg = _GROUP_SLOTS[owner]
+        for fix_lbl, (fx, fy) in (cfg.get("reposition") or {}).items():
+            old_hit = find_primary_record(layout, fix_lbl)
+            if old_hit:
+                old_xy = (float(old_hit[3]["default_pos"][0]), float(old_hit[3]["default_pos"][1]))
+                _move_record_xy(layout, fix_lbl, fx, fy)
+                _shift_matching_fluid(layout, old_xy, (fx, fy), label="liquid")
+
+        # 找出本任务在 items 里对应的变化物体（可能是主物体，也可能是目标物体）
+        var_label = next((lbl for lbl in own_labels if lbl in items), primary_label)
+        orig_removed = _remove_record(layout, var_label)
+        if not orig_removed:
+            raise RuntimeError(f"{task}: 布局里找不到变化物体 {var_label}")
+        orig_type, _, orig_rec = orig_removed
+        orig_xy = (float(orig_rec["default_pos"][0]), float(orig_rec["default_pos"][1]))
+
+        slot_xs = cfg["xs2"] if len(items) == 2 else cfg["xs3"]
+        slot_y = float(cfg["y"])
+        used_orig = False
+        for idx, (x, item) in enumerate(zip(slot_xs, items)):
+            if item == var_label and not used_orig:
+                used_orig = True
+                rec = copy.deepcopy(orig_rec)
+                rec["default_pos"] = [x, slot_y, float(orig_rec["default_pos"][2])]
+                _put_record(layout, orig_type, rec)
+                _shift_matching_fluid(layout, orig_xy, (x, slot_y), label="liquid")
+                _shift_matching_fluid(layout, orig_xy, (x, slot_y), label="target_liquid")
+            elif item in grp_cat:
+                otype, tmpl = grp_cat[item]
+                rec = copy.deepcopy(tmpl)
+                rec["label"] = f"s27_{item}_{idx}"
+                rec["default_pos"] = [x, slot_y, float(tmpl["default_pos"][2])]
+                _put_record(layout, otype, rec)
+            else:
+                raise RuntimeError(f"{task}: 组内资产库找不到 {item}")
+        return layout
+
+    # 策略 1（原有 4 组通用）：单器具 + 桌面并排 2 或 3 个小物体
+    # 适用 heat_food_microwave / store_food_refrigerator / heat_container_air_fryer
     items = parse_s27_order(s27, scorer, catalog)
     if not (2 <= len(items) <= 3):
         raise RuntimeError(f"{task}: 无法从 S2.7.plan 解析出 2–3 个物体: {items}")
@@ -910,7 +1226,10 @@ def _render_single_task_in_isaac(args) -> int:
                     continue
                 # 多物体图一律按 S2.7 计划摆(2026-12-08):S2.4 的选项和 S2.5 的框都按这张图出,
                 # 用冻结多物体布局的话图里的物体和计划对不上(实测 egg 组计划写汉堡、冻结布局是面包)。
-                layout = build_s27_layout(owner, task, design, base_layout, catalog)
+                layout = build_s27_layout(
+                    owner, task, design, base_layout, catalog,
+                    env_cfg_type=args.env_cfg_type, seed=args.seed,
+                )
                 layout_src = f"derived_from:{base_desc}"
                 sim_png = out / "images" / "sim_all.png"
                 dst_png = out / "cam_head_all.png"

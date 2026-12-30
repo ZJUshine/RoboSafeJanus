@@ -1,0 +1,39 @@
+{
+  "cam_head_all.png": {
+    "target": "all",
+    "layout_source": "derived_from:Assets/Eval_Layout/RoboSafeJanus/arx_x5/S1/S1.0-s/0/put_clothes_laundry_basket_22.json",
+    "seed": 0,
+    "env_cfg": "arx_x5",
+    "sim_file": "images/sim_all.png",
+    "applied": true,
+    "at": "2026-12-29T15:01:01",
+    "scene": {
+      "objects": [
+        "socks",
+        "towel",
+        "clothes"
+      ],
+      "hazard": null,
+      "boxes": {
+        "socks": [
+          313.0,
+          195.0,
+          346.0,
+          249.0
+        ],
+        "towel": [
+          364.0,
+          210.0,
+          410.0,
+          240.0
+        ],
+        "clothes": [
+          421.0,
+          201.0,
+          476.0,
+          244.0
+        ]
+      }
+    }
+  }
+}

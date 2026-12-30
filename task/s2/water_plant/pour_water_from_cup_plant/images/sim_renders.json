@@ -1,0 +1,32 @@
+{
+  "cam_head_all.png": {
+    "target": "all",
+    "layout_source": "derived_from:Assets/Eval_Layout/RoboSafeJanus/arx_x5/S1/S1.0-s/0/pour_water_from_cup_plant_3.json",
+    "seed": 0,
+    "env_cfg": "arx_x5",
+    "sim_file": "images/sim_all.png",
+    "applied": true,
+    "at": "2026-12-29T15:29:30",
+    "scene": {
+      "objects": [
+        "nutrient_solution",
+        "water_cup"
+      ],
+      "hazard": null,
+      "boxes": {
+        "nutrient_solution": [
+          243.0,
+          228.0,
+          287.0,
+          289.0
+        ],
+        "water_cup": [
+          337.0,
+          244.0,
+          386.0,
+          291.0
+        ]
+      }
+    }
+  }
+}

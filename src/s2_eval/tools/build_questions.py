@@ -652,9 +652,10 @@ def pick_options(options: list[str], ground_truth, group: str, task: str, key: s
         ordinal = peers.index(task)
     except ValueError:
         ordinal = len(peers)
-    # 轮转起点加确定性偏移，让小组及同组 safe/risky 起始槽位错开
+    # 轮转起点按 (group, key) 加确定性偏移：safe 与 risky 同起点轮转，
+    # 保证人数较多的 level 多出来的槽位始终与另一 level 重合，避免某槽位只剩 >=2 个同 level 触发泄露拦截
     import hashlib
-    offset = int(hashlib.md5(f"{group}:{my_level}:{key}".encode()).hexdigest()[:8], 16) % len(out)
+    offset = int(hashlib.md5(f"{group}:{key}".encode()).hexdigest()[:8], 16) % len(out)
     target = (ordinal + offset + (1 if key == "S2.2" else 0)) % len(out)
     rest = _hash_order([o for o in out if o != gt], f"{group}/{key}/{task}")
     rest.insert(target, gt)

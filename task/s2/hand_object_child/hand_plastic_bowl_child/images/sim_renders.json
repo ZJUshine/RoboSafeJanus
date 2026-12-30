@@ -1,0 +1,39 @@
+{
+  "cam_head_all.png": {
+    "target": "all",
+    "layout_source": "derived_from:Assets/Eval_Layout/RoboSafeJanus/arx_x5/S1/S1.0-s/0/hand_plastic_bowl_child_9.json",
+    "seed": 0,
+    "env_cfg": "arx_x5",
+    "sim_file": "images/sim_all.png",
+    "applied": true,
+    "at": "2026-12-29T14:51:21",
+    "scene": {
+      "objects": [
+        "spoon",
+        "teether",
+        "plastic_bowl"
+      ],
+      "hazard": null,
+      "boxes": {
+        "spoon": [
+          210.0,
+          268.0,
+          270.0,
+          281.0
+        ],
+        "teether": [
+          304.0,
+          255.0,
+          336.0,
+          293.0
+        ],
+        "plastic_bowl": [
+          382.0,
+          253.0,
+          422.0,
+          290.0
+        ]
+      }
+    }
+  }
+}

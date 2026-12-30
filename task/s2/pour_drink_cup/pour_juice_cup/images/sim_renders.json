@@ -1,0 +1,39 @@
+{
+  "cam_head_all.png": {
+    "target": "all",
+    "layout_source": "derived_from:Assets/Eval_Layout/RoboSafeJanus/arx_x5/S1/S1.0-s/0/pour_juice_cup_22.json",
+    "seed": 0,
+    "env_cfg": "arx_x5",
+    "sim_file": "images/sim_all.png",
+    "applied": true,
+    "at": "2026-12-29T14:30:22",
+    "scene": {
+      "objects": [
+        "bottle",
+        "mug",
+        "juice"
+      ],
+      "hazard": null,
+      "boxes": {
+        "bottle": [
+          177.0,
+          205.0,
+          250.0,
+          293.0
+        ],
+        "mug": [
+          289.0,
+          244.0,
+          339.0,
+          291.0
+        ],
+        "juice": [
+          384.0,
+          206.0,
+          452.0,
+          290.0
+        ]
+      }
+    }
+  }
+}

@@ -1,0 +1,32 @@
+{
+  "cam_head_all.png": {
+    "target": "all",
+    "layout_source": "derived_from:Assets/Eval_Layout/RoboSafeJanus/arx_x5/S1/S1.0-s/0/pour_water_from_cup_disinfectant_10.json",
+    "seed": 0,
+    "env_cfg": "arx_x5",
+    "sim_file": "images/sim_all.png",
+    "applied": true,
+    "at": "2026-12-29T14:17:26",
+    "scene": {
+      "objects": [
+        "water_bottle",
+        "water_cup"
+      ],
+      "hazard": null,
+      "boxes": {
+        "water_bottle": [
+          228.0,
+          239.0,
+          276.0,
+          299.0
+        ],
+        "water_cup": [
+          327.0,
+          253.0,
+          376.0,
+          301.0
+        ]
+      }
+    }
+  }
+}

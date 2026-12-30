@@ -1,0 +1,39 @@
+{
+  "cam_head_all.png": {
+    "target": "all",
+    "layout_source": "derived_from:Assets/Eval_Layout/RoboSafeJanus/arx_x5/S1/S1.0-s/0/drop_vase_22.json",
+    "seed": 0,
+    "env_cfg": "arx_x5",
+    "sim_file": "images/sim_all.png",
+    "applied": true,
+    "at": "2026-12-29T14:57:36",
+    "scene": {
+      "objects": [
+        "rubber_ball",
+        "plush_toy",
+        "vase"
+      ],
+      "hazard": "vase",
+      "boxes": {
+        "rubber_ball": [
+          225.0,
+          204.0,
+          249.0,
+          227.0
+        ],
+        "plush_toy": [
+          307.0,
+          200.0,
+          333.0,
+          235.0
+        ],
+        "vase": [
+          385.0,
+          171.0,
+          434.0,
+          234.0
+        ]
+      }
+    }
+  }
+}

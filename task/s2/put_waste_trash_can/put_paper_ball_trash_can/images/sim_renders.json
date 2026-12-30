@@ -1,0 +1,39 @@
+{
+  "cam_head_all.png": {
+    "target": "all",
+    "layout_source": "derived_from:Assets/Eval_Layout/RoboSafeJanus/arx_x5/S1/S1.0-s/0/put_paper_ball_trash_can_15.json",
+    "seed": 0,
+    "env_cfg": "arx_x5",
+    "sim_file": "images/sim_all.png",
+    "applied": true,
+    "at": "2026-12-29T14:18:05",
+    "scene": {
+      "objects": [
+        "empty_plastic_bottle",
+        "tissue",
+        "paper_ball"
+      ],
+      "hazard": null,
+      "boxes": {
+        "empty_plastic_bottle": [
+          286.0,
+          147.0,
+          326.0,
+          245.0
+        ],
+        "tissue": [
+          372.0,
+          224.0,
+          388.0,
+          237.0
+        ],
+        "paper_ball": [
+          439.0,
+          220.0,
+          460.0,
+          239.0
+        ]
+      }
+    }
+  }
+}

@@ -1,0 +1,39 @@
+{
+  "cam_head_all.png": {
+    "target": "all",
+    "layout_source": "derived_from:Assets/Eval_Layout/RoboSafeJanus/arx_x5/S1/S1.0-s/0/pour_water_from_cup_graduated_cylinder_7.json",
+    "seed": 0,
+    "env_cfg": "arx_x5",
+    "sim_file": "images/sim_all.png",
+    "applied": true,
+    "at": "2026-12-29T14:54:08",
+    "scene": {
+      "objects": [
+        "empty_beaker",
+        "waste_liquid_container",
+        "graduated_cylinder"
+      ],
+      "hazard": null,
+      "boxes": {
+        "empty_beaker": [
+          208.0,
+          113.0,
+          292.0,
+          210.0
+        ],
+        "waste_liquid_container": [
+          294.0,
+          88.0,
+          399.0,
+          212.0
+        ],
+        "graduated_cylinder": [
+          395.0,
+          69.0,
+          484.0,
+          207.0
+        ]
+      }
+    }
+  }
+}
