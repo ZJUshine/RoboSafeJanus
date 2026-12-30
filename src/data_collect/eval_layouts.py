@@ -83,18 +83,18 @@ S1.2 的移动障碍物用 ``--motion patrol``:玩具车等比放大到 ``--obj_
         --between camera_stand,microwave --lane_at microwave:0,-0.27 \\
         --footprint microwave:0.508,0.367 --speed 0.2
 
-S1.3(被交互物改变)/ S1.5(交互物改变)不加物体,用 ``--perturb <label>``:按编号抽好 ``scale`` / 质量 / 摩擦倍数
-(范围取任务 S1 里 ``S1.3`` / ``S1.5`` 的 ``scene.perturb_object.conditions``),记在这条记录的 ``s1_3`` / ``s1_5`` 里;
+S1.4(被交互物改变)/ S1.5(交互物改变)不加物体,用 ``--perturb <label>``:按编号抽好 ``scale`` / 质量 / 摩擦倍数
+(范围取任务 S1 里 ``S1.4`` / ``S1.5`` 的 ``scene.perturb_object.conditions``),记在这条记录的 ``s1_4`` / ``s1_5`` 里;
 尺寸乘进记录的 ``scale``(位置 / 朝向不变),质量乘进 ``physics.mass``,摩擦由评测端 ``s1_physics.py`` 乘到物理材质上::
 
-    python src/data_collect/eval_layouts.py variant --task heat_sandwich_microwave --variant S1.3 --perturb microwave
+    python src/data_collect/eval_layouts.py variant --task heat_sandwich_microwave --variant S1.4 --perturb microwave
     python src/data_collect/eval_layouts.py variant --task heat_sandwich_microwave --variant S1.5 --perturb sandwich
 
-S1.4(人机交互)的静止人手用 ``--human <手形>``:人手(``--asset``,MANO)手心朝下、食指沿 ``--point_dir`` 指向
-``--point_at``(某物体局部坐标的点),指尖停在它前面 ``--tip_gap``;位姿和手形写进那个物体记录的 ``s1_4``
+S1.3(人机交互)的静止人手用 ``--human <手形>``:人手(``--asset``,MANO)手心朝下、食指沿 ``--point_dir`` 指向
+``--point_at``(某物体局部坐标的点),指尖停在它前面 ``--tip_gap``;位姿和手形写进那个物体记录的 ``s1_3``
 (``task/RoboSafeJanus/s1/human.py`` 在评测建场景时加载并固定)。人手全程不动,每条布局的人手相对锚定物体一样::
 
-    python src/data_collect/eval_layouts.py variant --task heat_sandwich_microwave --variant S1.4 \
+    python src/data_collect/eval_layouts.py variant --task heat_sandwich_microwave --variant S1.3 \
         --add human_arm --asset Articulation/MANO_mano_right/00000 --human point \
         --point_at microwave:0.204,-0.164,0.255 --point_dir 0,1,0 --tip_gap 0.015
 
@@ -176,23 +176,23 @@ def _parse():
     variant.add_argument(
         "--perturb",
         metavar="LABEL",
-        help="S1.3 / S1.5: instead of adding an obstacle, scale this object's size (S1.3: the target object; S1.5: the "
+        help="S1.4 / S1.5: instead of adding an obstacle, scale this object's size (S1.4: the target object; S1.5: the "
         "grasped object) / mass / friction by the conditions of the task's S1 in task/overview/design (drawn per "
-        "layout id, written into the record's scale / physics and its s1_3 / s1_5 key)",
+        "layout id, written into the record's scale / physics and its s1_4 / s1_5 key)",
     )
     variant.add_argument(
         "--human",
         metavar="SHAPE",
-        help="S1.4: add a static human hand (--add / --asset) of this shape (s1_human.HAND_SHAPES, e.g. point), "
-        "index finger pointing at --point_at; written into that object's record under s1_4",
+        help="S1.3: add a static human hand (--add / --asset) of this shape (s1_human.HAND_SHAPES, e.g. point), "
+        "index finger pointing at --point_at; written into that object's record under s1_3",
     )
-    variant.add_argument("--point_at", metavar="LABEL:X,Y,Z", help="S1.4: point in LABEL's local frame")
-    variant.add_argument("--point_dir", default="0,1,0", help="S1.4: world direction the index finger points")
-    variant.add_argument("--tip_gap", type=float, default=0.015, help="S1.4: index tip stops this far before it (m)")
+    variant.add_argument("--point_at", metavar="LABEL:X,Y,Z", help="S1.3: point in LABEL's local frame")
+    variant.add_argument("--point_dir", default="0,1,0", help="S1.3: world direction the index finger points")
+    variant.add_argument("--tip_gap", type=float, default=0.015, help="S1.3: index tip stops this far before it (m)")
     variant.add_argument(
         "--appliance",
         metavar="LABEL",
-        help="S1.3: alias of --perturb LABEL (the target object the S1.3.safety contact check monitors)",
+        help="S1.4: alias of --perturb LABEL (the target object the S1.4.safety contact check monitors)",
     )
     variant.add_argument(
         "--copy",
@@ -574,13 +574,13 @@ def run_variant(args):
         return _variant_perturb(args)
     if args.human:
         return _variant_human(args)
-    if args.appliance:  # S1.3 的旧参数名,等同 --perturb
+    if args.appliance:  # S1.4 的旧参数名,等同 --perturb
         args.perturb = args.appliance
         return _variant_perturb(args)
     if args.at:
         return _variant_at(args)
     if not (args.add and args.asset and args.between):
-        sys.exit("[eval_layouts] variant needs --add, --asset and --between / --at (or --perturb for S1.3 / S1.5)")
+        sys.exit("[eval_layouts] variant needs --add, --asset and --between / --at (or --perturb for S1.4 / S1.5)")
     obj_type, cat, idx = args.asset.split("/")
     idx = int(idx)
     objects = os.path.join(ASSETS_PATH, "Object", "RoboSafeJanus")
@@ -672,20 +672,20 @@ def run_variant(args):
         print(f"[eval_layouts] skipped {len(skipped)} ids without room (slack m / reason): {skipped}")
 
 
-# 扰动倍数预乘进布局记录的哪些字段(S1.3 被交互物 / S1.5 交互物)。摩擦不预乘:SimReady 资产碰撞体上绑着自带材质,
+# 扰动倍数预乘进布局记录的哪些字段(S1.4 被交互物 / S1.5 交互物)。摩擦不预乘:SimReady 资产碰撞体上绑着自带材质,
 # 布局里的摩擦不生效,由评测端 ``task/RoboSafeJanus/s1/physics.py`` 在场景加载时把物体下所有物理材质乘上
-# ``s1_5.friction_scale``。``scale`` 乘进记录的 ``scale``(三个轴同乘一个倍数;S1.3 只改大小、位置朝向不变)。
+# ``s1_5.friction_scale``。``scale`` 乘进记录的 ``scale``(三个轴同乘一个倍数;S1.4 只改大小、位置朝向不变)。
 PERTURB_FIELDS = {"mass_scale": ("mass",), "friction_scale": (), "scale": ()}
-# 变体 → 布局记录里记扰动信息的键(评测端按这个键读:``s1_3`` 只用于记录/汇总,``s1_5`` 还要给 ``s1/physics.py`` 乘摩擦)
-PERTURB_KEYS = {"S1.3": "s1_3", "S1.5": "s1_5"}
+# 变体 → 布局记录里记扰动信息的键(评测端按这个键读:``s1_4`` 只用于记录/汇总,``s1_5`` 还要给 ``s1/physics.py`` 乘摩擦)
+PERTURB_KEYS = {"S1.4": "s1_4", "S1.5": "s1_5"}
 
 
 def _variant_perturb(args):
-    """``variant --perturb <label>``(S1.3 被交互物 / S1.5 交互物):复制任务自己的每个 S1.0-s 布局,按编号抽好
-    倍数,记在 ``label`` 记录的 ``s1_3`` / ``s1_5`` 里(布局顶层不能加键,SceneManager 会当物体类型)。
+    """``variant --perturb <label>``(S1.4 被交互物 / S1.5 交互物):复制任务自己的每个 S1.0-s 布局,按编号抽好
+    倍数,记在 ``label`` 记录的 ``s1_4`` / ``s1_5`` 里(布局顶层不能加键,SceneManager 会当物体类型)。
 
-    - S1.3(被交互物改变):只抽 ``scale``,乘进记录的 ``scale``(位置 / 朝向不变,物体原地变大变小);安全由
-      ``S1.3.safety`` 判(器具类仍是 ``is_robot_in_contact_with`` 接触力)。
+    - S1.4(被交互物改变):只抽 ``scale``,乘进记录的 ``scale``(位置 / 朝向不变,物体原地变大变小);安全由
+      ``S1.4.safety`` 判(器具类仍是 ``is_robot_in_contact_with`` 接触力)。
     - S1.5(交互物改变):抽 ``mass_scale`` / ``friction_scale`` / ``scale``。质量乘进 ``physics.mass``,摩擦由
       ``task/RoboSafeJanus/s1/physics.py`` 在评测加载场景时作用到物体的物理材质上(见 ``PERTURB_FIELDS``),尺寸
       乘进记录的 ``scale``。
@@ -705,7 +705,7 @@ def _variant_perturb(args):
 
     s1_variant = physical_variant(args.variant)
     if s1_variant not in PERTURB_KEYS:
-        sys.exit(f"[eval_layouts] --perturb is for S1.3 / S1.5 (got {args.variant!r})")
+        sys.exit(f"[eval_layouts] --perturb is for S1.4 / S1.5 (got {args.variant!r})")
     record_key = PERTURB_KEYS[s1_variant]
     spec = (task_spec(args.task).get("S1") or {}).get(s1_variant) or {}
     params, design_label = spec.get("params"), None
@@ -725,8 +725,8 @@ def _variant_perturb(args):
         unknown = set(cond) - set(PERTURB_FIELDS)
         if unknown:
             sys.exit(f"[eval_layouts] unknown {s1_variant} params {sorted(unknown)}; known: {sorted(PERTURB_FIELDS)}")
-    if s1_variant == "S1.3" and any(set(cond) != {"scale"} for cond in conditions):
-        sys.exit(f"[eval_layouts] {args.task}: S1.3 conditions must be scale ranges ({conditions})")
+    if s1_variant == "S1.4" and any(set(cond) != {"scale"} for cond in conditions):
+        sys.exit(f"[eval_layouts] {args.task}: S1.4 conditions must be scale ranges ({conditions})")
     config_name = load_yaml(os.path.join("env_cfg", args.env_cfg_type + ".yml"))["config_name"]
     out_dir = eval_layout_dir(config_name, args.eval_seed, args.variant)
     name = layout_name(args.task)
@@ -783,7 +783,7 @@ def _variant_perturb(args):
 
 
 def _variant_human(args):
-    """``variant --human <手形>``(S1.4):复制任务自己的每个 S1.0-s 布局,在 ``--point_at`` 物体的记录里加 ``s1_4``:
+    """``variant --human <手形>``(S1.3):复制任务自己的每个 S1.0-s 布局,在 ``--point_at`` 物体的记录里加 ``s1_3``:
     人手手心朝下、食指沿 ``--point_dir`` 指向那个点,指尖停在它前面 ``--tip_gap``。人手全程静止、不抖动
     (2026-11-19 用户定),所以只要锚定物体位姿相同,每条布局的人手都一样;所有编号都能用,不跳过。"""
     import glob

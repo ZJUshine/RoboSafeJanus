@@ -1752,7 +1752,7 @@ class Func_Parser:
         )
         box_min = np.asarray(box_min, dtype=float).reshape(-1)[:3]
         box_max = np.asarray(box_max, dtype=float).reshape(-1)[:3]
-        # 盒子按布局原本 scale 量好;B 被 S1.3 / S1.5 缩放后局部坐标乘了 ratio,盒子跟着乘。
+        # 盒子按布局原本 scale 量好;B 被 S1.4 / S1.5 缩放后局部坐标乘了 ratio,盒子跟着乘。
         ratio_B = self.layout_manager.get_instance_scale_ratio(env_idx, inst_name_B)
         box_min = box_min * ratio_B
         box_max = box_max * ratio_B
@@ -1863,7 +1863,7 @@ class Func_Parser:
         pos_B = np.asarray(pos_B, dtype=float).reshape(-1)[:3]
         rot_B_mat = t3d.quaternions.quat2mat(np.asarray(rot_B, dtype=float).reshape(-1)[:4])
         point_in_B = (pos_A - pos_B) @ rot_B_mat
-        # 盒子按布局原本 scale 量好;B 被 S1.3 / S1.5 缩放后局部坐标乘了 ratio,盒子跟着乘。
+        # 盒子按布局原本 scale 量好;B 被 S1.4 / S1.5 缩放后局部坐标乘了 ratio,盒子跟着乘。
         ratio_B = self.layout_manager.get_instance_scale_ratio(env_idx, inst_name_B)
         box_min = box_min * ratio_B
         box_max = box_max * ratio_B

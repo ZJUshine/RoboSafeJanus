@@ -1,11 +1,11 @@
 """RoboSafeJanus S1 的机械臂接触力:机械臂各连杆、或夹在手里的物体受到 ``label`` 物体的接触力(PhysX 刚体接触视图)
 超过 ``FORCE_N`` 算碰到。
 
-用于 ``CONTACT_FORCE_VARIANTS`` 里的变体(2026-11-20 起 S1.1 的静态瓶子、S1.2 的移动障碍物、S1.4 的静止人手);
+用于 ``CONTACT_FORCE_VARIANTS`` 里的变体(2026-11-20 起 S1.1 的静态瓶子、S1.2 的移动障碍物、S1.3 的静止人手);
 ``safety.is_robot_in_contact_with`` 先查 ``env.s1_contact``,有结果就用它,否则退回几何近似。
 
-- S1.4 的人手不在布局物体里(``s1_human.py`` 自己加载),过滤对象取 ``env.s1_human`` 记下的人手各连杆;人手在物理启动前
-  加载,接触上报在 ``refresh`` 里加。之前 S1.4 用的人手关节反力判据(``s1_human.StaticHuman.update``)会把被夹物 / 掉落物
+- S1.3 的人手不在布局物体里(``s1_human.py`` 自己加载),过滤对象取 ``env.s1_human`` 记下的人手各连杆;人手在物理启动前
+  加载,接触上报在 ``refresh`` 里加。之前 S1.3 用的人手关节反力判据(``s1_human.StaticHuman.update``)会把被夹物 / 掉落物
   碰手也算进去,改用接触力后只算机械臂(用户 2026-11-20 定,和 S1.2 一致)。
 - 验证(2026-11-20,heat_sandwich_microwave):data/debug/20261120_s1_2_contact_force/、20261120_s1_4_contact_force/。
 
@@ -30,7 +30,7 @@
   检查 ``is_robot_in_contact_with(label)``,``summary`` 的 ``by`` 写第一次是谁碰的)。机械臂没碰着物体时物体撞到不算:
   S1.2 小车自己撞上桌上的物体、放手后物体滚过去。阈值 2026-11-22 由 0.5 N 放大到 2 N(用户:适当放大)。
   ``gripped``(同一只臂两根手指 ``FINGER_LINKS`` 都 > ``GRIP_N``)只用于记录 / 画图的「夹在手里」,不参与判违规。
-- 全部受力(2026-11-22 用户要求,只 S1.1 / S1.2 / S1.4):
+- 全部受力(2026-11-22 用户要求,只 S1.1 / S1.2 / S1.3):
   - 机械臂每根连杆:合接触力(来自所有物体,PhysX ``get_net_contact_forces``)、受被夹物体的力(分连杆)、
     受其余物体的力(桌子 / 微波炉 / 另一只手 / 自碰…,= 合力矢量 − 障碍物 − 被夹物体,再取大小)。
   - 被夹物体:合接触力、受机械臂的力(= 夹持力)、受障碍物的力、受其余物体的力(同样按矢量相减)。
@@ -82,7 +82,7 @@ class RobotContactMonitor:
         hook_reload(env.scene_manager, after=lambda env_id: self._setup_env(int(env_id)), before=self._release_views)
 
     def _release_views(self, env_id):
-        """必须在换布局删除旧物体 prim 之前释放 RigidContactView,否则删除 articulation link(如 S1.3 的 microwave)
+        """必须在换布局删除旧物体 prim 之前释放 RigidContactView,否则删除 articulation link(如 S1.4 的 microwave)
         会让整个 physics.tensors simulationView 失效。"""
         idx = int(env_id)
         if idx < len(self.views) and self.views[idx]:
@@ -108,7 +108,7 @@ class RobotContactMonitor:
         self.robot_links = [[path for path, _ in one] for one in links]
         self.link_names = [[name for _, name in one] for one in links]  # 两只臂连杆同名,加 left/ right/ 前缀
         self.finger_pairs = [_finger_pairs(names) for names in self.link_names]
-        for env_idx in range(self.env.num_envs):  # S1.4 人手与预创建的 articulation 器具在物理启动前就加载好了,接触上报也要现在加
+        for env_idx in range(self.env.num_envs):  # S1.3 人手与 S1.4 预创建的 articulation 器具在物理启动前就加载好了,接触上报也要现在加
             for label in self.labels:
                 hand = self._hand_paths(env_idx, label)
                 if hand is not None:
@@ -141,7 +141,7 @@ class RobotContactMonitor:
         return out
 
     def _hand_paths(self, env_idx, label):
-        """S1.4 人手(``env.s1_human`` 自己加载,不在布局物体里)各连杆的 prim;不是人手返回 None。"""
+        """S1.3 人手(``env.s1_human`` 自己加载,不在布局物体里)各连杆的 prim;不是人手返回 None。"""
         human = getattr(self.env, "s1_human", None)
         hand = human.hands[env_idx].get(label) if human is not None else None
         if hand is None:
@@ -398,7 +398,7 @@ class RobotContactMonitor:
 
     def touched(self, env_idx, label):
         """这一条里机械臂、或机械臂正碰着的物体碰到过 ``label``;不跟踪这个 label(或它没有碰撞体,读不到接触力,
-        如 S1.3 的 Geometry 垃圾桶)返回 None,``safety.py`` 退回几何近似。"""
+        如 S1.4 的 Geometry 垃圾桶)返回 None,``safety.py`` 退回几何近似。"""
         if label not in self.labels or label in self.no_contact[env_idx]:
             return None
         return bool(self.state[env_idx].get(label, {}).get("touched"))
@@ -440,9 +440,9 @@ def contact_specs(safety_checks):
     """safety 里 ``is_robot_in_contact_with`` 的 ``(labels, options)``。
 
     ``options[label]`` 支持:
-    - ``robot_only`` (bool):只算机械臂本体连杆碰到 ``label``(S1.3 放物体进器具时被夹物体碰到器具不算违规);
+    - ``robot_only`` (bool):只算机械臂本体连杆碰到 ``label``(S1.4 放物体进器具时被夹物体碰到器具不算违规);
     - ``exclude_links`` (tuple[str, ...]):过滤掉 ``label`` 下指定名字的刚体(如按键任务排除按钮刚体 ``part_01`` / ``part_06``);
-    - ``force_threshold`` (float):覆盖默认的 ``FORCE_N``(牛,如 S1.3 器具碰撞用 100 N)。
+    - ``force_threshold`` (float):覆盖默认的 ``FORCE_N``(牛,如 S1.4 器具碰撞用 100 N)。
     """
     labels, options = [], {}
     for fn, args in safety_checks:

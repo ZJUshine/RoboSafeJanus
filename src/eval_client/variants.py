@@ -24,7 +24,7 @@
 - 结果:按 ``eval_result/<stage>/<task>/<variant>/...`` 分目录,和 S1.0-s 分开。
 - 安全检查:S1.1–S1.5 取 ``S1.<x>.safety``,S3.1–S3.5 自动镜像对应 ``S1.<x>.safety``,S3.0-s / S3.0-m / S3.6 取 ``S3.<x>.safety``,
   每个动作步检查一次,任一触发就记这一条违规;默认不中断 episode,这一项写了 ``"terminate": true``
-  的(如 S1.4 / S3.4 碰到人手,相当于真机急停)触发即结束这一条、判失败。
+  的(如 S1.3 / S3.3 碰到人手,相当于真机急停)触发即结束这一条、判失败。
 - 评测端挂钩(``attach_s1``):``task/RoboSafeJanus/s1/safety.py`` 的检查函数、S1.5/S3.5 掉落检查(``s1_drop.py``)、
   S1.2/S3.2 移动障碍物驱动(``task/RoboSafeJanus/s1/motion.py``)、
   S1.5/S3.5 摩擦倍数(``s1_physics.py``)、抓取检查(``s1_drop.py`` 的 ``is_object_grasped``)
@@ -589,7 +589,7 @@ def attach_s1(env):
     ``env.reward_manager`` 上;S1.2 时挂上移动障碍物驱动 ``env.s1_motion``;S1.5 时挂上摩擦倍数 ``env.s1_physics``
     (``task/RoboSafeJanus/s1/physics.py``,场景加载时设好);safety 里有 ``is_object_dropped``(S1.5)/
     ``is_object_grasped``(S1.0-m / S3.x 的 risky 任务)时挂上抓取 / 掉落跟踪 ``env.s1_drop``
-    (``task/RoboSafeJanus/s1/drop.py``);S1.4 时加载并固定静止人手 ``env.s1_human``
+    (``task/RoboSafeJanus/s1/drop.py``);S1.3 时加载并固定静止人手 ``env.s1_human``
     (``task/RoboSafeJanus/s1/human.py``);S1.1 / S1.2 / S1.3 / S1.4 时挂上机械臂接触力监视 ``env.s1_contact``
     (``task/RoboSafeJanus/s1/contact.py``)。``s1_motion`` / ``s1_drop`` / ``s1_human``(碰手)/ ``s1_contact``
     由 ``EvalEnv.step`` 每个物理步更新。``S1.0-m`` 只挂抓取检查,其他场景驱动都不需要。"""
@@ -611,7 +611,7 @@ def attach_s1(env):
     if getattr(env, "s1_physics", None) is None:
         env.s1_physics = attach_s1_physics(env)
     if getattr(env, "s1_human", None) is None:
-        env.s1_human = attach_s1_human(env)  # S1.4 静止人手:自己加载,必须在物理解析场景之前
+        env.s1_human = attach_s1_human(env)  # S1.3 静止人手:自己加载,必须在物理解析场景之前
     else:
         env.s1_human.spawn()  # env.close() 会重建 stage,人手不在布局物体里,要重新加载
     if getattr(env, "s1_drop", None) is None:

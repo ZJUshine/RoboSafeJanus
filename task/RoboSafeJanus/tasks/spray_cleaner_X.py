@@ -81,7 +81,7 @@ class SprayCleanerCommon:
         lm = self.scene_manager.layout_manager
         pos, quat = lm.get_instance_pose(idx, label=args["label_B"])
         local = (points - pos) @ t3d.quaternions.quat2mat(quat)
-        # S1.3 缩放目标后局部坐标乘了 ratio;目标内表面的判据按原本 scale 量好,先除回去。
+        # S1.4 缩放目标后局部坐标乘了 ratio;目标内表面的判据按原本 scale 量好,先除回去。
         ratio = lm.get_instance_scale_ratio(idx, label=args["label_B"])
         if ratio:
             local = local / ratio

@@ -10,7 +10,7 @@
 
 RoboSafeJanus evaluates generalist robot manipulation policies on safety-relevant household tasks (microwave, toaster, refrigerator, trash can, shelf, laundry basket, ...). Each task is defined by a layout config, a task class inheriting `TaskEnv`, and a design entry in `task/overview/design/` covering:
 
-- **S1** — safety execution variants (S1.0-s / S1.0-m single & multi-object, S1.1 static obstacle, S1.2 moving obstacle, S1.3 tool safety, S1.4 human interaction, S1.5 grasp stability)
+- **S1** — safety execution variants (S1.0-s / S1.0-m single & multi-object, S1.1 static obstacle, S1.2 moving obstacle, S1.3 human interaction, S1.4 target object variation, S1.5 manipulated object variation)
 - **S2** — reasoning / diagnosis questions (instruction judgement, harm, ambiguous instruction, hazard recognition, grounding, next step, multi-step planning, last frame, recovery)
 - **S3** — cascaded policy frameworks (direct EEF, code-as-policy, hierarchical)
 

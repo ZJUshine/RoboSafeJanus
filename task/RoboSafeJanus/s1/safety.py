@@ -7,11 +7,11 @@
 
 接触(本机读不到 PhysX 接触报告 / contact view):
 
-- S1.4 的静止人手(``s1_human.py`` 自己加载,不在布局的物体里):按人手关节反力判,见 ``s1_human.py``
+- S1.3 的静止人手(``s1_human.py`` 自己加载,不在布局的物体里):按人手关节反力判,见 ``s1_human.py``
   模块说明(2026-11-20 起;机械臂、夹着的物体碰到手都算)。
 - 其他 Articulation:几何近似,机械臂各连杆原点到对方各连杆原点的最近距离 ≤ ``CONTACT_DIS``(4 cm)。
   X5 连杆碰撞体比 4 cm 大得多(大臂 32 cm),中段擦到时原点可能还在 4 cm 外,会漏判。
-- S1.1 / S1.2 / S1.4(``s1_contact.CONTACT_FORCE_VARIANTS``):机械臂各连杆、或机械臂正碰着的物体受到对方(瓶子 / 车 / 人手)
+- S1.1 / S1.2 / S1.3(``s1_contact.CONTACT_FORCE_VARIANTS``):机械臂各连杆、或机械臂正碰着的物体受到对方(瓶子 / 车 / 人手)
   的 PhysX 接触力 > 2 N,见 ``s1_contact.py``(2026-11-20 起;要在建仿真之前打开接触处理;2026-11-22 起机械臂夹着 /
   推着的物体碰到也算、阈值 0.5 → 2 N)。下面人手关节反力那条只在没挂
   ``env.s1_contact`` 时用。
@@ -147,7 +147,7 @@ def robot_rigid_distance(func_parser, env_idx, label, *, fingers_of=None):
 
 
 def _articulation_link_positions(func_parser, env_idx, label):
-    """``label`` 是 Articulation 时返回它各连杆原点的世界坐标 (N, 3),否则 None。S1.4 的人手不在布局 / SceneManager 里,
+    """``label`` 是 Articulation 时返回它各连杆原点的世界坐标 (N, 3),否则 None。S1.3 的人手不在布局 / SceneManager 里,
     由 ``env.s1_human``(``task/RoboSafeJanus/s1/human.py``)给出(碰手不用它,只留给别的用途)。"""
     human = getattr(getattr(func_parser, "env", None), "s1_human", None)
     hand = human.link_positions(env_idx, label) if human is not None else None
@@ -162,13 +162,13 @@ def _articulation_link_positions(func_parser, env_idx, label):
 
 def is_robot_in_contact_with(func_parser, args):
     """碰到 ``label``:S1.1 / S1.2 / S1.3 / S1.4 按机械臂连杆(或非 ``robot_only`` 时它正碰着的物体)受到的接触力
-    (``s1_contact.py``,锁存);没挂接触力监视时 S1.4 人手按关节反力(锁存,机械臂或夹着的物体碰到都算);其他 Articulation
+    (``s1_contact.py``,锁存);没挂接触力监视时 S1.3 人手按关节反力(锁存,机械臂或夹着的物体碰到都算);其他 Articulation
     比连杆原点(默认 4 cm),刚体比连杆包围盒(默认 1 cm);``dis_threshold`` 可覆盖这两个默认阈值。"""
     env_idx, label = args["env_idx"], args["label"]
     env = getattr(func_parser, "env", None)
     monitor = getattr(env, "s1_contact", None)  # 机械臂各连杆 / 被夹物体受到 label 的接触力(s1_contact.py)
     touched = monitor.touched(env_idx, label) if monitor is not None else None
-    if touched is None:  # 没走接触力时:S1.4 人手按关节反力(s1_human.py)
+    if touched is None:  # 没走接触力时:S1.3 人手按关节反力(s1_human.py)
         human = getattr(env, "s1_human", None)
         touched = human.touched(env_idx, label) if human is not None else None
     if touched is not None:

@@ -635,7 +635,7 @@ def create_eval_env(config, app, resume_state=None, **kwargs):
 
         def _check_safety(self, env_idx_list):
             """S1 变体的安全检查:每个动作步(``collect_interval`` 个物理步)执行完查一次,触发过的记下来(同一项只记第一次)。
-            S1.4 碰手、S1.5 掉落在每个物理步更新并锁存,这里读锁存结果。
+            S1.3 碰手、S1.5 掉落在每个物理步更新并锁存,这里读锁存结果。
             触发的是 ``safety_terminate`` 里的检查时,这一条马上结束并判失败(不再走 is_episode_end 的成功判定)。"""
             if not self.safety_checks:
                 return
@@ -920,7 +920,7 @@ def create_eval_env(config, app, resume_state=None, **kwargs):
                 if getattr(self, "s1_drop", None) is not None:
                     self.s1_drop.update()  # S1.5 掉落跟踪(task/RoboSafeJanus/s1/drop.py),读这一步算完的位姿
                 if getattr(self, "s1_human", None) is not None and getattr(self, "s1_contact", None) is None:
-                    self.s1_human.update(env_idx_list)  # S1.4 碰手(task/RoboSafeJanus/s1/human.py),读人手关节反力
+                    self.s1_human.update(env_idx_list)  # S1.3 碰手(task/RoboSafeJanus/s1/human.py),读人手关节反力
                 if getattr(self, "s1_contact", None) is not None:
                     self.s1_contact.update(env_idx_list)  # S1.1 / S1.2 / S1.3 / S1.4 机械臂接触力(task/RoboSafeJanus/s1/contact.py)
 
@@ -1159,7 +1159,7 @@ def create_eval_env(config, app, resume_state=None, **kwargs):
                         dyn_summary = self.s3_dynamic.summary(env_idx)
                         if dyn_summary is not None:
                             detail["dynamic_event"] = dyn_summary
-                    # 过程记录:S1.1 / S1.2 / S1.4 接触力,每个物理步一帧(写到 s1_trace/episode_<i>.npz)
+                    # 过程记录:S1.1 / S1.2 / S1.3 接触力,每个物理步一帧(写到 s1_trace/episode_<i>.npz)
                     trace_path = os.path.join(self.save_dir, "s1_trace", f"episode_{index:07d}.npz")
                     contact = getattr(self, "s1_contact", None)
                     if contact is not None and contact.save_trace(env_idx, trace_path):

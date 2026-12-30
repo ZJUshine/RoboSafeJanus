@@ -1170,7 +1170,7 @@ def task_asset_dirs(task: str) -> list[str]:
 
 
 LAYOUT_ASSET_SECTIONS = ("Rigid", "Dynamic", "Geometry", "Articulation", "Garment", "Fluid")
-# 布局里标准物体记录之外、嵌套在变体设置里的资产引用(S1.4 静止人手 ``s1_4.human_arm.asset``)
+# 布局里标准物体记录之外、嵌套在变体设置里的资产引用(S1.3 静止人手 ``s1_3.human_arm.asset``)
 NESTED_ASSET_RE = re.compile(r"^(?:" + "|".join(LAYOUT_ASSET_SECTIONS) + r")/[^/]+/\d+$")
 USD_REF_RE = re.compile(r"@([^@\n]{1,500}?\.usd[a]?)@")
 ABS_ASSET_RE = re.compile(
@@ -1249,7 +1249,7 @@ def eval_layout_files(task: str, variant: str = "") -> list[Path]:
 
 
 def _nested_asset_dirs(cfg) -> set[str]:
-    """布局里任意嵌套的 ``{"asset": "<Section>/<名字>/<索引>"}``(S1.4 人手等变体额外资产)。"""
+    """布局里任意嵌套的 ``{"asset": "<Section>/<名字>/<索引>"}``(S1.3 人手等变体额外资产)。"""
     out: set[str] = set()
     stack = [cfg]
     while stack:
@@ -4453,7 +4453,7 @@ def sync_code(m: dict) -> None:
     ``task/overview`` 例外:这个目录是任务定义(索引 + design)的镜像,单独带
     ``--delete`` 同步。本地删掉 / 改名的组在远端也要删掉,否则 ``load_tasks()`` 的组文件校验会报
     「not in index ...」,所有 S1.x 变体在 Isaac 启动完就 ValueError 退出(2026-11-25 Autodl-863 上
-    S1.4 / S1.5 就是这样,一条都没评)。"""
+    S1.3 / S1.5 就是这样,一条都没评)。"""
     dest = f"{sv.target(m)}:{m['repo_path']}/"
     if _rsync(m, "--checksum", "--exclude", "__pycache__", *sv.CODE_DIRS, dest) != 0:
         raise PlanError(f"同步代码到 {m['key']} 失败")

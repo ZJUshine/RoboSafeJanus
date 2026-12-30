@@ -27,7 +27,7 @@ python scripts/internal/rsj_conventions.py <块...> [--group <组>] [--full]
 #   块:S1.0-m / S1.1 … S1.5 / S3.0-s / S3.0-m / S3.1 / consts
 ```
 
-它会统计所有自有任务每个字段的取值（如 S1.3 的 `force_threshold`、S1.5 的 `conditions`、`S1.0-m.mix`、S1.2 小车的
+它会统计所有自有任务每个字段的取值（如 S1.4 的 `force_threshold`、S1.5 的 `conditions`、`S1.0-m.mix`、S1.2 小车的
 `obj_height` / `speed`、S3.1 各模式的 `trigger` / `motion`），并列出和多数不一致的任务；`consts` 读代码常量。
 
 | 要的值 | 以哪里为准 |

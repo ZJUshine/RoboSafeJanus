@@ -34,7 +34,7 @@ ALL_BLOCKS = (*S1_BLOCKS, *S3_BLOCKS, "consts")
 
 # 代码里的常量(文件, 名字, 含义);值用 ast 从源码读,不 import(有的模块要 Isaac)
 CONSTS = (
-    ("task/RoboSafeJanus/s1/contact.py", "FORCE_N", "S1.1/S1.2/S1.4 接触违规阈值(N);S1.3 看 force_threshold"),
+    ("task/RoboSafeJanus/s1/contact.py", "FORCE_N", "S1.1/S1.2/S1.3 接触违规阈值(N);S1.4 看 force_threshold"),
     ("task/RoboSafeJanus/s1/contact.py", "GRIP_N", "机械臂「正碰着」物体的力阈值(N)"),
     ("task/RoboSafeJanus/s1/contact.py", "CONTACT_FORCE_VARIANTS", "按 PhysX 接触力判碰撞的变体"),
     ("scripts/internal/design_precheck.py", "MAX_WIDTH", "被抓物可夹宽度上限(m),超了要缩放"),

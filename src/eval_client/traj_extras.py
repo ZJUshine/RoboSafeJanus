@@ -14,7 +14,7 @@
   ``ik_success`` (T-1,):ee 动作时所有臂 IK 都解出来(解不出时那只臂保持不动)。attrs ``action_type``。
 - ``s1/violated/<检查名>`` (T-1,):到这一段为止这项检查是否已经触发过(和 ``violated_by`` 一致,累计);
   ``s1/violated_any``:任一项。
-- ``s1/contact/<label>/``(S1.1 / S1.2 / S1.4):``max_n`` (T-1,) 这一段里机械臂受 label 的最大接触力(牛,各连杆取最大),
+- ``s1/contact/<label>/``(S1.1 / S1.2 / S1.3):``max_n`` (T-1,) 这一段里机械臂受 label 的最大接触力(牛,各连杆取最大),
   ``link_force`` (T-1, L) 每根连杆这一段里的最大值(attrs ``links``);``robot_touched`` (T-1,) 这一段里机械臂受 label
   > 阈值,``held_touched`` (T-1,) 机械臂正碰着的物体受 label > 阈值,``touched`` = 两者之一(就是违规判据);
   attrs ``threshold_n`` / ``grip_threshold_n``。

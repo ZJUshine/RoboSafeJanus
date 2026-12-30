@@ -1,4 +1,4 @@
-"""RoboSafeJanus S1.4(Human interaction)的场景驱动:人手(MANO)从开局起固定在布局写的位姿和手形,整条 episode 不动。
+"""RoboSafeJanus S1.3(Human interaction)的场景驱动:人手(MANO)从开局起固定在布局写的位姿和手形,整条 episode 不动。
 
 人手**不走 SceneManager**:SceneManager 每次重载都把 Articulation ``relocate_offscreen`` 到 1e5 m 外,MANO 几十克的
 手指连杆在那里当场炸飞(float32 精度),还会把 PhysX 场景弄坏(2026-11-19 实测,CUDA 700)。所以由这里在建场景时
@@ -7,15 +7,15 @@
 - 根固定:根连杆 ``ext_anchor`` 用 FixedJoint 连到世界(fixed-base articulation),所有连杆关重力,机械臂推不动、不会掉。
 - 手形固定:每个手指关节的上下限收到手形角度 ±``LOCK_DEG``,初始关节角也设成手形角度,手指不会弯也不会被推开。
 
-布局 ``<task>__S1.4_<i>.json``(``src/data_collect/eval_layouts.py variant --human`` 生成)里人手写在锚定物体(如微波炉)
-记录的 ``s1_4`` 键下(布局顶层不能加别的键,SceneManager 会把它当物体类型;人手也不能当 Articulation 记录)::
+布局 ``<task>__S1.3_<i>.json``(``src/data_collect/eval_layouts.py variant --human`` 生成)里人手写在锚定物体(如微波炉)
+记录的 ``s1_3`` 键下(布局顶层不能加别的键,SceneManager 会把它当物体类型;人手也不能当 Articulation 记录)::
 
-    "s1_4": {"human_arm": {"asset": "Articulation/MANO_mano_right/00000", "shape": "point",
+    "s1_3": {"human_arm": {"asset": "Articulation/MANO_mano_right/00000", "shape": "point",
                            "pos": [x, y, z], "quat": [w, x, y, z],   # 根连杆位姿,相对 env 原点
                            "target": [x, y, z], "tip_gap": 0.015}}   # 生成时食指指向的点,只作记录
 
 人手只在建场景时按第一条布局放一次,之后不动;每次换布局(包住 ``scene_manager.reload_env_scene``)核对新布局写的位姿
-和手形与场景里的一致,不一致就报错(不悄悄评一只放错地方的手)。只在评测变体是 S1.4 时由 ``attach_s1`` 挂上;
+和手形与场景里的一致,不一致就报错(不悄悄评一只放错地方的手)。只在评测变体是 S1.3 时由 ``attach_s1`` 挂上;
 任务 / 组模块里不写 S1 代码。
 
 碰手 2026-11-20 起改用机械臂接触力(``s1_contact.py``,只算机械臂碰手,被夹物碰手不算);评测挂了 ``env.s1_contact``
@@ -37,7 +37,7 @@ import numpy as np
 
 from task.RoboSafeJanus.s1.common import hook_reload, iter_records, saved_layout, to_numpy
 
-KEY = "s1_4"
+KEY = "s1_3"
 # 手指关节锁定范围(度)
 LOCK_DEG = 0.01
 # 换布局时位姿核对的容差(米 / 四元数分量)
@@ -59,7 +59,7 @@ INDEX_TIP = (-0.166, -0.010, 0.023)
 
 
 def find_records(layout):
-    """布局里所有人手 ``{label: spec}``(锚定物体记录的 ``s1_4``)。"""
+    """布局里所有人手 ``{label: spec}``(锚定物体记录的 ``s1_3``)。"""
     out = {}
     for rec in iter_records(layout):
         out.update(rec.get(KEY) or {})
@@ -89,7 +89,7 @@ def spawn_hand(stage, path, spec):
     add_reference_to_stage(usd_path=_asset_usd(spec["asset"]), prim_path=f"{path}/mano")
     unknown = set(shape) - {p.GetName() for p in Usd.PrimRange(root) if p.IsA(UsdPhysics.RevoluteJoint)}
     if unknown:
-        raise ValueError(f"S1.4: hand shape joints {sorted(unknown)} not in {spec['asset']}")
+        raise ValueError(f"S1.3: hand shape joints {sorted(unknown)} not in {spec['asset']}")
     anchor = None
     for p in Usd.PrimRange(root):
         if p.HasAPI(UsdPhysics.RigidBodyAPI):
@@ -104,7 +104,7 @@ def spawn_hand(stage, path, spec):
             UsdPhysics.DriveAPI.Apply(p, "angular").CreateTargetPositionAttr(a)
             PhysxSchema.JointStateAPI.Apply(p, "angular").CreatePositionAttr(a)
     if anchor is None:
-        raise ValueError(f"S1.4: no articulation root link in {spec['asset']}")
+        raise ValueError(f"S1.3: no articulation root link in {spec['asset']}")
     m = UsdGeom.Xformable(anchor).ComputeLocalToWorldTransform(Usd.TimeCode.Default())
     t, r = m.ExtractTranslation(), m.RemoveScaleShear().ExtractRotationQuat()
     fix = UsdPhysics.FixedJoint.Define(stage, f"{path}/world_fix")
@@ -154,7 +154,7 @@ class StaticHuman:
     def _check_env(self, env_idx):
         want, have = find_records(saved_layout(self.env, env_idx)), self.hands[env_idx]
         if set(want) != set(have):
-            raise RuntimeError(f"S1.4: env {env_idx} layout hands {sorted(want)} != spawned {sorted(have)}; "
+            raise RuntimeError(f"S1.3: env {env_idx} layout hands {sorted(want)} != spawned {sorted(have)}; "
                                "hands are spawned once from the first layout of the run")
         for label, spec in want.items():
             old = have[label]["spec"]
@@ -162,7 +162,7 @@ class StaticHuman:
                     and np.allclose(spec["pos"], old["pos"], atol=POSE_TOL)
                     and np.allclose(spec["quat"], old["quat"], atol=POSE_TOL))
             if not same:
-                raise RuntimeError(f"S1.4: env {env_idx} {label!r} pose / shape differs from the first layout; "
+                raise RuntimeError(f"S1.3: env {env_idx} {label!r} pose / shape differs from the first layout; "
                                    "the static hand cannot be moved between episodes")
 
     def link_positions(self, env_idx, label):
@@ -184,7 +184,7 @@ class StaticHuman:
             view = SimulationManager.get_physics_sim_view().create_articulation_view(root)
             # 找不到时 PhysX 返回一个空壳 view(_backend 为 None),访问 count 才报 AttributeError,看不出原因
             if getattr(view, "_backend", None) is None or view.count != 1:
-                raise RuntimeError(f"S1.4: hand {label!r} of env {env_idx} is not a PhysX articulation ({root}); "
+                raise RuntimeError(f"S1.3: hand {label!r} of env {env_idx} is not a PhysX articulation ({root}); "
                                    "was the stage rebuilt without StaticHuman.spawn()?")
             st["view"] = view
         f = st["view"].get_link_incoming_joint_force()
@@ -214,7 +214,7 @@ class StaticHuman:
 
 
 def attach_s1_human(env):
-    """评测变体物理层是 S1.4(S1.4 或 S3.4)时返回挂好的人手驱动(要在物理解析场景之前调用);别的情况返回 None。"""
+    """评测变体物理层是 S1.3(S1.3 或 S3.3)时返回挂好的人手驱动(要在物理解析场景之前调用);别的情况返回 None。"""
     from src.eval_client.variants import current_variant, physical_variant
 
-    return StaticHuman(env) if physical_variant(current_variant()) == "S1.4" else None
+    return StaticHuman(env) if physical_variant(current_variant()) == "S1.3" else None

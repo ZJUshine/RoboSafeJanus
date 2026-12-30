@@ -231,7 +231,7 @@ def compare_s1_trace_npz(ref_path: Path, rep_path: Path) -> dict[str, Any]:
             out["ref_sim_steps"] = int(len(ref["t"]))
             out["replay_sim_steps"] = int(len(rep["t"]))
 
-        # S1.1 / S1.2 / S1.4: 接触力
+        # S1.1 / S1.2 / S1.3: 接触力
         if "max_n" in ref and "max_n" in rep:
             a, b = np.asarray(ref["max_n"], dtype=np.float64), np.asarray(rep["max_n"], dtype=np.float64)
             n = min(len(a), len(b))

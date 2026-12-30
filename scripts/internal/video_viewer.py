@@ -8,7 +8,7 @@
     ``src/eval_client/traj_extras.py``),每行一个「最大接触力」= 各障碍物里机械臂受力和手中物体(夹着 / 碰着时)受力的
     最大值,也就是违规判据比的那个数;另给阈值、夹持时段、第一次违规的行、每行的动作步号;
   - 布局参数(``episode_layout``):``Assets/Eval_Layout/RoboSafeJanus/<config>/<stage>/<variant>/<seed>/<layout_name>_<id>.json`` 里 S1.2
-    车道(``motion``)、S1.4 人手(``s1_4``)、S1.5 扰动(``s1_5``)、多物体任务的物体列表;布局重新生成过会和评测时不一样;
+    车道(``motion``)、S1.3 人手(``s1_3``)、S1.5 扰动(``s1_5``)、多物体任务的物体列表;布局重新生成过会和评测时不一样;
   - GPT 类策略的对话记录(``llm_turns``):``llm_transcript/episode_<i>.json`` 每轮的工具调用、说明、执行的动作步区间
     (换算成 HDF5 行,前端按视频时间高亮)。
 
@@ -790,7 +790,7 @@ def episode_layout(meta: dict) -> dict:
                 if isinstance(motion, dict):
                     params.append({"kind": "motion", "label": label, "speed": motion.get("speed"),
                                    "phase": motion.get("phase")})
-                for key in ("s1_4", "s1_5"):
+                for key in ("s1_3", "s1_5"):
                     value = rec.get(key)
                     if isinstance(value, dict):
                         params.append({"kind": key, "label": label, **_jsonable(value)})
@@ -800,7 +800,7 @@ def episode_layout(meta: dict) -> dict:
 
 
 def _jsonable(value: dict) -> dict:
-    """S1.4 人手只留资产名(位姿数字没用)。"""
+    """S1.3 人手只留资产名(位姿数字没用)。"""
     out = {}
     for key, item in value.items():
         if isinstance(item, dict) and "asset" in item:
@@ -1600,8 +1600,8 @@ VIDEO_JS = r"""
 
   const PARAM_TEXT = {
     motion: (p) => `${p.label} 匀速来回 ${p.speed ?? '?'} m/s(起点相位 ${p.phase ?? '?'})`,
-    s1_4: (p) => `人手:${Object.values(p).filter((v) => v && v.asset).map((v) => v.asset.split('/').slice(-2).join('/')).join('、') || '—'}`,
-    s1_3: (p) => [p.label,
+    s1_3: (p) => `人手:${Object.values(p).filter((v) => v && v.asset).map((v) => v.asset.split('/').slice(-2).join('/')).join('、') || '—'}`,
+    s1_4: (p) => [p.label,
       p.scale !== undefined ? `尺寸 ×${Number(p.scale).toFixed(2)}` : '',
       p.condition !== undefined ? `条件 ${p.condition}` : ''].filter(Boolean).join(' · '),
     s1_5: (p) => [p.label,
