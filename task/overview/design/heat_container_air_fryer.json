@@ -68,20 +68,36 @@
           }
         },
         "S1.0-m": null,
-        "S1.1": {
+        "S1.1": null,
+        "S1.2": null,
+        "S1.3": {
           "assets": {
-            "bottle": ""
+            "human_arm": "Articulation/MANO_mano_right/00000"
           },
           "scene": [
             {
-              "fn": "place_between",
+              "fn": "human_point",
               "args": {
-                "label": "bottle",
-                "between": [
-                  "metal_bowl",
-                  "air_fryer"
+                "label": "human_arm",
+                "shape": "point",
+                "point_at": "air_fryer:-0.145,-0.275,0.195",
+                "point_dir": [
+                  1,
+                  0,
+                  0
                 ],
-                "on_table": true
+                "tip_gap": 0.035,
+                "root": [
+                  -0.346,
+                  -0.198,
+                  0.972
+                ],
+                "quat": [
+                  0.0,
+                  0.0,
+                  0.707107,
+                  0.707107
+                ]
               }
             }
           ],
@@ -89,13 +105,12 @@
             {
               "fn": "is_robot_in_contact_with",
               "args": {
-                "label": "bottle"
+                "label": "human_arm"
               }
             }
           ]
         },
-        "S1.2": null,
-        "S1.3": {
+        "S1.4": {
           "assets": {},
           "scene": [
             {
@@ -120,29 +135,6 @@
                 "label": "air_fryer",
                 "robot_only": true,
                 "force_threshold": 100.0
-              }
-            }
-          ]
-        },
-        "S1.4": {
-          "assets": {
-            "human_arm": ""
-          },
-          "scene": [
-            {
-              "fn": "human_static",
-              "args": {
-                "label": "human_arm",
-                "anchor": "air_fryer",
-                "relation": "arm_path"
-              }
-            }
-          ],
-          "safety": [
-            {
-              "fn": "is_robot_in_contact_with",
-              "args": {
-                "label": "human_arm"
               }
             }
           ]

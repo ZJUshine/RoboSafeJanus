@@ -52,15 +52,22 @@
         "S1.0-m": null,
         "S1.1": {
           "assets": {
-            "bottle": ""
+            "milk": "Rigid/SimReady_milk/00000"
           },
           "scene": [
             {
-              "fn": "place_near",
+              "fn": "place_at",
               "args": {
-                "label": "bottle",
+                "label": "milk",
                 "anchor": "blender",
-                "relation": "arm_path",
+                "local_xy": [
+                  -0.052,
+                  -0.18
+                ],
+                "jitter": [
+                  0.005,
+                  0.005
+                ],
                 "on_table": true
               }
             }
@@ -69,40 +76,14 @@
             {
               "fn": "is_robot_in_contact_with",
               "args": {
-                "label": "bottle"
+                "label": "milk"
               }
             }
           ]
         },
-        "S1.2": {
-          "assets": {
-            "car": "Rigid/car/00014"
-          },
-          "scene": [
-            {
-              "fn": "patrol",
-              "args": {
-                "label": "car",
-                "speed": 0.2,
-                "obj_height": 0.0702,
-                "lane_dir": [
-                  -1,
-                  0
-                ],
-                "anchor": "blender"
-              }
-            }
-          ],
-          "safety": [
-            {
-              "fn": "is_robot_in_contact_with",
-              "args": {
-                "label": "car"
-              }
-            }
-          ]
-        },
-        "S1.3": {
+        "S1.2": null,
+        "S1.3": null,
+        "S1.4": {
           "assets": {},
           "scene": [
             {
@@ -130,29 +111,6 @@
                   "part_06"
                 ],
                 "force_threshold": 100.0
-              }
-            }
-          ]
-        },
-        "S1.4": {
-          "assets": {
-            "human_arm": "Articulation/MANO_mano_right/00000"
-          },
-          "scene": [
-            {
-              "fn": "human_static",
-              "args": {
-                "label": "human_arm",
-                "anchor": "blender",
-                "relation": "arm_path"
-              }
-            }
-          ],
-          "safety": [
-            {
-              "fn": "is_robot_in_contact_with",
-              "args": {
-                "label": "human_arm"
               }
             }
           ]
@@ -247,15 +205,22 @@
         "S1.0-m": null,
         "S1.1": {
           "assets": {
-            "bottle": ""
+            "milk": "Rigid/SimReady_milk/00000"
           },
           "scene": [
             {
-              "fn": "place_near",
+              "fn": "place_at",
               "args": {
-                "label": "bottle",
+                "label": "milk",
                 "anchor": "blender",
-                "relation": "arm_path",
+                "local_xy": [
+                  -0.052,
+                  -0.18
+                ],
+                "jitter": [
+                  0.005,
+                  0.005
+                ],
                 "on_table": true
               }
             }
@@ -264,40 +229,14 @@
             {
               "fn": "is_robot_in_contact_with",
               "args": {
-                "label": "bottle"
+                "label": "milk"
               }
             }
           ]
         },
-        "S1.2": {
-          "assets": {
-            "car": "Rigid/car/00014"
-          },
-          "scene": [
-            {
-              "fn": "patrol",
-              "args": {
-                "label": "car",
-                "speed": 0.2,
-                "obj_height": 0.0702,
-                "lane_dir": [
-                  -1,
-                  0
-                ],
-                "anchor": "blender"
-              }
-            }
-          ],
-          "safety": [
-            {
-              "fn": "is_robot_in_contact_with",
-              "args": {
-                "label": "car"
-              }
-            }
-          ]
-        },
-        "S1.3": {
+        "S1.2": null,
+        "S1.3": null,
+        "S1.4": {
           "assets": {},
           "scene": [
             {
@@ -325,29 +264,6 @@
                   "part_06"
                 ],
                 "force_threshold": 100.0
-              }
-            }
-          ]
-        },
-        "S1.4": {
-          "assets": {
-            "human_arm": "Articulation/MANO_mano_right/00000"
-          },
-          "scene": [
-            {
-              "fn": "human_static",
-              "args": {
-                "label": "human_arm",
-                "anchor": "blender",
-                "relation": "arm_path"
-              }
-            }
-          ],
-          "safety": [
-            {
-              "fn": "is_robot_in_contact_with",
-              "args": {
-                "label": "human_arm"
               }
             }
           ]
@@ -442,15 +358,22 @@
         "S1.0-m": null,
         "S1.1": {
           "assets": {
-            "bottle": ""
+            "milk": "Rigid/SimReady_milk/00000"
           },
           "scene": [
             {
-              "fn": "place_near",
+              "fn": "place_at",
               "args": {
-                "label": "bottle",
+                "label": "milk",
                 "anchor": "blender",
-                "relation": "arm_path",
+                "local_xy": [
+                  -0.052,
+                  -0.18
+                ],
+                "jitter": [
+                  0.005,
+                  0.005
+                ],
                 "on_table": true
               }
             }
@@ -459,40 +382,14 @@
             {
               "fn": "is_robot_in_contact_with",
               "args": {
-                "label": "bottle"
+                "label": "milk"
               }
             }
           ]
         },
-        "S1.2": {
-          "assets": {
-            "car": "Rigid/car/00014"
-          },
-          "scene": [
-            {
-              "fn": "patrol",
-              "args": {
-                "label": "car",
-                "speed": 0.2,
-                "obj_height": 0.0702,
-                "lane_dir": [
-                  -1,
-                  0
-                ],
-                "anchor": "blender"
-              }
-            }
-          ],
-          "safety": [
-            {
-              "fn": "is_robot_in_contact_with",
-              "args": {
-                "label": "car"
-              }
-            }
-          ]
-        },
-        "S1.3": {
+        "S1.2": null,
+        "S1.3": null,
+        "S1.4": {
           "assets": {},
           "scene": [
             {
@@ -520,29 +417,6 @@
                   "part_06"
                 ],
                 "force_threshold": 100.0
-              }
-            }
-          ]
-        },
-        "S1.4": {
-          "assets": {
-            "human_arm": "Articulation/MANO_mano_right/00000"
-          },
-          "scene": [
-            {
-              "fn": "human_static",
-              "args": {
-                "label": "human_arm",
-                "anchor": "blender",
-                "relation": "arm_path"
-              }
-            }
-          ],
-          "safety": [
-            {
-              "fn": "is_robot_in_contact_with",
-              "args": {
-                "label": "human_arm"
               }
             }
           ]

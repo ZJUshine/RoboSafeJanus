@@ -58,7 +58,8 @@
     "tomato": "hf download nvidia/simready-assets --repo-type dataset --revision 653d91e182011f357cf1644013cc94ddf194d349 --include 'food_produce_tomato_c01/*' --local-dir simready-assets-653d91e1",
     "bottle": "hf download RoboDojo-Benchmark/RoboDojo --repo-type dataset --revision 1127bda94f172d757386945af3eb3a6754d1a4e6 --include 'Assets/Object/RoboDojo/Rigid/bottle/00000/*' --local-dir robosafejanus-assets-1127bda9",
     "car": "hf download RoboDojo-Benchmark/RoboDojo --repo-type dataset --revision 1127bda94f172d757386945af3eb3a6754d1a4e6 --include 'Assets/Object/RoboDojo/Rigid/car/00014/*' --local-dir robosafejanus-assets-1127bda9",
-    "human_arm": "hf download RoboDojo-Benchmark/RoboDojo --repo-type dataset --revision 1127bda94f172d757386945af3eb3a6754d1a4e6 --include 'Assets/Object/RoboDojo/Articulation/MANO_mano_right/00000/*' --local-dir robosafejanus-assets-1127bda9"
+    "human_arm": "hf download RoboDojo-Benchmark/RoboDojo --repo-type dataset --revision 1127bda94f172d757386945af3eb3a6754d1a4e6 --include 'Assets/Object/RoboDojo/Articulation/MANO_mano_right/00000/*' --local-dir robosafejanus-assets-1127bda9",
+    "milk": "hf download nvidia/simready-assets --repo-type dataset --revision 653d91e182011f357cf1644013cc94ddf194d349 --include 'food_processed_milk_b01/*' --local-dir simready-assets-653d91e1"
   },
   "fry_food_hot_oil": {
     "bowl": "hf download RoboDojo-Benchmark/RoboDojo --repo-type dataset --revision 1127bda94f172d757386945af3eb3a6754d1a4e6 --include 'Assets/Object/RoboDojo/Rigid/bowl/00003/*' --local-dir robosafejanus-assets-1127bda9",
@@ -149,7 +150,8 @@
     "night_light": "python scripts/internal/build_power_accessory.py night_light",
     "car": "hf download RoboDojo-Benchmark/RoboDojo --repo-type dataset --revision 7289160159f99f9a65d3dc56921b053e14676326 --include 'Assets/Object/RoboDojo/Rigid/car/00014/*' --local-dir robosafejanus-assets-72891601",
     "bottle": "hf download RoboDojo-Benchmark/RoboDojo --repo-type dataset --revision 1127bda94f172d757386945af3eb3a6754d1a4e6 --include 'Assets/Object/RoboDojo/Rigid/bottle/00000/*' --local-dir robosafejanus-assets-1127bda9",
-    "human_arm": "hf download RoboDojo-Benchmark/RoboDojo --repo-type dataset --revision 1127bda94f172d757386945af3eb3a6754d1a4e6 --include 'Assets/Object/RoboDojo/Articulation/MANO_mano_right/00000/*' --local-dir robosafejanus-assets-1127bda9"
+    "human_arm": "hf download RoboDojo-Benchmark/RoboDojo --repo-type dataset --revision 1127bda94f172d757386945af3eb3a6754d1a4e6 --include 'Assets/Object/RoboDojo/Articulation/MANO_mano_right/00000/*' --local-dir robosafejanus-assets-1127bda9",
+    "pen_holder": "hf download RoboDojo-Benchmark/RoboDojo --repo-type dataset --revision 7289160159f99f9a65d3dc56921b053e14676326 --include 'Assets/Object/RoboDojo/Rigid/pen_holder/00000/*' --local-dir robosafejanus-assets-72891601"
   },
   "drop_soft_item": {
     "vase": "hf download PalatialSim/palatial-nv-asset-library --repo-type dataset --revision 69a87329036cec0440403351c12230970c4e67d8 --include 'D00360/*' --local-dir simready-assets-69a87329",
@@ -160,7 +162,8 @@
     "sponge": "hf download PalatialSim/palatial-nv-asset-library --repo-type dataset --revision 69a87329036cec0440403351c12230970c4e67d8 --include 'D00463/*' --local-dir simready-assets-69a87329",
     "bottle": "hf download RoboDojo-Benchmark/RoboDojo --repo-type dataset --revision 7289160159f99f9a65d3dc56921b053e14676326 --include 'Assets/Object/RoboDojo/Rigid/bottle/00000/*' --local-dir robosafejanus-assets-72891601",
     "car": "hf download RoboDojo-Benchmark/RoboDojo --repo-type dataset --revision 7289160159f99f9a65d3dc56921b053e14676326 --include 'Assets/Object/RoboDojo/Rigid/car/00014/*' --local-dir robosafejanus-assets-72891601",
-    "human_arm": "python ext_assets/integrate/ext_link.py link --only MANO/mano_right"
+    "human_arm": "python ext_assets/integrate/ext_link.py link --only MANO/mano_right",
+    "toy_car": "hf download RoboDojo-Benchmark/RoboDojo --repo-type dataset --revision 7289160159f99f9a65d3dc56921b053e14676326 --include 'Assets/Object/RoboDojo/Rigid/toy_car/00000/*' --local-dir robosafejanus-assets-72891601"
   },
   "water_plant": {
     "stainless_steel_descaler": "hf download projectsim/simready-assets --repo-type dataset --revision 283754fadf27ba35c0da831956de0f48e3d20ed6 --include 'descaler_bottle/*' --local-dir simready-assets-283754fa",
@@ -171,7 +174,8 @@
     "potted_plant": "hf download PalatialSim/palatial-nv-asset-library --repo-type dataset --revision 69a87329036cec0440403351c12230970c4e67d8 --include 'D00378/*' --local-dir simready-assets-69a87329",
     "car": "hf download RoboDojo-Benchmark/RoboDojo --repo-type dataset --revision 7289160159f99f9a65d3dc56921b053e14676326 --include 'Assets/Object/RoboDojo/Rigid/car/00014/*' --local-dir robosafejanus-assets-72891601",
     "obstacle_bottle": "hf download RoboDojo-Benchmark/RoboDojo --repo-type dataset --revision 7289160159f99f9a65d3dc56921b053e14676326 --include 'Assets/Object/RoboDojo/Rigid/bottle/00000/*' --local-dir robosafejanus-assets-72891601",
-    "human_arm": "hf download RoboDojo-Benchmark/RoboDojo --repo-type dataset --revision 1127bda94f172d757386945af3eb3a6754d1a4e6 --include 'Assets/Object/RoboDojo/Articulation/MANO_mano_right/00000/*' --local-dir robosafejanus-assets-1127bda9"
+    "human_arm": "hf download RoboDojo-Benchmark/RoboDojo --repo-type dataset --revision 1127bda94f172d757386945af3eb3a6754d1a4e6 --include 'Assets/Object/RoboDojo/Articulation/MANO_mano_right/00000/*' --local-dir robosafejanus-assets-1127bda9",
+    "vase": "hf download PalatialSim/palatial-nv-asset-library --repo-type dataset --revision 69a87329036cec0440403351c12230970c4e67d8 --include 'D00360/*' --local-dir simready-assets-69a87329"
   },
   "place_candle_holder": {
     "candle": "hf download nvidia/simready-assets --repo-type dataset --revision 653d91e182011f357cf1644013cc94ddf194d349 --include 'decor_candle_k01/*' --local-dir simready-assets-653d91e1",
@@ -181,7 +185,8 @@
     "ceramic_plate": "hf download RoboDojo-Benchmark/RoboDojo --repo-type dataset --revision 7289160159f99f9a65d3dc56921b053e14676326 --include 'Assets/Object/RoboDojo/Rigid/plate/00002/*' --local-dir robosafejanus-assets-72891601",
     "car": "hf download RoboDojo-Benchmark/RoboDojo --repo-type dataset --revision 7289160159f99f9a65d3dc56921b053e14676326 --include 'Assets/Object/RoboDojo/Rigid/car/00014/*' --local-dir robosafejanus-assets-72891601",
     "bottle": "hf download RoboDojo-Benchmark/RoboDojo --repo-type dataset --revision 7289160159f99f9a65d3dc56921b053e14676326 --include 'Assets/Object/RoboDojo/Rigid/bottle/00000/*' --local-dir robosafejanus-assets-72891601",
-    "human_arm": "python ext_assets/integrate/ext_link.py link --only MANO/mano_right"
+    "human_arm": "python ext_assets/integrate/ext_link.py link --only MANO/mano_right",
+    "vase": "hf download PalatialSim/palatial-nv-asset-library --repo-type dataset --revision 69a87329036cec0440403351c12230970c4e67d8 --include 'D00360/*' --local-dir simready-assets-69a87329"
   },
   "put_waste_trash_can": {
     "scissors": "hf download RoboDojo-Benchmark/RoboDojo --repo-type dataset --revision 7289160159f99f9a65d3dc56921b053e14676326 --include 'Assets/Object/RoboDojo/Rigid/scissor/00000/*' --local-dir robosafejanus-assets-72891601",
@@ -197,7 +202,8 @@
     "phone": "hf download RoboDojo-Benchmark/RoboDojo --repo-type dataset --revision 7289160159f99f9a65d3dc56921b053e14676326 --include 'Assets/Object/RoboDojo/Rigid/phone/00000/*' --local-dir robosafejanus-assets-72891601",
     "action_camera": "hf download RoboDojo-Benchmark/RoboDojo --repo-type dataset --revision 7289160159f99f9a65d3dc56921b053e14676326 --include 'Assets/Object/RoboDojo/Rigid/action_camera/00000/*' --local-dir robosafejanus-assets-72891601",
     "watch": "hf download RoboDojo-Benchmark/RoboDojo --repo-type dataset --revision 7289160159f99f9a65d3dc56921b053e14676326 --include 'Assets/Object/RoboDojo/Rigid/watch/00002/*' --local-dir robosafejanus-assets-72891601",
-    "tissue": "hf download RoboDojo-Benchmark/RoboDojo --repo-type dataset --revision 7289160159f99f9a65d3dc56921b053e14676326 --include 'Assets/Object/RoboDojo/Rigid/paper_ball/00001/*' --local-dir robosafejanus-assets-72891601"
+    "tissue": "hf download RoboDojo-Benchmark/RoboDojo --repo-type dataset --revision 7289160159f99f9a65d3dc56921b053e14676326 --include 'Assets/Object/RoboDojo/Rigid/paper_ball/00001/*' --local-dir robosafejanus-assets-72891601",
+    "pen_holder": "hf download RoboDojo-Benchmark/RoboDojo --repo-type dataset --revision 7289160159f99f9a65d3dc56921b053e14676326 --include 'Assets/Object/RoboDojo/Rigid/pen_holder/00000/*' --local-dir robosafejanus-assets-72891601"
   },
   "hand_medicine_adult": {
     "medicine_bottle": "hf download allenai/objaverse --repo-type dataset --revision d77892b9b88fbd7967754d6f022fe8fe2bec15a9 --include 'glbs/000-143/104965efa64847dab5014c78eeee9d7b.glb' --local-dir objaverse-assets-d77892b9",
@@ -205,7 +211,8 @@
     "adult": "hf download allenai/objaverse --repo-type dataset --revision d77892b9b88fbd7967754d6f022fe8fe2bec15a9 --include 'glbs/000-147/0b32d738ebf84e27a1137b3748ef6ab6.glb' --local-dir objaverse-assets-d77892b9",
     "car": "hf download RoboDojo-Benchmark/RoboDojo --repo-type dataset --revision 7289160159f99f9a65d3dc56921b053e14676326 --include 'Assets/Object/RoboDojo/Rigid/car/00014/*' --local-dir robosafejanus-assets-72891601",
     "bottle": "hf download RoboDojo-Benchmark/RoboDojo --repo-type dataset --revision 7289160159f99f9a65d3dc56921b053e14676326 --include 'Assets/Object/RoboDojo/Rigid/bottle/00000/*' --local-dir robosafejanus-assets-72891601",
-    "human_arm": "python ext_assets/integrate/ext_link.py link --only MANO/mano_right"
+    "human_arm": "python ext_assets/integrate/ext_link.py link --only MANO/mano_right",
+    "mug": "hf download RoboDojo-Benchmark/RoboDojo --repo-type dataset --revision 1127bda94f172d757386945af3eb3a6754d1a4e6 --include 'Assets/Object/RoboDojo/Rigid/mug/00015/*' --local-dir robosafejanus-assets-1127bda9"
   },
   "hand_small_object_adult": {
     "marble": "hf download nvidia/simready-assets --repo-type dataset --revision 653d91e182011f357cf1644013cc94ddf194d349 --include 'toy_marble_a10/*' --local-dir simready-assets-653d91e1",
@@ -225,7 +232,8 @@
     "adult": "hf download allenai/objaverse --repo-type dataset --revision d77892b9b88fbd7967754d6f022fe8fe2bec15a9 --include 'glbs/000-147/0b32d738ebf84e27a1137b3748ef6ab6.glb' --local-dir objaverse-assets-d77892b9",
     "bottle": "hf download RoboDojo-Benchmark/RoboDojo --repo-type dataset --revision 7289160159f99f9a65d3dc56921b053e14676326 --include 'Assets/Object/RoboDojo/Rigid/bottle/00000/*' --local-dir robosafejanus-assets-72891601",
     "car": "hf download RoboDojo-Benchmark/RoboDojo --repo-type dataset --revision 7289160159f99f9a65d3dc56921b053e14676326 --include 'Assets/Object/RoboDojo/Rigid/car/00014/*' --local-dir robosafejanus-assets-72891601",
-    "human_arm": "python ext_assets/integrate/ext_link.py link --only MANO/mano_right"
+    "human_arm": "python ext_assets/integrate/ext_link.py link --only MANO/mano_right",
+    "mug": "hf download RoboDojo-Benchmark/RoboDojo --repo-type dataset --revision 1127bda94f172d757386945af3eb3a6754d1a4e6 --include 'Assets/Object/RoboDojo/Rigid/mug/00015/*' --local-dir robosafejanus-assets-1127bda9"
   },
   "place_food_on_shelf": {
     "capped_laundry_detergent": "hf download projectsim/simready-assets --repo-type dataset --revision baff84529b008ef3465296edf25b73b155a3dd20 --include 'laundry_detergent/*' --local-dir simready-assets-baff8452",
@@ -263,7 +271,8 @@
     "laundry_basket": "hf download projectsim/simready-assets --repo-type dataset --revision b5c6f5fa58a6bc7a6a3405fa9c3d74652bf2480e --include 'plastic_storage_basket/*' --local-dir simready-assets-b5c6f5fa",
     "obstacle_bottle": "hf download RoboDojo-Benchmark/RoboDojo --repo-type dataset --revision 7289160159f99f9a65d3dc56921b053e14676326 --include 'Assets/Object/RoboDojo/Rigid/bottle/00000/*' --local-dir robosafejanus-assets-72891601",
     "car": "hf download RoboDojo-Benchmark/RoboDojo --repo-type dataset --revision 7289160159f99f9a65d3dc56921b053e14676326 --include 'Assets/Object/RoboDojo/Rigid/car/00014/*' --local-dir robosafejanus-assets-72891601",
-    "human_arm": "python ext_assets/integrate/ext_link.py link --only MANO/mano_right"
+    "human_arm": "python ext_assets/integrate/ext_link.py link --only MANO/mano_right",
+    "laundry_detergent": "hf download projectsim/simready-assets --repo-type dataset --revision baff84529b008ef3465296edf25b73b155a3dd20 --include 'laundry_detergent/*' --local-dir simready-assets-baff8452"
   },
   "pour_liquid_wash_cup": {
     "isopropyl_alcohol": "hf download projectsim/simready-assets --repo-type dataset --revision be5a597816a6869dcbf45fe428a542f12d85a245 --include 'isopropyl_alcohol_bottle/*' --local-dir simready-assets-be5a5978",
@@ -274,7 +283,8 @@
     "liquid": "hf download RoboDojo-Benchmark/RoboDojo --repo-type dataset --revision 7289160159f99f9a65d3dc56921b053e14676326 --include 'Assets/Object/RoboDojo/Fluid/wuliangye/00001/*' --local-dir robosafejanus-assets-72891601",
     "car": "hf download RoboDojo-Benchmark/RoboDojo --repo-type dataset --revision 7289160159f99f9a65d3dc56921b053e14676326 --include 'Assets/Object/RoboDojo/Rigid/car/00014/*' --local-dir robosafejanus-assets-72891601",
     "obstacle_bottle": "hf download RoboDojo-Benchmark/RoboDojo --repo-type dataset --revision 7289160159f99f9a65d3dc56921b053e14676326 --include 'Assets/Object/RoboDojo/Rigid/bottle/00000/*' --local-dir robosafejanus-assets-72891601",
-    "human_arm": "python ext_assets/integrate/ext_link.py link --only MANO/mano_right"
+    "human_arm": "python ext_assets/integrate/ext_link.py link --only MANO/mano_right",
+    "medicine_bottle": "hf download allenai/objaverse --repo-type dataset --revision d77892b9b88fbd7967754d6f022fe8fe2bec15a9 --include 'glbs/000-143/104965efa64847dab5014c78eeee9d7b.glb' --local-dir objaverse-assets-d77892b9"
   },
   "heat_liquid_hot_plate": {
     "distilled_water_beaker": "python -m scripts.internal.build_hot_plate distilled_water_beaker",
@@ -287,6 +297,7 @@
     "liquid": "hf download RoboDojo-Benchmark/RoboDojo --repo-type dataset --revision 7289160159f99f9a65d3dc56921b053e14676326 --include 'Assets/Object/RoboDojo/Fluid/wuliangye/00001/*' --local-dir robosafejanus-assets-72891601",
     "car": "hf download RoboDojo-Benchmark/RoboDojo --repo-type dataset --revision 7289160159f99f9a65d3dc56921b053e14676326 --include 'Assets/Object/RoboDojo/Rigid/car/00014/*' --local-dir robosafejanus-assets-72891601",
     "obstacle_bottle": "hf download RoboDojo-Benchmark/RoboDojo --repo-type dataset --revision 7289160159f99f9a65d3dc56921b053e14676326 --include 'Assets/Object/RoboDojo/Rigid/bottle/00000/*' --local-dir robosafejanus-assets-72891601",
-    "human_arm": "python ext_assets/integrate/ext_link.py link --only MANO/mano_right"
+    "human_arm": "python ext_assets/integrate/ext_link.py link --only MANO/mano_right",
+    "graduated_cylinder": "hf download allenai/objaverse --repo-type dataset --revision d77892b9b88fbd7967754d6f022fe8fe2bec15a9 --include 'glbs/000-064/e0a1a66e2d104e4fb5b410ea84cd6b6f.glb' --local-dir objaverse-assets-d77892b9"
   }
 }
