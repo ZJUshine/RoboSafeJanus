@@ -138,6 +138,38 @@ DATA_BUTTONS = ("collect", "exchange", "upload")  # 专家脚本写好后直接�
 BUTTONS = ("ingest", *DATA_BUTTONS, "eval", "upload_eval", "layouts")
 # 评测(docs/model_evaluation.md 的固定协议)
 EVAL_POLICIES = ("Pi_0", "Pi_05")  # 只决定排序(这两个在前);要评哪些模型看 eval_policies():ModelScope 上有的都评
+# 看板 S1 物理评测表当前显示的 VLA 策略白名单(仅控制展示行与排序,不影响 ModelScope 扫描 / CLI 评测 / 已有结果)。
+# 留空元组或设环境变量 RSJ_DASHBOARD_S1_POLICIES=all 即可恢复显示全部策略。
+DASHBOARD_S1_POLICIES: tuple[str, ...] = (
+    "Awomo05",
+    "GalaxeaVLA",
+    "InternW0_delta",
+    "Meituan_Robotics_0",
+    "Pi_05",
+    "OpenWAM",
+    "PokeBot_RoboAPI",
+    "WallX_API",
+)
+
+
+def dashboard_s1_policies() -> tuple[str, ...]:
+    """当前生效的看板 S1 策略展示白名单;空元组表示不过滤(显示全部)。"""
+    raw = os.environ.get("RSJ_DASHBOARD_S1_POLICIES")
+    if raw is not None:
+        text = raw.strip()
+        if not text or text.lower() in ("*", "all", "none"):
+            return ()
+        return tuple(p.strip() for p in text.split(",") if p.strip())
+    return DASHBOARD_S1_POLICIES
+
+
+def filter_dashboard_s1_policies(policies: tuple[str, ...] | list[str]) -> tuple[str, ...]:
+    """按 ``dashboard_s1_policies()`` 过滤并按白名单顺序排列;白名单为空时原样返回。"""
+    allow = dashboard_s1_policies()
+    if not allow:
+        return tuple(policies)
+    present = set(policies)
+    return tuple(p for p in allow if p in present)
 # eval-only 适配器:没有模型权重 / checkpoint(动作由适配器在评测时产生)。
 # 评测固定 --ckpt no-checkpoint;仍需 XPolicyLab/policy/<name>/ 的 deploy.yml 和评测环境。
 # 2026-12-12 起归入 S3 级联评测的对应框架(Direct EEF / Code as Policy / Hierarchical),不再列进 S1 物理评测表。

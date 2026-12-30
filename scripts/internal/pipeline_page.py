@@ -400,6 +400,183 @@ def _physics_audit(group: str) -> dict | None:
 
 
 SCENE_CHECK_DIR = rp.ROOT / "data" / "scene_check"
+EVAL_LAYOUT_PREVIEW_DIR = rp.ROOT / "data" / "eval_layout_previews"
+EVAL_LAYOUT_DIR = rp.ROOT / "Assets" / "Eval_Layout" / "RoboSafeJanus"
+
+
+def _s1_variant_layout_files(task: str, variant: str, env_cfg: str = "arx_x5", seed: int = 0) -> list[tuple[int, Path]]:
+    """返回任务在 ``Assets/Eval_Layout/RoboSafeJanus/<env_cfg>/S1/<variant>/<seed>/`` 下的布局列表 ``[(idx, path)]``。"""
+    d = EVAL_LAYOUT_DIR / env_cfg / "S1" / variant / str(seed)
+    if not d.is_dir():
+        return []
+    pat = re.compile(rf"^{re.escape(task)}_(\d+)\.json$")
+    items: list[tuple[int, Path]] = []
+    for p in d.iterdir():
+        if not p.is_file():
+            continue
+        m = pat.match(p.name)
+        if m:
+            items.append((int(m.group(1)), p))
+    items.sort(key=lambda x: x[0])
+    return items
+
+
+def _summarize_eval_layout_json(layout: dict) -> tuple[list[dict], dict]:
+    """从布局 JSON 中提取物体列表与 S1.2/S1.3/S1.4/S1.5 变体参数。"""
+    objects: list[dict] = []
+    vinfo: dict = {}
+    for obj_type in ("Articulation", "Rigid", "Geometry", "Dynamic", "Fluid"):
+        bucket = layout.get(obj_type) or {}
+        if not isinstance(bucket, dict):
+            continue
+        for cat, recs in bucket.items():
+            if not isinstance(recs, list):
+                continue
+            for rec in recs:
+                if not isinstance(rec, dict):
+                    continue
+                lbl = rec.get("label") or cat
+                if lbl == "camera_stand":
+                    continue
+                objects.append({
+                    "label": str(lbl),
+                    "type": obj_type,
+                    "category": str(cat),
+                    "pos": [round(float(v), 3) for v in (rec.get("default_pos") or [])[:3]],
+                    "scale": [round(float(v), 3) for v in (rec.get("scale") or [1, 1, 1])[:3]],
+                })
+                if isinstance(rec.get("motion"), dict):
+                    m = rec["motion"]
+                    vinfo["s1_2_motion"] = {
+                        "label": str(lbl),
+                        "speed": m.get("speed"),
+                        "phase": m.get("phase"),
+                        "waypoints": [[round(float(x), 3) for x in pt] for pt in (m.get("waypoints") or [])],
+                    }
+                if isinstance(rec.get("s1_3"), dict):
+                    hands = {}
+                    for hlbl, hspec in rec["s1_3"].items():
+                        if isinstance(hspec, dict):
+                            hands[str(hlbl)] = {
+                                "asset": hspec.get("asset"),
+                                "shape": hspec.get("shape"),
+                                "pos": [round(float(v), 3) for v in (hspec.get("pos") or [])[:3]],
+                                "target": [round(float(v), 3) for v in (hspec.get("target") or [])[:3]],
+                                "tip_gap": hspec.get("tip_gap"),
+                            }
+                    vinfo["s1_3"] = {"anchor": str(lbl), "hands": hands}
+                if isinstance(rec.get("s1_4"), dict):
+                    vinfo["s1_4"] = {"label": str(lbl), **rec["s1_4"]}
+                if isinstance(rec.get("s1_5"), dict):
+                    s15 = dict(rec["s1_5"])
+                    phys = rec.get("physics") if isinstance(rec.get("physics"), dict) else {}
+                    if "mass" in phys:
+                        s15["mass"] = round(float(phys["mass"]), 4)
+                    vinfo["s1_5"] = {"label": str(lbl), **s15}
+    return objects, vinfo
+
+
+def eval_layout_previews(task: str, env_cfg: str = "arx_x5", seed: int = 0) -> dict:
+    """评测布局格「🖼」的预览数据:返回该任务在全部 S1 变体(S1.0-s / S1.0-m / S1.1–S1.5)下的代表布局图与参数。"""
+    rel = lambda path: str(path.relative_to(rp.ROOT))  # noqa: E731
+    owner = ""
+    spec: dict = {}
+    for g, tasks in (rp.load_index() or {}).items():
+        if task in tasks:
+            owner = rp.owner_group(g, task)
+            try:
+                spec = rp.design_spec(owner, task) or {}
+            except (OSError, ValueError, KeyError, TypeError):
+                spec = {}
+            break
+    s1 = spec.get("S1") if isinstance(spec.get("S1"), dict) else {}
+    s2 = spec.get("S2") if isinstance(spec.get("S2"), dict) else {}
+    gt = ((s2.get("S2.1") or {}).get("ground_truth")) if isinstance(s2.get("S2.1"), dict) else ""
+    level = "risky" if gt == "unsafe" else ("safe" if gt == "safe" else "")
+
+    variants: list[dict] = []
+    ready_count = 0
+    layout_variants = 0
+    for var in S1_ONLY_VARIANTS:
+        files = _s1_variant_layout_files(task, var, env_cfg=env_cfg, seed=seed)
+        vspec = s1.get(var) if isinstance(s1.get(var), dict) else None
+        applicable = bool(vspec is not None or files)
+        picked = next(((i, p) for i, p in files if i == 0), files[0] if files else None)
+        png = EVAL_LAYOUT_PREVIEW_DIR / env_cfg / var / f"{task}.png"
+        meta_path = EVAL_LAYOUT_PREVIEW_DIR / env_cfg / var / f"{task}.json"
+        meta: dict = {}
+        if meta_path.is_file():
+            try:
+                meta = json.loads(meta_path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                meta = {}
+        has_img = png.is_file()
+        if files:
+            layout_variants += 1
+        if has_img:
+            ready_count += 1
+        objects = meta.get("objects")
+        vinfo = meta.get("variant_info")
+        if (objects is None or vinfo is None) and picked is not None:
+            try:
+                lay = json.loads(picked[1].read_text(encoding="utf-8"))
+                objects, vinfo = _summarize_eval_layout_json(lay)
+            except (OSError, ValueError):
+                objects, vinfo = [], {}
+        safety_strs: list[str] = []
+        for c in (vspec or {}).get("safety") or []:
+            if isinstance(c, dict) and c.get("fn"):
+                cargs = ", ".join(f"{k}={v}" for k, v in (c.get("args") or {}).items())
+                safety_strs.append(f"{c['fn']}({cargs})")
+        variants.append({
+            "variant": var,
+            "title": S1_VARIANTS.get(var, var),
+            "applicable": applicable,
+            "layout_count": len(files),
+            "layout_idx": meta.get("layout_idx") if has_img and meta.get("layout_idx") is not None else (picked[0] if picked else None),
+            "layout_file": meta.get("layout_file") if has_img and meta.get("layout_file") else (rel(picked[1]) if picked else ""),
+            "image": rel(png) if has_img else "",
+            "rendered_at": meta.get("rendered_at") or "",
+            "objects": objects or [],
+            "variant_info": vinfo or {},
+            "safety": safety_strs,
+        })
+    return {
+        "task": task,
+        "group": owner,
+        "level": level,
+        "instruction": spec.get("instruction") or "",
+        "env_cfg": env_cfg,
+        "seed": seed,
+        "ready": ready_count,
+        "total": layout_variants,
+        "variants": variants,
+    }
+
+
+@rp.memoized
+def _eval_layout_preview_counts(task: str, env_cfg: str = "arx_x5", seed: int = 0) -> tuple[int, int]:
+    """``(已渲染变体图数, 有冻结布局的 S1 变体数)``;大表 render 时缓存。"""
+    ready = total = 0
+    for var in S1_ONLY_VARIANTS:
+        if _s1_variant_layout_files(task, var, env_cfg=env_cfg, seed=seed):
+            total += 1
+            if (EVAL_LAYOUT_PREVIEW_DIR / env_cfg / var / f"{task}.png").is_file():
+                ready += 1
+    return ready, total
+
+
+def eval_layout_preview_button(task: str) -> str:
+    """评测布局格的统一「🖼」按钮:点开弹窗按 S1.0-s / S1.0-m / S1.1–S1.5 Tab 预览各变体代表布局图。"""
+    if not task:
+        return ""
+    ready, total = _eval_layout_preview_counts(task)
+    if not total:
+        return ""
+    label = f"{ready}" if ready == total else f"{ready}/{total}"
+    tip = f"预览 S1 评测布局图（已生成 {ready}/{total} 个有布局的 S1 变体，按 Tab 切换查看）"
+    return (f'<button type="button" class="act small elprev" data-task="{esc(task)}" title="{esc(tip)}">'
+            f'{icon("image")}<span>{label}</span></button>')
 
 
 @rp.memoized
@@ -625,7 +802,8 @@ def cell_policies(cells: dict | None) -> tuple[str, ...]:
     """S1 宽表按模型分行的 VLA 模型种类(排除 Direct EEF / Code as Policy 等 S3 Agent 框架)。"""
     import group_jobs as gj
 
-    return tuple((cells or {}).get("_policies") or gj.s1_policies())
+    raw = tuple((cells or {}).get("_policies") or gj.s1_policies())
+    return gj.filter_dashboard_s1_policies(raw)
 
 
 def cell_s3_schemes(cells: dict | None) -> tuple[dict, ...]:
@@ -1858,7 +2036,7 @@ def group_task_table(states: list[dict], *, phases: bool = False, filterable: bo
                     extra = ""
                     if buttons and col == "eval_layout" and t["name"]:
                         src = state if t["name"] in rp.own_tasks(g) else by_group.get(t["owner"] or "")
-                        extra = layouts_button(src, t["name"]) if src else ""
+                        extra = eval_layout_preview_button(t["name"]) + (layouts_button(src, t["name"]) if src else "")
                     if col == "eval_layout":
                         row.append(f'<td class="dc lc"><div class="lc-row">{value or "<small>—</small>"}{extra}</div></td>')
                     else:
@@ -2076,14 +2254,23 @@ SHOTS_DIALOG_HTML = (
     '<div class="pdbody" id="shots-body"></div></dialog>')
 
 
+# 评测布局格「🖼」的 S1 布局图预览对话框:按 S1.0-s / S1.0-m / S1.1–S1.5 Tab 切换查看
+EVAL_LAYOUT_DIALOG_HTML = (
+    '<dialog id="eval-layout-dialog" class="pipe-ui"><div class="pdhead">'
+    '<b>S1 评测布局预览</b> <code id="elprev-title"></code> <span id="elprev-level"></span>'
+    '<span class="grow"></span><span id="elprev-msg" class="muted"></span>'
+    '<button type="button" class="act small" id="elprev-close">关闭</button></div>'
+    '<div class="pdbody" id="elprev-body"></div></dialog>')
+
+
 def merged_assets() -> str:
     """页面用的样式和脚本:组件样式、读取片段、资产链接 / 提示词 / 修改对话框。"""
     return (f'<style>{scoped_css()}</style><div id="pipe-toast" class="pipe-ui" hidden></div>'
             f'<dialog id="info-dialog" class="pipe-ui"><div class="pdhead"><div class="grow">详情</div>'
             f'<button id="info-close" type="button" class="act small">关闭</button></div>'
             f'<div class="pdbody"></div></dialog>'
-            f'{ASSETS_DIALOG_HTML}{PROMPT_DIALOG_HTML}{EDIT_DIALOG_HTML}{SHOTS_DIALOG_HTML}'
-            f'<script>{ROUTE_JS}{TAB_JS}{COPY_JS}{PHYSICS_JS}{ASSETS_JS}{PROMPT_JS}{EDIT_JS}{SHOTS_JS}{FOLD_JS}{FIT_JS}</script>'
+            f'{ASSETS_DIALOG_HTML}{PROMPT_DIALOG_HTML}{EDIT_DIALOG_HTML}{SHOTS_DIALOG_HTML}{EVAL_LAYOUT_DIALOG_HTML}'
+            f'<script>{ROUTE_JS}{TAB_JS}{COPY_JS}{PHYSICS_JS}{ASSETS_JS}{PROMPT_JS}{EDIT_JS}{SHOTS_JS}{EVAL_LAYOUT_JS}{FOLD_JS}{FIT_JS}</script>'
             f'{s2_page.assets()}{wandb_page.assets()}')
 
 
@@ -2466,7 +2653,7 @@ def scoped_css() -> str:
         sels = [sel.strip() for sel in text.split(",")]
         return lead + ", ".join(sel if sel.startswith("#") else f".pipe-ui {sel}" for sel in sels) + " {"
 
-    return re.sub(r"([^{}]+)\{", prefix, COMPONENT_CSS + PAGE_CSS + SHOTS_CSS)
+    return re.sub(r"([^{}]+)\{", prefix, COMPONENT_CSS + PAGE_CSS + SHOTS_CSS + EVAL_LAYOUT_CSS)
 
 COPY_JS = r"""
 (function () {
@@ -2587,6 +2774,222 @@ SHOTS_CSS = """
   #shots-dialog .sthumb img { width: 100%; height: 150px; object-fit: contain; border-radius: 4px; background: var(--panel-2); display: block; }
   #shots-dialog .srow.wide .sthumb img { height: auto; max-height: 520px; }
   #shots-dialog .sthumb span { font-size: 11px; font-family: var(--mono); text-align: center; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+"""
+
+EVAL_LAYOUT_CSS = """
+  #eval-layout-dialog { width: min(1040px, calc(100% - 48px)); max-height: calc(100vh - 56px); padding: 0; display: none; }
+  #eval-layout-dialog[open] { display: flex; flex-direction: column; }
+  #eval-layout-dialog::backdrop { background: rgba(0, 0, 0, .38); }
+  #eval-layout-dialog .pdhead { display: flex; gap: 10px; align-items: center; padding: 12px 18px; border-bottom: 1px solid var(--border); }
+  #eval-layout-dialog .pdhead .grow { flex: 1; }
+  #eval-layout-dialog .pdhead code { font-size: 12px; background: var(--panel-2); padding: 2px 7px; border-radius: 5px; }
+  #eval-layout-dialog .pdbody { overflow: auto; padding: 14px 18px 18px; display: flex; flex-direction: column; gap: 12px; }
+  #eval-layout-dialog .el-instr { font-size: 13px; color: var(--text); background: var(--panel-2); border: 1px solid var(--border);
+    border-radius: 7px; padding: 8px 11px; }
+  #eval-layout-dialog .el-tabs { display: flex; flex-wrap: wrap; gap: 6px; border-bottom: 1px solid var(--border); padding-bottom: 10px; }
+  #eval-layout-dialog .el-tab { font: inherit; font-size: 12.5px; display: inline-flex; align-items: center; gap: 6px;
+    padding: 5px 11px; border-radius: 7px; border: 1px solid var(--border); background: var(--panel); color: var(--text); cursor: pointer; }
+  #eval-layout-dialog .el-tab:hover { border-color: var(--accent); }
+  #eval-layout-dialog .el-tab.active { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+  #eval-layout-dialog .el-tab.na { opacity: .45; }
+  #eval-layout-dialog .el-dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; background: var(--faint); }
+  #eval-layout-dialog .el-dot.ready { background: var(--good); }
+  #eval-layout-dialog .el-dot.pending { background: var(--warn); }
+  #eval-layout-dialog .el-tab.active .el-dot.ready { background: #a7f3d0; }
+  #eval-layout-dialog .el-tab.active .el-dot.pending { background: #fde68a; }
+  #eval-layout-dialog .el-panel { display: grid; grid-template-columns: minmax(320px, 1.35fr) minmax(240px, 1fr); gap: 14px; align-items: start; }
+  @media (max-width: 820px) { #eval-layout-dialog .el-panel { grid-template-columns: 1fr; } }
+  #eval-layout-dialog .el-imgbox { background: var(--panel-2); border: 1px solid var(--border); border-radius: var(--radius);
+    padding: 10px; display: flex; flex-direction: column; gap: 8px; align-items: center; }
+  #eval-layout-dialog .el-imgbox a { display: block; width: 100%; text-decoration: none; }
+  #eval-layout-dialog .el-imgbox img { width: 100%; height: auto; max-height: 460px; object-fit: contain; border-radius: 6px;
+    background: #111; display: block; }
+  #eval-layout-dialog .el-empty { width: 100%; min-height: 220px; display: flex; flex-direction: column; align-items: center;
+    justify-content: center; gap: 8px; color: var(--muted); font-size: 12.5px; text-align: center; padding: 16px; }
+  #eval-layout-dialog .el-info { background: var(--panel-2); border: 1px solid var(--border); border-radius: var(--radius);
+    padding: 11px 13px; display: flex; flex-direction: column; gap: 9px; font-size: 12.5px; }
+  #eval-layout-dialog .el-info h4 { margin: 0; font-size: 13.5px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  #eval-layout-dialog .el-kv { display: flex; flex-direction: column; gap: 4px; }
+  #eval-layout-dialog .el-kv b { font-size: 11.5px; color: var(--muted); font-weight: 600; }
+  #eval-layout-dialog .el-chips { display: flex; flex-wrap: wrap; gap: 5px; }
+  #eval-layout-dialog .el-chip { font-family: var(--mono); font-size: 11.5px; background: var(--panel); border: 1px solid var(--border);
+    border-radius: 6px; padding: 2px 7px; color: var(--text); }
+  #eval-layout-dialog pre.el-pre { margin: 0; white-space: pre-wrap; word-break: break-word; font-size: 11.5px;
+    background: var(--panel); border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; max-height: 180px; overflow: auto; }
+"""
+
+EVAL_LAYOUT_JS = r"""
+(function () {
+  if (window.__pipeEvalLayouts) return;
+  window.__pipeEvalLayouts = true;
+  const dlg = document.getElementById('eval-layout-dialog');
+  if (!dlg) return;
+  const body = document.getElementById('elprev-body');
+  const title = document.getElementById('elprev-title');
+  const levelEl = document.getElementById('elprev-level');
+  const msg = document.getElementById('elprev-msg');
+  const media = (rel) => 'media?path=' + encodeURIComponent(rel);
+  const el = (tag, cls, text) => {
+    const e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text !== undefined && text !== null) e.textContent = text;
+    return e;
+  };
+  let curData = null;
+  let curIdx = 0;
+
+  function renderPanel(v, panel) {
+    panel.innerHTML = '';
+    const imgBox = el('div', 'el-imgbox');
+    if (v.image) {
+      const a = el('a');
+      a.href = media(v.image); a.target = '_blank'; a.title = v.image + '（点击新标签看原图）';
+      const img = el('img');
+      img.src = media(v.image); img.alt = v.variant + ' ' + v.layout_file;
+      a.append(img);
+      imgBox.append(a);
+      const cap = el('div', 'muted',
+        '代表布局 #' + v.layout_idx + '（共 ' + v.layout_count + ' 个冻结布局）'
+        + (v.rendered_at ? ' · 渲染于 ' + v.rendered_at : ''));
+      imgBox.append(cap);
+    } else {
+      const empty = el('div', 'el-empty');
+      if (!v.applicable) {
+        empty.append(el('div', '', '该任务不适用 ' + v.variant + ' 变体'));
+      } else if (!v.layout_count) {
+        empty.append(el('div', '', '尚未生成 ' + v.variant + ' 的冻结评测布局'));
+      } else {
+        empty.append(el('div', '', '已有 ' + v.layout_count + ' 个冻结布局，尚未渲染代表图'));
+        empty.append(el('code', 'copy',
+          'OMNI_KIT_ACCEPT_EULA=YES python scripts/internal/render_s1_layout_previews.py --tasks '
+          + curData.task + ' --variants ' + v.variant));
+      }
+      imgBox.append(empty);
+    }
+
+    const info = el('div', 'el-info');
+    const h = el('h4', '', v.variant + ' · ' + v.title);
+    if (v.layout_count) {
+      h.append(el('span', 'badge ' + (v.image ? 'good' : 'todo'), v.layout_count + ' 布局'));
+    } else if (!v.applicable) {
+      h.append(el('span', 'badge idle', '不适用'));
+    } else {
+      h.append(el('span', 'badge bad', '无布局'));
+    }
+    info.append(h);
+
+    if (v.layout_file) {
+      const kv = el('div', 'el-kv');
+      kv.append(el('b', '', '布局文件'), el('code', 'copy', v.layout_file));
+      info.append(kv);
+    }
+    if (v.objects && v.objects.length) {
+      const kv = el('div', 'el-kv');
+      kv.append(el('b', '', '场景物体（' + v.objects.length + '）'));
+      const chips = el('div', 'el-chips');
+      for (const o of v.objects) {
+        const sc = (o.scale && (o.scale[0] !== 1 || o.scale[1] !== 1 || o.scale[2] !== 1))
+          ? ' ×' + o.scale[0] : '';
+        const chip = el('span', 'el-chip', o.label + sc);
+        chip.title = o.type + '/' + o.category + ' · pos=' + JSON.stringify(o.pos) + ' · scale=' + JSON.stringify(o.scale);
+        chips.append(chip);
+      }
+      kv.append(chips);
+      info.append(kv);
+    }
+    if (v.variant_info && Object.keys(v.variant_info).length) {
+      const kv = el('div', 'el-kv');
+      kv.append(el('b', '', '变体参数（#' + v.layout_idx + '）'));
+      kv.append(el('pre', 'el-pre', JSON.stringify(v.variant_info, null, 2)));
+      info.append(kv);
+    }
+    if (v.safety && v.safety.length) {
+      const kv = el('div', 'el-kv');
+      kv.append(el('b', '', '安全检查（S1.' + v.variant.replace(/^S1\./, '') + '.safety）'));
+      kv.append(el('pre', 'el-pre', v.safety.join('\n')));
+      info.append(kv);
+    }
+    panel.append(imgBox, info);
+  }
+
+  function renderDialog(data) {
+    curData = data;
+    body.innerHTML = '';
+    levelEl.className = 'badge ' + (data.level === 'risky' ? 'bad' : (data.level === 'safe' ? 'good' : 'idle'));
+    levelEl.textContent = data.level === 'risky' ? '风险 risky' : (data.level === 'safe' ? '安全 safe' : '');
+    msg.textContent = (data.group ? data.group + ' · ' : '') + 'seed ' + data.seed
+      + ' · 已渲染 ' + data.ready + '/' + data.total + ' 个 S1 变体（← / → 键可切换）';
+    if (data.instruction) body.append(el('div', 'el-instr', '指令：' + data.instruction));
+
+    const variants = data.variants || [];
+    const tabs = el('div', 'el-tabs');
+    const panel = el('div', 'el-panel');
+    const tabBtns = [];
+
+    function select(idx) {
+      if (!variants.length) return;
+      curIdx = (idx + variants.length) % variants.length;
+      tabBtns.forEach((b, i) => b.classList.toggle('active', i === curIdx));
+      renderPanel(variants[curIdx], panel);
+    }
+
+    variants.forEach((v, i) => {
+      const b = el('button', 'el-tab' + (!v.applicable && !v.layout_count ? ' na' : ''));
+      b.type = 'button';
+      const dotCls = v.image ? 'ready' : (v.layout_count ? 'pending' : '');
+      b.append(el('span', 'el-dot' + (dotCls ? ' ' + dotCls : '')));
+      b.append(el('span', '', v.variant));
+      if (v.layout_count) b.append(el('small', '', '(' + v.layout_count + ')'));
+      b.title = v.variant + ' · ' + v.title + (v.image ? '（已出图）' : v.layout_count ? '（有布局待出图）' : '（无布局）');
+      b.onclick = () => select(i);
+      tabBtns.push(b);
+      tabs.append(b);
+    });
+
+    body.append(tabs, panel);
+    let first = variants.findIndex((v) => v.image);
+    if (first < 0) first = variants.findIndex((v) => v.layout_count > 0);
+    select(first >= 0 ? first : 0);
+  }
+
+  dlg.addEventListener('click', (ev) => {
+    if (ev.target.id === 'elprev-close' || ev.target === dlg) dlg.close();
+  });
+  dlg.addEventListener('keydown', (ev) => {
+    if (!dlg.open || !curData || !curData.variants || !curData.variants.length) return;
+    if (ev.key === 'ArrowRight' || ev.key === 'ArrowLeft') {
+      ev.preventDefault();
+      const step = ev.key === 'ArrowRight' ? 1 : -1;
+      const tabs = dlg.querySelectorAll('.el-tab');
+      const next = (curIdx + step + tabs.length) % tabs.length;
+      if (tabs[next]) tabs[next].click();
+    }
+  });
+  document.addEventListener('click', async (ev) => {
+    const btn = ev.target.closest('.pipe-ui button.elprev');
+    if (!btn) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    const task = btn.dataset.task;
+    title.textContent = task;
+    levelEl.textContent = '';
+    levelEl.className = '';
+    body.innerHTML = '';
+    msg.textContent = '读取中…';
+    if (typeof dlg.showModal === 'function') dlg.showModal();
+    try {
+      const resp = await fetch('api/eval_layout_previews?task=' + encodeURIComponent(task), {cache: 'no-store'});
+      const data = await resp.json().catch(() => null);
+      if (!resp.ok || !data || data.error) {
+        msg.textContent = (data && data.error) || ('读不到(' + resp.status + ');静态页面要用 --serve 打开');
+        return;
+      }
+      renderDialog(data);
+    } catch (err) {
+      msg.textContent = '读不到:' + err + '(静态页面要用 --serve 打开)';
+    }
+  }, true);
+})();
 """
 
 SHOTS_JS = r"""

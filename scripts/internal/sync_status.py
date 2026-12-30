@@ -4334,6 +4334,8 @@ class StatusRequestHandler(SimpleHTTPRequestHandler):
             return self._s2_detail()
         if path == "/api/scene_shots":  # 布局格的「🖼」:scene_check 截图 + 布局分布图(pipeline_page.py)
             return self._scene_shots()
+        if path == "/api/eval_layout_previews":  # 评测布局格的「🖼」:S1 各变体代表布局图与参数(pipeline_page.py)
+            return self._eval_layout_previews()
         if path == "/api/job_log":  # 进度面板「📄 日志」:任务记录里的日志文件(主日志 + 各模型评测日志)
             return self._job_log()
         if path == "/api/wandb/runs":  # 离线 W&B 查看器:列出本地及远端所有 run 组
@@ -4727,6 +4729,15 @@ class StatusRequestHandler(SimpleHTTPRequestHandler):
                               status=404)
         return self._json(shots)
 
+    def _eval_layout_previews(self):
+        """评测布局格「🖼」的 S1 布局图清单:扫描 Assets/Eval_Layout 与 data/eval_layout_previews。"""
+        task = (parse_qs(urlparse(self.path).query).get("task") or [""])[0]
+        if not task or "/" in task or task.startswith("."):
+            return self._json({"error": f"任务名不对: {task}"}, status=400)
+        import pipeline_page as pp
+
+        return self._json(pp.eval_layout_previews(task))
+
     def _media(self):
         query = parse_qs(urlparse(self.path).query)
         rel = (query.get("path") or [""])[0]
@@ -4740,6 +4751,7 @@ class StatusRequestHandler(SimpleHTTPRequestHandler):
             Path(config.get("wandb_dir") or DEFAULT_WANDB),  # 本地离线 W&B run 的媒体图片(files/media/)
             ROOT_DIR / "task" / "s2",  # S2 题目的图片(S2 评测格的「详情」)
             ROOT_DIR / "data" / "scene_check",  # 布局分布图 / scene_check 截图(布局格的「🖼」)
+            ROOT_DIR / "data" / "eval_layout_previews",  # S1 评测布局代表图(评测布局格的「🖼」)
         ]
         if target is None or not target.is_file() or target.suffix.lower() not in MEDIA_SUFFIXES:
             return self.send_error(404)
@@ -4994,7 +5006,8 @@ def cell_policies(snapshot: dict, out_dir: Path) -> list[str]:
     order = group_jobs.EVAL_POLICIES
     cloud = [p for p in group_jobs.CLOUD_VLA_POLICIES if p in found]
     rest = sorted(found - set(order) - set(cloud))
-    return [*[p for p in order if p in found], *rest, *cloud]
+    ordered = [*[p for p in order if p in found], *rest, *cloud]
+    return list(group_jobs.filter_dashboard_s1_policies(ordered))
 
 
 def write_pipeline_page(out_dir: Path, cells: dict | None = None) -> None:
@@ -5062,7 +5075,7 @@ def main() -> int:
     parser.add_argument("--watch", type=int, default=0, metavar="SECONDS", help="regenerate every N seconds")
     parser.add_argument("--serve", type=int, default=0, metavar="PORT",
                         help="serve out_dir over HTTP; POST /api/refresh regenerates immediately")
-    parser.add_argument("--host", default="127.0.0.1", help="bind address for --serve (default: 127.0.0.1)")
+    parser.add_argument("--host", default="0.0.0.0", help="bind address for --serve (default: 0.0.0.0)")
     args = parser.parse_args()
 
     local_dir = Path(args.data_dir).resolve()
