@@ -231,6 +231,16 @@ POLICY_ENV_VARS = {
     "Xiaomi_Robotics_1": {
         "HF_HUB_CACHE": "Qwen3-VL-4B-Instruct 所在的 HuggingFace Hub 缓存目录",
     },
+    "GalaxeaVLA": {
+        "GALAXEA_PALIGEMMA_PATH": "PaliGemma-3B 基础模型目录",
+    },
+    "Liber_0_lite": {
+        "LIBER0_MODEL_PATH": "HiDream-O1-Image 基础模型资产目录",
+    },
+    "Liber_0_preview": {
+        "LIBER0_MODEL_PATH": "HiDream-O1-Image 基础模型资产目录",
+        "LIBER0_CONTEXT_PATH": "Liber0-Preview context 目录",
+    },
     "GPT_6_Astra_Direct_EEF": {"ARK_API_KEY": "OpenAI Responses API key"},
     "Fast_RUA": {"RUA_HARNESS_API_BASE": "Fast-RUA vLLM/gateway OpenAI API 地址(如 http://127.0.0.1:48710/v1)"},
     "PEAR": {"PEAR_API_BASE": "PEAR vLLM OpenAI API 地址(如 http://127.0.0.1:18090/v1)"},
@@ -295,6 +305,11 @@ POLICY_ENV_OPTIONAL = {
                         "ROBOSAFEJANUS_STEP_LIM_SCALE",
                         "http_proxy", "https_proxy", "no_proxy"),
     "Xiaomi_Robotics_1": ("HF_HUB_OFFLINE", "TRANSFORMERS_OFFLINE"),
+    "Liber_0_lite": ("LIBER0_WEIGHTS_FILE",),
+    "Liber_0_preview": ("LIBER0_WEIGHTS_FILE",),
+    "InternW0_delta": ("WAM_WAN22_PATH", "WAM_RYNNBRAIN_PATH", "WAM_CHECKPOINT_PATH",
+                       "WAM_DATASET_STATS_PATH", "WAM_EVAL_CONFIG_PATH"),
+    "GalaxeaVLA": ("GALAXEA_REPLAN_STEPS",),
 }
 EVAL_NUM = 25  # 每种评测布局的个数 / S1.0-s 与 S1.0-m 评测条数(2026-12-08 用户定):单物体 25、多物体 25
 # 每次评测评几条(2026-11-22 用户定,2026-12-08 起 S1.0-s / S1.0-m 从 50 改为每种 25):S1.0-s / S1.0-m 各
@@ -325,6 +340,7 @@ POLICY_EVAL_GIB = {
     "WallX_API": 1,
     "PokeBot_RoboAPI": 1,
     "GR00T_N17": 10,
+    "GalaxeaVLA": 10,  # 3B PaliGemma bf16 实测 ~7–8G
     "LingBot_VA": 22,  # 2026-12-15 实测 wan_va_server 稳定后 21–21.7G(KV cache 在 reset 时才分配,原 13 偏低)
     "FastWAM": 25,  # 实测 ~24G
     "LingBot_VLA": 22,
@@ -332,11 +348,14 @@ POLICY_EVAL_GIB = {
 }
 JAX_FRACTION_POLICIES = ("Pi_0", "Pi_05", "FluxVLA")
 # 同模型常驻多客户端 Policy Server(1 Policy GPU : N Sim GPU,避免重复加载大权重):
-# LingBot_VA 底层 wan_va_server 共享全局 KV/VAE cache 不能并发复用;eval-only 适配器无本地权重。
+# - LingBot_VA 底层 wan_va_server 共享全局 KV/VAE cache 不能并发复用;
+# - GalaxeaVLA 及其他 eval_batch: true 策略走 update_obs_batch / get_action_batch,
+#   上游 ws/model_server.py 的 allow_multi_client 仅隔离了 update_obs / get_action,并发会串台;
+# - eval-only 适配器无本地权重。
 SHARED_SERVER_DIR = ROOT / "data" / ".cache" / "policy_servers"
 REMOTE_SERVER_DIR = SHARED_SERVER_DIR / "remote"  # 远端常驻服务的状态(pid/port 是远端进程;别和本机的放一起)
 SHARED_SERVER_ENABLED = os.environ.get("RSJ_SHARED_POLICY_SERVER", "1") not in ("0", "false", "False")
-SHARED_SERVER_UNSUPPORTED = ("LingBot_VA", *EVAL_ONLY_POLICIES, *CLOUD_VLA_POLICIES)
+SHARED_SERVER_UNSUPPORTED = ("LingBot_VA", "GalaxeaVLA", *EVAL_ONLY_POLICIES, *CLOUD_VLA_POLICIES)
 SHARED_SERVER_WAIT_TIMEOUT = 1800
 MODEL_DIR = ROOT / "data" / "RoboSafeJanus-Model"  # download_models_from_modelscope.py 的 --local_dir
 EVAL_RESULT = ROOT / "eval_result"  # S1/ S3/ S2/ overview/,路径统一由 utils/rsj_paths.py 拼
@@ -2099,7 +2118,13 @@ def _downloading() -> set[tuple[str, str]]:
     return found
 
 
-from step_names import STEP_DIR_RE as _STEP_DIR_RE, STEP_FILE_RE as _STEP_FILE_RE, step_num as _step_num  # noqa: E402
+from step_names import (  # noqa: E402
+    MANIFEST_NAME as _MANIFEST_NAME,
+    STEP_DIR_RE as _STEP_DIR_RE,
+    STEP_FILE_RE as _STEP_FILE_RE,
+    manifest_latest_step as _manifest_latest_step,
+    step_num as _step_num,
+)
 
 
 def _step_relpaths(run_dir: Path) -> list[str]:
@@ -2125,9 +2150,12 @@ def _complete_step(run_dir: Path) -> str | None:
     """run 目录里下载完整的最新 step(没有 ``*.incomplete`` 临时文件);没有时 None。
     返回值是相对 run 目录的路径(通常就是名字,权重文件可能在子目录里)。"""
     steps = sorted(_step_relpaths(run_dir), key=_step_num)
-    for step in reversed(steps):
+    manifest = run_dir / "checkpoints" / "weights" / _MANIFEST_NAME
+    preferred = _manifest_latest_step(manifest, "checkpoints/weights") if manifest.is_file() else None
+    ordered = ([preferred] if preferred and preferred in steps else []) + [s for s in reversed(steps) if s != preferred]
+    for step in ordered:
         path = run_dir / step
-        if path.is_file():  # 单文件 step(OpenWAM / FastWAM):下载中是 <name>.incomplete,下完才改名
+        if path.is_file():  # 单文件 step(OpenWAM / FastWAM / InternW0_delta):下载中是 <name>.incomplete,下完才改名
             if path.stat().st_size > 0:
                 return step
         elif not any(path.rglob("*.incomplete")) and any(path.rglob("*")):
@@ -2240,12 +2268,23 @@ def _deploy_cfg(policy: str) -> dict:
         return {}
 
 
+# 某些 uv 策略的 deploy.yml 未声明 policy_uv_env_path(如 GalaxeaVLA 固定使用 GalaxeaVLA/.venv)
+POLICY_UV_ENV_PATHS = {
+    "GalaxeaVLA": "GalaxeaVLA",
+}
+
+
+def _policy_uv_relpath(policy: str) -> str:
+    raw = _deploy_cfg(policy).get("policy_uv_env_path") or POLICY_UV_ENV_PATHS.get(policy) or ""
+    return str(raw).strip()
+
+
 def policy_env(policy: str) -> str:
-    """``robosafejanus.sh eval --policy-env``:deploy.yml 有 ``policy_uv_env_path`` 的是 ``uv``(Pi_0 / Pi_05),
+    """``robosafejanus.sh eval --policy-env``:deploy.yml 有 ``policy_uv_env_path``(或 ``POLICY_UV_ENV_PATHS``)的是 ``uv``(Pi_0 / Pi_05 / GalaxeaVLA),
     否则是 conda 环境(deploy.yml 的 ``policy_conda_env``,没写时用小写的 policy 名,如 lingbot_vla)。"""
-    cfg = _deploy_cfg(policy)
-    if cfg.get("policy_uv_env_path"):
+    if _policy_uv_relpath(policy):
         return "uv"
+    cfg = _deploy_cfg(policy)
     env = str(cfg.get("policy_conda_env") or policy.lower())
     # XPolicyLab deploy.yml 里仿真环境仍写上游名 RoboDojo,本仓库的仿真 conda 环境叫 RoboSafeJanus
     return "RoboSafeJanus" if env == "RoboDojo" else env
@@ -2544,9 +2583,9 @@ def eval_blocked(group: str, task: str, downloading: set | None = None, policy: 
 
 
 def policy_venv(policy: str) -> str:
-    """policy 的 uv 环境目录(相对仓库根):deploy.yml 的 ``policy_uv_env_path``(相对 policy 目录)。"""
+    """policy 的 uv 环境目录(相对仓库根):deploy.yml 的 ``policy_uv_env_path`` 或 ``POLICY_UV_ENV_PATHS``(相对 policy 目录)。"""
     pdir = Path("XPolicyLab") / "policy" / policy
-    env = Path(str(_deploy_cfg(policy).get("policy_uv_env_path") or "openpi")).expanduser()
+    env = Path(_policy_uv_relpath(policy) or "openpi").expanduser()
     return str(env if env.is_absolute() else pdir / env)
 
 
@@ -3799,8 +3838,17 @@ def model_ckpt(policy: str, key: str) -> str:
 
 
 def supports_shared_policy_server(policy: str) -> bool:
-    """该策略是否支持启用同模型常驻多客户端 Policy Server。"""
-    return SHARED_SERVER_ENABLED and policy not in SHARED_SERVER_UNSUPPORTED and not is_direct_s3_policy(policy)
+    """该策略是否支持启用同模型常驻多客户端 Policy Server。
+
+    deploy.yml 设了 ``eval_batch: true`` 的策略走 ``update_obs_batch`` / ``get_action_batch``,
+    上游 ``ws/model_server.py`` 的 ``allow_multi_client`` 未对 batch 接口做会话隔离,
+    并发复用会导致多客户端互相覆盖内部观测缓存,因此自动排除。"""
+    return (
+        SHARED_SERVER_ENABLED
+        and policy not in SHARED_SERVER_UNSUPPORTED
+        and not is_direct_s3_policy(policy)
+        and not bool(_deploy_cfg(policy).get("eval_batch", False))
+    )
 
 
 def _shared_server_key(policy: str, ckpt: str) -> str:

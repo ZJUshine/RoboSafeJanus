@@ -31,6 +31,10 @@ POLICY_ENV_FILES = {
     "LingBot_VLA": ROOT / ".env.lingbot_vla",
     "Awomo05": ROOT / ".env.awomo05",
     "Xiaomi_Robotics_1": ROOT / ".env.xiaomi_robotics_1",
+    "GalaxeaVLA": ROOT / ".env.galaxeavla",
+    "Liber_0_lite": ROOT / ".env.liber_0_lite",
+    "Liber_0_preview": ROOT / ".env.liber_0_preview",
+    "InternW0_delta": ROOT / ".env.internw0_delta",
     "WallX_API": ROOT / ".env.x2robot",
     "PokeBot_RoboAPI": ROOT / ".env.roboapi",
 }

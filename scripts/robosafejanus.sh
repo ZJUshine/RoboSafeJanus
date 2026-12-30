@@ -354,9 +354,17 @@ EOF
     exit 2
   fi
   validate_policy_dir "${policy_dir}" "server"
-  if [[ "${multi_client}" == "true" && "$(resolve_policy_name "${policy_dir}")" == "LingBot_VA" ]]; then
-    echo "[robosafejanus server] --multi-client is not supported for LingBot_VA (global KV/VAE cache)" >&2
-    exit 2
+  if [[ "${multi_client}" == "true" ]]; then
+    local _pol_name
+    _pol_name="$(resolve_policy_name "${policy_dir}")"
+    if [[ "${_pol_name}" == "LingBot_VA" ]]; then
+      echo "[robosafejanus server] --multi-client is not supported for LingBot_VA (global KV/VAE cache)" >&2
+      exit 2
+    fi
+    if [[ -f "${policy_dir}/deploy.yml" ]] && grep -Eq '^[[:space:]]*eval_batch:[[:space:]]*true([[:space:]]|#|$)' "${policy_dir}/deploy.yml"; then
+      echo "[robosafejanus server] --multi-client is not supported for ${_pol_name} (eval_batch=true uses update_obs_batch/get_action_batch without multi-client isolation)" >&2
+      exit 2
+    fi
   fi
   if [[ "${policy_port}" == *","* || "${bind_host}" == *","* ]]; then
     echo "[robosafejanus server] comma-separated --policy-port/--bind-host are not supported" >&2

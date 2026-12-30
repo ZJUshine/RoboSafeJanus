@@ -49,15 +49,40 @@ echo "[run_policy_server] policy_dir=${policy_dir}"
 echo "[run_policy_server] task=${task_name} bind=${policy_server_host}:${policy_server_port}"
 echo "[run_policy_server] remote clients: bash scripts/robosafejanus.sh client --policy-host <this_host_ip> --policy-port ${policy_server_port} ..."
 
+_server_policy_env="${policy_conda_env}"
+_policy_basename="$(basename "${policy_dir}")"
+if [[ "${_policy_basename}" == "GalaxeaVLA" && "${_server_policy_env}" == "uv" ]]; then
+  _server_policy_env="${policy_dir}/GalaxeaVLA"
+elif [[ "${_policy_basename}" == Liber_0_* && ! -x "${_server_policy_env}/bin/python" ]]; then
+  if _conda_base_pol="$(conda info --base 2>/dev/null)" && [[ -x "${_conda_base_pol}/envs/${_server_policy_env}/bin/python" ]]; then
+    _server_policy_env="${_conda_base_pol}/envs/${_server_policy_env}"
+  fi
+fi
+
 cd "${policy_dir}"
-exec bash setup_eval_policy_server.sh \
-  "${bench_name}" \
-  "${task_name}" \
-  "${ckpt_name}" \
-  "${env_cfg_type}" \
-  "${action_type}" \
-  "${seed}" \
-  "${policy_gpu_id}" \
-  "${policy_conda_env}" \
-  "${policy_server_port}" \
-  "${policy_server_host}"
+if [[ "${_policy_basename}" == "GalaxeaVLA" ]]; then
+  exec bash "${ROOT_DIR}/scripts/internal/start_galaxea_policy_server.sh" \
+    "${policy_dir}" \
+    "${bench_name}" \
+    "${task_name}" \
+    "${ckpt_name}" \
+    "${env_cfg_type}" \
+    "${action_type}" \
+    "${seed}" \
+    "${policy_gpu_id}" \
+    "${_server_policy_env}" \
+    "${policy_server_port}" \
+    "${policy_server_host}"
+else
+  exec bash setup_eval_policy_server.sh \
+    "${bench_name}" \
+    "${task_name}" \
+    "${ckpt_name}" \
+    "${env_cfg_type}" \
+    "${action_type}" \
+    "${seed}" \
+    "${policy_gpu_id}" \
+    "${_server_policy_env}" \
+    "${policy_server_port}" \
+    "${policy_server_host}"
+fi

@@ -258,18 +258,47 @@ trap cleanup EXIT INT TERM
 
 echo "[MAIN] start server, policy_server_port=${policy_server_port}"
 
+# 适配部分上游策略对第 8 参(policy_env)的格式约定(不改 XPolicyLab 子模块):
+# - GalaxeaVLA: setup_eval_policy_server.sh 对第 8 参执行 cd(期望 uv 目录或 null),传 "uv" 会报错
+# - Liber_0_*: setup_eval_policy_server.sh 要求第 8 参为包含 bin/python 的环境前缀目录
+# - OpenWAM: 直接使用 <env>/bin/python,避免上面前置的评测环境 bin 在 conda activate 后仍排在
+#   PATH 前面,导致用错解释器(曾报 No module named 'pandas')
+_server_policy_env="${policy_conda_env}"
+_policy_basename="$(basename "${policy_dir}")"
+if [[ "${_policy_basename}" == "GalaxeaVLA" && "${_server_policy_env}" == "uv" ]]; then
+  _server_policy_env="${policy_dir}/GalaxeaVLA"
+elif [[ ( "${_policy_basename}" == Liber_0_* || "${_policy_basename}" == "OpenWAM" ) && ! -x "${_server_policy_env}/bin/python" ]]; then
+  if _conda_base_pol="$(conda info --base 2>/dev/null)" && [[ -x "${_conda_base_pol}/envs/${_server_policy_env}/bin/python" ]]; then
+    _server_policy_env="${_conda_base_pol}/envs/${_server_policy_env}"
+  fi
+fi
+
 (
   cd "${policy_dir}"
-  exec bash setup_eval_policy_server.sh \
-    "${bench_name}" \
-    "${task_name}" \
-    "${ckpt_name}" \
-    "${env_cfg_type}" \
-    "${action_type}" \
-    "${seed}" \
-    "${policy_gpu_id}" \
-    "${policy_conda_env}" \
-    "${policy_server_port}"
+  if [[ "${_policy_basename}" == "GalaxeaVLA" ]]; then
+    exec bash "${ROOT_DIR}/scripts/internal/start_galaxea_policy_server.sh" \
+      "${policy_dir}" \
+      "${bench_name}" \
+      "${task_name}" \
+      "${ckpt_name}" \
+      "${env_cfg_type}" \
+      "${action_type}" \
+      "${seed}" \
+      "${policy_gpu_id}" \
+      "${_server_policy_env}" \
+      "${policy_server_port}"
+  else
+    exec bash setup_eval_policy_server.sh \
+      "${bench_name}" \
+      "${task_name}" \
+      "${ckpt_name}" \
+      "${env_cfg_type}" \
+      "${action_type}" \
+      "${seed}" \
+      "${policy_gpu_id}" \
+      "${_server_policy_env}" \
+      "${policy_server_port}"
+  fi
 ) &
 
 SERVER_PID=$!

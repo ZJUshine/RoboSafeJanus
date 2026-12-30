@@ -39,12 +39,22 @@ modelscope_hub 默认每个文件只有 1 条流:autodl 上 4 个 ~5 GB 分片�
 import argparse
 from collections import defaultdict
 import os
+from pathlib import Path
 import re
 import shutil
 import sys
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, REPO_ROOT)
+from scripts.internal.step_names import (  # noqa: E402
+    MANIFEST_NAME,
+    STEP_DIR_RE,
+    fetch_remote_manifest_latest,
+    is_step,
+    select_latest_step,
+    step_num,
+    step_relpath,
+)
 from src.data_collect.ms_repos import MODEL_REPO  # noqa: E402
 
 parser = argparse.ArgumentParser()
@@ -92,40 +102,9 @@ if not args.ipv6:
     force_ipv4()
 
 
-def step_key(step):
-    """按 step 数字排序:``checkpoint-6000`` < ``checkpoint-12000``、``epoch_0_step_721`` < ``epoch_1_step_100``;
-    无数字的最终权重(``final`` / ``checkpoints/model.pt`` / ``checkpoint``)排在数字 step 之后。"""
-    digits = tuple(int(d) for d in re.findall(r"\d+", step or ""))
-    return (0, digits, step or "") if digits else (1, (), step or "")
-
-
 api = HubApi(endpoint=args.endpoint)
 files = list_repo_files(api, args.repo_id, "model", revision=args.revision)
-
-# step 目录:纯数字(Pi_0 / Pi_05)、step_<n> / global_step_<n>(LingBot_VLA)、epoch_<e>_step_<n>(Awomo05)、
-# checkpoint-<n>(GR00T_N17)、final(Era0)、checkpoint(Xiaomi_Robotics_1);assets/、wandb/ 等是 run 级附属内容。
-# 权重文件本身也是一个 step:OpenWAM 的 checkpoint_step_<n>.safetensors 在 run 根目录,
-# FastWAM 的 checkpoints/weights/step_<n>.pt 和 Meituan_Robotics_0 的 checkpoints/model.pt 在子目录里。
-STEP_DIR_RE = re.compile(
-    r"^(?:(?:epoch[_-]?\d+[_-])?(?:checkpoint[_-])?(?:global_)?step|checkpoint)[_-]?\d+$|^\d+$|^(?:final|checkpoint)$",
-    re.IGNORECASE,
-)
-STEP_FILE_RE = re.compile(
-    r"^(?:(?:(?:epoch[_-]?\d+[_-])?(?:checkpoint[_-])?(?:global_)?step|checkpoint)[_-]?\d+|model)\.(?:safetensors|pt|pth|ckpt|bin)$",
-    re.IGNORECASE,
-)
-
-
-def step_relpath(rel_parts):
-    """run 目录下一个文件的 step 路径(相对 run 目录,可能带子目录);不是 checkpoint 时 None。
-    和 scripts/internal/sync_status.py / scripts/internal/group_jobs.py 一致。"""
-    for index, part in enumerate(rel_parts[:-1]):
-        if STEP_DIR_RE.match(part):
-            return "/".join(rel_parts[:index + 1])
-    if rel_parts and STEP_FILE_RE.match(rel_parts[-1]):
-        return "/".join(rel_parts)
-    return None
-
+MANIFEST_CACHE_DIR = Path(REPO_ROOT) / "data" / ".cache" / "modelscope" / "manifests"
 
 # (policy, task, run) -> step -> [(path, size)];顶层 README / .gitattributes 等不是 checkpoint,忽略
 runs = defaultdict(lambda: defaultdict(list))
@@ -133,6 +112,8 @@ runs = defaultdict(lambda: defaultdict(list))
 # LingBot_VLA/<task>/<run>/lingbotvla_cli.yaml(评测适配器需要)和
 # LingBot_VLA/<task>/<run>/assets/norm_stats/*.json,它们不属于任何 step。
 run_files = defaultdict(list)
+# (policy, task, run) -> (manifest_repo_path, rel_dir, sha256);如 InternW0_delta 的 weights_manifest.json
+run_manifests = {}
 for f in files:
     parts = f.path.split("/")
     if f.is_dir or len(parts) < 4:
@@ -150,6 +131,8 @@ for f in files:
     else:
         # assets/ 等 run 级附属子目录:不跟 --step 走。
         run_files[(policy, task, run)].append((f.path, f.size or 0))
+        if parts[-1] == MANIFEST_NAME:
+            run_manifests[(policy, task, run)] = (f.path, "/".join(parts[3:-1]), getattr(f, "sha256", None))
 
 selected = {}
 for key, steps in sorted(runs.items()):
@@ -158,8 +141,18 @@ for key, steps in sorted(runs.items()):
     else:
         keep = [s for s in steps if s in args.step]
         if "latest" in args.step:
-            keep.append(max(steps, key=step_key))
-    keep = sorted(set(keep), key=step_key)
+            manifest_step = None
+            manifest_info = run_manifests.get(key)
+            if manifest_info is not None:
+                m_path, m_rel_dir, m_sha = manifest_info
+                manifest_step = fetch_remote_manifest_latest(
+                    api, args.repo_id, m_path, m_rel_dir,
+                    revision=args.revision, cache_dir=MANIFEST_CACHE_DIR, sha256=m_sha,
+                )
+            picked = select_latest_step(steps, manifest_step)
+            if picked:
+                keep.append(picked)
+    keep = sorted(set(keep), key=step_num)
     if keep:
         selected[key] = {s: steps[s] for s in keep}
 
@@ -382,6 +375,23 @@ def needs_era0_shim(src):
             and not os.path.isfile(os.path.join(src, "model", "config.json")))
 
 
+def resolve_liber0_step_dir(src):
+    """Liber_0_* 的 ``Policy`` 直接在 ``checkpoint_root`` 下找 ``config.yaml`` / ``model.pt`` /
+    ``dataset_stats.json``;ModelScope 上传若放在 ``<run>/step_XXXXXX/`` 下,链向最新 step 子目录。"""
+    if os.path.isfile(os.path.join(src, "model.pt")) and os.path.isfile(os.path.join(src, "config.yaml")):
+        return None
+    if not os.path.isdir(src):
+        return None
+    steps = []
+    for name in os.listdir(src):
+        sub = os.path.join(src, name)
+        if (os.path.isdir(sub) and is_step(name)
+                and os.path.isfile(os.path.join(sub, "model.pt"))
+                and os.path.isfile(os.path.join(sub, "config.yaml"))):
+            steps.append((step_num(name), sub))
+    return max(steps, key=lambda x: x[0])[1] if steps else None
+
+
 def needs_xiaomi_shim(src):
     """Xiaomi_Robotics_1 的 ``mibot.server.deploy.load_model`` 找 ``<root>/config.py`` 和
     ``<root>/last.ckpt/checkpoint/mp_rank_00_model_states.pt``,而 ModelScope 上传的是
@@ -443,7 +453,12 @@ for policy, task, run in selected:
     if needs_xiaomi_shim(src):
         link_xiaomi_shim(src, dst)
         continue
-    link_target = os.path.join(src, "final") if needs_era0_shim(src) else src
+    if needs_era0_shim(src):
+        link_target = os.path.join(src, "final")
+    elif policy.startswith("Liber_0_") and resolve_liber0_step_dir(src):
+        link_target = resolve_liber0_step_dir(src)
+    else:
+        link_target = src
     if os.path.islink(dst):
         if os.path.realpath(dst) == os.path.realpath(link_target):
             continue

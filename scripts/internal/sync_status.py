@@ -798,7 +798,16 @@ def step_dir_complete(step_dir: Path, remote: list[int] | None) -> tuple[bool, i
 
 # checkpoint step 目录:纯数字(Pi_0 / Pi_05 的 2999)、step_<n> / global_step_<n>(LingBot_VLA)、
 # epoch_<e>_step_<n>(Awomo05)、checkpoint-<n>(GR00T_N17)、final(Era0)、checkpoint(Xiaomi_Robotics_1);
-from step_names import is_step, step_num, step_relpath  # noqa: E402
+from step_names import (  # noqa: E402
+    MANIFEST_NAME,
+    fetch_remote_manifest_latest,
+    is_step,
+    select_latest_step,
+    step_num,
+    step_relpath,
+)
+
+MANIFEST_CACHE_DIR = ROOT_DIR / "data" / ".cache" / "modelscope" / "manifests"
 
 
 def collect_models(
@@ -849,12 +858,14 @@ def collect_models(
         entry = entries.setdefault(
             directory,
             {"policy": policy, "key": key, "path": directory,
-             "runs": set(), "steps": set(), "files": 0, "size": 0, "step_remote": {}},
+             "runs": set(), "steps": set(), "files": 0, "size": 0, "step_remote": {},
+             "run_aux_size": {}, "manifests": {}},
         )
         entry["files"] += 1
-        entry["size"] += getattr(item, "size", 0) or 0
+        item_size = getattr(item, "size", 0) or 0
+        entry["size"] += item_size
         # step 是目录,权重文件本身也算一个 step(OpenWAM 的 checkpoint_step_<n>.safetensors、
-        # FastWAM 的 checkpoints/weights/step_<n>.pt)
+        # FastWAM 的 checkpoints/weights/step_<n>.pt、InternW0_delta 的 checkpoints/weights/slot_<n>.pt)
         step = step_relpath(parts[3:])
         if step:
             entry["steps"].add(step)
@@ -864,8 +875,13 @@ def collect_models(
             if step:  # 每个 run 的每个 step 远端有多少文件 / 字节,用来判断本地是否下载完整
                 remote = entry["step_remote"].setdefault((run, step), [0, 0])
                 remote[0] += 1
-                remote[1] += getattr(item, "size", 0) or 0
+                remote[1] += item_size
+            else:
+                entry["run_aux_size"][run] = entry["run_aux_size"].get(run, 0) + item_size
+                if parts[-1] == MANIFEST_NAME:
+                    entry["manifests"][run] = (item.path, "/".join(parts[3:-1]), getattr(item, "sha256", None))
 
+    manifest_api = None
     models = []
     level_counts = Counter(json_tasks.values())
     for entry in entries.values():
@@ -901,7 +917,29 @@ def collect_models(
                         local_size += file_size(run_dir / f"{step}.incomplete")
         partial_steps -= local_steps
         steps = sorted(entry["steps"], key=step_num)
-        latest_step = steps[-1] if steps else None
+        manifest_step = None
+        if entry["manifests"]:
+            latest_run = sorted(entry["manifests"])[-1]
+            m_path, m_rel_dir, m_sha = entry["manifests"][latest_run]
+            if manifest_api is None:
+                try:
+                    from modelscope_hub import HubApi
+
+                    manifest_api = HubApi()
+                except ImportError:
+                    manifest_api = False
+            if manifest_api:
+                manifest_step = fetch_remote_manifest_latest(
+                    manifest_api, repo_id, m_path, m_rel_dir,
+                    cache_dir=MANIFEST_CACHE_DIR, sha256=m_sha,
+                )
+        latest_step = select_latest_step(steps, manifest_step)
+        latest_size = 0
+        if latest_step:
+            for run in entry["runs"]:
+                remote = entry["step_remote"].get((run, latest_step))
+                if remote:
+                    latest_size += remote[1] + entry["run_aux_size"].get(run, 0)
         models.append({
             "policy": entry["policy"],
             "key": entry["key"],
@@ -909,6 +947,7 @@ def collect_models(
             "runs": sorted(entry["runs"]),
             "steps": steps,
             "latest_step": latest_step,
+            "latest_size": latest_size or entry["size"],
             "files": entry["files"],
             "size": entry["size"],
             "target": target,
@@ -1589,11 +1628,12 @@ def model_item_html(model: dict, task: str, group: bool, wandb: list[dict] | Non
     partial = model.get("partial_steps") or []
     have = [*local, *(f"{s} 没下完" for s in partial)]
     tip += " · " + (f"本地 {', '.join(have)}" if have else "本地没有")
+    dl_bytes = model.get("latest_size") or model.get("size") or 0
     if model_downloading(model, running or set()):
         got = model_local_bytes(model, DEFAULT_MODEL)
-        pct = f" {min(99, 100 * got // model['size'])}%" if model.get("size") else ""
+        pct = f" {min(99, 100 * got // dl_bytes)}%" if dl_bytes else ""
         return f'<div class="mdl" title="{html.escape(tip)}"><small>{icon("download")} 下载中{pct}</small>{wb}</div>'
-    size = human_bytes(model.get("size") or 0)
+    size = human_bytes(dl_bytes)
     label = f"{shown}/{key}"
     if AUTO_DOWNLOAD_POLL > 0:
         tip += f" · 看板会自动下载(远端 step 连续两次检查没变就排队,每 {AUTO_DOWNLOAD_POLL // 60} 分钟查一次)"
@@ -1709,10 +1749,11 @@ def model_local_bytes(model: dict, root: Path) -> int:
 
 
 def download_progress(models: list[dict], root: Path) -> dict:
-    """模型下载进度:按本地已下的字节 / 远端大小。"""
-    done = [min(model_local_bytes(m, root), m.get("size") or 0) for m in models]
-    total = sum(m.get("size") or 0 for m in models)
-    text = " · ".join(f"{m['policy']} {human_bytes(d)}/{human_bytes(m.get('size') or 0)}" for m, d in zip(models, done))
+    """模型下载进度:按本地已下的字节 / 最新 step 远端大小(``--step latest``)。"""
+    totals = [m.get("latest_size") or m.get("size") or 0 for m in models]
+    done = [min(model_local_bytes(m, root), t) for m, t in zip(models, totals)]
+    total = sum(totals)
+    text = " · ".join(f"{m['policy']} {human_bytes(d)}/{human_bytes(t)}" for m, d, t in zip(models, done, totals))
     return {"text": text, "done": sum(done), "total": total}
 
 
@@ -1837,7 +1878,7 @@ def auto_download_once(config: dict) -> list[str]:
         return []
     local_root.mkdir(parents=True, exist_ok=True)
     free = shutil.disk_usage(local_root).free
-    need = sum(int(m.get("size") or 0) - int(m.get("local_size") or 0) for m in ready)
+    need = sum(max(0, int(m.get("latest_size") or m.get("size") or 0) - model_local_bytes(m, local_root)) for m in ready)
     if free - need < AUTO_DOWNLOAD_MIN_FREE_GB * 1024 ** 3:
         _auto_log(f"空间不够,不自动下:要 {human_bytes(need)},{local_root} 剩 {human_bytes(free)}"
                   f"(至少留 {AUTO_DOWNLOAD_MIN_FREE_GB} GB)")
@@ -1848,7 +1889,7 @@ def auto_download_once(config: dict) -> list[str]:
         tries[key] = tries.get(key, 0) + 1
     launch_job("download_model", download_models_runner(ready, ROOT_DIR), config["out_dir"], config["rebuild"],
                progress=lambda: download_progress(ready, local_root), items=labels, queue=True)
-    _auto_log("排进下载队列:" + "、".join(f"{lb} {m['latest_step']}({human_bytes(m.get('size') or 0)})"
+    _auto_log("排进下载队列:" + "、".join(f"{lb} {m['latest_step']}({human_bytes(m.get('latest_size') or m.get('size') or 0)})"
                                        for lb, m in zip(labels, ready)))
     return labels
 
